@@ -707,6 +707,7 @@ local cfg = {
 		nectarcondenser = false,
 		nectars = false,
 	},
+	telegramStats = { enabled = false, interval = 5 },
 	webhook = {
 		natro = false,
 		dashboard = false,
@@ -66626,6 +66627,57 @@ more accurate dodging]],
 
 			do
 				local webhook = controls.webhook
+				local telegramFolder = webhook.AddFolder("Telegram Statistics", true)
+				local telegramTokenFile = "atlas/telegram-stats-" .. tostring(localPlayer.UserId) .. ".txt"
+				local telegramToken = isfile(telegramTokenFile) and readfile(telegramTokenFile) or ""
+				local function sendTelegramStats()
+					local elapsed = math.max(os.clock() - state.start, 1)
+					local earned = localPlayer.CoreStats.Honey.Value - state.honeyatstart
+					local planters, nectars = {}, {}
+					for _, planter in ipairs(tracked.planters) do
+						if #planters >= 3 then break end
+						table.insert(planters, {name = planter.name or "Planter", field = planter.field or "", growth = string.format("%.0f%%", math.clamp(planter.percent.Value * 100, 0, 100))})
+					end
+					for name, bar in pairs(buffs.Nectar or {}) do
+						nectars[name] = formatTime(math.max(0, bar.Size.Y.Scale * 86400))
+					end
+					local payload = {user_id = localPlayer.UserId, player = localPlayer.Name, honey = formatNumber(localPlayer.CoreStats.Honey.Value), session_honey = formatNumber(earned), honey_per_hour = formatNumber(earned / elapsed * 3600), uptime = formatTime(elapsed), field = currentFieldName or "", planters = planters, nectars = nectars}
+					local ok, response = pcall(http_request, {Url = "https://bot-1796837961-2221-justft.bothost.tech/stats/report", Method = "POST", Headers = {["Content-Type"] = "application/json", ["Authorization"] = "Bearer " .. telegramToken}, Body = HttpService:JSONEncode(payload)})
+					if not ok or not response or response.StatusCode ~= 200 then
+						logger.warn("Telegram statistics delivery failed", ok and response and response.StatusCode or "request error")
+						return false
+					end
+					return true
+				end
+				telegramFolder.AddTextBox("Token from /stats_token", function(value)
+					telegramToken = value:gsub("%s", "")
+					writefile(telegramTokenFile, telegramToken)
+				end, telegramToken, true, {Size = 250})
+				telegramFolder.AddSwitch("Send Telegram statistics", function(enabled)
+					if not enabled then
+						threads:Cancel("telegramStats")
+						return
+					end
+					if not threads:Get("telegramStats") then
+						threads:Add("telegramStats", function()
+							while true do
+								if telegramToken ~= "" then sendTelegramStats() end
+								task.wait(math.max(1, cfg.telegramStats.interval) * 60)
+							end
+						end)
+					end
+				end, "telegramStats", "enabled")
+				telegramFolder.AddSlider("Interval (minutes)", nil, 1, 60, "telegramStats", "interval", {Left = true})
+				telegramFolder.AddButton("Send test", function()
+					if telegramToken == "" then
+						ui.Notify("Telegram", "Enter a token from /stats_token")
+					elseif sendTelegramStats() then
+						ui.Notify("Telegram", "Statistics sent")
+					else
+						ui.Notify("Telegram", "Send failed; check the console")
+					end
+				end, 120)
+				telegramFolder.Toggle(true, true)
 				local dashboardFolder = webhook.AddFolder("Dashboard Settings")
 				local webhook2 = cfg.webhook
 
@@ -66896,6 +66948,7 @@ more accurate dodging]],
 							warn(result)
 							ui.Notify("Config Error", "Failed to load config")
 						else
+							result.telegramStats = nil
 							result.webhook = {}
 							result.detected = {}
 							result.toys.stackselect = false
@@ -66981,6 +67034,7 @@ more accurate dodging]],
 							end)
 						end
 
+						result.telegramStats = nil
 						result.webhook = nil
 						result.detected = nil
 
