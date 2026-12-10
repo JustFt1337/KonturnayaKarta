@@ -129,6 +129,11 @@ if game.PlaceId == 15579077077 then
 	return loadstring(game:HttpGet(getUrl("hivehub.lua")))()
 end
 
+if game.PlaceId ~= 3719762683 then
+	local StarterGui = getService("StarterGui")
+	return StarterGui:SetCore("SendNotification", { Title = "Warning", Text = "You're not in Bee Swarm Simulator.", Duration = 5 })
+end
+
 if identifyexecutor then
 	print(identifyexecutor())
 end
