@@ -2781,9 +2781,17 @@ do
 					icon.ScaleType = Enum.ScaleType.Fit
 					icon.Parent = card
 					local title = label(card, "No active planter", UDim2.new(0, 8, 0, 68), UDim2.new(1, -16, 0, 18), 12, Enum.Font.GothamSemibold)
-					local detail = label(card, "—", UDim2.new(0, 12, 0, 96), UDim2.new(1, -24, 0, 16), 11, Enum.Font.Gotham)
+					local detail = label(card, "—", UDim2.new(0, 12, 0, 88), UDim2.new(1, -24, 0, 16), 11, Enum.Font.Gotham)
 					detail.TextXAlignment = Enum.TextXAlignment.Left
 					detail.TextColor3 = Color3.fromRGB(174, 173, 194)
+					local nectarIcon = Instance.new("ImageLabel")
+					nectarIcon.BackgroundTransparency = 1
+					nectarIcon.Position = UDim2.fromOffset(12, 106)
+					nectarIcon.Size = UDim2.fromOffset(14, 14)
+					nectarIcon.Parent = card
+					local nectarName = label(card, "", UDim2.fromOffset(32, 106), UDim2.new(1, -44, 0, 14), 10, Enum.Font.Gotham)
+					nectarName.TextXAlignment = Enum.TextXAlignment.Left
+					nectarName.TextColor3 = Color3.fromRGB(174, 173, 194)
 					local track = Instance.new("Frame")
 					track.BackgroundColor3 = Color3.fromRGB(58, 57, 78)
 					track.BorderSizePixel = 0
@@ -2797,7 +2805,7 @@ do
 					fill.Parent = track
 					local growth = label(card, "—", UDim2.new(0, 12, 1, -20), UDim2.new(1, -24, 0, 16), 10, Enum.Font.GothamMedium)
 					growth.TextXAlignment = Enum.TextXAlignment.Left
-					planters[i] = {icon = icon, title = title, detail = detail, fill = fill, growth = growth}
+					planters[i] = {icon = icon, title = title, detail = detail, nectarIcon = nectarIcon, nectarName = nectarName, fill = fill, growth = growth}
 				end
 
 				local nectarIcons = {
@@ -64667,6 +64675,21 @@ local Home = controls.home.AddFolder("Overview")
 				local fraction = planter and planter.percent and math.clamp(planter.percent.Value, 0, 1) or 0
 				card.title.Text = planter and (planter.name or "Planter") or "No active planter"
 				card.detail.Text = planter and (planter.field or "—") or "—"
+				card.nectarName.Text = ""
+				card.nectarIcon.Image = ""
+				if planter and planter.field then
+					for name, nectarLabel in pairs(overviewNectars) do
+						if table.find(planterInfo[string.lower(name)], planter.field) then
+							local sourceIcon = nectarLabel.Parent:FindFirstChildOfClass("ImageLabel")
+							if sourceIcon then
+								card.nectarIcon.Image = sourceIcon.Image
+								card.nectarIcon.ImageColor3 = sourceIcon.ImageColor3
+								card.nectarName.Text = name
+							end
+							break
+						end
+					end
+				end
 				card.icon.Image = planter and (planterIcons[planter.name] or "") or ""
 				card.fill.Size = UDim2.fromScale(fraction, 1)
 				card.growth.Text = planter and string.format("%.0f%%", fraction * 100) or "—"
