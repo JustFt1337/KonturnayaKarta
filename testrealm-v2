@@ -119,25 +119,11 @@ local userIdFlags = {
 	[8549774025] = false,
 }
 
-local function getUrl(fileName, v5)
-	if fileName == "script.lua" then
-	end
-
-	if fileName == "script.lua" or fileName == "hivehub.lua" then
-		return _G.githuburl and _G.githuburl .. "/" .. fileName or "https://raw.githubusercontent.com/Chris12089/atlasbss/main/" .. fileName
-	end
-
-	if not v5 then
-		return _G.weburl and _G.weburl .. "/" .. fileName or "https://chris12089.github.io/atlas/" .. fileName
-	end
-	return _G.serverurl and _G.serverurl .. "/" .. fileName or "http://88.99.190.15/" .. fileName
+local function getUrl(fileName)
+	return _G.weburl and _G.weburl .. "/" .. fileName or "https://chris12089.github.io/atlas/" .. fileName
 end
 
 print("[DEBUG] 09: checking PlaceId:", game.PlaceId)
-if game.PlaceId == 15579077077 then
-	return loadstring(game:HttpGet(getUrl("hivehub.lua")))()
-end
-
 if game.PlaceId ~= 3719762683 then
 	warn("[DEBUG] PlaceId rejected by existing check:", game.PlaceId)
 	local StarterGui = getService("StarterGui")
@@ -148,8 +134,6 @@ print("[DEBUG] 10: PlaceId check finished")
 if identifyexecutor then
 	print(identifyexecutor())
 end
-
-local TELEGRAM_WORKER_URL = "https://quater-atlas.fufsujc.workers.dev"
 
 local cfg = {
 	vars = {
@@ -723,30 +707,7 @@ local cfg = {
 		nectarcondenser = false,
 		nectars = false,
 	},
-	telegram = {
-		enabled = false,
-		interval = 5,
-		graph = false,
-		disconnect = true,
-	},
 	webhook = {
-		enabled = false,
-		url = "",
-		interval = 5,
-		nectars = true,
-		planters = true,
-		balloon = false,
-		drives = false,
-		dappershop = false,
-		items = false,
-		console = false,
-		stickers = false,
-		beequips = false,
-		questdone2 = false,
-		disconnect = false,
-		disconnectid = "",
-		graph = false,
-		graphurl = "",
 		natro = false,
 		dashboard = false,
 		key = "",
@@ -948,79 +909,7 @@ local planterInfo = {
 	},
 }
 
-local discord = {
-	emojis = {
-		nectars = {
-			Comforting = "<:Comforting:1281650571295719465>",
-			Motivating = "<:Motivating:1281650572386107473>",
-			Satisfying = "<:Satisfying:1281650573606781039>",
-			Refreshing = "<:Refreshing:1281650568460242985>",
-			Invigorating = "<:Invigorating:1281650569735442462>",
-		},
-		planters = {
-			["Paper Planter"] = "<:Paper:1304867679072555012>",
-			["Ticket Planter"] = "<:Ticket:1277726200524963996>",
-			["Sticker Planter"] = "<:Sticker:1277726199069540353>",
-			["Festive Planter"] = "<:Festive:1301689282469171272>",
-			["Plastic Planter"] = "<:Plastic:1276233244626522176>",
-			["Candy Planter"] = "<:Candy:1276233242848133203>",
-			["Red Clay Planter"] = "<:RedClay:1276233241229131927>",
-			["Blue Clay Planter"] = "<:BlueClay:1276233239769387090>",
-			["Tacky Planter"] = "<:Tacky:1276233237815103518>",
-			["Pesticide Planter"] = "<:Pesticide:1276233235676008500>",
-			["Petal Planter"] = "<:Petal:1276233230927794216>",
-			["Heat-Treated Planter"] = "<:HeatTreated:1276233234224517282>",
-			["Hydroponic Planter"] = "<:Hydroponic:1276233232794255463>",
-			["The Planter Of Plenty"] = "<:ThePlanterOfPlenty:1276233229178896386>",
-		},
-		fields = {
-			["Bamboo Field"] = "<:Bamboo:1291117918691528704>",
-			["Blue Flower Field"] = "<:BlueFlower:1291117953722486835>",
-			["Cactus Field"] = "<:Cactus:1291117876631175221>",
-			["Clover Field"] = "<:Clover:1291117828887285902>",
-			["Coconut Field"] = "<:Coconut:1291117831596806296>",
-			["Dandelion Field"] = "<:Dandelion:1291117956574478336>",
-			["Mountain Top Field"] = "<:MountainTop:1291117830389108768>",
-			["Mushroom Field"] = "<:Mushroom:1291117955387494400>",
-			["Pepper Patch"] = "<:PepperPatch:1291117871178715318>",
-			["Pine Tree Forest"] = "<:PineTreeForest:1291117872419962981>",
-			["Pineapple Patch"] = "<:Pineapple:1291117915721957437>",
-			["Pumpkin Patch"] = "<:PumpkinPatch:1291117875117031467>",
-			["Rose Field"] = "<:Rose:1291117873724522546>",
-			["Spider Field"] = "<:Spider:1291117919920722083>",
-			["Strawberry Field"] = "<:Strawberry:1291117952434966580>",
-			["Stump Field"] = "<:Stump:1291117917261266985>",
-			["Sunflower Field"] = "<:Sunflower:1291117957660807300>",
-		},
-		drives = {
-			"<:RedDrive:1324186975573508126>",
-			"<:WhiteDrive:1324187006598905876>",
-			"<:BlueDrive:1324186900382351421>",
-			"<:GlitchedDrive:1324186946313912381>",
-		},
-		bq = {
-			["Autumn Sunhat"] = "<:AutumnSunhat:1348657007359561768>",
-			Bandage = "<:Bandage:1348657008995471523>",
-			["Bang Snap"] = "<:BangSnap:1348657010756816966>",
-			["Bead Lizard"] = "<:BeadLizard:1348657012212502528>",
-			Beret = "<:Beret:1348657013613396048>",
-			["Bottle Cap"] = "<:BottleCap:1348657048434249818>",
-			["Camo Bandana"] = "<:CamoBandana:1348657049910906920>",
-			["Camphor Lip Balm"] = "<:CamphorLipBalm:1348657051542224916>",
-			["Candy Ring"] = "<:CandyRing:1348657052917960756>",
-			["Charm Bracelet"] = "<:CharmBracelet:1348657054402875523>",
-			["Demon Talisman"] = "<:DemonTalisman:1348657121482248282>",
-			Kazoo = "<:Kazoo:1348657122895859734>",
-			Paperclip = "<:Paperclip:1348657124795875388>",
-			["Pink Eraser"] = "<:PinkEraser:1348657127152943195>",
-			["Rose Headband"] = "<:RoseHeadband:1348657128839188511>",
-			["Smiley Sticker"] = "<:SmileySticker:1348657156324593728>",
-			Sweatband = "<:Sweatband:1349055477534691420>",
-			Thimble = "<:Thimble:1348657158639583352>",
-			Thumbtack = "<:Thumbtack:1348657159835222037>",
-			Whistle = "<:Whistle:1348657161697497200>",
-		},
-	},
+local reporting = {
 	default_graph = {
 		honey_values = {},
 		backpack_values = {},
@@ -2174,7 +2063,6 @@ do
 
 		local now = os.clock()
 		local pendingLogs = {}
-		local consoleLines = {}
 		local consoleLabels = {}
 
 		logger.print = function(level, textColor3, ...)
@@ -2264,19 +2152,6 @@ do
 				if #consoleLabels > 30 then
 					local oldestLabel = table.remove(consoleLabels, 1)
 
-					if not state.disconnect and not (not cfg.webhook.enabled or not cfg.webhook.console or cfg.webhook.url == "") then
-						table.insert(consoleLines, oldestLabel.Text)
-
-						if #consoleLines >= 20 then
-							local linesCopy = table.clone(consoleLines)
-							table.clear(consoleLines)
-							threadCount += 1
-
-							threads:Add(threadCount, function()
-								discord.Send("Atlas Console", "```" .. table.concat(linesCopy, "\n") .. "```", true)
-							end)
-						end
-					end
 
 					oldestLabel:Destroy()
 				end
@@ -5261,7 +5136,7 @@ do
 		toys = ui.AddTab("Toys", "rbxassetid://10747361919", true),
 		stats = ui.AddTab("Stats", "rbxassetid://10709782845", true),
 		rbc = ui.AddTab("RBC", "http://www.roblox.com/asset/?id=113324128574355", true),
-		webhook = ui.AddTab("Webhook", "rbxassetid://10723426722", true),
+		webhook = ui.AddTab("Dashboard", "rbxassetid://10723426722", true),
 		config = ui.AddTab("Config", "rbxassetid://10734950309", true),
 		debug = ui.AddTab("Debug", "rbxassetid://10709782845", true),
 	}
@@ -5925,96 +5800,20 @@ do
 	end
 
 	connections:Add("disconnect", getService("GuiService").ErrorMessageChanged:Connect(function(kickMessage)
-		if not state.disconnect then
-			-- Send a direct Telegram notification when Roblox reports a disconnect.
-			if cfg.telegram and cfg.telegram.enabled and cfg.telegram.disconnect and TELEGRAM_WORKER_URL ~= "" then
-				threadCount += 1
-				threads:Add(threadCount, function()
-					local function escapeHtml(value)
-						return tostring(value or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
-					end
-					local message = table.concat({
-						"<b>⚠️ QUATER ATLAS — DISCONNECTED</b>",
-						"👤 <b>Player:</b> " .. escapeHtml(localPlayer.Name),
-						"📡 <b>Reason:</b> " .. escapeHtml(kickMessage),
-						"⏱ <b>Session:</b> " .. escapeHtml(formatTime(math.max(os.clock() - state.start, 0)))
-					}, "\n")
-					local ok, response = pcall(http_request, {
-						Method = "POST",
-						Url = TELEGRAM_WORKER_URL .. "/stats",
-						Headers = { ["Content-Type"] = "application/json" },
-						Body = HttpService:JSONEncode({ userId = tostring(localPlayer.UserId), message = message }),
-					})
-					if not ok or not response or not response.Success or response.StatusCode ~= 200 then
-						logger.warn("Telegram: failed to send disconnect notification", ok and response and response.StatusCode or response)
-					end
-				end)
-			end
-
-			if not (not cfg.webhook.enabled or cfg.webhook.url == "") then
-				threadCount += 1
-
-				threads:Add(threadCount, function()
-					if not (not cfg.webhook.enabled or cfg.webhook.url == "") then
-						httprequest({
-							Method = "POST",
-							Url = cfg.webhook.url,
-							Headers = { ["Content-Type"] = "application/json" },
-							Body = HttpService:JSONEncode({
-								username = "Atlas BSS",
-								avatar_url = getUrl("icon.png"),
-								content = cfg.webhook.disconnectid ~= "" and "<@!" .. cfg.webhook.disconnectid .. "> " .. kickMessage or kickMessage,
-							}),
-						}, "Failed to send webhook:")
-					end
-
-					if not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
-						local logEntries = {}
-						table.insert(logEntries, { log_level = "error", content = "Kick message: " .. kickMessage })
-
-						httprequest({
-							Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-							Method = "POST",
-							Url = "https://api.gumtune.net/logs/batch_new",
-							Body = HttpService:JSONEncode({ roblox_account_id = tostring(localPlayer.UserId), logs = logEntries }),
-						}, "Failed to send logs to dashboard:")
-					end
-				end)
-			elseif cfg.webhook.dashboard then
-				if cfg.webhook.key ~= "" then
-					threadCount += 1
-
-					threads:Add(threadCount, function()
-						if not (not cfg.webhook.enabled or cfg.webhook.url == "") then
-							httprequest({
-								Method = "POST",
-								Url = cfg.webhook.url,
-								Headers = { ["Content-Type"] = "application/json" },
-								Body = HttpService:JSONEncode({
-									username = "Atlas BSS",
-									avatar_url = getUrl("icon.png"),
-									content = cfg.webhook.disconnectid ~= "" and "<@!" .. cfg.webhook.disconnectid .. "> " .. kickMessage or kickMessage,
-								}),
-							}, "Failed to send webhook:")
-						end
-
-						if not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
-							local logEntries = {}
-							table.insert(logEntries, { log_level = "error", content = "Kick message: " .. kickMessage })
-
-							httprequest({
-								Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-								Method = "POST",
-								Url = "https://api.gumtune.net/logs/batch_new",
-								Body = HttpService:JSONEncode({ roblox_account_id = tostring(localPlayer.UserId), logs = logEntries }),
-							}, "Failed to send logs to dashboard:")
-						end
-					end)
-				end
-			end
+		if not state.disconnect and cfg.webhook.dashboard and cfg.webhook.key ~= "" then
+			local entries = {{log_level = "error", content = "Kick message: " .. kickMessage}}
+			threadCount += 1
+			threads:Add(threadCount, function()
+				httprequest({
+					Headers = {["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key},
+					Method = "POST",
+					Url = "https://api.gumtune.net/logs/batch_new",
+					Body = HttpService:JSONEncode({roblox_account_id = tostring(localPlayer.UserId), logs = entries}),
+				}, "Failed to send logs to dashboard:")
+			end)
 		end
 
-		local stats = discord.stats
+		local stats = reporting.stats
 		stats.Disconnects = stats.Disconnects + 1
 		state.disconnect = true
 
@@ -6307,7 +6106,7 @@ do
 				RunService.Heartbeat:Wait()
 				local text = child.Text
 
-				if not (not state.disconnect and cfg.webhook.enabled) or not cfg.webhook.stickers or cfg.webhook.url == "" or not string.find(text, "Sticker") or not (not string.find(text, "Sticker Sprout") and not string.find(text, "Sticker Stacker") and not string.find(text, "Ticket (from Hidden Sticker)") and not string.find(text, "Badge") and not string.find(text, "Oh!") and not string.find(text, "🖨️")) then
+				do
 					if not cfg.beesmas.gummybeacon or not string.find(text, "Sights set on") then
 						local now, now2, text2, ticketAmount, stats, secondDiceField, time, firstDiceField
 
@@ -6320,7 +6119,7 @@ do
 									saveConfig(true)
 								end
 							elseif not string.find(text, "...and") then
-								if not (not cfg.webhook.graph and not cfg.webhook.dashboard or not string.find(text, " Tickets ") or not string.find(text, "+")) then
+								if cfg.webhook.dashboard and string.find(text, " Tickets ") and string.find(text, "+") then
 									now = os.clock()
 									now2 = os.clock()
 									text2 = text
@@ -6340,7 +6139,7 @@ do
 									ticketAmount = tonumber(string.match(child.Text, "%d+"))
 
 									if ticketAmount then
-										stats = discord.stats
+										stats = reporting.stats
 										stats["Collected Tickets"] = stats["Collected Tickets"] + ticketAmount
 									end
 								end
@@ -6387,7 +6186,7 @@ do
 								saveConfig(true)
 							end
 						elseif not string.find(text, "...and") then
-							if not (not cfg.webhook.graph and not cfg.webhook.dashboard or not string.find(text, " Tickets ") or not string.find(text, "+")) then
+							if cfg.webhook.dashboard and string.find(text, " Tickets ") and string.find(text, "+") then
 								now = os.clock()
 								now2 = os.clock()
 								text2 = text
@@ -6406,7 +6205,7 @@ do
 								ticketAmount = tonumber(string.match(child.Text, "%d+"))
 
 								if ticketAmount then
-									stats = discord.stats
+									stats = reporting.stats
 									stats["Collected Tickets"] = stats["Collected Tickets"] + ticketAmount
 								end
 							end
@@ -6444,12 +6243,10 @@ do
 							end
 						end
 					end
-				else
-					discord.Send("Collected Sticker", string.gsub(string.gsub(text, "%(Sent To Sticker Inbox%)", ""), "%(from Sprout%)", "") .. "\nTimestamp: <t:" .. os.time() .. ":R>")
 				end
 			end))
 		elseif not enable and not cfg.beesmas.gummybeacon and not cfg.autoquest.dupedtokens then
-			if not cfg.boosters.enabled2 and not cfg.webhook.stickers and not cfg.webhook.graph and not cfg.webhook.dashboard then
+			if not cfg.boosters.enabled2 and not cfg.webhook.dashboard then
 				connections:Cancel("alert")
 			end
 		end
@@ -42236,20 +42033,9 @@ do
 		ClientCall = function(callName, callArg)
 			if callName == "CompleteQuest" or callName == "CompleteQuestFromPool" then
 				setthreadidentity(8)
-				local stats = discord.stats
+				local stats = reporting.stats
 				stats["Quests Done"] = stats["Quests Done"] + 1
-				local questInfo = callName == "CompleteQuest" and secureCall(gameApi.Quests.Get, nil, callArg)
-				local displayName = callName == "CompleteQuest" and questInfo and questInfo.DisplayName or callArg
-				local npc = callName == "CompleteQuest" and questInfo and questInfo.NPC or callArg
-				local v122 = callName == "CompleteQuestFromPool" and gameApi:Cache({ "Totals", "QuestPoolCounts", npc }) or npc == "Black Bear" and table.find(questData.blackbear, displayName) or npc == "Mother Bear" and table.find(questData.motherbear, displayName) or npc == "Panda Bear" and table.find(questData.pandabear, displayName) or npc == "Science Bear" and table.find(questData.sciencebear, displayName) or npc == "Dapper Bear" and table.find(questData.dapperbear, displayName) or npc == "Spirit Bear" and table.find(questData.spiritbear, displayName) or 0
 
-				if callName == "CompleteQuestFromPool" then
-					local lastQuestName = gameApi:Cache({ "Quests", "PoolLastQuests", npc })
-					local lastQuest = secureCall(gameApi.Quests.Get, nil, lastQuestName)
-					displayName = lastQuest.DisplayName or lastQuest.Name
-				end
-
-				discord.Send(string.gsub(string.gsub(displayName, npc .. ": ", ""), "Bear 2", "Bear"), (npc == "Polar Bear" and "Polar Power: " .. string.gsub(buffs.PolarBear.Text, "x", "") .. " <:PolarPower:1290695100439072798>" or "Total " .. string.gsub(npc, "Bear 2", "Bear") .. " Quests: " .. v122) .. "\nTimestamp: <t:" .. os.time() .. ":R>")
 			end
 		end,
 		StationSpawn = function(stationData)
@@ -43514,474 +43300,8 @@ do
 		end
 	end
 
-	discord.Send = function(title, message, showExecutor)
-		httprequest({
-			Method = "POST",
-			Url = cfg.webhook.url,
-			Headers = { ["Content-Type"] = "application/json" },
-			Body = HttpService:JSONEncode({
-				username = "Atlas BSS",
-				avatar_url = getUrl("icon.png"),
-				embeds = {
-					{
-						description = message,
-						author = {
-							name = title .. (showExecutor and identifyexecutor and " - " .. identifyexecutor() or ""),
-							icon_url = getUrl("icon.png"),
-						},
-					},
-				},
-			}),
-		}, "Failed to send webhook:")
-	end
-
-	discord.Split = function(payload, extraEmbeds, text, title)
-		local charCount = 0
-		local existingLength = 0
-
-		for _, embed in ipairs(payload.embeds) do
-			if embed.description then
-				existingLength += #embed.description
-			end
-		end
-
-		for _, embed in ipairs(payload.embeds) do
-			for _, field in ipairs(embed.fields) do
-				existingLength += #field.value
-			end
-		end
-
-		local parts = text:split("\n")
-		local embedIndex = #payload.embeds + 1
-		local partIndex = 1
-		local chunk = {}
-
-		while partIndex <= #parts do
-			if not (existingLength + charCount + #parts[partIndex] + 1 < 3800) then
-				table.insert(extraEmbeds, {
-					description = "```" .. table.concat(chunk, "\n") .. "```",
-					author = { name = title, icon_url = getUrl("icon.png") },
-				})
-
-				return
-			end
-
-			table.insert(chunk, parts[partIndex])
-			charCount += #parts[partIndex]
-			partIndex += 1
-		end
-
-		if #chunk > 0 then
-			payload.embeds[embedIndex] = {
-				description = "```" .. table.concat(chunk, "\n") .. "```",
-				author = { name = title, icon_url = getUrl("icon.png") },
-			}
-		end
-	end
-
-	discord.SendHoney = function(v121, isTest)
-		if not cfg.webhook.enabled or cfg.webhook.url == "" or state.disconnect then
-			return
-		end
-		local start = state.start
-		local uptime = os.clock() - start
-
-		if uptime == 0 then
-			uptime = 1
-		end
-
-		local number2 = localPlayer.CoreStats.Honey.Value - state.honeyatstart
-		local number3 = number2 / uptime * 3600
-
-		local statsPayload = {
-			honey = math.floor(localPlayer.CoreStats.Honey.Value),
-			pollen = math.floor(localPlayer.CoreStats.Pollen.Value),
-			backpack = math.floor(localPlayer.CoreStats.Capacity.Value),
-			honeypersec = localPlayer.PlayerGui.ScreenGui.MeterHUD.HoneyMeter.Bar.PerSecLabel.Text,
-			pollenpersec = localPlayer.PlayerGui.ScreenGui.MeterHUD.PollenMeter.Bar.PerSecLabel.Text,
-		}
-
-		local identifyexecutor_ = identifyexecutor and identifyexecutor()
-		local honeyImage = nil
-
-		if not (not identifyexecutor_ or not string.find(identifyexecutor_, "Delta") and not string.find(identifyexecutor_, "VegaX") and not string.find(identifyexecutor_, "Codex") and not string.find(identifyexecutor_, "Volt") and not string.find(identifyexecutor_, "Velocity") and not string.find(identifyexecutor_, "Swift")) then
-			honeyImage = httprequest({
-				Method = "POST",
-				Url = getUrl("honey", true),
-				Headers = { ["Content-Type"] = "application/json" },
-				Body = HttpService:JSONEncode(statsPayload),
-			}, "Failed to get honey image:")
-		end
-
-		local message = { username = "Atlas BSS", avatar_url = getUrl("icon.png"), webhook = cfg.webhook.url }
-		local embeds = {}
-		local embed = {}
-		local fields = {}
-		local fieldHoneyPerHour = { name = "Honey Per Hour:", value = formatNumber(number3), inline = true }
-		local fieldSessionHoney = { name = "Session Honey:", value = formatNumber(number2), inline = true }
-		local fieldUptime = { name = "Uptime:", value = formatTime(uptime), inline = true }
-		fields[1] = fieldHoneyPerHour
-		fields[2] = fieldSessionHoney
-		fields[3] = fieldUptime
-		embed.fields = fields
-
-		embed.author = {
-			name = (isTest and "Webhook Test" or "Honey Update") .. (identifyexecutor_ and " - " .. identifyexecutor_ or ""),
-			icon_url = getUrl("icon.png"),
-		}
-
-		embed.image = { url = "attachment://image.png" }
-		embeds[1] = embed
-		message.embeds = embeds
-		local fields2 = message.embeds[1].fields
-		local extraEmbeds = {}
-		local response = nil
-
-		if cfg.webhook.nectars then
-			local nectarLines = {}
-			local nectars = v121.emojis.nectars
-
-			pcall(function()
-				for k, nectarBuff in pairs(buffs.Nectar) do
-					table.insert(nectarLines, (nectars[k] or k) .. " " .. formatTime(nectarBuff.Size.Y.Scale * 24 * 60 * 60))
-				end
-			end)
-
-			if #nectarLines > 0 then
-				table.insert(fields2, { name = "Nectars:", value = table.concat(nectarLines, "\n"), inline = true })
-			end
-		end
-
-		if cfg.webhook.planters then
-			local planterLines = {}
-			local emojis = v121.emojis
-			local fields3 = emojis.fields
-			local planters = emojis.planters
-			local nectars = emojis.nectars
-
-			pcall(function()
-				for _, planter in ipairs(tracked.planters) do
-					local planterLine = fields3[planter.field] or planter.field .. " "
-
-					if cfg.planters.method == "Nectar" then
-						for _, nectarName in ipairs({ "Comforting", "Motivating", "Satisfying", "Refreshing", "Invigorating" }) do
-							local field = planter.field
-
-							if table.find(planterInfo[string.lower(nectarName)], field) then
-								local nectarEmoji = nectars[nectarName]
-
-								if nectarEmoji then
-									planterLine ..= nectarEmoji
-								end
-
-								break
-							end
-						end
-					end
-
-					table.insert(planterLines, planterLine .. (planters[planter.name] or " " .. planter.name) .. " " .. planterTimeLeft(planter))
-				end
-			end)
-
-			if #planterLines > 0 then
-				table.insert(fields2, { name = "Planters:", value = table.concat(planterLines, "\n"), inline = true })
-			end
-		end
-
-		if cfg.webhook.balloon then
-			local number = 0
-
-			pcall(function()
-				for n, n in ipairs(workspace.Balloons.HiveBalloons:GetChildren()) do
-					if n.BalloonRoot.Position.X == localPlayer.SpawnPos.Value.Position.X then
-						number = tonumber((string.gsub(n.BalloonBody.GuiAttach.Gui.Bar.TextLabel.Text, ",", ""))) or 0
-					end
-				end
-			end)
-
-			table.insert(fields2, {
-				name = "Balloon:",
-				value = "Pollen: " .. (number and formatNumber(number) or "0") .. "\nBlessing: " .. (buffs.Balloon and buffs.Balloon.Text.Text or "x0"),
-				inline = true,
-			})
-		end
-
-		if cfg.webhook.drives then
-			local driveLines = {}
-			local drives = v121.emojis.drives
-			local driveStyles = {
-				red = { drives[1], "Red Drive" }, reddrive = { drives[1], "Red Drive" },
-				white = { drives[2], "White Drive" }, whitedrive = { drives[2], "White Drive" },
-				blue = { drives[3], "Blue Drive" }, bluedrive = { drives[3], "Blue Drive" },
-				glitched = { drives[4], "Glitched Drive" }, glitcheddrive = { drives[4], "Glitched Drive" },
-			}
-			local numericDriveStyles = {
-				[1] = driveStyles.red,
-				[2] = driveStyles.white,
-				[3] = driveStyles.blue,
-				[4] = driveStyles.glitched,
-			}
-
-			pcall(function()
-				for key, driveCount in pairs(gameApi:Cache({ "MiscInfo", "DBDrives", "Counts" }) or {}) do
-					local normalizedKey = string.gsub(string.lower(tostring(key)), "[^%a]", "")
-					local style = driveStyles[normalizedKey] or numericDriveStyles[tonumber(key)]
-					local amount = math.min(tonumber(driveCount) or 0, 500)
-					if style then
-						table.insert(driveLines, style[1] .. " **" .. style[2] .. "** x" .. formatNumber(amount))
-					else
-						table.insert(driveLines, "💿 **" .. tostring(key) .. "** x" .. formatNumber(amount))
-					end
-				end
-			end)
-
-			if #driveLines > 0 then
-				table.insert(fields2, { name = "Drives:", value = table.concat(driveLines, "\n"), inline = true })
-			end
-		end
-
-		if not mobCooldown(monsterSpawners.StumpSnail) then
-			local ok, result = pcall(function()
-				for k in pairs(tracked.stumpsnail) do
-					local Target = k:FindFirstChild("Target")
-					if not Target then
-						continue
-					end
-
-					if not Target.Value then
-						continue
-					end
-
-					if Target.Value.Name ~= localPlayer.Name then
-						continue
-					end
-					return formatNumber(k.Humanoid.Health)
-				end
-			end)
-
-			if not (not ok or not result) then
-				table.insert(fields2, { name = "Stump Snail:", value = result, inline = true })
-			end
-		end
-
-		if cfg.webhook.dappershop then
-			local shopLines = {}
-			local nextUpdate = nil
-			local bq = v121.emojis.bq
-
-			pcall(function()
-				for k, shopItem in pairs(secureCall(gameApi.CyclingShopTools.GetCache)) do
-					if string.match(k, "%d") == "1" then
-						nextUpdate = shopItem.NextUpdate
-					end
-
-					local displayName = shopItem.DisplayName
-					local quality = shopItem.Packs[1].Quality
-					local qualityEmoji = bq[displayName]
-					shopLines[tonumber(string.match(k, "%d"))] = (qualityEmoji and qualityEmoji .. " " or "") .. displayName .. " - " .. math.round(quality * 5 * 10) / 10 .. " potential"
-				end
-			end)
-
-			if #shopLines > 0 then
-				table.insert(fields2, {
-					name = "Dapper Shop:",
-					value = nextUpdate and "Resets in <t:" .. nextUpdate .. ":R>\n" .. table.concat(shopLines, "\n") or table.concat(shopLines, "\n"),
-					inline = true,
-				})
-			end
-		end
-
-		if #fields2 == 5 or #fields2 == 8 then
-			table.insert(fields2, { name = utf8.char(8203), value = utf8.char(8203), inline = true })
-		end
-
-		if cfg.webhook.items then
-			local ok, result = pcall(function()
-				local itemsText = v121.Items(true)
-
-				if not itemsText or not (#itemsText > 1000) then
-					if itemsText then
-						table.insert(fields2, { name = "Items:", value = "```" .. itemsText .. "```", inline = false })
-					end
-				else
-					discord.Split(message, extraEmbeds, itemsText, "Items")
-				end
-			end)
-
-			if not ok then
-				task.wait()
-				logger.warn(result)
-			end
-		end
-
-		local ok, result = pcall(function()
-			if not honeyImage then
-				for k, payloadValue in pairs(statsPayload) do
-					message[k] = payloadValue
-				end
-
-				response = http_request({
-					Method = "POST",
-					Url = getUrl("honey/message", true),
-					Headers = { ["Content-Type"] = "application/json" },
-					Body = HttpService:JSONEncode(message),
-				})
-			else
-				local bodyTail = "\n" .. [[--boundary
-Content-Disposition: form-data; name="file[0]"; filename="image.png"
-]] .. "Content-Type: image/png\n\n" .. honeyImage .. "\n--boundary--"
-
-				response = http_request({
-					Method = "POST",
-					Url = cfg.webhook.url,
-					Headers = { ["Content-Type"] = "multipart/form-data; boundary=boundary" },
-					Body = [[--boundary
-Content-Disposition: form-data; name="payload_json"
-
-]] .. HttpService:JSONEncode({ username = message.username, avatar_url = message.avatar_url, embeds = message.embeds }) .. bodyTail,
-				})
-			end
-
-			if not response.Success or not (response.StatusCode == 200 or response.StatusCode == 204) then
-				response = httprequest({
-					Method = "POST",
-					Url = cfg.webhook.url,
-					Headers = { ["Content-Type"] = "application/json" },
-					Body = HttpService:JSONEncode({ username = message.username, avatar_url = message.avatar_url, embeds = message.embeds }),
-				}, "Failed to send webhook:")
-			end
-
-			if response then
-				for _, extraEmbed in ipairs(extraEmbeds) do
-					httprequest({
-						Method = "POST",
-						Url = cfg.webhook.url,
-						Headers = { ["Content-Type"] = "application/json" },
-						Body = HttpService:JSONEncode({ username = message.username, avatar_url = message.avatar_url, embeds = { extraEmbed } }),
-					}, "Failed to send webhook2:")
-				end
-			end
-		end)
-
-		if not ok then
-			task.wait()
-			logger.warn(result)
-		end
-	end
-
-	discord.SendTelegram = function(v121, isTest)
-		local telegram = cfg.telegram
-		if not telegram or (not telegram.enabled and not isTest) or TELEGRAM_WORKER_URL == "" or state.disconnect then return end
-		local uptime = math.max(os.clock() - state.start, 1)
-		local sessionHoney = localPlayer.CoreStats.Honey.Value - state.honeyatstart
-		local honeyPerHour = sessionHoney / uptime * 3600
-		local lines = {
-			"<b>✨🍯 QUATER ATLAS — " .. (isTest and "TEST" or "HONEY UPDATE") .. " ✨</b>",
-			"👤 <b>Player:</b> " .. tostring(localPlayer.Name),
-			"🍯 <b>Current honey:</b> " .. formatNumber(localPlayer.CoreStats.Honey.Value),
-			"💛 <b>Session honey:</b> " .. formatNumber(sessionHoney),
-			"📈 <b>Honey/hour:</b> " .. formatNumber(honeyPerHour),
-			"⏱ <b>Uptime:</b> " .. formatTime(uptime),
-		}
-		local function addSection(title, values)
-			if #values > 0 then table.insert(lines, "") table.insert(lines, "<b>" .. title .. "</b>") for _,v in ipairs(values) do table.insert(lines, v) end end
-		end
-		local extras = {}
-		if cfg.webhook.balloon then
-			local balloonPollen = 0
-			local blessing = "x0"
-			pcall(function()
-				local hiveBalloons = workspace.Balloons.HiveBalloons:GetChildren()
-				local spawnPosition = localPlayer.SpawnPos.Value.Position
-				for _, balloon in ipairs(hiveBalloons) do
-					if balloon:FindFirstChild("BalloonRoot") and balloon.BalloonRoot.Position.X == spawnPosition.X then
-						local textLabel = balloon:FindFirstChild("BalloonBody")
-							and balloon.BalloonBody:FindFirstChild("GuiAttach")
-							and balloon.BalloonBody.GuiAttach:FindFirstChild("Gui")
-							and balloon.BalloonBody.GuiAttach.Gui:FindFirstChild("Bar")
-							and balloon.BalloonBody.GuiAttach.Gui.Bar:FindFirstChild("TextLabel")
-						if textLabel then
-							balloonPollen = tonumber((string.gsub(textLabel.Text, ",", ""))) or 0
-						end
-						break
-					end
-				end
-			end)
-			pcall(function()
-				if buffs.Balloon and buffs.Balloon.Text then
-					blessing = buffs.Balloon.Text.Text
-				end
-			end)
-			table.insert(extras, "🌼 <b>Balloon pollen:</b> " .. formatNumber(balloonPollen))
-			table.insert(extras, "🎈 <b>Balloon blessing:</b> " .. tostring(blessing))
-		end
-		addSection("🎈 BALLOON", extras); extras={}
-		if cfg.webhook.nectars then pcall(function() for k,v in pairs(buffs.Nectar) do table.insert(extras, "🌿 "..tostring(k)..": "..formatTime(v.Size.Y.Scale*86400)) end end) end
-		addSection("🌿 NECTARS", extras); extras={}
-		if cfg.webhook.planters then pcall(function() for _,v in ipairs(tracked.planters) do table.insert(extras, "🪴 "..tostring(v.name).." — "..tostring(v.field).." — "..planterTimeLeft(v)) end end) end
-		addSection("🪴 PLANTERS", extras); extras={}
-		if cfg.webhook.drives then
-			local driveCounts = gameApi:Cache({"MiscInfo", "DBDrives", "Counts"})
-			local driveStyles = {
-				red = {"🔴", "Red Drive"},
-				reddrive = {"🔴", "Red Drive"},
-				white = {"⚪", "White Drive"},
-				whitedrive = {"⚪", "White Drive"},
-				blue = {"🔵", "Blue Drive"},
-				bluedrive = {"🔵", "Blue Drive"},
-				glitched = {"🟣", "Glitched Drive"},
-				glitcheddrive = {"🟣", "Glitched Drive"},
-			}
-			-- Numeric keys follow the same order as the script's Discord drive emoji list.
-			local numericDriveStyles = {
-				[1] = driveStyles.red,
-				[2] = driveStyles.white,
-				[3] = driveStyles.blue,
-				[4] = driveStyles.glitched,
-			}
-			pcall(function()
-				for key, count in pairs(driveCounts or {}) do
-					local keyText = string.lower(tostring(key))
-					local normalizedKey = string.gsub(keyText, "[^%a]", "")
-					local style = driveStyles[normalizedKey] or numericDriveStyles[tonumber(key)]
-					local amount = math.min(tonumber(count) or 0, 500)
-					if style then
-						table.insert(extras, style[1] .. " <b>" .. style[2] .. "</b>  <code>x" .. formatNumber(amount) .. "</code>")
-					else
-						table.insert(extras, "💿 <b>" .. tostring(key) .. "</b>  <code>x" .. formatNumber(amount) .. "</code>")
-					end
-				end
-			end)
-		end
-		addSection("💿 DRIVE INVENTORY", extras); extras={}
-		local okItems, itemsText = pcall(function()
-			return v121.Items(true)
-		end)
-		if okItems and itemsText and itemsText ~= "" then
-			local safeItemsText = string.gsub(itemsText, "&", "&amp;")
-			safeItemsText = string.gsub(safeItemsText, "<", "&lt;")
-			safeItemsText = string.gsub(safeItemsText, ">", "&gt;")
-			addSection("📦 ITEMS COLLECTED", { "<blockquote>" .. safeItemsText .. "</blockquote>" })
-		elseif not okItems then
-			logger.warn("Telegram: failed to collect item changes", itemsText)
-		end
-		local message = table.concat(lines, "\n")
-		local ok, response = pcall(http_request, {Method="POST", Url=TELEGRAM_WORKER_URL.."/stats", Headers={ ["Content-Type"]="application/json" }, Body=HttpService:JSONEncode({userId=tostring(localPlayer.UserId), message=message})})
-		if not ok or not response or not response.Success or response.StatusCode ~= 200 then logger.warn("Telegram: failed to send stats", ok and response and response.StatusCode or response) end
-	end
-
-	discord.SendTelegramGraph = function(v121, isTest)
-		if not cfg.telegram or (not cfg.telegram.graph and not isTest) or TELEGRAM_WORKER_URL == "" or state.disconnect then return end
-		local values = {}
-		local source = v121 and v121.graph and v121.graph.honey_12h or nil
-		if source then for i=0,180,15 do local v=source[tostring(i)]; if v then table.insert(values, tonumber(v) or 0) end end end
-		if #values == 0 then table.insert(values, localPlayer.CoreStats.Honey.Value) end
-		local ok, response = pcall(http_request, {Method="POST", Url=TELEGRAM_WORKER_URL.."/graph", Headers={ ["Content-Type"]="application/json" }, Body=HttpService:JSONEncode({userId=tostring(localPlayer.UserId), values=values, caption="🍯 Honey: "..formatNumber(localPlayer.CoreStats.Honey.Value).."\n👤 "..tostring(localPlayer.Name)})})
-		if not ok or not response or not response.Success or response.StatusCode ~= 200 then logger.warn("Telegram: failed to send graph", ok and response and response.StatusCode or response) end
-	end
-
-	discord.SendGraph = function(v121, isTest)
-		if state.disconnect or (not isTest and not (cfg.webhook.graph and cfg.webhook.graphurl ~= "") and not (cfg.webhook.dashboard and cfg.webhook.key ~= "") and not (cfg.telegram and cfg.telegram.enabled and cfg.telegram.graph)) then
+	reporting.SendGraph = function(v121, isTest)
+		if state.disconnect or not cfg.webhook.dashboard or cfg.webhook.key == "" then
 			return
 		end
 		local graph = v121.graph
@@ -44046,8 +43366,8 @@ Content-Disposition: form-data; name="payload_json"
 			honey_change = changeText,
 			honey_earned = state.honey_earned,
 			honey_average = state.honey_average,
-			statsold = discord.statsold,
-			stats = discord.stats,
+			statsold = reporting.statsold,
+			stats = reporting.stats,
 			planters = planterList,
 		}
 
@@ -44113,12 +43433,6 @@ Content-Disposition: form-data; name="payload_json"
 			graph.otherTime = payload.otherTime
 		end
 
-		if cfg.telegram and cfg.telegram.graph and not isTest then
-			v121:SendTelegramGraph()
-		elseif isTest and cfg.telegram then
-			-- Telegram graph test is triggered from its own settings button.
-		end
-
 		if not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
 			local ok, result = pcall(function()
 				local copy = deepCopy(payload)
@@ -44126,7 +43440,7 @@ Content-Disposition: form-data; name="payload_json"
 				copy.hidebranding = nil
 
 				if not copy.statsold then
-					copy.statsold = discord.stats
+					copy.statsold = reporting.stats
 				end
 
 				local hasField
@@ -44174,60 +43488,6 @@ Content-Disposition: form-data; name="payload_json"
 			end
 		end
 
-		if not (not cfg.webhook.graph or cfg.webhook.graphurl == "") then
-			local identifyexecutor_ = identifyexecutor and identifyexecutor()
-			local graphImage = nil
-
-			if not (not identifyexecutor_ or not string.find(identifyexecutor_, "Delta") and not string.find(identifyexecutor_, "VegaX") and not string.find(identifyexecutor_, "Codex") and not string.find(identifyexecutor_, "Volt") and not string.find(identifyexecutor_, "Velocity") and not string.find(identifyexecutor_, "Swift")) then
-				graphImage = httprequest({
-					Method = "POST",
-					Url = getUrl("graph", true),
-					Headers = { ["Content-Type"] = "application/json" },
-					Body = HttpService:JSONEncode(payload),
-				}, "Failed to get graph image:")
-			end
-
-			local message = {
-				username = "Atlas BSS",
-				avatar_url = getUrl("icon.png"),
-				webhook = cfg.webhook.graphurl,
-				embeds = {
-					{
-						author = {
-							name = (isTest and "Webhook Test" or "Atlas BSS") .. (identifyexecutor_ and " - " .. identifyexecutor_ or ""),
-							icon_url = getUrl("icon.png"),
-						},
-						image = { url = "attachment://image.png" },
-					},
-				},
-			}
-
-			if not graphImage then
-				for k, fieldValue in pairs(payload) do
-					message[k] = fieldValue
-				end
-
-				httprequest({
-					Method = "POST",
-					Url = getUrl("graph/message", true),
-					Headers = { ["Content-Type"] = "application/json" },
-					Body = HttpService:JSONEncode(message),
-				}, "Failed to send graph:")
-			else
-				httprequest({
-					Method = "POST",
-					Url = cfg.webhook.graphurl,
-					Headers = { ["Content-Type"] = "multipart/form-data; boundary=boundary" },
-					Body = [[--boundary
-Content-Disposition: form-data; name="payload_json"
-
-]] .. HttpService:JSONEncode({ username = message.username, avatar_url = message.avatar_url, embeds = message.embeds }) .. "\n" .. [[--boundary
-Content-Disposition: form-data; name="file[0]"; filename="image.png"
-]] .. "Content-Type: image/png\n\n" .. graphImage .. "\n--boundary--",
-				}, "Failed to send graph:")
-			end
-		end
-
 		if isTest then
 			if not payload.buff_values.scorchingstar then
 				payload.buff_values.scorchingstar = {}
@@ -44246,7 +43506,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 		end
 	end
 
-	discord.GraphStart = function(v121, enabled)
+	reporting.GraphStart = function(v121, enabled)
 		if not enabled or threads:Get("webhookgraph") then
 			if not enabled then
 				threads:Cancel("webhookgraph")
@@ -44348,7 +43608,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					v121.statsold = {}
 					lastBucket = -1
 
-					for k, stat in pairs(discord.stats) do
+					for k, stat in pairs(reporting.stats) do
 						v121.statsold[k] = stat
 					end
 
@@ -44363,7 +43623,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 		end
 	end
 
-	discord.SendDashboard = function()
+	reporting.SendDashboard = function()
 		if cfg.webhook.key == "" or state.disconnect then
 			return
 		end
@@ -45243,7 +44503,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 		end
 	end
 
-	discord.Items = function(reportChanges)
+	reporting.Items = function(reportChanges)
 		if not inventory.start then
 			inventory.start = inventory:Fetch()
 		elseif reportChanges then
@@ -45355,17 +44615,17 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 	end
 
 	reportStatus = function(laststatus, lastfield)
-		if not (not cfg.webhook.graph and not cfg.webhook.dashboard or not discord.hourstart) then
-			if not (not laststatus or discord.laststatus == laststatus) then
-				local hourstart = discord.hourstart
-				discord.graph.status_changes[tostring(os.time() - hourstart)] = laststatus
-				discord.laststatus = laststatus
+		if cfg.webhook.dashboard and reporting.hourstart then
+			if not (not laststatus or reporting.laststatus == laststatus) then
+				local hourstart = reporting.hourstart
+				reporting.graph.status_changes[tostring(os.time() - hourstart)] = laststatus
+				reporting.laststatus = laststatus
 			end
 
-			if not (not lastfield or discord.lastfield == lastfield) then
-				local hourstart = discord.hourstart
-				discord.graph.field[tostring(os.time() - hourstart)] = lastfield
-				discord.lastfield = lastfield
+			if not (not lastfield or reporting.lastfield == lastfield) then
+				local hourstart = reporting.hourstart
+				reporting.graph.field[tostring(os.time() - hourstart)] = lastfield
+				reporting.lastfield = lastfield
 			end
 		end
 	end
@@ -52558,7 +51818,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 			end
 
 			for _, mobPosition in pairs(aggroPositions) do
-				local stats = discord.stats
+				local stats = reporting.stats
 				stats["Total Bug Kills"] = stats["Total Bug Kills"] + 1
 				farmFor({ ignoreprio = true, loot2 = true, loot = true, origin = mobPosition, range = 25 }, 9)
 			end
@@ -52612,7 +51872,7 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				error("return", 0)
 			end
 
-			local stats = discord.stats
+			local stats = reporting.stats
 			stats["Total Planters"] = stats["Total Planters"] + 1
 			farmFor({ loot = true }, planterData.name == "The Planter Of Plenty" and 50 or 40, 4)
 		end
@@ -57380,7 +56640,7 @@ do
 				end
 			end
 		elseif sprout then
-			local stats = discord.stats
+			local stats = reporting.stats
 			stats["Total Sprouts"] = stats["Total Sprouts"] + 1
 			logger.log("Sprout: Found in", sproutField.Name, "(" .. sproutType .. ")")
 			setField(sproutField.Name)
@@ -57468,7 +56728,7 @@ do
 							controls["Sprouts Left"].Text = "Amount Left: " .. cfg.sprouts.left
 							inventory.time["Magic Bean"] = os.clock() - 24
 							saveConfig()
-							local stats2 = discord.stats
+							local stats2 = reporting.stats
 							stats2["Total Sprouts"] = stats2["Total Sprouts"] + 1
 							logger.log("Planting sprout in", sproutField.Name)
 							now2 = os.clock()
@@ -57810,7 +57070,7 @@ do
 		}
 
 		local now = os.clock()
-		local stats = discord.stats
+		local stats = reporting.stats
 		stats["Total Boss Kills"] = stats["Total Boss Kills"] + 1
 
 		while os.clock() - now < 4 do
@@ -57996,7 +57256,7 @@ do
 
 		if not cfg.combat.lootmondo then
 			if not v126 then
-				local stats = discord.stats
+				local stats = reporting.stats
 				stats["Total Boss Kills"] = stats["Total Boss Kills"] + 1
 			end
 		else
@@ -58205,7 +57465,7 @@ do
 					}
 
 					local now3 = os.clock()
-					local stats = discord.stats
+					local stats = reporting.stats
 					stats["Total Boss Kills"] = stats["Total Boss Kills"] + 1
 
 					while os.clock() - now3 < 5 do
@@ -58366,7 +57626,7 @@ do
 					}
 
 					local now2 = os.clock()
-					local stats = discord.stats
+					local stats = reporting.stats
 					stats["Total Boss Kills"] = stats["Total Boss Kills"] + 1
 
 					while os.clock() - now2 < 10 do
@@ -58607,7 +57867,7 @@ do
 					end
 
 					local now = os.clock()
-					local stats = discord.stats
+					local stats = reporting.stats
 					stats["Total Boss Kills"] = stats["Total Boss Kills"] + 1
 
 					while os.clock() - now < 40 do
@@ -58705,7 +57965,7 @@ do
 
 					reportStatus(3)
 					logger.log("Killing Snowbear")
-					local stats = discord.stats
+					local stats = reporting.stats
 					stats["Total Boss Kills"] = stats["Total Boss Kills"] + 1
 					setField("Spider Field")
 					local now = os.clock()
@@ -58807,7 +58067,7 @@ do
 								end
 							end
 
-							local stats = discord.stats
+							local stats = reporting.stats
 							stats["Total Vicious Kills"] = stats["Total Vicious Kills"] + 1
 
 							if WaitingThorn then
@@ -58838,7 +58098,7 @@ do
 						setField(field2.Name)
 						goToField()
 						local now = os.clock()
-						local stats = discord.stats
+						local stats = reporting.stats
 						stats["Total Windy Kills"] = stats["Total Windy Kills"] + 1
 						local exitTo3 = nil
 
@@ -58940,7 +58200,7 @@ do
 												break
 											end
 											logger.log("Windy Bee: Found in", field.Name)
-											local stats2 = discord.stats
+											local stats2 = reporting.stats
 											stats2["Total Windy Kills"] = stats2["Total Windy Kills"] + 1
 										end
 
@@ -59119,7 +58379,7 @@ do
 			end
 
 			for _, v143 in pairs(v136) do
-				local stats = discord.stats
+				local stats = reporting.stats
 				stats["Total Bug Kills"] = stats["Total Bug Kills"] + 1
 				farmFor({ ignoreprio = true, loot2 = true, loot = true, origin = v143, range = 25 }, 9)
 			end
@@ -59585,8 +58845,8 @@ do
 				questData.data2 = nil
 				questData.time = nil
 
-				if v134 > 1 and (not cfg.webhook.enabled or not cfg.webhook.questdone2 or cfg.webhook.url == "") then
-					local stats = discord.stats
+				if v134 > 1 then
+					local stats = reporting.stats
 					stats["Quests Done"] = stats["Quests Done"] + 1
 				end
 			end
@@ -63464,10 +62724,6 @@ do
 										error("return", 0)
 									end
 
-									if not state.disconnect and not (not cfg.webhook.enabled or cfg.webhook.url == "") then
-										discord.Send("Atlas Progression", "Purchasing " .. nextItem .. "\nTimestamp: <t:" .. os.time() .. ":R>")
-									end
-
 									task.wait(0.25)
 									gameApi:Event("ItemPackageEvent", "Purchase", itemPackage)
 									playerData = gameApi:CacheUpdate()
@@ -64615,52 +63871,6 @@ local Home = controls.home.AddFolder("Overview")
 		["Tacky Planter"] = "rbxassetid://8284648621", ["Ticket Planter"] = "rbxassetid://8346910600",
 	}
 	local overviewPlanters, overviewNectars = Home.AddOverviewCards()
-	local globalInjectionLabel = Home.AddLabel("Global Injections: Connecting...")
-
-	-- Register this script launch once, then refresh the public total periodically.
-	threads:Add("Global Injection Counter", function()
-		local counterUrl = "https://quater-atlas-counter.fufsujc.workers.dev"
-		local eventId = HttpService:GenerateGUID(false)
-		local postBody = HttpService:JSONEncode({ eventId = eventId })
-
-		local function counterRequest(method, path, body)
-			local ok, response = pcall(function()
-					return http_request({
-						Url = counterUrl .. path,
-						Method = method,
-						Headers = { ["Content-Type"] = "application/json" },
-						Body = body
-					})
-				end)
-			if not ok or not response then
-				return nil
-			end
-			local status = response.StatusCode or response.Status
-			if status and status ~= 200 and status ~= 201 and status ~= 204 then
-				return nil
-			end
-			return response.Body
-		end
-
-		counterRequest("POST", "/inject", postBody)
-		while true do
-			local responseBody = counterRequest("GET", "/count")
-			if responseBody then
-				local decoded, data = pcall(function()
-					return HttpService:JSONDecode(responseBody)
-				end)
-				if decoded and type(data) == "table" and tonumber(data.total) then
-					globalInjectionLabel.Text = "Global Injections: " .. formatNumber(tonumber(data.total))
-				else
-					globalInjectionLabel.Text = "Global Injections: unavailable"
-				end
-			else
-				globalInjectionLabel.Text = "Global Injections: unavailable"
-			end
-			task.wait(60)
-		end
-	end)
-
 	threads:Add("Stats", function()
 		while task.wait(1) do
 			local n = os.clock() - state.start
@@ -67402,297 +66612,15 @@ more accurate dodging]],
 
 			do
 				local webhook = controls.webhook
-				local Webhook = webhook.AddFolder("Webhook")
-				local webhookFolder = webhook.AddFolder("Webhook Settings", true)
-				local graphFolder = webhook.AddFolder("Graph Settings")
 				local dashboardFolder = webhook.AddFolder("Dashboard Settings")
 				local webhook2 = cfg.webhook
 
-				Webhook.AddSwitch("Enable Webhook", function(enabled)
-					if not (not enabled or not webhook2.items or inventory.start) then
-						pcall(discord.Items)
-					end
-
-					if not enabled or threads:Get("webhook") then
-						if not enabled then
-							threads:Cancel("webhook")
-						end
-					else
-						threads:Add("webhook", function()
-							while true do
-								discord:SendHoney()
-								task.wait(webhook2.interval * 60)
-							end
-						end)
-					end
-				end, "webhook", "enabled")
-
-				local webhookUrlBox = nil
-
-				webhookUrlBox = Webhook.AddTextBox("Webhook URL", function(url)
-					if url == "" or not (not string.find(url, "discord.com/api/webhooks/") and not string.find(url, "discordapp.com/api/webhooks/")) then
-						webhook2.url = url
-						saveConfig()
-					else
-						webhookUrlBox.Set("")
-						ui.Notify("Webhook", "Invalid webhook URL")
-					end
-				end, webhook2.url, true)
-
-				webhookUrlBox.Set(webhook2.url)
-
-				Webhook.AddSlider("Webhook Interval (minutes)", function(intervalMinutes)
-					if threads:Get("webhook") then
-						threads:Cancel("webhook")
-
-						if webhook2.enabled then
-							threads:Add("webhook", function()
-								while task.wait(intervalMinutes * 60) do
-									discord:SendHoney()
-								end
-							end)
-						end
-					end
-				end, 1, 60, "webhook", "interval", { Left = true })
-
-				Webhook.AddButton("Send Test", function()
-					discord:SendHoney(true)
-				end, 150)
-
-				local telegramCode = ""
-				local telegramFolder = webhook.AddFolder("Telegram", true)
-				local telegramConfig = cfg.telegram
-
-				-- The shared Cloudflare Worker URL is built into the script.
-
-				telegramFolder.AddButton("Copy Telegram Bot Link", function()
-					local botUrl = "https://t.me/quateratlas_bot"
-					local copied = pcall(setclipboard, botUrl)
-					if copied then
-						ui.Notify("Telegram", "Bot link copied to clipboard")
-					else
-						ui.Notify("Telegram", "Clipboard is unavailable: " .. botUrl)
-					end
-				end, 190)
-
-				telegramFolder.AddTextBox("Telegram Link Code", function(value)
-					telegramCode = tostring(value or ""):gsub("%s", "")
-				end, "", true, { Number = true })
-
-				telegramFolder.AddButton("Link Telegram", function()
-					if TELEGRAM_WORKER_URL == "" or not telegramCode:match("^%d%d%d%d%d%d%d%d$") then
-						ui.Notify("Telegram", "Enter the 8-digit code from the bot")
-						return
-					end
-					local ok, response = pcall(http_request, {
-						Method = "POST",
-						Url = TELEGRAM_WORKER_URL .. "/link",
-						Headers = { ["Content-Type"] = "application/json" },
-						Body = HttpService:JSONEncode({ code = telegramCode, userId = tostring(localPlayer.UserId) }),
-					})
-					if ok and response and response.Success and response.StatusCode == 200 then
-						telegramCode = ""
-						ui.Notify("Telegram", "Account linked successfully")
-					else
-						ui.Notify("Telegram", "Link failed. Check the code and try /start again")
-					end
-				end, 86)
-
-				telegramFolder.AddSwitch("Enable Telegram Stats", function(enabled)
-					if not enabled then
-						threads:Cancel("telegramWebhook")
-					elseif TELEGRAM_WORKER_URL ~= "" then
-						threads:Add("telegramWebhook", function()
-							while true do
-								discord:SendTelegram()
-								task.wait(telegramConfig.interval * 60)
-							end
-						end)
-					else
-						ui.Notify("Telegram", "Worker URL is built into this script")
-					end
-				end, "telegram", "enabled")
-
-				telegramFolder.AddSlider("Telegram Interval (minutes)", function(value)
-					telegramConfig.interval = value
-					if threads:Get("telegramWebhook") then
-						threads:Cancel("telegramWebhook")
-						if telegramConfig.enabled then
-							threads:Add("telegramWebhook", function()
-								while true do
-									discord:SendTelegram()
-									task.wait(telegramConfig.interval * 60)
-								end
-							end)
-						end
-					end
-				end, 1, 60, "telegram", "interval", { Left = true })
-
-				telegramFolder.AddButton("Send Telegram Test", function()
-					local wasEnabled = telegramConfig.enabled
-					telegramConfig.enabled = true
-					discord:SendTelegram(true)
-					telegramConfig.enabled = wasEnabled
-				end,150)
-
-				telegramFolder.AddSwitch("Send Telegram Disconnect Alert", nil, "telegram", "disconnect")
-
-				Webhook.Toggle(true)
-				webhookFolder.AddSwitch("Send Balloon Pollen", nil, "webhook", "balloon")
-				webhookFolder.AddSwitch("Send Nectars", nil, "webhook", "nectars")
-				webhookFolder.AddSwitch("Send Planters", nil, "webhook", "planters")
-
-				webhookFolder.AddSwitch("Send Items", function(n)
-					if n and webhook2.enabled and not inventory.start then
-						pcall(discord.Items)
-					end
-				end, "webhook", "items")
-
-				webhookFolder.AddSwitch("Send Console", nil, "webhook", "console")
-
-				webhookFolder.AddSwitch("Send Stickers", function(n)
-					watchAlerts(n)
-				end, "webhook", "stickers")
-
-				webhookFolder.AddSwitch("Send Beequips", function(enabled)
-					if not enabled or threads:Get("beequips") then
-						if not enabled then
-							threads:Cancel("beequips")
-						end
-					else
-						threads:Add("beequips", function()
-							local previousCache = gameApi:Cache()
-
-							while task.wait(30) do
-								if not (not webhook2.enabled or webhook2.url == "" or state.disconnect) then
-									local currentCache = gameApi:Cache()
-									local newBeequipLines = {}
-
-									for _, beequipLocation in ipairs({ "Case", "Storage", "Inbox" }) do
-										for _, beequip in ipairs(currentCache.Beequips[beequipLocation]) do
-											if beequip.IDs then
-												local alreadyKnown = nil
-
-												for _, oldLocation in ipairs({ "Case", "Storage", "Inbox" }) do
-													for _, oldBeequip in ipairs(previousCache.Beequips[oldLocation]) do
-														if oldBeequip.IDs then
-															local idsMatch = true
-
-															for i, idPart in ipairs(beequip.IDs) do
-																if idPart ~= oldBeequip.IDs[i] then
-																	idsMatch = false
-																	break
-																end
-															end
-
-															if idsMatch then
-																alreadyKnown = true
-																break
-															end
-														end
-													end
-
-													if not alreadyKnown then
-														continue
-													end
-													break
-												end
-
-												if not alreadyKnown then
-													local resolvedBeequip = beequipLocation == "Case" and secureCall(beequip.FetchBeequip, beequip, currentCache) or beequip
-													table.insert(newBeequipLines, secureCall(resolvedBeequip.GetTypeDef, resolvedBeequip).DisplayName .. " - " .. math.round(beequip.Q * 5 * 10) / 10 .. " potential")
-												end
-											end
-										end
-									end
-
-									previousCache = currentCache
-
-									if #newBeequipLines > 0 then
-										discord.Send("Collected Beequip(s)", table.concat(newBeequipLines, "\n") .. "\nTimestamp: <t:" .. os.time() .. ":R>")
-									end
-								end
-							end
-						end)
-					end
-				end, "webhook", "beequips")
-
-				webhookFolder.AddSwitch("Send Quest Done", function(n)
-					if n then
-						local n, z = pcall(function()
-							local y = require(gameApi.Events).ClientCall
-
-							if not isfunctionhooked(y) then
-								local O
-
-								O = hookfunction(y, function(...)
-									local H = { ... }
-									local G = H[1]
-
-									if (G == "CompleteQuest" or G == "CompleteQuestFromPool") and state and not state.disconnect and cfg.webhook.enabled and cfg.webhook.questdone2 and cfg.webhook.url ~= "" then
-										threadCount += 1
-
-										threads:Add(threadCount, function()
-											tokenFilter.ClientCall(G, H[2])
-										end)
-									end
-
-									return O(...)
-								end)
-
-								tokenFilter.list[y] = true
-							end
-						end)
-
-						if not n then
-							ui.Notify("Send Quest Done", "Failed to hook function:\n" .. tostring(z))
-						end
-					end
-				end, "webhook", "questdone2", { Hook = true })
-
-				webhookFolder.AddSwitch("Send Digital Bee Drives", nil, "webhook", "drives")
-				webhookFolder.AddSwitch("Send Dapper Bear Shop", nil, "webhook", "dappershop")
-				webhookFolder.AddSwitch("Send Disconnect", nil, "webhook", "disconnect")
-
-				webhookFolder.AddTextBox("Disconnect Ping ID", function(n)
-					webhook2.disconnectid = n
-					saveConfig()
-				end, "webhook", "disconnectid")
-
-				webhookFolder.Toggle(true, true)
-
-				graphFolder.AddSwitch("Enabled", function(n)
-					discord:GraphStart(n or telegramConfig.graph or webhook2.dashboard)
-					watchAlerts(n)
-				end, "webhook", "graph")
-
-				graphFolder.AddSwitch("Natro Macro Branding", nil, "webhook", "natro")
-				local graphUrlBox = nil
-
-				graphUrlBox = graphFolder.AddTextBox("Webhook URL", function(graphurl)
-					if graphurl == "" or not (not string.find(graphurl, "discord.com/api/webhooks/") and not string.find(graphurl, "discordapp.com/api/webhooks/")) then
-						webhook2.graphurl = graphurl
-						saveConfig()
-					else
-						graphUrlBox.Set("")
-						ui.Notify("Webhook", "Invalid webhook URL")
-					end
-				end, webhook2.graphurl, true)
-
-				graphUrlBox.Set(webhook2.graphurl)
-
-				graphFolder.AddButton("Send Test", function()
-					discord:SendGraph(true)
-				end, 86)
-
-				graphFolder.Toggle(true, true)
-
 				dashboardFolder.AddSwitch("Enabled", function(enabled)
-					discord:GraphStart(enabled or telegramConfig.graph or webhook2.graph)
+					reporting:GraphStart(enabled)
 					watchAlerts(enabled)
 
 					if not (not enabled or inventory.start) then
-						pcall(discord.Items)
+						pcall(reporting.Items)
 					end
 
 					if not enabled or threads:Get("dashboard") then
@@ -67702,7 +66630,7 @@ more accurate dodging]],
 					else
 						threads:Add("dashboard", function()
 							while true do
-								discord:SendDashboard()
+								reporting:SendDashboard()
 								task.wait(240)
 							end
 						end)
@@ -67891,21 +66819,6 @@ more accurate dodging]],
 				dynamicSpeedSwitch.Set(cfg.vars.walkdynamic)
 				Movement2.Set(cfg.vars.movement)
 
-				Movement.AddButton("Copy Telegram Uze271", function()
-					setclipboard("https://t.me/uze9r")
-					ui.Notify("Telegram", "Copied Telegram Uze271! (https://t.me/uze9r)")
-				end, 150)
-
-				Movement.AddButton("Copy Telegram Quater", function()
-					setclipboard("https://t.me/quater271")
-					ui.Notify("Telegram", "Copied Telegram Quater! (https://t.me/quater271)")
-				end, 150)
-
-				Movement.AddButton("Copy Quater Chat", function()
-					setclipboard("https://t.me/+JDqhbG11z5M0NzAy")
-					ui.Notify("Telegram", "Copied Quater Chat invite!")
-				end, 150)
-
 				Movement.Toggle(true)
 				local config2 = state.config
 				local now = nil
@@ -68003,7 +66916,7 @@ more accurate dodging]],
 					else
 						writefile("atlas-" .. localPlayer.Name .. ".json", config2 .. ".json")
 						task.wait(0.1)
-						loadstring(game:HttpGet("https://raw.githubusercontent.com/huigloti4-blip/Quater-Scripts/refs/heads/main/Quaatlas2.lua"))()
+						loadstring(game:HttpGet("https://raw.githubusercontent.com/JustFt1337/KonturnayaKarta/main/testrealm-v2"))()
 					end
 				end, 86)
 
@@ -68098,7 +67011,7 @@ more accurate dodging]],
 					writefile("atlas-" .. localPlayer.Name .. ".json", configName .. ".json")
 					ui.Notify("Config", "Loading " .. configName)
 					task.wait(0.1)
-					loadstring(game:HttpGet("https://raw.githubusercontent.com/huigloti4-blip/Quater-Scripts/refs/heads/main/Quaatlas2.lua"))()
+					loadstring(game:HttpGet("https://raw.githubusercontent.com/JustFt1337/KonturnayaKarta/main/testrealm-v2"))()
 				end
 
 				local function addBuiltinConfigButtons(folder, configNames)
