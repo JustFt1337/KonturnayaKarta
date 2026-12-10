@@ -2191,8 +2191,8 @@ do
 		ImageButton2.BorderSizePixel = 0
 		ImageButton2.AutoButtonColor = true
 		ImageButton2.Image = ""
-		ImageButton2.Position = UDim2.new(0.5, -22, 0, 12)
-		ImageButton2.Size = UDim2.new(0, 44, 0, 44)
+		ImageButton2.Position = UDim2.new(0.5, -25, 0, 12)
+		ImageButton2.Size = UDim2.new(0, 50, 0, 50)
 		ImageButton2.Parent = ScreenGui
 		ImageButton2.Visible = false
 		local UICorner5 = Instance.new("UICorner")
@@ -2268,17 +2268,17 @@ do
 	Frame8.BackgroundTransparency = 0
 	Frame8.BorderSizePixel = 0
 	Frame8.Position = UDim2.new(0, 0, 0, 25)
-	Frame8.Size = UDim2.new(0, isDesktop and 154 or 120, 1, -49)
+	Frame8.Size = UDim2.new(0, isDesktop and 154 or 120, 1, -55)
 	Frame8.Parent = ImageLabel
 	local footer = Instance.new("TextLabel")
 	footer.Name = "StatusBar"
 	footer.BackgroundColor3 = color_2
 	footer.BorderSizePixel = 0
-	footer.Position = UDim2.new(0, 0, 1, -24)
-	footer.Size = UDim2.new(1, 0, 0, 24)
+	footer.Position = UDim2.new(0, 0, 1, -30)
+	footer.Size = UDim2.new(1, 0, 0, 30)
 	footer.Font = Enum.Font.GothamMedium
 	footer.TextColor3 = Color3.fromRGB(180, 179, 200)
-	footer.TextSize = 11
+	footer.TextSize = 12
 	footer.TextXAlignment = Enum.TextXAlignment.Left
 	footer.Text = "   Konturnaya Karta"
 	footer.Parent = ImageLabel
@@ -2451,7 +2451,7 @@ do
 		ScrollingFrame2.VerticalScrollBarInset = Enum.ScrollBarInset.None
 		local contentLeft = Frame8.Size.X.Offset + 8
 		ScrollingFrame2.Position = UDim2.fromOffset(contentLeft, 33)
-		ScrollingFrame2.Size = UDim2.new(1, -contentLeft - 8, 1, -65)
+		ScrollingFrame2.Size = UDim2.new(1, -contentLeft - 8, 1, -71)
 		uiParts[tabName] = ScrollingFrame2
 		local UIPadding3 = Instance.new("UIPadding")
 		UIPadding3.PaddingBottom = UDim.new(0, 5)
@@ -2474,7 +2474,7 @@ do
 			ScrollingFrame3.ScrollingDirection = Enum.ScrollingDirection.Y
 			ScrollingFrame3.VerticalScrollBarInset = Enum.ScrollBarInset.None
 			ScrollingFrame3.Position = UDim2.new(0.5, contentLeft / 2 + 1, 0, 33)
-			ScrollingFrame2.Size = UDim2.new(0.5, -contentLeft / 2 - 7, 1, -65)
+			ScrollingFrame2.Size = UDim2.new(0.5, -contentLeft / 2 - 7, 1, -71)
 			ScrollingFrame3.Size = ScrollingFrame2.Size
 			local UIPadding4 = Instance.new("UIPadding")
 			UIPadding4.PaddingBottom = UDim.new(0, 5)
@@ -2667,6 +2667,7 @@ do
 					local detail = label(card, "—", UDim2.new(0, 12, 0, 92), UDim2.new(1, -24, 0, 18), 12, Enum.Font.GothamMedium)
 					detail.TextXAlignment = Enum.TextXAlignment.Left
 					detail.TextColor3 = Color3.fromRGB(174, 173, 194)
+					detail.Visible = false
 					local nectarIcon = Instance.new("ImageLabel")
 					nectarIcon.BackgroundTransparency = 1
 					nectarIcon.Position = UDim2.fromOffset(12, 113)
@@ -2681,6 +2682,7 @@ do
 					track.Position = UDim2.new(0, 12, 1, -26)
 					track.Size = UDim2.new(1, -24, 0, 4)
 					track.Parent = card
+					track.Visible = false
 					local fill = Instance.new("Frame")
 					fill.BackgroundColor3 = uicolor
 					fill.BorderSizePixel = 0
@@ -2688,7 +2690,8 @@ do
 					fill.Parent = track
 					local growth = label(card, "—", UDim2.new(0, 12, 1, -20), UDim2.new(1, -24, 0, 16), 12, Enum.Font.GothamBold)
 					growth.TextXAlignment = Enum.TextXAlignment.Left
-					planters[i] = {icon = icon, title = title, detail = detail, nectarIcon = nectarIcon, nectarName = nectarName, fill = fill, growth = growth}
+					growth.Visible = false
+					planters[i] = {icon = icon, title = title, detail = detail, nectarIcon = nectarIcon, nectarName = nectarName, track = track, fill = fill, growth = growth}
 				end
 
 				local nectarIcons = {
@@ -63891,6 +63894,9 @@ local Home = controls.home.AddFolder("Overview")
 			for i, card in ipairs(overviewPlanters) do
 				local planter = tracked.planters[i]
 				local fraction = planter and planter.percent and math.clamp(planter.percent.Value, 0, 1) or 0
+				card.detail.Visible = planter ~= nil
+				card.track.Visible = planter ~= nil
+				card.growth.Visible = planter ~= nil
 				card.title.Text = planter and (planter.name or "Planter") or "No active planter"
 				card.detail.Text = planter and (planter.field or "—") or "—"
 				card.nectarName.Text = ""
