@@ -124,7 +124,7 @@ local function getUrl(fileName)
 end
 
 print("[DEBUG] 09: checking PlaceId:", game.PlaceId)
-if game.PlaceId ~= 3719762683 then
+if game.PlaceId ~= 3719762683 and game.PlaceId ~= 1537690962 then
 	warn("[DEBUG] PlaceId rejected by existing check:", game.PlaceId)
 	local StarterGui = getService("StarterGui")
 	return StarterGui:SetCore("SendNotification", { Title = "Warning", Text = "You're not in Bee Swarm Simulator.", Duration = 5 })
@@ -2186,20 +2186,27 @@ do
 	do
 		local ImageButton2 = Instance.new("ImageButton")
 		ImageButton2.Name = "Button"
-		ImageButton2.BackgroundTransparency = 1
-		ImageButton2.Image = "rbxasset://textures/ui/TopBar/iconBase.png"
+		ImageButton2.BackgroundColor3 = Color3.fromRGB(28, 27, 47)
+		ImageButton2.BackgroundTransparency = 0.08
+		ImageButton2.BorderSizePixel = 0
+		ImageButton2.AutoButtonColor = true
+		ImageButton2.Image = ""
 		ImageButton2.Position = UDim2.new(0.5, -22, 0, 12)
 		ImageButton2.Size = UDim2.new(0, 44, 0, 44)
 		ImageButton2.Parent = ScreenGui
 		ImageButton2.Visible = false
 		local UICorner5 = Instance.new("UICorner")
 		UICorner5.Name = "UICorner"
-		UICorner5.CornerRadius = UDim.new(0, 6)
+		UICorner5.CornerRadius = UDim.new(0, 12)
 		UICorner5.Parent = ImageButton2
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromRGB(115, 106, 168)
+		stroke.Thickness = 1
+		stroke.Parent = ImageButton2
 		local ImageLabel4 = Instance.new("ImageLabel")
 		ImageLabel4.Name = "Image"
 		ImageLabel4.BackgroundTransparency = 1
-		ImageLabel4.Image = "rbxassetid://120901539385431"
+		ImageLabel4.Image = "rbxassetid://109343723501775"
 		ImageLabel4.Position = UDim2.new(0, 8, 0, 8)
 		ImageLabel4.Size = UDim2.new(0, 28, 0, 28)
 		ImageLabel4.Parent = ImageButton2
@@ -63853,7 +63860,7 @@ end)
 
 local Home = controls.home.AddFolder("Overview")
 	-- Original visible credit: Created by Quater & Uze271 & MrLadn0.
-	Home.AddLabel("Михаил Кириешкин забустил☠️")
+	Home.AddLabel("TG: @MichaelSwarm_game B)")
 	local sessionHoneyLabel, honeyPerHourLabel, uptimeLabel, serverUptimeLabel = Home.AddStatGrid({
 		{"SESSION HONEY", "0"},
 		{"HONEY / HOUR", "0"},
