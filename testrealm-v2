@@ -1553,9 +1553,9 @@ do
 	local vector23 = Vector2.new(450, 280)
 	local vector24 = Vector2.new(450, 280)
 	-- Konturnaya Karta v2: dark neutral interface palette.
-	local color_ = Color3.fromRGB(21, 20, 35)
-	local color_2 = Color3.fromRGB(27, 26, 44)
-	local color_3 = Color3.fromRGB(39, 38, 59)
+	local color_ = Color3.fromRGB(22, 21, 39)
+	local color_2 = Color3.fromRGB(28, 27, 47)
+	local color_3 = Color3.fromRGB(40, 39, 62)
 	local color_4 = Color3.fromRGB(49, 48, 69)
 	local color_5 = Color3.fromRGB(236, 235, 244)
 	local ImageLabel = _G.background and Instance.new("ImageLabel") or Instance.new("Frame")
@@ -1689,7 +1689,7 @@ do
 	isDesktop = _G.desktop or isDesktop
 	local Frame = Instance.new("Frame")
 	Frame.Name = "Bar"
-	Frame.BackgroundColor3 = Color3.fromRGB(30, 31, 46)
+	Frame.BackgroundColor3 = Color3.fromRGB(29, 28, 48)
 	Frame.BorderSizePixel = 0
 	Frame.Size = UDim2.new(1, 0, 0, 25)
 	uiParts.bar = Frame
@@ -2385,7 +2385,7 @@ do
 	Frame8.BackgroundTransparency = 0
 	Frame8.BorderSizePixel = 0
 	Frame8.Position = UDim2.new(0, 0, 0, 25)
-	Frame8.Size = UDim2.new(0, isDesktop and 144 or 110, 1, -49)
+	Frame8.Size = UDim2.new(0, isDesktop and 154 or 120, 1, -49)
 	Frame8.Parent = ImageLabel
 	local footer = Instance.new("TextLabel")
 	footer.Name = "StatusBar"
@@ -2522,9 +2522,40 @@ do
 
 	ui.AddTab = function(tabName, image, twoColumn, v71)
 		local clone = uiParts.tabbutton:Clone()
-		clone.Text = "        " .. (tabName == "Home" and "Overview" or tabName)
+		local displayName = tabName == "Home" and "Overview" or tabName
+		clone.Text = displayName
+		clone.TextTransparency = 1
 		clone.Parent = ScrollingFrame
 		clone.TabIcon.Image = image
+		clone.TabIcon.Position = UDim2.new(0, 10, 0.5, -8)
+		if tabName == "Home" then
+			clone.TabIcon.Visible = false
+			local mark = Instance.new("Frame")
+			mark.BackgroundTransparency = 1
+			mark.Position = UDim2.new(0, 10, 0.5, -8)
+			mark.Size = UDim2.fromOffset(16, 16)
+			mark.Parent = clone
+			for i, size in ipairs({UDim2.fromOffset(7, 7), UDim2.fromOffset(7, 7), UDim2.fromOffset(16, 6)}) do
+				local tile = Instance.new("Frame")
+				tile.Size = size
+				tile.Position = i == 1 and UDim2.fromOffset(0, 0) or (i == 2 and UDim2.fromOffset(9, 0) or UDim2.fromOffset(0, 10))
+				tile.BackgroundColor3 = Color3.fromRGB(224, 223, 235)
+				tile.BorderSizePixel = 0
+				tile.Parent = mark
+			end
+		end
+		local nameLabel = Instance.new("TextLabel")
+		nameLabel.Name = "TabName"
+		nameLabel.BackgroundTransparency = 1
+		nameLabel.Position = UDim2.new(0, 34, 0, 0)
+		nameLabel.Size = UDim2.new(1, -39, 1, 0)
+		nameLabel.Font = Enum.Font.GothamSemibold
+		nameLabel.TextSize = 12
+		nameLabel.TextColor3 = Color3.fromRGB(224, 223, 235)
+		nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+		nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+		nameLabel.Text = displayName
+		nameLabel.Parent = clone
 		local ScrollingFrame2 = Instance.new("ScrollingFrame")
 		ScrollingFrame2.Name = "Tab"
 		ScrollingFrame2.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -2697,65 +2728,102 @@ do
 			end
 
 			folderApi.AddOverviewCards = function()
-				local function makeRow(name, count, height)
-					local row = Instance.new("Frame")
-					row.Name = name
-					row.BackgroundTransparency = 1
-					row.Size = UDim2.new(1, -10, 0, height)
-					row.Parent = box
-					local layout = Instance.new("UIGridLayout")
-					layout.CellSize = UDim2.new(1 / count, -8, 1, 0)
-					layout.CellPadding = UDim2.fromOffset(8, 0)
-					layout.FillDirectionMaxCells = count
-					layout.SortOrder = Enum.SortOrder.LayoutOrder
-					layout.Parent = row
-					return row
+				local function row(name, count, height)
+					local frame = Instance.new("Frame")
+					frame.Name = name
+					frame.BackgroundTransparency = 1
+					frame.Size = UDim2.new(1, -10, 0, height)
+					frame.Parent = box
+					local grid = Instance.new("UIGridLayout")
+					grid.CellSize = UDim2.new(1 / count, -8, 1, 0)
+					grid.CellPadding = UDim2.fromOffset(8, 0)
+					grid.FillDirectionMaxCells = count
+					grid.SortOrder = Enum.SortOrder.LayoutOrder
+					grid.Parent = frame
+					return frame
 				end
 
-				local function makeCard(parent, order, title, height)
-					local card = Instance.new("Frame")
-					card.LayoutOrder = order
-					card.BackgroundColor3 = color_3
-					card.BorderSizePixel = 0
-					card.Parent = parent
+				local function surface(parent, order)
+					local frame = Instance.new("Frame")
+					frame.LayoutOrder = order
+					frame.BackgroundColor3 = color_3
+					frame.BorderSizePixel = 0
+					frame.ClipsDescendants = true
+					frame.Parent = parent
 					local corner = Instance.new("UICorner")
 					corner.CornerRadius = UDim.new(0, 8)
-					corner.Parent = card
-					local label = Instance.new("TextLabel")
-					label.BackgroundTransparency = 1
-					label.Position = UDim2.fromOffset(12, 8)
-					label.Size = UDim2.new(1, -24, 0, 18)
-					label.Font = Enum.Font.GothamSemibold
-					label.Text = title
-					label.TextColor3 = Color3.fromRGB(177, 175, 198)
-					label.TextSize = 11
-					label.TextTruncate = Enum.TextTruncate.AtEnd
-					label.TextXAlignment = Enum.TextXAlignment.Left
-					label.Parent = card
-					local value = Instance.new("TextLabel")
-					value.BackgroundTransparency = 1
-					value.Position = UDim2.fromOffset(12, 27)
-					value.Size = UDim2.new(1, -24, 1, -32)
-					value.Font = Enum.Font.GothamMedium
-					value.TextColor3 = color_5
-					value.TextSize = height > 60 and 13 or 11
-					value.TextWrapped = true
-					value.TextXAlignment = Enum.TextXAlignment.Left
-					value.TextYAlignment = Enum.TextYAlignment.Top
-					value.Text = "—"
-					value.Parent = card
-					return value
+					corner.Parent = frame
+					return frame
 				end
 
-				local planterRow = makeRow("Planters", 3, 92)
+				local function label(parent, text, position, size, textSize, font)
+					local result = Instance.new("TextLabel")
+					result.BackgroundTransparency = 1
+					result.Position = position
+					result.Size = size
+					result.Font = font
+					result.Text = text
+					result.TextColor3 = color_5
+					result.TextSize = textSize
+					result.TextTruncate = Enum.TextTruncate.AtEnd
+					result.Parent = parent
+					return result
+				end
+
+				local planterRow = row("Planters", 3, 150)
 				local planters = {}
 				for i = 1, 3 do
-					planters[i] = makeCard(planterRow, i, "PLANTER " .. i, 92)
+					local card = surface(planterRow, i)
+					local icon = Instance.new("ImageLabel")
+					icon.BackgroundTransparency = 1
+					icon.Position = UDim2.new(0.5, -27, 0, 9)
+					icon.Size = UDim2.fromOffset(54, 54)
+					icon.ScaleType = Enum.ScaleType.Fit
+					icon.Parent = card
+					local title = label(card, "No active planter", UDim2.new(0, 8, 0, 68), UDim2.new(1, -16, 0, 18), 12, Enum.Font.GothamSemibold)
+					local detail = label(card, "—", UDim2.new(0, 12, 0, 96), UDim2.new(1, -24, 0, 16), 11, Enum.Font.Gotham)
+					detail.TextXAlignment = Enum.TextXAlignment.Left
+					detail.TextColor3 = Color3.fromRGB(174, 173, 194)
+					local track = Instance.new("Frame")
+					track.BackgroundColor3 = Color3.fromRGB(58, 57, 78)
+					track.BorderSizePixel = 0
+					track.Position = UDim2.new(0, 12, 1, -26)
+					track.Size = UDim2.new(1, -24, 0, 4)
+					track.Parent = card
+					local fill = Instance.new("Frame")
+					fill.BackgroundColor3 = uicolor
+					fill.BorderSizePixel = 0
+					fill.Size = UDim2.fromScale(0, 1)
+					fill.Parent = track
+					local growth = label(card, "—", UDim2.new(0, 12, 1, -20), UDim2.new(1, -24, 0, 16), 10, Enum.Font.GothamMedium)
+					growth.TextXAlignment = Enum.TextXAlignment.Left
+					planters[i] = {icon = icon, title = title, detail = detail, fill = fill, growth = growth}
 				end
-				local nectarRow = makeRow("Nectars", 5, 58)
+
+				local nectarIcons = {
+					Comforting = "rbxassetid://8137322789", Motivating = "rbxassetid://8137317537",
+					Satisfying = "rbxassetid://8137320184", Refreshing = "rbxassetid://8137318809",
+					Invigorating = "rbxassetid://8137321630",
+				}
+				local nectarColors = {
+					Comforting = Color3.fromRGB(180, 225, 255), Motivating = Color3.fromRGB(210, 178, 255),
+					Satisfying = Color3.fromRGB(255, 217, 238), Refreshing = Color3.fromRGB(172, 255, 167),
+					Invigorating = Color3.fromRGB(255, 128, 116),
+				}
+				local nectarRow = row("Nectars", 5, 58)
 				local nectars = {}
 				for i, name in ipairs({"Comforting", "Motivating", "Satisfying", "Refreshing", "Invigorating"}) do
-					nectars[name] = makeCard(nectarRow, i, name, 58)
+					local card = surface(nectarRow, i)
+					local icon = Instance.new("ImageLabel")
+					icon.BackgroundTransparency = 1
+					icon.Position = UDim2.new(0.5, -10, 0, 5)
+					icon.Size = UDim2.fromOffset(20, 20)
+					icon.Image = nectarIcons[name]
+					icon.ImageColor3 = nectarColors[name]
+					icon.Parent = card
+					local nameLabel = label(card, name, UDim2.new(0, 2, 0, 26), UDim2.new(1, -4, 0, 13), 10, Enum.Font.Gotham)
+					nameLabel.TextColor3 = Color3.fromRGB(174, 173, 194)
+					nectars[name] = label(card, "—", UDim2.new(0, 2, 0, 40), UDim2.new(1, -4, 0, 14), 11, Enum.Font.GothamSemibold)
 				end
 				return planters, nectars
 			end
@@ -64529,6 +64597,15 @@ local Home = controls.home.AddFolder("Overview")
 		{"SERVER UPTIME", formatTime(workspace.ServerTime.Value)},
 	})
 	Home.AddLabel("Active planters")
+	local planterIcons = {
+		["Blue Clay Planter"] = "rbxassetid://8284645953", ["Candy Planter"] = "rbxassetid://8284643507",
+		["Festive Planter"] = "rbxassetid://8310370747", ["Heat-Treated Planter"] = "rbxassetid://8284652694",
+		["Hydroponic Planter"] = "rbxassetid://8284655951", ["Paper Planter"] = "rbxassetid://8310368347",
+		["Pesticide Planter"] = "rbxassetid://8284650236", ["Petal Planter"] = "rbxassetid://8284657454",
+		["Plastic Planter"] = "rbxassetid://8284642158", ["The Planter Of Plenty"] = "rbxassetid://8310373847",
+		["Red Clay Planter"] = "rbxassetid://8284644329", ["Sticker Planter"] = "rbxassetid://15742519363",
+		["Tacky Planter"] = "rbxassetid://8284648621", ["Ticket Planter"] = "rbxassetid://8346910600",
+	}
 	local overviewPlanters, overviewNectars = Home.AddOverviewCards()
 	local globalInjectionLabel = Home.AddLabel("Global Injections: Connecting...")
 
@@ -64585,13 +64662,19 @@ local Home = controls.home.AddFolder("Overview")
 			serverUptimeLabel.Text = formatTime(workspace.ServerTime.Value)
 			sessionHoneyLabel.Text = formatNumber(P)
 			honeyPerHourLabel.Text = formatNumber(H)
-			for i, label in ipairs(overviewPlanters) do
+			for i, card in ipairs(overviewPlanters) do
 				local planter = tracked.planters[i]
+				local fraction = planter and planter.percent and math.clamp(planter.percent.Value, 0, 1) or 0
+				card.title.Text = planter and (planter.name or "Planter") or "No active planter"
+				card.detail.Text = planter and (planter.field or "—") or "—"
+				card.icon.Image = planter and (planterIcons[planter.name] or "") or ""
+				card.fill.Size = UDim2.fromScale(fraction, 1)
+				card.growth.Text = planter and string.format("%.0f%%", fraction * 100) or "—"
 				if planter then
-					local percent = planter.percent and planter.percent.Value or 0
-					label.Text = string.format("%s\n%s  ·  %.0f%%", planter.name or "Planter", planter.field or "—", math.clamp(percent * 100, 0, 100))
-				else
-					label.Text = "No active planter"
+					local ok, remaining = pcall(planterTimeLeft, planter)
+					if ok and remaining then
+						card.growth.Text ..= "   ·   " .. remaining
+					end
 				end
 			end
 			for name, label in pairs(overviewNectars) do
