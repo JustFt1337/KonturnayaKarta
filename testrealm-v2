@@ -2206,7 +2206,7 @@ do
 		local ImageLabel4 = Instance.new("ImageLabel")
 		ImageLabel4.Name = "Image"
 		ImageLabel4.BackgroundTransparency = 1
-		ImageLabel4.Image = "rbxassetid://135633286242259"
+		ImageLabel4.Image = "rbxassetid://129714792290555" -- Image of decal 135633286242259.
 		ImageLabel4.Position = UDim2.fromOffset(2, 2)
 		ImageLabel4.Size = UDim2.new(1, -4, 1, -4)
 		ImageLabel4.ScaleType = Enum.ScaleType.Fit
