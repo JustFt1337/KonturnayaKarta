@@ -1720,22 +1720,22 @@ do
 
 	local TextButton = Instance.new("TextButton")
 	TextButton.AutoButtonColor = false
-	TextButton.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	TextButton.BackgroundColor3 = Color3.fromRGB(169, 155, 255)
 	TextButton.BackgroundTransparency = 0.96
 	TextButton.Font = Enum.Font.GothamBold
 	TextButton.TextColor3 = Color3.fromRGB(237, 237, 237)
 	TextButton.TextSize = 11.5
 	TextButton.TextXAlignment = Enum.TextXAlignment.Left
-	TextButton.Size = UDim2.new(1, 0, 0, 23)
+	TextButton.Size = UDim2.new(1, 0, 0, 29)
 	uiParts.tabbutton = TextButton
 	local UICorner2 = Instance.new("UICorner")
-	UICorner2.CornerRadius = UDim.new(0, 4)
+	UICorner2.CornerRadius = UDim.new(0, 7)
 	UICorner2.Parent = TextButton
 	local ImageLabel2 = Instance.new("ImageLabel")
 	ImageLabel2.Name = "TabIcon"
 	ImageLabel2.BackgroundTransparency = 1
-	ImageLabel2.Position = UDim2.new(0, 5, 0, 5)
-	ImageLabel2.Size = UDim2.new(0, 12, 0, 12)
+	ImageLabel2.Position = UDim2.new(0, 7, 0.5, -8)
+	ImageLabel2.Size = UDim2.fromOffset(16, 16)
 	ImageLabel2.Parent = TextButton
 	local Frame3 = Instance.new("Frame")
 	Frame3.BackgroundTransparency = 1
@@ -2380,10 +2380,10 @@ do
 	local Frame8 = Instance.new("Frame")
 	Frame8.Name = "TabButtons"
 	Frame8.BackgroundColor3 = color_2
-	Frame8.BackgroundTransparency = 1
+	Frame8.BackgroundTransparency = 0
 	Frame8.BorderSizePixel = 0
 	Frame8.Position = UDim2.new(0, 0, 0, 25)
-	Frame8.Size = UDim2.new(0, 90, 1, -25)
+	Frame8.Size = UDim2.new(0, isDesktop and 144 or 110, 1, -25)
 	Frame8.Parent = ImageLabel
 	local ScrollingFrame = Instance.new("ScrollingFrame")
 	ScrollingFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -2392,11 +2392,11 @@ do
 	ScrollingFrame.CanvasSize = UDim2.new()
 	ScrollingFrame.ScrollBarThickness = 0
 	ScrollingFrame.ScrollingDirection = Enum.ScrollingDirection.Y
-	ScrollingFrame.Position = UDim2.new(0, 5, 0, 5)
-	ScrollingFrame.Size = UDim2.new(1, 0, 1, 0)
+	ScrollingFrame.Position = UDim2.fromOffset(6, 6)
+	ScrollingFrame.Size = UDim2.new(1, -6, 1, -6)
 	ScrollingFrame.Parent = Frame8
 	local UIPadding2 = Instance.new("UIPadding")
-	UIPadding2.PaddingRight = UDim.new(0, 10)
+	UIPadding2.PaddingRight = UDim.new(0, 6)
 	UIPadding2.PaddingBottom = UDim.new(0, 10)
 	UIPadding2.Parent = ScrollingFrame
 	local UIListLayout3 = Instance.new("UIListLayout")
@@ -2406,9 +2406,9 @@ do
 
 	if isDesktop then
 		Frame8.BackgroundTransparency = 0
-		ImageLabel.Size = UDim2.new(0, 750, 0, 400)
+		ImageLabel.Size = UDim2.fromOffset(math.min(960, ScreenGui.AbsoluteSize.X - 20), math.max(380, math.min(640, ScreenGui.AbsoluteSize.Y - 120)))
 		vector2 = Vector2.new(750, 400)
-		vector22 = Vector2.new(750, 400)
+		vector22 = Vector2.new(ImageLabel.Size.X.Offset, ImageLabel.Size.Y.Offset)
 		local UICorner6 = Instance.new("UICorner")
 		UICorner6.CornerRadius = UDim.new(0, 5)
 		UICorner6.Parent = Frame8
@@ -2497,7 +2497,7 @@ do
 
 	ui.AddTab = function(tabName, image, twoColumn, v71)
 		local clone = uiParts.tabbutton:Clone()
-		clone.Text = "        " .. tabName
+		clone.Text = "        " .. (tabName == "Home" and "Overview" or tabName)
 		clone.Parent = ScrollingFrame
 		clone.TabIcon.Image = image
 		local ScrollingFrame2 = Instance.new("ScrollingFrame")
@@ -2510,8 +2510,9 @@ do
 		ScrollingFrame2.ScrollBarImageTransparency = 1
 		ScrollingFrame2.ScrollingDirection = Enum.ScrollingDirection.Y
 		ScrollingFrame2.VerticalScrollBarInset = Enum.ScrollBarInset.None
-		ScrollingFrame2.Position = UDim2.new(0, 95, 0, 30)
-		ScrollingFrame2.Size = UDim2.new(1, -95, 1, -30)
+		local contentLeft = Frame8.Size.X.Offset + 8
+		ScrollingFrame2.Position = UDim2.fromOffset(contentLeft, 33)
+		ScrollingFrame2.Size = UDim2.new(1, -contentLeft - 8, 1, -41)
 		uiParts[tabName] = ScrollingFrame2
 		local UIPadding3 = Instance.new("UIPadding")
 		UIPadding3.PaddingBottom = UDim.new(0, 5)
@@ -2533,8 +2534,8 @@ do
 			ScrollingFrame3.ScrollBarImageTransparency = 1
 			ScrollingFrame3.ScrollingDirection = Enum.ScrollingDirection.Y
 			ScrollingFrame3.VerticalScrollBarInset = Enum.ScrollBarInset.None
-			ScrollingFrame3.Position = UDim2.new(0.5, 47.5, 0, 30)
-			ScrollingFrame2.Size = UDim2.new(0.5, -47.5, 1, -30)
+			ScrollingFrame3.Position = UDim2.new(0.5, contentLeft / 2 + 1, 0, 33)
+			ScrollingFrame2.Size = UDim2.new(0.5, -contentLeft / 2 - 7, 1, -41)
 			ScrollingFrame3.Size = ScrollingFrame2.Size
 			local UIPadding4 = Instance.new("UIPadding")
 			UIPadding4.PaddingBottom = UDim.new(0, 5)
@@ -2615,6 +2616,59 @@ do
 				end
 
 				H.Parent = box
+			end
+
+			folderApi.AddStatGrid = function(entries)
+				local panel = Instance.new("Frame")
+				panel.Name = "StatGrid"
+				panel.BackgroundTransparency = 1
+				panel.Size = UDim2.new(1, -10, 0, 150)
+				panel.Parent = box
+				local grid = Instance.new("UIGridLayout")
+				grid.CellSize = UDim2.new(0.5, -4, 0, 71)
+				grid.CellPadding = UDim2.fromOffset(8, 8)
+				grid.FillDirectionMaxCells = 2
+				grid.SortOrder = Enum.SortOrder.LayoutOrder
+				grid.Parent = panel
+				local values = {}
+				for index, entry in ipairs(entries) do
+					local card = Instance.new("Frame")
+					card.LayoutOrder = index
+					card.BackgroundColor3 = color_3
+					card.BorderSizePixel = 0
+					card.ClipsDescendants = true
+					card.Parent = panel
+					local corner = Instance.new("UICorner")
+					corner.CornerRadius = UDim.new(0, 8)
+					corner.Parent = card
+					local label = Instance.new("TextLabel")
+					label.BackgroundTransparency = 1
+					label.Position = UDim2.fromOffset(10, 8)
+					label.Size = UDim2.new(1, -20, 0, 16)
+					label.Font = Enum.Font.GothamMedium
+					label.Text = entry[1]
+					label.TextColor3 = Color3.fromRGB(157, 158, 180)
+					label.TextSize = 10
+					label.TextXAlignment = Enum.TextXAlignment.Left
+					label.TextTruncate = Enum.TextTruncate.AtEnd
+					label.Parent = card
+					local value = Instance.new("TextLabel")
+					value.BackgroundTransparency = 1
+					value.Position = UDim2.fromOffset(10, 29)
+					value.Size = UDim2.new(1, -20, 0, 31)
+					value.Font = Enum.Font.GothamBold
+					value.TextColor3 = color_5
+					value.TextXAlignment = Enum.TextXAlignment.Left
+					value.TextScaled = true
+					value.Text = entry[2]
+					local constraint = Instance.new("UITextSizeConstraint")
+					constraint.MaxTextSize = 24
+					constraint.MinTextSize = 10
+					constraint.Parent = value
+					value.Parent = card
+					values[index] = value
+				end
+				return table.unpack(values)
 			end
 
 			folderApi.AddLabel = function(n)
@@ -3356,7 +3410,7 @@ do
 
 				sliderApi.Set = function(newValue)
 					local maxWidth = isDesktop and twoColumn and ImageLabel.AbsoluteSize.X * 0.5 - 47 - 5 - 10 - 15
-					maxWidth = maxWidth or ImageLabel.AbsoluteSize.X - 95 - 5 - 10 - 15
+					maxWidth = maxWidth or ImageLabel.AbsoluteSize.X - contentLeft - 5 - 10 - 15
 					local clampedValue = math.clamp(tonumber(newValue) or 0, minValue, maxValue)
 					TweenService:Create(indicator, TweenInfo.new(0.08, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Size = UDim2.new(0, (clampedValue - minValue) / (maxValue - minValue) * maxWidth, 0, 20) }):Play()
 					local text = decimal and math.round(clampedValue * 10) / 10 or math.floor(clampedValue)
@@ -64355,14 +64409,15 @@ threads:Add("Field Farming Stats", function()
 	end
 end)
 
-local Home = controls.home.AddFolder("Home")
+local Home = controls.home.AddFolder("Overview")
 	-- Original visible credit: Created by Quater & Uze271 & MrLadn0.
 	Home.AddLabel("Михаил Кириешкин забустил☠️")
-	local uptimeLabel = Home.AddLabel("Uptime: 00:00:00")
-	local serverUptimeLabel = Home.AddLabel("Server Uptime: " .. formatTime(workspace.ServerTime.Value))
-	Home.AddHorizontalAlignment()
-	local sessionHoneyLabel = Home.AddLabel("Session Honey: 0?")
-	local honeyPerHourLabel = Home.AddLabel("Honey per Hour: 0?")
+	local sessionHoneyLabel, honeyPerHourLabel, uptimeLabel, serverUptimeLabel = Home.AddStatGrid({
+		{"SESSION HONEY", "0"},
+		{"HONEY / HOUR", "0"},
+		{"UPTIME", "00:00:00"},
+		{"SERVER UPTIME", formatTime(workspace.ServerTime.Value)},
+	})
 	local globalInjectionLabel = Home.AddLabel("Global Injections: Connecting...")
 
 	-- Register this script launch once, then refresh the public total periodically.
@@ -64414,10 +64469,10 @@ local Home = controls.home.AddFolder("Home")
 			local n = os.clock() - state.start
 			local P = localPlayer.CoreStats.Honey.Value - state.honeyatstart
 			local H = P / n * 3600
-			uptimeLabel.Text = "Uptime: " .. formatTime(n)
-			serverUptimeLabel.Text = "Server Uptime: " .. formatTime(workspace.ServerTime.Value)
-			sessionHoneyLabel.Text = "Session Honey: " .. formatNumber(P)
-			honeyPerHourLabel.Text = "Honey per Hour: " .. formatNumber(H)
+			uptimeLabel.Text = formatTime(n)
+			serverUptimeLabel.Text = formatTime(workspace.ServerTime.Value)
+			sessionHoneyLabel.Text = formatNumber(P)
+			honeyPerHourLabel.Text = formatNumber(H)
 		end
 	end)
 
