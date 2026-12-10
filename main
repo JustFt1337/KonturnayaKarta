@@ -1,13 +1,17 @@
 
+print("[DEBUG] 01: main started; PlaceId:", game.PlaceId, "loading:", _G.loading)
 if _G.loading then return end
 _G.loading = true
+print("[DEBUG] 02: startup compatibility check")
 if not getthreadidentity or getthreadidentity()<8 then return(cloneref and cloneref(game:GetService("StarterGui")) or game:GetService("StarterGui")):SetCore("SendNotification",{Title="Warning",Text="Your executor is not supported.",Duration=10})end
 
 
+print("[DEBUG] 03: waiting for game to load")
 while not game:IsLoaded() do
 	task.wait()
 end
 
+print("[DEBUG] 04: game loaded; getting services")
 local function getService(serviceName)
 	return cloneref and cloneref(game:GetService(serviceName)) or game:GetService(serviceName)
 end
@@ -23,11 +27,14 @@ local VirtualUser = getService("VirtualUser")
 local RunService = getService("RunService")
 local Lighting = getService("Lighting")
 
+print("[DEBUG] 05: services initialized")
 -- Wait for the game's loading screen only when it actually exists.
 -- Some game versions no longer create LoadingScreenGui, so do not wait forever.
+print("[DEBUG] 06: waiting for PlayerGui and loading screen")
 local playerGui = localPlayer:WaitForChild("PlayerGui")
 local loadingGui = playerGui:WaitForChild("LoadingScreenGui", 15)
 
+print("[DEBUG] 07: loading screen present:", loadingGui ~= nil)
 if loadingGui then
 	local loadingMessage = loadingGui:FindFirstChild("LoadingMessage")
 	local waitStarted = os.clock()
@@ -38,6 +45,7 @@ if loadingGui then
 	end
 end
 
+print("[DEBUG] 08: loading screen wait finished")
 local userIdFlags = {
 	[3049989742] = true,
 	[2011594783] = true,
@@ -125,15 +133,18 @@ local function getUrl(fileName, v5)
 	return _G.serverurl and _G.serverurl .. "/" .. fileName or "http://88.99.190.15/" .. fileName
 end
 
+print("[DEBUG] 09: checking PlaceId:", game.PlaceId)
 if game.PlaceId == 15579077077 then
 	return loadstring(game:HttpGet(getUrl("hivehub.lua")))()
 end
 
 if game.PlaceId ~= 3719762683 then
+	warn("[DEBUG] PlaceId rejected by existing check:", game.PlaceId)
 	local StarterGui = getService("StarterGui")
 	return StarterGui:SetCore("SendNotification", { Title = "Warning", Text = "You're not in Bee Swarm Simulator.", Duration = 5 })
 end
 
+print("[DEBUG] 10: PlaceId check finished")
 if identifyexecutor then
 	print(identifyexecutor())
 end
@@ -744,6 +755,7 @@ local cfg = {
 
 local cache = {}
 
+print("[DEBUG] 11: initializing state")
 local state = {
 	rares = {},
 	hooks = {},
@@ -756,6 +768,7 @@ local state = {
 	start = os.clock(),
 }
 
+print("[DEBUG] 12: state initialized")
 local function getRootPart()
 	return localPlayer.Character:WaitForChild("HumanoidRootPart")
 end
@@ -774,6 +787,7 @@ local logger = {}
 local monsterSpawners = {}
 local gameApi = {}
 
+print("[DEBUG] 13: initializing monster spawners")
 for _, child in ipairs(workspace.MonsterSpawners:GetChildren()) do
 	monsterSpawners[child.Name] = { MonsterType = child.MonsterType.Value, Position = child.Position, Name = child.Name }
 
@@ -784,6 +798,7 @@ for _, child in ipairs(workspace.MonsterSpawners:GetChildren()) do
 	end
 end
 
+print("[DEBUG] 14: initializing game GUI")
 local gameGui = {
 	RBChallenge = localPlayer.PlayerGui.ScreenGui.ChallengeInfo.RBChallengeInfo,
 	ActivateButton = localPlayer.PlayerGui.ScreenGui.ActivateButton,
@@ -791,6 +806,7 @@ local gameGui = {
 	Dialog = localPlayer.PlayerGui.ScreenGui.NPC,
 }
 
+print("[DEBUG] 15: game GUI initialized")
 local planterInfo = {
 	["Paper Planter"] = 1,
 	["Ticket Planter"] = 2,
