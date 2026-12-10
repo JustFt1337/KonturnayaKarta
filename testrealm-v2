@@ -2372,6 +2372,8 @@ do
 		indicator.MouseButton1Click:Connect(function()
 			visible = not visible
 			clone.Frame.Visible = visible
+			local statusBar = ImageLabel:FindFirstChild("StatusBar")
+			if statusBar then statusBar.Visible = visible end
 			TweenService:Create(ImageLabel, TweenInfo.new(0.1, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Size = visible and UDim2.new(0, vector22.X, 0, vector22.Y) or UDim2.new(0, vector22.X, 0, 25) }):Play()
 			TweenService:Create(indicator, TweenInfo.new(0.1, Enum.EasingStyle.Linear, Enum.EasingDirection.In), { Rotation = visible and 90 or 180 }):Play()
 		end)
