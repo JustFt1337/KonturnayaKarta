@@ -52,12 +52,16 @@ function Model.new()
 			return record("Missing", "snapshot")
 		end
 		local round = Policy.round(event.round)
-		if not round or not Policy.integer(event.revision, 1) or not phases[event.phase] then
+		local context = event.contextRevision
+		if not round or not Policy.integer(event.revision, 1) or type(event.phase) ~= "string" or not phases[event.phase] then
 			return record("Invalid", "snapshot")
+		end
+		if context ~= nil and not Policy.integer(context, 1) then
+			return record("Invalid", "contextRevision")
 		end
 		if event.revision == state.revision then
 			return record(
-				if state.round == round and state.phase == event.phase then "Duplicate" else "Conflict",
+				if state.round == round and state.phase == event.phase and state.contextRevision == context then "Duplicate" else "Conflict",
 				"revision"
 			)
 		end
@@ -67,14 +71,28 @@ function Model.new()
 		if state.phase == "Complete" or state.phase == "Lost" then
 			return record("Rejected", "terminal")
 		end
-		if round ~= state.round then
+		local sameRound = round == state.round
+		local samePhase = event.phase == state.phase
+		if sameRound and state.phase == "Running" and event.phase == "Menu" then
+			return record("Rejected", "phaseRegression")
+		end
+		if sameRound and samePhase and context ~= nil and state.contextRevision ~= nil and context < state.contextRevision then
+			return record("Stale", "contextRevision")
+		end
+		-- A publication is harmless only when the producer explicitly supplies
+		-- an unchanged semantic revision within the same round and phase.
+		local unchanged = sameRound and samePhase and context ~= nil and context == state.contextRevision
+		if not sameRound then
 			state.used = 0
 		end
-		state.last = nil
+		if not unchanged then
+			state.last = nil
+		end
 		state.round = round
 		state.phase = event.phase
 		state.revision = event.revision
-		if pending then
+		state.contextRevision = context
+		if pending and not unchanged then
 			return finish("Changed", "snapshot")
 		end
 		return record("Updated", event.phase)
