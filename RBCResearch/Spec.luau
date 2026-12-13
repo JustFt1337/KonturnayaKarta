@@ -272,6 +272,7 @@ return function()
 		end }
 		function ui:CreateApp(options)
 			self.cleanup = options.Cleanup
+			self.pages = options.Pages
 			if failAt == 6 then error("synthetic app failure") end
 			return { Destroy = options.Cleanup }
 		end
@@ -296,5 +297,32 @@ return function()
 	local surviving = Demo(broken)
 	eq(pcall(surviving.Destroy, surviving), true)
 	eq(table.concat(disposed, ","), "subscription,source5,source4,source3,assets,registry")
+	-- Inspect the standalone view with fake widgets, without game objects.
+	local viewUI = fakeUI()
+	local viewApp = Demo(viewUI)
+	local widgets, actions = {}, {}
+	local window = { mobile = false }
+	function window:Scroll() return {} end
+	function window:glass() return {} end
+	local function widget(key)
+		local item = {}
+		widgets[key] = item
+		return item
+	end
+	function window:label(_, _, _, _, _, _, role) return widget(role) end
+	function window:StatusIndicator() return widget("status") end
+	function window:StatCard(_, title) return widget(title) end
+	function window:Action(_, name, _, _, _, callback) actions[name] = callback end
+	local view = { host = {}, width = 900, height = 400 }
+	viewUI.pages[1].sections[1].build(window, view)
+	view.resume()
+	eq(widgets.PageTitle.Text, "Round 7")
+	eq(widgets.Caption.Text, "Simulation · revision 2")
+	eq(widgets.status.Text, "Menu")
+	viewApp:Destroy()
+	widgets.Caption.Text = "closed"
+	eq(pcall(view.resume), true)
+	eq(pcall(actions.Begin), true)
+	eq(widgets.Caption.Text, "closed")
 	return count
 end
