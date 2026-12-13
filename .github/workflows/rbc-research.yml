@@ -1,0 +1,47 @@
+name: RBC Research verification
+
+on:
+  push:
+    branches:
+      - feature/rbc-validation
+    paths:
+      - 'RBCResearch/**'
+      - 'KartaUI/dist/KartaUI.luau'
+      - '.github/workflows/rbc-research.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build standalone test bundles twice
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 RBCResearch/bundle.py "$RUNNER_TEMP/rbc-a"
+          python3 RBCResearch/bundle.py "$RUNNER_TEMP/rbc-b"
+          cmp "$RUNNER_TEMP/rbc-a/Tests.luau" "$RUNNER_TEMP/rbc-b/Tests.luau"
+          cmp "$RUNNER_TEMP/rbc-a/RBC.client.luau" "$RUNNER_TEMP/rbc-b/RBC.client.luau"
+      - name: Install pinned Luau test runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/rbc-deps" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund luau-web@1.5.1
+          ln -s "$RUNNER_TEMP/rbc-deps/node_modules" RBCResearch/node_modules
+      - name: Execute only the synthetic spec
+        shell: bash
+        run: |
+          set -euo pipefail
+          node RBCResearch/test.mjs "$RUNNER_TEMP/rbc-a/Tests.luau" | tee "$RUNNER_TEMP/rbc-results.txt"
+          # The V1.4 README documents 351 expected assertions, not a completed run.
+          grep -Fx '351 assertions passed' "$RUNNER_TEMP/rbc-results.txt"
