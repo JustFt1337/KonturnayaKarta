@@ -1,0 +1,391 @@
+local V = {}
+local function content(w, v, minHeight)
+	local s = w:Scroll(v.host, 0, 0, v.width, v.height, minHeight)
+	return s, v.width - 9
+end
+local function panel(w, p, x, y, a, h)
+	return w:glass(p, x, y, a, h, 17, "Panel", "Panel", 0.14)
+end
+local function header(w, p, name, x, y, a)
+	return w:label(p, name, x, y, a, 34, "SectionTitle")
+end
+
+function V.extend(api)
+	local R = api.registry
+	local settings = {
+		{ "scale", "Scale", "S", 100, 75, 108 },
+		{ "glass", "Transparency", "S", 12, 0, 55 },
+		{ "blur", "Blur", "S", 3, 0, 3 },
+		{ "density", "Density", "D", "Auto" },
+		{ "motion", "Reduced Motion", "T", false },
+		{ "perf", "Performance Mode", "T", false },
+	}
+	local appearance = {}
+	for _, s in settings do
+		table.insert(appearance, s[1])
+		R:Register({
+			id = s[1],
+			name = s[2],
+			kind = s[3],
+			default = s[4],
+			min = s[5],
+			max = s[6],
+			items = { "Auto", "Comfortable", "Compact" },
+			path = "Home  /  Appearance",
+			tab = 1,
+			section = 3,
+		})
+	end
+
+	api.appearance = appearance
+	local function add(i, name, build)
+		local sections = api.pages[i].sections
+		table.insert(sections, { name = name, build = build })
+		if name == "Pinned" then
+			api.pinned = #sections
+		end
+	end
+	add(1, "Pinned", function(w, v)
+		v.resume = function()
+			v.host:ClearAllChildren()
+			local sc, a = content(w, v, 200)
+			local y = 0
+			local seen = {}
+			for _, id in R.order do
+				if R.pins[id] and not R.defs[id].hidden then
+					seen[id] = true
+					w:Setting(sc, id, 0, y, a, function()
+						w:Jump(R.defs[id])
+					end)
+					y += 55
+				end
+			end
+			header(w, sc, "Recently opened", 2, y + 10, a)
+			y += 55
+			for _, id in R.recent do
+				if not seen[id] and not R.defs[id].hidden then
+					w:Action(sc, R.defs[id].name, 0, y, a, function()
+						w:Jump(R.defs[id])
+					end)
+					y += 46
+				end
+			end
+			sc.CanvasSize = UDim2.fromOffset(0, y + 5)
+		end
+	end)
+	add(1, "Appearance", function(w, v)
+		local p, a = content(w, v, w.mobile and 630 or 288)
+		local wide = w.mobile and a or math.floor(a * 0.53)
+		local cw = math.floor((wide - 20) / 3)
+		for i, name in w.themes.Names do
+			local t = w.themes.Palettes[name]
+			local b = w:box(p, (i - 1) % 3 * (cw + 9), math.floor((i - 1) / 3) * 144, cw, 137, 16, "White")
+			local function sw(parent, x, y, xx, yy, r, c)
+				local f = w:box(parent, x, y, xx, yy, r)
+				f.BackgroundTransparency = 0
+				f.BackgroundColor3 = t[c]
+				return f
+			end
+			local g = Instance.new("UIGradient")
+			g.Color = ColorSequence.new(t.Background, t.BackgroundEnd)
+			g.Rotation = 40
+			g.Parent = b
+			sw(b, 9, 10, cw - 18, 15, 6, "Glass")
+			sw(b, 14, 16, 21, 3, 2, "Text")
+			sw(b, 9, 30, cw - 18, 54, 9, "Panel")
+			for j = 1, 3 do
+				local y = 39 + (j - 1) * 16
+				sw(b, 16, y, cw * 0.34, 3, 2, "Muted")
+				sw(b, cw - 37, y - 3, 20, 10, 5, j == 2 and "Inactive" or "Accent")
+				sw(b, cw - (j == 2 and 35 or 26), y - 1, 6, 6, 3, "White")
+			end
+			sw(b, 9, 89, cw - 18, 14, 6, "Glass")
+			sw(b, 14, 92, 16, 8, 4, "Active")
+			for k = 1, 5 do
+				sw(b, 31 + k * (cw - 53) / 5, 94, 4, 4, 2, "Muted")
+			end
+			w:label(b, name, 0, 106, cw, 30, "Body", function()
+				return t.Text
+			end, "Center")
+			local stroke = w:rim(b)
+			w:bind(stroke, function()
+				stroke.Transparency = w.theme == name and 0.06 or 0.78
+				stroke.Thickness = w.theme == name and 2 or 1
+			end)
+			w:button(b, 0, 0, cw, 142, function()
+				w:SetTheme(name)
+			end, 15)
+		end
+		local x = w.mobile and 0 or wide + 20
+		for j, id in appearance do
+			v.rows[id] = w:Setting(p, id, x, (w.mobile and 300 or 0) + (j - 1) * 48, a - x)
+		end
+	end)
+end
+function V.attach(api)
+	local app, R, appearance = api.window, api.registry, api.appearance
+	for _, id in appearance do
+		R:Subscribe(id, function(v)
+			if id == "scale" then
+				app.appearance.Scale = v / 100
+				app.afterDrag = function()
+					app:resize()
+				end
+				task.defer(function()
+					if not app.drag and not app.dead and app.afterDrag then
+						app.afterDrag = nil
+						app:resize()
+					end
+				end)
+			elseif id == "density" then
+				task.defer(function()
+					if not app.dead then
+						app:SetDensity(v)
+					end
+				end)
+			else
+				local key = ({ glass = "Transparency", blur = "Blur", motion = "ReducedMotion", perf = "Performance" })[id]
+				app.appearance[key] = id == "glass" and v / 100 or v
+				app:refresh()
+			end
+		end)
+	end
+	app.appearance.Transparency = 0.12
+	app:refresh()
+end
+local function overview(api, w, v, f, stats, data)
+	local p, a = content(w, v, w.mobile and 700 or 388)
+	local width = w.mobile and a or math.floor(a * 0.57)
+	local x = w.mobile and 0 or width + 21
+	local y = w.mobile and 315 or 0
+	local right = a - x
+	local b = panel(w, p, 1, 1, width - 2, 294)
+	header(w, b, "Active planters", 17, 8, width - 38)
+	local tickers = {}
+	for i, c in data.cards do
+		local update = w:ProgressCard(b, { name = "" }, 12, 44 + (i - 1) * 82, width - 24, function()
+			w:Show(5, 1)
+		end)
+		table.insert(tickers, function()
+			local active = c.track.Visible == true
+			local name = c.title.Text or "—"
+			local detail = c.detail.Text or ""
+			if (c.nectarName.Text or "") ~= "" then
+				detail ..= "   ·   " .. c.nectarName.Text
+			end
+			update(
+				active and c.fill.Size and c.fill.Size.X.Scale or nil,
+				c.growth.Text,
+				name,
+				active and detail or "",
+				api.env.image("planter", name)
+			)
+		end)
+	end
+	for i, s in stats.stats do
+		local cell = right / 2
+		local label = w:StatCard(p, s.name, "", x + (i - 1) % 2 * cell, y + math.floor((i - 1) / 2) * 68, cell - 4)
+		table.insert(tickers, function()
+			label.Text = tostring(s.value.Text)
+		end)
+	end
+	for i, key in { "Comforting", "Motivating", "Satisfying", "Refreshing", "Invigorating" } do
+		local top = y + 138 + (i - 1) * 29
+		w:label(p, key, x, top, right - 100, 29, "Body", "Muted")
+		local val = w:label(p, "", x + right - 100, top, 96, 29, "Body", "Text", "Right")
+		table.insert(tickers, function()
+			val.Text = data.nectars[key].Text
+		end)
+	end
+	local bottom = w.mobile and 608 or 305
+	local status = w:label(p, "", 5, bottom, a - 10, 32, "Description")
+	table.insert(tickers, function()
+		status.Text = api.status or ""
+	end)
+	bottom += 33
+	p.CanvasSize = UDim2.fromOffset(0, bottom + 90)
+	for _, row in f.rows do
+		if row.d then
+			v.rows[row.d.id] = w:Setting(p, row.d.id, 0, bottom, a)
+			bottom += 48
+		elseif row.label and row.text ~= "Active planters" then
+			w:label(p, row.text, 0, bottom, a, 31, "Description")
+			bottom += 31
+		end
+	end
+	v.resume = function()
+		v.refreshId = (v.refreshId or 0) + 1
+		local token = v.refreshId
+		local function refresh()
+			if w.dead or v.disposed or w.current ~= v or token ~= v.refreshId then
+				return
+			end
+			for _, tick in tickers do
+				tick()
+			end
+			task.delay(0.5, refresh)
+		end
+		refresh()
+	end
+end
+function V.page(api, w, v, f)
+	local rows, ids = {}, {}
+	local stats, data
+	for _, row in f.rows do
+		if not row.hidden then
+			table.insert(rows, row)
+			if row.stats then
+				stats = row
+			elseif row.cards then
+				data = row
+			elseif row.d then
+				table.insert(ids, row.d.id)
+			end
+		end
+	end
+	if stats and data then
+		return overview(api, w, v, f, stats, data)
+	end
+	if f.tab == 7 and api.env.stats then
+		local m = api.UI.CollectionModel.new(api.UI.EntitySource.new({}), false)
+		for _, row in rows do
+			if row.activate then
+				v.rows[row.command.id] = w:Action(v.host, row.title, v.width - 132, 0, 132, row.activate).Parent
+			end
+		end
+		local offset = w.mobile and 96 or 60
+		local total = w:label(v.host, "", 0, w.mobile and 40 or 0, w.mobile and v.width or v.width - 138, 55, "Body")
+		total.TextWrapped = true
+		local width = math.max(515, v.width)
+		local host = v.host
+		if width > v.width then
+			host = w:Scroll(v.host, 0, offset, v.width, v.height - offset, 0)
+			host.ScrollingDirection = Enum.ScrollingDirection.X
+			host.CanvasSize = UDim2.fromOffset(width, 0)
+		end
+		w:DataTable(host, 0, host == v.host and offset or 0, width, v.height - offset - 5, m, {
+			filterName = "With pollen",
+			filter = function(r)
+				return r.pollen > 0
+			end,
+			columns = {
+				{ title = "Field", key = "name", x = 0, w = 0.32, image = true },
+				{
+					title = "Pollen",
+					key = "pollen",
+					format = function(row)
+						return tostring((api.env.format or tostring)(row.pollen))
+					end,
+					x = 0.32,
+					w = 0.21,
+					align = "Right",
+				},
+				{
+					title = "Conversion",
+					key = "conversion",
+					format = function(row)
+						return tostring((api.env.format or tostring)(row.conversion))
+					end,
+					x = 0.53,
+					w = 0.25,
+					align = "Right",
+				},
+				{
+					title = "Tokens",
+					key = "tokens",
+					format = function(row)
+						return tostring((api.env.format or tostring)(row.tokens))
+					end,
+					x = 0.78,
+					w = 0.21,
+					align = "Right",
+				},
+			},
+		})
+		v.host.Destroying:Once(function()
+			m.source:Destroy()
+		end)
+		v.resume = function()
+			v.generation = (v.generation or 0) + 1
+			local token = v.generation
+			local function draw()
+				if w.dead or v.disposed or w.current ~= v or token ~= v.generation then
+					return
+				end
+				local summary, list = api.env.stats()
+				total.Text = summary
+				if #list ~= #m.source.order then
+					m.source:Replace(list)
+					task.delay(1, draw)
+					return
+				end
+				for i, r in list do
+					local old = m.source.map[r.id]
+					if not old or m.source.order[i] ~= r.id then
+						m.source:Replace(list)
+						task.delay(1, draw)
+						return
+					end
+					if old.pollen ~= r.pollen or old.conversion ~= r.conversion or old.tokens ~= r.tokens then
+						m.source:Update(r.id, { pollen = r.pollen, conversion = r.conversion, tokens = r.tokens })
+					end
+				end
+				task.delay(1, draw)
+			end
+			draw()
+		end
+		return
+	end
+	local R = api.registry
+	local function inspect(id)
+		local d = R.defs[id]
+		R:Visit(id)
+		local a = math.min(w.W - 30, 480)
+		local b = w:Overlay(a, 238)
+		w:label(b, d.path, 20, 12, a - 40, 30, "Description")
+		local title = w:label(b, d.name, 20, 43, a - 40, 60, "SectionTitle")
+		title.TextWrapped = true
+		w:Setting(b, id, 17, 107, a - 34)
+		w:Action(b, R.pins[id] and "Unpin" or "Pin", 18, 178, 108, function()
+			R:Pin(id, not R.pins[id])
+			w:Close()
+		end, true)
+		w:Action(b, "Done", a - 126, 178, 108, function()
+			w:Close()
+		end)
+	end
+	if #ids == #rows and #ids > 0 then
+		w:RuleGroup(v, ids, inspect)
+		return
+	end
+	local b = panel(w, v.host, 0, 0, v.width, v.height)
+	local sc = w:Scroll(b, 14, 7, v.width - 28, v.height - 14)
+	local a, y = v.width - 34, 0
+	for _, row in rows do
+		if row.d then
+			local id = row.d.id
+			v.rows[id] = w:Setting(sc, id, 0, y, a, function()
+				inspect(id)
+			end)
+			y += w.compact and 44 or 48
+		elseif row.label then
+			local h = math.max(row.Size and row.Size.Y.Offset or 0, 38, 22 * math.ceil(#row.text * 8 / a))
+			local l = w:label(sc, row.text, 5, y, a - 10, h, "Body")
+			l.TextWrapped = true
+			row.targets[l] = function()
+				l.Text = row.text
+			end
+			y += h
+		elseif row.space then
+			y += row.space
+		elseif row.activate then
+			v.rows[row.command.id] = w:Action(sc, row.title, 4, y + 4, math.min(a - 8, 380), row.activate).Parent
+			y += 48
+		end
+	end
+	sc.CanvasSize = UDim2.fromOffset(0, y + 3)
+	if #rows == 0 then
+		w:EmptyState(sc, "No entries", 0, 8, a)
+	end
+end
+return V

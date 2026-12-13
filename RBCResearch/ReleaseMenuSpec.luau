@@ -1,0 +1,1172 @@
+-- Executed only with synthetic local tables, never in the game.
+local count = 0
+local function eq(actual, expected)
+	assert(actual == expected, tostring(actual) .. " != " .. tostring(expected))
+	count += 1
+end
+eq(rbc.RoundKey("Round 5"), 5)
+eq(rbc.RoundKey(25), 25)
+eq(rbc.RoundKey("unknown"), nil)
+eq(rbc.RoundKey(0), nil)
+eq(rbc.RoundKey(1.5), nil)
+eq(rbc.RerollBudget(1, nil, nil, 0), false)
+local allowed, nextCount = rbc.RerollBudget(1, nil, nil, 2)
+eq(allowed, true)
+eq(nextCount, 1)
+eq(rbc.RerollBudget(1, 1, 2, 2), false)
+eq(rbc.RerollBudget(1, 1, nil, 2), false)
+eq(rbc.RerollBudget(2, 1, 2, 2), true)
+eq(rbc.QuestScore({Type="Collect Pollen", Color="BLUE"}, "blue"), 2)
+eq(rbc.QuestScore({Type="Collect Pollen", Zone="Rose Field"}, "blue"), -1)
+eq(rbc.QuestScore({Type="Collect Goo"}, "blue"), 8)
+eq(rbc.QuestScore({Type="Convert Pollen"}, "blue"), -25)
+eq(rbc.QuestScore({Type="Collect Pollen", Color="White"}, "blue"), 1)
+local challenge = {ActiveQuestOptions={
+	{Reward=10,Tasks={{Type="Convert Pollen"}}},
+	{Reward=9,Tasks={{Type="Collect Pollen",Color="BLUE"}}},
+	{Reward=2,Tasks={{Type="Collect Goo"}}},
+}}
+cfg.rbc.highestcog=true
+cfg.rbc.highestcogmax=9
+cfg.rbc.cogconvert=false
+local best, reroll = rbc.QuestChoice(challenge, 5)
+eq(best.index, 2)
+eq(not not reroll, false)
+cfg.rbc.cogconvert=true
+eq(rbc.QuestChoice(challenge, 5).index, 1)
+cfg.rbc.highestcog=false
+eq(rbc.QuestChoice(challenge, 5).index, 3)
+cfg.rbc.rerollquests=true
+cfg.rbc.rerollmin=10
+best, reroll = rbc.QuestChoice(challenge, 9)
+eq(not not reroll, false)
+best, reroll = rbc.QuestChoice(challenge, 10)
+eq(not not reroll, false)
+eq(rbc.QuestChoice({ActiveQuestOptions={}}, 10), nil)
+eq(rbc.QuestChoice({ActiveQuestOptions={{Reward=1,Tasks={}}}}, 10), nil)
+eq(rbc.QuestChoice({ActiveQuestOptions={{Reward=1,Tasks={{}}}}}, 10), nil)
+local tied = {Reward=3,Tasks={{Type="Collect Goo"}}}
+eq(rbc.QuestChoice({ActiveQuestOptions={tied,tied}}, 10).index, 1)
+local hive = {x1={y1={Type="Basic",Lvl=5,Traits={}},y2={Type="Basic",Lvl=4,Traits={"Gifted"}},y3={Type="Digital",Lvl=1,Traits={}}}}
+local bees = {ActiveBeeOptions={{1,1},{1,2}}, ActiveBees={}}
+best, reroll = rbc.BeeChoice(bees, {Honeycomb=hive})
+eq(best.index, 2)
+eq(reroll, true)
+bees.ActiveBeeOptions={{1,1},{1,3}}
+eq(rbc.BeeChoice(bees,{Honeycomb=hive}).index,2)
+bees.ActiveBees={x1={y3=true}}
+best,reroll=rbc.BeeChoice(bees,{Honeycomb=hive})
+eq(reroll,false)
+bees.ActiveBees=nil
+best,reroll=rbc.BeeChoice(bees,{Honeycomb=hive})
+eq(reroll,false)
+bees.ActiveBeeOptions={{1,99}}
+eq(rbc.BeeChoice(bees,{Honeycomb=hive}),nil)
+cfg.rbc.cogupgrades=true
+cfg.rbc.upgradesenabled=true
+cfg.rbc.upgrades={Orb={true,true,3}, Skip={false,true,5}}
+local up = {ActiveUpgradeOptions={{"Skip",999,false},{"Orb",4,false},{"Credit",2,false}},ActiveUpgrades={{"Orb",2}}}
+local choice, canReroll, valid = rbc.UpgradeChoice(up,{Eggs={Cog=4}},5)
+eq(choice.name,"Orb")
+eq(choice.level,3)
+eq(choice.kind,"buy")
+eq(canReroll,true)
+eq(valid,true)
+choice,canReroll,valid=rbc.UpgradeChoice(up,{Eggs={Cog=1}},5)
+eq(choice.kind,"lock")
+eq(canReroll,false)
+up.ActiveUpgradeOptions={{"Skip",999,false}}
+choice,canReroll,valid=rbc.UpgradeChoice(up,{Eggs={Cog=1}},5)
+eq(choice,nil)
+eq(canReroll,true)
+eq(valid,true)
+up.ActiveUpgradeOptions={{"Orb",0,false}}
+up.ActiveUpgrades={{"Orb",3}}
+choice,canReroll,valid=rbc.UpgradeChoice(up,{Eggs={Cog=0}},5)
+eq(choice,nil)
+eq(canReroll,true)
+up.ActiveUpgradeOptions={{"Orb",nil,false}}
+choice,canReroll,valid=rbc.UpgradeChoice(up,{Eggs={Cog=0}},5)
+eq(valid,false)
+eq(rbc.UpgradeChoice(up,{},5),nil)
+local box={TitleBar={Title={Text="Round 5"}}}
+gameApi.Cache=function() return {RoboChallenges={ActiveChallenge={Round=5,RoundState="Menu"}}} end
+local snapshot, data, round=rbc.MenuSnapshot(box)
+eq(round,5)
+eq(snapshot.Round,5)
+box.TitleBar.Title.Text="Round 6"
+eq(rbc.MenuSnapshot(box),nil)
+gameApi.Cache=function() return {RoboChallenges={ActiveChallenge={Round=6,RoundState="Lost"}}} end
+eq(rbc.MenuSnapshot(box),nil)
+gameApi.Cache=function() error("synthetic failure") end
+eq(rbc.MenuSnapshot(box),nil)
+-- Active-round identity is independent of the menu title.
+gameApi.Cache=function() return {RoboChallenges={ActiveChallenge={Round=12,RoundState="Running"}}} end
+local live, _, liveRound = rbc.ChallengeSnapshot()
+eq(liveRound,12)
+eq(live.RoundState,"Running")
+eq(rbc.MenuSnapshot(box),nil)
+gameApi.Cache=function() return {RoboChallenges={ActiveChallenge={Round=nil,RoundState="Running"}}} end
+eq(rbc.ChallengeSnapshot(),nil)
+gameApi.Cache=nil
+eq(rbc.ChallengeSnapshot(),nil)
+up.ActiveUpgradeOptions={{"Orb",2}}
+up.ActiveUpgrades={}
+choice,canReroll,valid=rbc.UpgradeChoice(up,{Eggs={Cog=0}},5)
+eq(choice.kind,"lock")
+eq(canReroll,false)
+eq(valid,true)
+-- Structured active-round progress, independent of localized UI labels.
+local function questTask(kind, amount, start, color, zone, monster)
+	return {Type=kind,Amount=amount,StartValue=start,Color=color,Zone=zone,MonsterType=monster}
+end
+local active={ActiveQuest={Tasks={
+	questTask("Collect Pollen",100,20,"BLUE","Pine Tree Forest"),
+	questTask("Collect Goo",50,10,"White","Sunflower Field"),
+	questTask("Convert Pollen",100,10),
+	questTask("Defeat Monsters",3,0,nil,nil,"Cogmower"),
+	questTask("Defeat Monsters",2,0,nil,nil,"Mechsquito"),
+	questTask("Defeat Monsters",1,0,nil,nil,"Mega Mechsquito"),
+	questTask("Make Honey",1000,0),
+}}}
+local values={["Collect Pollen"]=70,["Collect Goo"]=5,["Convert Pollen"]=100,["Defeat Monsters"]=1,["Make Honey"]=1200}
+local function stat(t,d) return d[t.Type] end
+local groups=rbc.TaskGroups(active,values,stat)
+eq(groups.remaining,5)
+eq(#groups.pollen,1)
+eq(groups.pollen[1].remaining,50)
+eq(groups.pollen[1].Pollen,"Blue")
+eq(groups.pollen[1].Field,"Pine Tree Forest")
+eq(groups.goo[1].remaining,50)
+eq(groups.convert[1].remaining,10)
+eq(groups.cogs[1].remaining,2)
+eq(groups.mech[1].remaining,1)
+eq(#groups.mega,0)
+eq(rbc.TaskTarget(groups,"Blue").Field,"Pine Tree Forest")
+eq(rbc.TaskTarget(groups,"White").Field,"Sunflower Field")
+eq(rbc.TaskTarget(groups,"Invalid"),nil)
+eq(active.ActiveQuest.Tasks[1].Color,"BLUE")
+values["Collect Pollen"]=120
+groups=rbc.TaskGroups(active,values,stat)
+eq(#groups.pollen,0)
+eq(rbc.TaskTarget(groups,"Blue").Field,"Sunflower Field")
+eq(rbc.TaskGroups({},values,stat),nil)
+eq(rbc.TaskGroups({ActiveQuest={Tasks={}}},values,stat),nil)
+eq(rbc.TaskGroups(active,{},stat),nil)
+eq(rbc.TaskGroups(active,values,function() error("missing") end),nil)
+eq(rbc.TaskGroups({ActiveQuest={Tasks={questTask("Collect Pollen",0,0)}}},values,stat),nil)
+eq(rbc.TaskGroups({ActiveQuest={Tasks={questTask("Collect Pollen",10,nil)}}},values,stat),nil)
+eq(rbc.TaskGroups({ActiveQuest={Tasks={questTask("Collect Pollen",1000,0,"unknown")}}},values,stat),nil)
+eq(rbc.TaskGroups({ActiveQuest={Tasks={questTask("Unknown",10,0)}}},{Unknown=1},stat),nil)
+eq(rbc.TaskTarget({pollen={},goo={}},"Blue").Pollen,"Blue")
+local sparse = {[1]=questTask("Make Honey",1,0),[3]=questTask("Collect Pollen",200,0)}
+eq(rbc.TaskGroups({ActiveQuest={Tasks=sparse}},values,stat),nil)
+local completed=rbc.TaskGroups({ActiveQuest={Tasks={questTask("Make Honey",1,0)}}},values,stat)
+eq(completed.remaining,0)
+-- Homepage may appear anywhere in the active upgrade list.
+local settings = {
+	homepage=true, homepagemin=2, preset="Blue",
+	bestbluefield="Stump Field", bestwhitefield="Coconut Field", bestredfield="Rose Field",
+	mask=true, tool=true, maskround=5, toolround=4,
+	bluemask="Diamond Mask", bluetool="Tide Popper", redmask="Demon Mask", redtool="Dark Scythe",
+	whitemask="Gummy Mask", whitetool="Gummyballer",
+}
+local upgrades = {{"Other",5},{"Homepage",2}}
+local function blocked(name) return name=="StumpSnail" or name=="CoconutCrab" end
+local blue = {Pollen="Blue"}
+local white = {Pollen="White"}
+eq(rbc.ResolveField(blue,upgrades,settings,blocked),"Blue Flower Field")
+eq(rbc.ResolveField(white,upgrades,settings,blocked),"Dandelion Field")
+eq(rbc.ResolveField({Pollen="Red"},upgrades,settings,blocked),"Mushroom Field")
+eq(rbc.ResolveField({Field="Stump Field",Pollen="Blue"},upgrades,settings,blocked),"Stump Field")
+eq(rbc.ResolveField(blue,{{"Homepage",1}},settings,blocked),"Pine Tree Forest")
+eq(rbc.ResolveField(white,nil,settings,blocked),"Spider Field")
+eq(rbc.ResolveField(blue,{{"Homepage","2"}},settings,function() return false end),"Stump Field")
+eq(rbc.ResolveField(white,{{"Homepage",math.huge}},settings,function() return false end),"Coconut Field")
+settings.homepage=false
+eq(rbc.ResolveField({Pollen="Red"},upgrades,settings,blocked),"Rose Field")
+eq(rbc.TaskTarget(groups,"bluebees"),nil)
+local function equipment(target,round,mask,tool)
+	local actualMask,actualTool=rbc.RoundEquipment(target,settings,round)
+	eq(actualMask,mask)
+	eq(actualTool,tool)
+end
+equipment(blue,3,nil,nil)
+equipment(blue,4,nil,"Tide Popper")
+equipment(blue,5,"Diamond Mask","Tide Popper")
+equipment(blue,10,"Demon Mask","Tide Popper")
+equipment(white,20,"Demon Mask","Gummyballer")
+equipment(white,21,"Gummy Mask","Gummyballer")
+equipment({Field="Mountain Top Field"},6,"Diamond Mask","Tide Popper")
+equipment({Field="Rose Field"},6,"Demon Mask","Dark Scythe")
+equipment({Field="Unknown"},6,nil,nil)
+equipment(blue,nil,nil,nil)
+settings.tool=false
+equipment(blue,6,"Diamond Mask",nil)
+settings.maskround=false
+equipment(blue,6,nil,nil)
+settings.maskround=5
+settings.bluemask=""
+equipment(blue,6,nil,nil)
+-- A saw can be the only hazard on a field.
+local hazard = { saw = 15 }
+eq(rbc.FieldOptions({},nil).avoid,nil)
+eq(rbc.FieldOptions(hazard,nil).avoid,hazard)
+eq(rbc.FieldOptions(hazard,nil).range,nil)
+eq(rbc.FieldOptions(hazard,"mob").range,50)
+eq(rbc.FieldOptions(hazard,"mob").origin,"mob")
+
+local pine = {Field="Pine Tree Forest", Pollen="Blue"}
+local sunflower = {Field="Sunflower Field", Pollen="White"}
+local flags, mobs = rbc.MaterialFlags(groups,sunflower,"Blue")
+eq(flags.Goo,true)
+eq(flags.Honey,nil)
+eq(flags["White Pollen"],nil)
+eq(mobs["Quest Cogmowers"],true)
+eq(mobs["Quest Mechsquitoes"],true)
+eq(mobs["Quest Mega Mechsquitoes"],nil)
+eq(next((rbc.MaterialFlags(groups,pine,"Blue"))),nil)
+local context = { round=5, quests=flags, mobs=mobs }
+local rule = {true,2,{},{}}
+local due = rbc.MaterialDue
+eq(due("Oil",rule,context,nil,1000),true)
+eq(due("Oil",rule,context,880,1000),false)
+eq(due("Oil",rule,context,879,1000),true)
+eq(due("Snowflake",rule,context,997,1000),true)
+eq(due("Snowflake",rule,context,998,1000),false)
+rule[3]["Round 5"]=true
+eq(due("Oil",rule,context,nil,1000),false)
+rule[3]={}
+rule[4].Goo=true
+eq(due("Oil",rule,context,nil,1000),false)
+eq(due("Oil",{true,0},context,nil,1000),false)
+eq(due("Oil",{true,2,"broken"},context,nil,1000),false)
+eq(due("Stinger",rule,context,971,1000),false)
+eq(due("Stinger",rule,context,970,1000),true)
+rule[5]=true
+eq(due("Stinger",rule,context,989,1000),false)
+context.starSaw=true
+eq(due("Stinger",rule,context,989,1000),true)
+eq(due("Stinger",rule,context,990,1000),false)
+rule[4]["Quest Cogmowers"]=true
+eq(due("Stinger",rule,context,nil,1000),true)
+rule[4]["Quest Mechsquitoes"]=true
+eq(due("Stinger",rule,context,nil,1000),false)
+context.gumdrops=true
+eq(due("Gumdrops",nil,context,998,1000),false)
+eq(due("Gumdrops",nil,context,997,1000),true)
+context.round=26
+eq(due("Gumdrops",nil,context,nil,1000),false)
+
+-- Run the actual handler with a fake cache, inventory and field.
+local used, saves = {}, 0
+cache, buffs, tracked = {Materials={}}, {}, {}
+inventory = {Use=function(_,name) used[name]=(used[name] or 0)+1 return true end}
+logger = {log=function() end}
+saveConfig = function() saves+=1 end
+getFieldAt = function(pos) return {Name=pos} end
+cfg.rbc = {enabled=true, preset="Blue", goomethod="Gumdrops", materialsenabled=true,
+	materials={Gumdrops={true,1},Oil={true,2},Stinger={true,15,{},{},true}}}
+local testRound = {Round=5,RoundState="Running",ActiveQuest={Tasks={questTask("Collect Goo",10,0,"White","Sunflower Field")}}}
+local stats = {RoboChallenges={ActiveChallenge=testRound},PlayerActiveTimes={Oil=os.time()}}
+gameApi.Cache=function() return stats end
+rbc.challenge={Visible=true}
+rbc.ReadTaskGroups=function(live) return rbc.TaskGroups(live,{},function() return 0 end) end
+rbc.UseMaterials(4,sunflower)
+rbc.UseMaterials(5,pine)
+eq(saves,0)
+rbc.UseMaterials(5,sunflower)
+eq(used.Gumdrops,1)
+eq(used.Oil,nil)
+eq(saves,1)
+stats.PlayerActiveTimes.Oil=nil
+local turret = {FindFirstChild=function() return {Position="Sunflower Field"} end}
+tracked.cogturrets={[turret]=true}
+rbc.UseMaterials(5,sunflower)
+eq(used.Stinger,1)
+eq(used.Oil,1)
+eq(used.Gumdrops,1)
+eq(saves,3)
+cache.Materials={}
+rbc.challenge.Visible=false
+rbc.UseMaterials(5,sunflower)
+eq(saves,3)
+rbc.challenge.Visible=true
+cfg.rbc.materials=false
+rbc.UseMaterials(5,sunflower)
+eq(saves,4)
+eq(used.Gumdrops,2)
+cfg.rbc.goomethod="Passive"
+cache.Materials={}
+rbc.UseMaterials(5,sunflower)
+eq(saves,4)
+cfg.rbc.materials={Stinger={true,15,{},{}}}
+rbc.UseMaterials(5,nil,"goldcogs")
+eq(used.Stinger,2)
+eq(saves,5)
+do
+	local auraRule={true,2,{}, {},false,true,false,true}
+	local active={Materials={}}
+	local ctx={round=5,quests={Goo=true},buffs=active}
+	local function check(expected)
+		eq(due("Blue Extract",auraRule,ctx,879,1000),expected)
+	end
+	check(false)
+	active["Scorching Star Aura"]=true
+	check(false)
+	auraRule[7]=true
+	check(true)
+	active["Scorching Star Aura"]=nil
+	active["Pop Star Aura"]=true
+	check(true)
+	eq(due("Blue Extract",auraRule,ctx,880,1000),false)
+	active.Materials.BlueExtract=true
+	check(false)
+	active.Materials.BlueExtract=nil
+	active["Pop Star Aura"]=nil
+	active["Gummy Star Aura"]=true
+	check(true)
+	local previous=secureCall
+	secureCall=function(fn,name) return fn(name) end
+	local effect="Cloud Boost+"
+	gameApi.BuffInfo=function(name) return effect==name and 123 end
+	eq(due("Cloud Vial",auraRule,ctx,nil,1000),false)
+	effect="Cloud Boost"
+	eq(due("Cloud Vial",auraRule,ctx,nil,1000),false)
+	effect="Blue Extract"
+	eq(due("Cloud Vial",auraRule,ctx,nil,1000),true)
+	check(false)
+	gameApi.BuffInfo=function() error("unavailable") end
+	check(false)
+	gameApi.BuffInfo=nil
+	secureCall=previous
+	ctx.mobs={Cogturrets=true}
+	local sawOnly={true,15,{},{},true,false}
+	eq(due("Stinger",sawOnly,ctx,nil,1000),false)
+	ctx.starSaw=true
+	eq(due("Stinger",sawOnly,ctx,989,1000),true)
+
+	local group={rounds={["Round 5"]=true},materials={Oil={false,1},["Blue Extract"]=auraRule},
+		driverules={["White Drive"]={false,0,{},{}}}}
+	local settings=cfg.rbc
+	settings.materialgroups={["Group 1"]=group}
+	settings.materials=false
+	eq(rbc.HasMaterials(settings),true)
+	settings.usedrives={White=true}
+	eq(rbc.DriveRule(settings,"White",5)[1],false)
+	eq(rbc.DriveRule(settings,"White",6)[1],true)
+	buffs=active
+	rbc.UseMaterials(5,sunflower)
+	eq(used["Blue Extract"],1)
+	settings.materials={Oil={true,1},Glue={true,1},["Blue Extract"]={true,1}}
+	rbc.UseMaterials(5,sunflower)
+	eq(used.Glue,1)
+	eq(used.Oil,1)
+	settings.materialgroups["Group 2"]={rounds={["Round 5"]=true}}
+	eq(rbc.RoundGroup(settings,5),false)
+	eq(rbc.DriveRule(settings,"White",5),nil)
+	testRound.Round=6
+	rbc.UseMaterials(6,sunflower)
+	eq(used.Oil,2)
+	eq(used["Blue Extract"],1)
+	testRound.Round=5
+	settings.materialgroups=false
+end
+-- One-dimensional vector stand-in for short and uneven projectile paths.
+local mt = {}
+local function point(x) return setmetatable({x=x,Magnitude=math.abs(x)},mt) end
+mt.__sub=function(a,b) return point(a.x-b.x) end
+mt.__add=function(a,b) return point(a.x+b.x) end
+mt.__mul=function(a,k) return point(a.x*k) end
+local from, to = point(0), point(5)
+local path={[from]=20}
+rbc.Avoid(path,from,to,10)
+eq(path[from],20)
+eq(path[to],15)
+rbc.Avoid(path,from,from,10)
+eq(path[from],20)
+path={}
+rbc.Avoid(path,from,point(23),10)
+local xs={}
+for pos in pairs(path) do table.insert(xs,pos.x) end
+table.sort(xs)
+eq(#xs,4)
+for i=2,#xs do eq(xs[i]-xs[i-1]<=10,true) end
+-- R6 buys ordinary drives first, preferring the smallest stack.
+local stock={Cog=100,BlueDrive=4,RedDrive=1,WhiteDrive=2}
+local shopData={Eggs=stock,RoboChallenges={HighestRound=15}}
+local selected={Blue=true,Red=true,White=true,Glitched=true}
+eq(rbc.DrivePurchase(shopData,selected),"Red")
+eq(rbc.DrivePurchase(shopData,{Red=false,White=true}),"White")
+eq(rbc.DrivePurchase(shopData,false),nil)
+eq(rbc.DrivePurchase(shopData,{Glitched=true}),nil)
+stock.Cog=101
+eq(rbc.DrivePurchase(shopData,{Glitched=true}),"Glitched")
+shopData.RoboChallenges.HighestRound=14
+eq(rbc.DrivePurchase(shopData,{Glitched=true}),nil)
+eq(rbc.DrivePurchase(shopData,selected),"Red")
+shopData.RoboChallenges.HighestRound=15
+stock.RedDrive,stock.WhiteDrive=5,5
+eq(rbc.DrivePurchase(shopData,selected),"Blue")
+stock.BlueDrive=5
+eq(rbc.DrivePurchase(shopData,selected),"Glitched")
+stock.GlitchedDrive=5
+eq(rbc.DrivePurchase(shopData,selected),nil)
+stock.Cog,stock.RedDrive=49,nil
+eq(rbc.DrivePurchase(shopData,selected),nil)
+stock.Cog=50
+eq(rbc.DrivePurchase(shopData,selected),"Red")
+stock.RedDrive=-1
+eq(rbc.DrivePurchase(shopData,selected),nil)
+eq(rbc.DrivePurchase({},selected),nil)
+eq(rbc.HasDigital({ActiveBees={x1={y3=false}}},hive),false)
+eq(rbc.HasDigital({ActiveBees={x1={y3=true}}},hive),true)
+eq(rbc.HasDigital({ActiveBees={x1={y4=true}}},hive),nil)
+
+local driveSettings={usedrives={Red=true,Blue=false},driverules=false}
+local redRule=rbc.DriveRule(driveSettings,"Red")
+eq(redRule[1],true)
+eq(redRule[7],false)
+eq(rbc.DriveRule(driveSettings,"Blue"),nil)
+local questFlags={Goo=true}
+local eligible=rbc.DriveAllowed
+eq(eligible(redRule,5,1,nil,questFlags),false)
+eq(eligible(redRule,5,1,true,questFlags),true)
+eq(eligible(redRule,5,0,true,questFlags),false)
+eq(eligible(redRule,5,6,true,questFlags),false)
+redRule[2]=3
+eq(eligible(redRule,5,3,true,questFlags),false)
+eq(eligible(redRule,5,4,true,questFlags),true)
+redRule[4].Goo=true
+eq(eligible(redRule,5,4,true,questFlags),false)
+eq(eligible(redRule,5,5,true,questFlags),true)
+redRule[3]["Round 5"]=true
+eq(eligible(redRule,5,5,true,questFlags),false)
+redRule[5]=false
+eq(eligible(redRule,6,4,false,{Honey=true}),true)
+eq(eligible(redRule,6,5,false,questFlags),false)
+driveSettings.driverules={["Red Drive"]={false,0,{},{},true,true,false}}
+eq(rbc.DriveRule(driveSettings,"Red")[1],false)
+local activeFlags=rbc.DriveFlags(groups,"Blue")
+eq(activeFlags.Goo,true)
+eq(activeFlags["Convert Pollen"],true)
+eq(activeFlags["Quest Cogmowers"],true)
+eq(activeFlags["Quest Mega Mechsquitoes"],nil)
+
+-- Exercise both integrated handlers without Roblox or network access.
+local orders={}
+rbc.frame={Visible=false}
+rbc.challenge={Visible=false,Position={X={Scale=0}}}
+cfg.rbc={enabled=true,buydrives={Blue=true,Red=true},usedrives={Blue=true},preset="Blue"}
+Vector3={new=function() return {} end}
+task={wait=function() end}
+distanceTo=function() return 0 end
+inventory.time={}
+gameApi.Cache=function() return shopData end
+gameApi.CanBuy=function() return true end
+gameApi.CacheUpdate=function() return shopData end
+gameApi.Event=function(_,_,_,item)
+	local color=string.match(item.Type,"Robo Bear (%a+) Drive")
+	table.insert(orders,color)
+	local key=color.."Drive"
+	stock[key]=(stock[key] or 0)+1
+	stock.Cog-=50
+	return true
+end
+stock.BlueDrive,stock.RedDrive,stock.Cog=1,0,150
+rbc.BuyDrives()
+eq(table.concat(orders,","),"Red,Blue,Red")
+eq(stock.Cog,0)
+stock.Cog=200
+gameApi.Event=function() table.insert(orders,"unchanged") return true end
+rbc.BuyDrives()
+eq(#orders,4)
+gameApi.Event=function() table.insert(orders,"rejected") return false end
+rbc.BuyDrives()
+eq(#orders,5)
+distanceTo=function() return 20 end
+goTo=function() cfg.rbc.enabled=false end
+rbc.BuyDrives()
+eq(#orders,5)
+cfg.rbc.enabled=true
+rbc.challenge.Visible=true
+rbc.BuyDrives()
+eq(#orders,5)
+
+local hp={Health=100}
+localPlayer={Character={FindFirstChildOfClass=function() return hp end}}
+local running={Round=5,RoundState="Running",ActiveBees={x1={y3=true}}}
+local liveData={Eggs={BlueDrive=3},Honeycomb=hive,RoboChallenges={ActiveChallenge=running}}
+gameApi.Cache=function() return liveData end
+local buff=false
+secureCall=function(fn,name) return fn(name) end
+gameApi.BuffTile=function() return buff end
+local function step() return rbc.DriveStep(5,running,liveData,groups) end
+eq(step(),true)
+eq(used["Blue Drive"],1)
+step()
+eq(used["Blue Drive"],1)
+buff=true
+liveData.Eggs.BlueDrive=2
+step()
+eq(hp.Health,100)
+cfg.rbc.driverules={["Blue Drive"]={true,1,{},{},true,true,true}}
+rbc.driveState=nil
+liveData.Eggs.BlueDrive=3
+buff=false
+eq(step(),true)
+buff=true
+step()
+eq(hp.Health,100)
+liveData.Eggs.BlueDrive=2
+gameApi.Cache=function() return {RoboChallenges={ActiveChallenge={Round=6}}} end
+step()
+eq(hp.Health,100)
+gameApi.Cache=function() return liveData end
+eq(step(),true)
+eq(hp.Health,0)
+hp.Health=100
+step()
+eq(hp.Health,100)
+buff=false
+eq(step(),true)
+liveData.Eggs.BlueDrive=1
+buff=true
+step()
+eq(hp.Health,100)
+eq(used["Blue Drive"],3)
+-- The actual editor must save the exact rule consumed by DriveStep.
+local profile={usedrives={White=true},driverules=false}
+local fakeApi={env={config={rbc=profile},image=function() end},window={}}
+fakeApi.window.ImageDropdown=function(_,rows,select)
+	eq(rows[1].id,"White Drive")
+	select(rows[1])
+end
+local undo
+form=function(_,title,read,write,build)
+	eq(title,"White Drive")
+	local values=read()
+	eq(values.item[1],true)
+	eq(values.item[7],false)
+	build({
+		section=function() end,
+		slider=function(label,t,k,min,max)
+			eq(label,"Keep in inventory")
+			eq(min,0)
+			eq(max,4)
+			t[k]=2
+		end,
+		toggle=function(label,t,k,inverted)
+			if label=="Goo" or label=="Round 8" then
+				eq(inverted,true)
+				t[k]=true
+			end
+		end,
+	},values)
+	undo=write(values)
+end
+E.items(fakeApi,"RBC Drives",{"White Drive"})
+local whiteRule=rbc.DriveRule(profile,"White")
+eq(eligible(whiteRule,7,2,true,{Honey=true}),false)
+eq(eligible(whiteRule,7,3,true,{Honey=true}),true)
+eq(eligible(whiteRule,7,3,true,{Goo=true}),false)
+eq(eligible(whiteRule,8,3,true,{Honey=true}),false)
+undo()
+eq(profile.driverules,false)
+-- End-of-round limits and controller transitions.
+local limits={enabled=true,disableroundend=true,stoproundend=true,maxround=15}
+local liveRound={Round=15,RoundState="Running",FinishedRound=14}
+cfg.rbc=limits
+gameApi.Cache=function() return {RoboChallenges={ActiveChallenge=liveRound}} end
+eq(rbc.RoundAction(limits,liveRound,15),"play")
+eq(rbc.RoundAction(limits,liveRound,16),"disable")
+eq(rbc.BetweenRoundsAction(),"wait")
+eq(rbc.MenuSnapshot({TitleBar={Title={Text="Round 15"}}}),nil)
+liveRound.RoundState="Menu"
+eq(rbc.RunningSnapshot(15),nil)
+eq(rbc.BetweenRoundsAction(),"play")
+liveRound.FinishedRound=15
+eq(rbc.BetweenRoundsAction(),"disable")
+eq(rbc.RoundAction(limits,liveRound,15),"disable")
+limits.disableroundend=false
+eq(rbc.RoundAction(limits,liveRound,16),"play")
+liveRound.RoundState="Running"
+liveRound.Round=16
+eq(rbc.RoundAction(limits,liveRound,16),"quit")
+limits.maxround=0
+eq(rbc.RoundAction(limits,liveRound,16),"wait")
+limits.maxround=15
+local sentEvents={}
+gameApi.Event=function(_,event) table.insert(sentEvents,event) end
+rbc.starttime=os.clock()
+task.wait=function() liveRound.Round=17 end
+eq(rbc.QuitRound(16),false)
+eq(#sentEvents,0)
+task.wait=function() end
+liveRound.Round=16
+eq(rbc.QuitRound(16),true)
+eq(rbc.QuitRound(16),false)
+eq(#sentEvents,1)
+eq(sentEvents[1],"RoboBearRoundEnd")
+rbc.rerollbeesround,rbc.rerollupground=1,1
+rbc.ResetChallenge()
+eq(rbc.rerollbeesround,nil)
+eq(rbc.rerollupground,nil)
+eq(rbc.quitRound,nil)
+eq(rbc.driveState,nil)
+local gold={goldcogmowers=true,goldcogmax=6}
+eq(rbc.GoldAllowed(gold,5),true)
+eq(rbc.GoldAllowed(gold,6),false)
+eq(rbc.GoldAllowed(gold,20),false)
+gold.goldcogmowers=false
+eq(rbc.GoldAllowed(gold,1),false)
+local priorities={}
+local token="11804999942"
+eq(rbc.WithGoldPriority(priorities,function() return priorities[token] end),true)
+eq(priorities[token],nil)
+priorities[token]=false
+eq(pcall(rbc.WithGoldPriority,priorities,function() error("cancel") end),false)
+eq(priorities[token],false)
+
+-- Real controller with a fake menu. Bound the heartbeat so a stalled test fails.
+local ticks=0
+RunService={Heartbeat={Wait=function()
+	ticks+=1
+	assert(ticks<25,"stuck in round transition")
+	return true
+end}}
+local popup={Visible=false}
+localPlayer.PlayerGui={ScreenGui={RewardsPopUp=popup}}
+controls={["Auto RBC"]={Set=function(on) limits.enabled=on end}}
+local menu={TitleBar={Title={Text="Round 16"}},EndScreen={Visible=false,InfoLbl={Text="localized"}},
+	StartRoundButton={Visible=true},QuestSelectScreen={Visible=false},BeeSelectScreen={Visible=false},
+	UpgradeSelectScreen={Visible=false}}
+rbc.frame={Visible=true,MainFrame={Box=menu}}
+rbc.challenge.Visible=false
+limits.disableroundend=true
+liveRound.RoundState="Menu"
+rbcAmuletCheck()
+eq(limits.enabled,false)
+eq(#sentEvents,1)
+limits.enabled=true
+liveRound.FinishedRound=14
+liveRound.Round=15
+menu.TitleBar.Title.Text="Round 15"
+gameApi.Event=function(_,event)
+	table.insert(sentEvents,event)
+	rbc.frame.Visible=false
+	rbc.challenge.Visible=true
+end
+eq(rbcStep(),true)
+eq(sentEvents[2],"RoboBearRoundStart")
+liveRound.RoundState="Complete"
+liveRound.FinishedRound=15
+eq(rbc.CompletedRounds("localized"),15)
+liveRound.RoundState="Lost"
+liveRound.FinishedRound=0
+eq(rbc.CompletedRounds("Rounds Completed: 25"),0)
+liveRound.FinishedRound=nil
+eq(rbc.CompletedRounds("localized"),nil)
+eq(rbc.CompletedRounds("Rounds Completed: 9"),9)
+eq(rbc.CompletedRounds("Rounds Completed: 99"),nil)
+liveRound.FinishedRound=15
+rbc.frame.Visible=true
+rbc.challenge.Visible=false
+menu.EndScreen.Visible=true
+popup.Visible=true
+local handled=0
+handleAmuletPopup=function() handled+=1 end
+secureCall=function() end
+rbcAmuletCheck()
+eq(sentEvents[3],"RoboBearClaimRewards")
+eq(#sentEvents,3)
+eq(handled,1)
+eq(limits.enabled,false)
+-- RBC toy settings and the real stacker handler, with fake travel and payments.
+do
+	local round={RoundState="Running",Round=20}
+	gameApi.Cache=function() return {RoboChallenges={ActiveChallenge=round}} end
+	cfg.rbc={enabled=true,boosters=true,boostersround=20,stacker=true,stackerround=20}
+	cfg.toys={enabled=true,stickerstacker=true,stackmethod="Tickets"}
+	cfg.boosters={enabled2=true,min=2,wanted=3,allowed={["Blue Field Booster"]=true}}
+	cfg.autofarm={field1="Bamboo Field"}
+	state.bees,state.bluehq,state.redhq,state.rbc=35,true,true,rbc
+	rbc.challenge.Visible=true
+	rbc.frame.Visible=false
+	eq(rbc.ToyEnabled("stacker",19),false)
+	eq(rbc.ToyEnabled("stacker",20),true)
+	eq(rbc.ToyEnabled("boosters",19),false)
+	eq(rbc.ToyEnabled("boosters",20),true)
+	cfg.toys.enabled=false
+	eq(rbc.ToyEnabled("stacker",20),false)
+	eq(rbc.ToyEnabled("boosters",20),false)
+	cfg.toys.enabled=true
+	cfg.boosters.enabled2=false
+	eq(rbc.ToyEnabled("boosters",20),false)
+	cfg.boosters.enabled2=true
+	eq(toyUse.Outside("stacker"),false)
+	rbc.challenge.Visible=false
+	eq(toyUse.Outside("stacker"),true)
+	cfg.rbc.stackerrbc,cfg.rbc.boostersrbc=true,true
+	eq(toyUse.Outside("stacker"),false)
+	eq(toyUse.Outside("boosters"),false)
+	cfg.rbc.boosters=false
+	eq(toyUse.Outside("boosters"),true)
+	cfg.rbc.boosters=true
+	rbc.challenge.Visible=true
+	eq(toyUse.CanDonate("Aries Star Sign"),false)
+	eq(toyUse.CanDonate("Brown Cub Skin"),false)
+	eq(toyUse.CanDonate("Red Hive Skin"),false)
+	eq(toyUse.CanDonate("Small Dandelion"),true)
+	local mods={{Start=100,Dur=50},{Start=90,Dur=70}}
+	gameApi.ModsBySource=function(_,source)
+		assert(source=="Sticker Stack")
+		return mods
+	end
+	secureCall=function(fn,...) return fn(...) end
+	eq(toyUse.StackRemaining(110),50)
+	eq(toyUse.StackRemaining(170),0)
+	workspace={Toys={["Sticker Stack"]={Platform={Position="stack"}}}}
+	availableFields={["Pine Tree Forest"]=true,["Bamboo Field"]=true,["Stump Field"]=true,["Mountain Top Field"]=true}
+	toyUse.time={}
+	local payments,trips={},0
+	gameApi.Event=function(_,event,payment)
+		assert(event=="StickerStackActivate")
+		table.insert(payments,payment)
+	end
+	reportStatus=function() end
+	inventory.Has=function(_,items) return items.Ticket==25 end
+	goTo=function() trips+=1 round.Round=21 end
+	mods={{Start=os.time(),Dur=300}}
+	rbc.StackerStep(20)
+	eq(trips,0)
+	mods={}
+	toyUse.nextStackCheck=nil
+	eq(rbc.StackerStep(20),true)
+	eq(trips,1)
+	eq(#payments,0)
+	round.Round=20
+	toyUse.nextStackCheck=nil
+	goTo=function() trips+=1 end
+	eq(rbc.StackerStep(20),true)
+	eq(payments[1],"Tickets")
+	rbc.StackerStep(20)
+	eq(trips,2)
+	toyUse.nextStackCheck=nil
+	toyUse.time={}
+	cfg.toys.stackmethod="Stickers"
+	cfg.toys.stackselect={["Blue Hive Skin"]=true,["Small Dandelion"]=true}
+	local skin={GetTypeName=function() return "Blue Hive Skin" end}
+	local sticker={GetTypeName=function() return "Small Dandelion" end}
+	gameApi.StickerStack={GetDonatableStickerFiles=function() return {skin,sticker} end}
+	eq(rbc.StackerStep(20),true)
+	eq(payments[2],sticker)
+	toyUse.time={}
+	toyUse.nextStackCheck=nil
+	goTo=function() cfg.toys.stackselect["Small Dandelion"]=nil end
+	rbc.StackerStep(20)
+	eq(#payments,2)
+
+	-- Candidate filtering and R6 tie-breaking, including fallback to Homepage.
+	local function tile(text) return {Text={Text=text}} end
+	buffs.Fields={["Bamboo Field"]=tile("x2"),["Pine Tree Forest"]=tile("x2"),
+		["Stump Field"]=tile("x4"),["Mountain Top Field"]=tile("x4"),["Rose Field"]=tile("x4")}
+	monsterSpawners={StumpSnail="snail"}
+	mobCooldown=function() return false end
+	tracked.mondo=true
+	local attempts,activations=0,0
+	toyUse.Do=function(_,name,probe,valid)
+		assert(name=="Blue Field Booster")
+		if probe then attempts+=1 return true end
+		if valid() then activations+=1 end
+	end
+	local colorTarget={Pollen="Blue"}
+	local forced={Field="Pine Tree Forest",Pollen="Blue"}
+	eq(rbc.BoosterStep(forced,20),nil)
+	eq(rbc.BoosterStep(colorTarget,19),nil)
+	cfg.rbc.homepage,cfg.rbc.homepagemin=true,2
+	eq(rbc.BoosterStep(colorTarget,20,{{"Homepage",2}}),nil)
+	eq(attempts,0)
+	local chosen,travelled=rbc.BoosterStep(colorTarget,20)
+	eq(travelled,true)
+	eq(activations,1)
+	eq(rbc.BoosterStep(colorTarget,20),"Bamboo Field")
+	eq(attempts,1)
+	cfg.autofarm.field1="Sunflower Field"
+	eq(rbc.BoosterStep(colorTarget,20),"Pine Tree Forest")
+	cfg.boosters.fieldsblacklist={["Pine Tree Forest"]=true}
+	eq(rbc.BoosterStep(colorTarget,20),"Bamboo Field")
+	buffs.Fields["Bamboo Field"]=tile("x1")
+	eq(rbc.BoosterStep(colorTarget,20),nil)
+	tracked.mondo=false
+	rbc.boosterChecks=nil
+	eq(rbc.BoosterStep(colorTarget,20),"Mountain Top Field")
+	eq(attempts,1)
+	eq(rbc.ResolveField(forced,nil,cfg.rbc,nil,"Bamboo Field"),"Pine Tree Forest")
+	eq(rbc.ResolveField(colorTarget,{{"Homepage",2}},cfg.rbc,nil,"Bamboo Field"),"Blue Flower Field")
+	eq(rbc.ResolveField(colorTarget,nil,cfg.rbc,nil,"Bamboo Field"),"Bamboo Field")
+	eq(rbc.BoosterName("Red",{["Red Field Booster"]=true},state),"Red Field Booster")
+	eq(rbc.BoosterName("White",{["Field Booster"]=true},state),"Field Booster")
+	eq(rbc.BoosterName("White",{["Field Booster"]=true},{bees=24}),nil)
+	eq(rbc.BoosterName("Blue",false,state),nil)
+	-- No real client. Check the same inventory path invoked after travelling.
+	local field = "Bamboo Field"
+	local owned = {["Loaded Dice"]=1,["Field Dice"]=2,Glitter=1}
+	local allowed = {["Loaded Dice"]=true,["Field Dice"]=true}
+	local history, budget = {}, {dice=0}
+	local function pick(combo)
+		return rbc.BoostItem(field,combo,3,2,true,allowed,owned,history,budget,2000,900)
+	end
+	eq(pick(3),nil)
+	eq(pick(4),nil)
+	eq(pick(2),"Glitter")
+	eq(pick(0),"Loaded Dice")
+	history.loaded=1900
+	eq(pick(0),"Field Dice")
+	history.dice1field={time=1800,field=field}
+	eq(pick(0),"Glitter")
+	history.glitter={time=1101,field="Pine Tree Forest"}
+	eq(pick(0),nil)
+	history.glitter.time=1100
+	eq(pick(0),"Glitter")
+	history.usedice=1996
+	eq(pick(2),nil)
+	history.usedice=1995
+	eq(pick(2),"Glitter")
+	budget.glitter=true
+	budget.dice=2
+	eq(pick(2),nil)
+	local originalInventory,originalCache,originalField=inventory,cache,getFieldAt
+	local requests={}
+	inventory={Fetch=function() return owned end,Use=function(_,name) table.insert(requests,name) return true end}
+	local originalPlayer=localPlayer
+	localPlayer={Character={FindFirstChild=function() return {Position=field} end}}
+	getFieldAt=function(pos) return {Name=pos} end
+	cache={Materials={}}
+	cfg.rbc.preset="Blue"
+	cfg.boosters.allowed=allowed
+	cfg.boosters.fieldsblacklist={}
+	round.Round=20
+	round.ActiveQuest={Tasks={questTask("Collect Pollen",100,0,"Blue",field)}}
+	rbc.boostBudget=nil
+	local function attempt()
+		if rbc.boostBudget then rbc.boostBudget.nextCheck=nil end
+		return rbc.BoostInventory(20,field)
+	end
+	eq(attempt(),nil)
+	cfg.rbc.dicelimit=1
+	cfg.rbc.useglitter=true
+	cfg.boosters.fieldsblacklist[field]=true
+	eq(attempt(),nil)
+	cfg.boosters.fieldsblacklist={}
+	local character=localPlayer.Character
+	localPlayer.Character=nil
+	eq(attempt(),nil)
+	localPlayer.Character={FindFirstChild=function() return {Position="Pine Tree Forest"} end}
+	eq(attempt(),nil)
+	localPlayer.Character=character
+	round.Round=21
+	eq(attempt(),nil)
+	round.Round=20
+	round.ActiveQuest.Tasks[1].Zone="Blue Flower Field"
+	eq(attempt(),nil)
+	round.ActiveQuest.Tasks[1].Zone=field
+	round.ActiveQuest.Tasks[1].Type="Convert Pollen"
+	eq(attempt(),nil)
+	round.ActiveQuest.Tasks[1].Type="Collect Pollen"
+	eq(#requests,0)
+	eq(attempt(),"Loaded Dice")
+	eq(rbc.boostBudget.dice,1)
+	eq(attempt(),nil)
+	cache.Materials.usedice=nil
+	rbc.boostBudget.last=nil
+	buffs.Fields[field]=tile("x2")
+	eq(attempt(),"Glitter")
+	eq(cache.Materials.glitter.field,field)
+	eq(#requests,2)
+	rbc.boostBudget.last=nil
+	cache.Materials={}
+	eq(attempt(),nil)
+	round.Round=21
+	owned["Loaded Dice"]=0
+	cfg.rbc.useglitter=false
+	eq(rbc.BoostInventory(21,field),"Field Dice")
+	eq(#requests,3)
+	localPlayer=originalPlayer
+	inventory,cache,getFieldAt=originalInventory,originalCache,originalField
+end
+do
+	local data={Eggs={Ticket=50,Cog=100},RoboChallenges={}}
+	gameApi.Cache=function() return data end
+	cfg.rbc={enabled=true,buypass=true,passcooldown=10,precise=true,precisemin=5}
+	state.bees=30
+	rbc.frame.Visible=false
+	rbc.challenge.Visible=false
+	eq(rbc.EntryStatus(),"buy")
+	data.Eggs.Ticket=49
+	eq(rbc.EntryStatus(),"skip")
+	data.Eggs.Ticket=50
+	state.bees=29
+	eq(rbc.EntryStatus(),"skip")
+	state.bees=30
+	data.RoboChallenges.ActiveChallenge={RoundState="Menu"}
+	eq(rbc.EntryStatus(),"resume")
+	data.RoboChallenges.ActiveChallenge.RoundState="Running"
+	eq(rbc.EntryStatus(),"wait")
+	data.RoboChallenges.ActiveChallenge=nil
+	data.Eggs.RoboPass=1
+	eq(rbc.EntryStatus(),"start")
+	data.Eggs.RoboPass=nil
+	local attempts,waited=0,0
+	toyUse.Do=function(_,name,_,ready)
+		assert(name=="Robo Pass Dispenser" and ready())
+		attempts+=1
+		return true
+	end
+	task.wait=function()
+		waited+=1
+		if waited==3 then data.Eggs.RoboPass=1 end
+		assert(waited<=3)
+	end
+	eq(rbc.BuyPass(),true)
+	eq(attempts,1)
+	eq(waited,3)
+	data.Eggs.RoboPass=0
+	eq(rbc.EntryStatus(),"skip")
+	rbc.pass=nil
+	task.wait=function() cfg.rbc.enabled=false end
+	eq(rbc.BuyPass(),false)
+	eq(rbc.pass,nil)
+	cfg.rbc.enabled=true
+	eq(rbc.BuyPass(),false)
+	eq(attempts,2)
+	gameApi.BuffInfo=function() return os.time()-10,10 end
+	eq(rbc.NeedsPrecision(5),false)
+	gameApi.BuffInfo=function() return os.time()-40,10 end
+	eq(rbc.NeedsPrecision(5),true)
+	eq(rbc.NeedsPrecision(4),false)
+	eq(rbc.NeedsPrecision(nil),false)
+	cfg.rbc.precisemin=1
+	eq(rbc.NeedsPrecision(nil),true)
+	gameApi.BuffInfo=function() return os.time(),9 end
+	eq(rbc.NeedsPrecision(5),true)
+	gameApi.BuffInfo=nil
+	buffs.Precision={Text={Text="x10"},Percent={Size={Y={Scale=0.6}}}}
+	eq(rbc.NeedsPrecision(5),false)
+	buffs.Precision.Percent.Size.Y.Scale=0.4
+	eq(rbc.NeedsPrecision(5),true)
+end
+-- Verify the actual preset tables, editor and menu controller together.
+do
+	local profile={enabled=true,preset="Blue",beepriorities={Basic=1,Cool=2},rerollbees=true,rerollbeesmax=2}
+	cfg.rbc=profile
+	local cells={x1={y1={Type="Basic",Lvl=5},y2={Type="Cool",Lvl=10},y3={Type="Digital",Lvl=1}}}
+	local data={Honeycomb=cells,RoboChallenges={}}
+	local offer={Round=5,RoundState="Menu",ActiveBeeOptions={{1,1},{1,2}},ActiveBees={}}
+	data.RoboChallenges.ActiveChallenge=offer
+	local picked,seek=rbc.BeeChoice(offer,data)
+	eq(picked.index,1)
+	eq(seek,true)
+	offer.ActiveBeeOptions={{1,1},{1,3}}
+	picked,seek=rbc.BeeChoice(offer,data)
+	eq(picked.index,2)
+	eq(seek,false)
+	offer.ActiveBeeOptions={{1,1},{1,2}}
+	offer.ActiveBees={x1={y3=true}}
+	picked,seek=rbc.BeeChoice(offer,data)
+	eq(seek,false)
+	offer.ActiveBees={}
+	cells.x1.y3=nil
+	picked,seek=rbc.BeeChoice(offer,data)
+	eq(seek,false)
+	cells.x1.y3={Type="Digital",Lvl=1}
+	cells.x1.y1.Type="Vicious"
+	cells.x1.y2.Type="Tabby"
+	profile.preset="Red"
+	eq(rbc.BeeChoice(offer,data).index,1)
+	profile.preset="White"
+	eq(rbc.BeeChoice(offer,data).index,2)
+	profile.preset="Blue"
+	eq(rbc.BeeChoice(offer,data).index,2)
+	cells.x1.y1.Type="Basic"
+	cells.x1.y2.Type="Cool"
+	profile.beeprioritiesenabled=true
+	local columns,rows,writes=nil,nil,0
+	local window={W=500,H=440,Overlay=function() return {} end,label=function() end,Action=function() end}
+	window.DataTable=function(_,_,_,_,_,_,model,options)
+		columns=options.columns
+		rows=model.source.map
+	end
+	local api={window=window,env={config=cfg,save=function() writes+=1 end,image=function() end},
+		UI={EntitySource={new=function(list)
+			local map={}
+			for _,row in ipairs(list) do map[row.id]=row end
+			return {map=map,Update=function(_,id,patch)
+				for key,value in pairs(patch) do map[id][key]=value end
+			end}
+		end},CollectionModel={new=function(source) return {source=source} end}}}
+	E.priority(api,{"Basic","Cool","Digital"},profile.beepriorities)
+	eq(rows.Digital,nil)
+	eq(rows.Basic.first,1)
+	eq(#columns,3)
+	columns[3].edit(rows.Basic,"6")
+	eq(profile.beepriorityrounds.Basic,6)
+	eq(rbc.BeeChoice(offer,data).index,2)
+	offer.Round=6
+	eq(rbc.BeeChoice(offer,data).index,1)
+	columns[3].edit(rows.Basic,"bad")
+	eq(writes,1)
+	columns[3].edit(rows.Basic,"999")
+	eq(profile.beepriorityrounds.Basic,24)
+	columns[3].edit(rows.Basic,"0")
+	eq(profile.beepriorityrounds.Basic,1)
+	columns[2].edit(rows.Basic,"3")
+	eq(profile.beepriorities.Basic,3)
+	eq(rbc.BeeChoice(offer,data).index,2)
+	E.priority(api,{"Basic","Cool","Digital"},profile.beepriorities)
+	eq(columns[1].image,true)
+	window.W=346
+	E.priority(api,{"Basic","Cool","Digital"},profile.beepriorities)
+	eq(columns[1].image,false)
+	eq(columns[2].title,"Rank")
+	eq(columns[3].title,"Min rd")
+	eq(rows.Basic.rank,3)
+	eq(rows.Basic.first,1)
+	eq(writes,4)
+	offer.ActiveBeeOptions={[1]={1,1},[3]={1,3}}
+	eq(rbc.BeeChoice(offer,data),nil)
+	eq(rbc.ValidList({[1]=true,[2]=true,[4]=true,[6]=true}),false)
+	eq(rbc.ValidList({}),false)
+	eq(rbc.ValidList({},true),true)
+	eq(rbc.QuestChoice({ActiveQuestOptions={[1]=tied,[3]=tied}},6),nil)
+	eq(rbc.QuestChoice({ActiveQuestOptions={{Reward=1,Tasks={[1]={Type="Make Honey"},[3]={Type="Convert Pollen"}}}}},6),nil)
+	local _,_,validUp=rbc.UpgradeChoice({ActiveUpgrades={},ActiveUpgradeOptions={[1]="None",[3]="None"}},{Eggs={Cog=3}},6)
+	eq(validUp,false)
+	profile.rerollquests,profile.rerollmin=true,6
+	local convert={Tasks={{Type="Convert Pollen"}},Reward=20}
+	local good={Tasks={{Type="Collect Pollen",Color="Blue"}},Reward=5}
+	local wrong={Tasks={{Type="Collect Pollen",Color="Red"}},Reward=8}
+	local quests={ActiveQuestOptions={convert,good}}
+	local q,roll=rbc.QuestChoice(quests,6)
+	eq(q.index,2)
+	eq(roll,false)
+	quests.ActiveQuestOptions={convert,wrong}
+	q,roll=rbc.QuestChoice(quests,6)
+	eq(roll,true)
+	profile.highestcog,profile.highestcogmax,profile.cogconvert=true,6,true
+	q,roll=rbc.QuestChoice(quests,6)
+	eq(q.index,1)
+	eq(roll,false)
+
+	-- An actual menu reroll yields Digital. Do not spend a second reroll.
+	rbc.ResetChallenge()
+	popup.Visible=false
+	menu.EndScreen.Visible=false
+	menu.StartRoundButton.Visible=false
+	menu.BeeSelectScreen.Visible=true
+	menu.TitleBar.Title.Text="Round 6"
+	menu.RerollButton={Visible=true,BackgroundTransparency=0,Text1={Text="2"}}
+	rbc.frame={Visible=true,MainFrame={Box=menu,ActiveBeesTxt={Text="1"}}}
+	rbc.challenge.Visible=false
+	offer.ActiveBeeOptions={{1,1},{1,2}}
+	gameApi.Cache=function() return data end
+	local events={}
+	gameApi.Event=function(_,name,index)
+		table.insert(events,name)
+		if name=="RoboBearReroll" then
+			offer.ActiveBeeOptions={{1,1},{1,3}}
+			menu.RerollButton.Text1.Text="1"
+		else
+			eq(index,2)
+			menu.BeeSelectScreen.Visible=false
+			rbc.frame.Visible=false
+			rbc.challenge.Visible=true
+		end
+	end
+	ticks=0
+	eq(rbcStep(),true)
+	eq(table.concat(events,","),"RoboBearReroll,RoboBearBeeSelect")
+	eq(rbc.rerollbees,1)
+end
+do
+	local profile={materialgroups=false,materials={Oil={true,5,{["Round 1"]=true}}}}
+	local api={env={config={rbc=profile},image=function() end},window={}}
+	local route, fields, values, apply, validate
+	api.window.ImageDropdown=function(_,rows,select)
+		local id=table.remove(route,1)
+		for _,row in rows do
+			if row.id==id then return select(row) end
+		end
+		error("Missing choice "..id)
+	end
+	local function copy(x)
+		if type(x)~="table" then return x end
+		local t={}
+		for k,v in pairs(x) do t[k]=copy(v) end
+		return t
+	end
+	form=function(_,title,read,write,build,guard)
+		fields,values,validate={},copy(read()),guard
+		local function field(name,t,k) fields[name]=function(v) t[k]=v end end
+		build({toggle=field,slider=field,section=function() end},values)
+		apply=function()
+			eq(guard(values),nil)
+			return write(values)
+		end
+	end
+	local function open(...)
+		route={...}
+		E.items(api,"RBC Groups",{"Oil"})
+		eq(#route,0)
+	end
+	open("Group 1")
+	eq(type(validate(values)),"string")
+	fields["Round 1"](true)
+	fields["Round 25"](true)
+	local rollback=apply()
+	eq(rbc.RoundGroup(profile,25),profile.materialgroups["Group 1"])
+	rollback()
+	eq(profile.materialgroups,false)
+	apply()
+	open("Group 2")
+	eq(fields["Round 1"],nil)
+	values.rounds["Round 1"]=true
+	eq(type(validate(values)),"string")
+	open("Group 1","materials","Oil")
+	eq(values.inherit,true)
+	eq(fields["Round 1"],nil)
+	fields["Use default rule (ignore settings below)"](false)
+	fields["Interval (minutes)"](2)
+	fields["Use after interval without an aura"](false)
+	fields["Pop Star"](true)
+	apply()
+	local group=rbc.RoundGroup(profile,1)
+	eq(group.materials.Oil[2],2)
+	eq(group.materials.Oil[5],false)
+	eq(group.materials.Oil[6],true)
+	eq(#group.materials.Oil,8)
+	eq(next(group.materials.Oil[3]),nil)
+	eq(profile.materials.Oil[2],5)
+	eq(profile.materials.Oil[3]["Round 1"],true)
+	open("Group 1","drives","Blue Drive")
+	fields["Use default rule (ignore settings below)"](false)
+	fields.Enabled(true)
+	apply()
+	eq(rbc.DriveRule(profile,"Blue",1)[1],true)
+	open("Group 1","rounds")
+	fields["Round 1"](false)
+	apply()
+	eq(rbc.RoundGroup(profile,1),nil)
+	eq(rbc.RoundGroup(profile,25).materials.Oil[2],2)
+	open("Group 1","materials","Oil")
+	fields["Use default rule (ignore settings below)"](true)
+	apply()
+	eq(rbc.RoundGroup(profile,25).materials.Oil,nil)
+	open("Group 1","rounds")
+	fields["Delete group and its rules"](true)
+	rollback=apply()
+	eq(rbc.RoundGroup(profile,25),nil)
+	rollback()
+	eq(rbc.DriveRule(profile,"Blue",25)[1],true)
+end
+return count

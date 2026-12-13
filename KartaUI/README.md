@@ -1,0 +1,19 @@
+# KartaUI 2.0 — Reimagined & Fluid Glass
+
+Клиентский UI для Roblox Studio. Рабочая ветка 2.0 для проверки перед интеграцией. Модуль не запускает приложение, не хранит данные на диске и не обращается к игровым объектам.
+
+![Farming и Inspector](docs/screenshots/v2/Farming.jpg)
+
+## Запуск
+
+1. Скопируйте содержимое `dist/KartaUI.luau` в ModuleScript `ReplicatedStorage.KartaUI`.
+2. Вставьте `examples/Showcase.client.luau` в LocalScript под StarterPlayerScripts. Запустите Play. Альтернативный способ — подключить `default.project.json` через Rojo.
+3. Откройте Home → Appearance для настройки темы и масштаба. В Farming нажмите название строки для просмотра и отдельно переключатель для изменения. В Toys доступны Hive, Stickers и Beequip. В RBC можно редактировать приоритеты, в Config сравнить два локальных набора. Поиск открывается также по Ctrl+K.
+
+В Showcase 550 локальных записей по каталогу предыдущего исследования и 13 дополнительных параметров. Значения, изображения, имена демонстрационных предметов и профили условные. Доступ к оригинальным ресурсам не предполагается. Изменения живут до конца сеанса. Для старого API запустите отдельно `examples/Classic.client.luau`.
+
+## Сборка
+
+В каталоге KartaUI запустите `python build.py` с Python 3.9+. Генератор читает только src, разворачивает прямые require из init и записывает UTF-8 с LF. Вручную редактируйте модули, затем пересобирайте dist.
+
+[API](docs/API.md) · [Архитектура](docs/ARCHITECTURE.md) · [Дизайн и движение](docs/DESIGN.md) · [Совместимость](docs/COMPATIBILITY.md) · [Интеграция](docs/INTEGRATION.md) · [Тесты и ограничения](docs/TESTS.md) · [Кадры Studio](docs/screenshots/v2)
