@@ -62191,6 +62191,166 @@ do
 	local rbc
 
 	rbc = {
+		-- Atlas R6 menu data adapter. Keep live state reads separate from the UI.
+		RoundKey = function(value)
+			if type(value) == "string" then
+				value = tonumber(string.match(value, "[Rr]ound%s+(%d+)") or string.match(value, "^%s*(%d+)%s*$"))
+			end
+			if type(value) == "number" and value == value and value >= 1 and value <= 25 and value % 1 == 0 then
+				return value
+			end
+		end,
+		ValidNumber = function(value)
+			return type(value) == "number" and value == value and value >= 0 and value < math.huge
+		end,
+		RerollBudget = function(round, previous, count, limit)
+			if not rbc.RoundKey(round) or not rbc.ValidNumber(limit) or limit % 1 ~= 0 or limit > 5 or limit == 0 then
+				return false
+			end
+			if round ~= previous then count = 0 end
+			if not rbc.ValidNumber(count) or count % 1 ~= 0 or count >= limit then return false end
+			return true, count + 1
+		end,
+		MenuSnapshot = function(box)
+			local ok, data = pcall(gameApi.Cache, gameApi)
+			if not ok or type(data) ~= "table" or type(data.RoboChallenges) ~= "table" then return end
+			local challenge = data.RoboChallenges.ActiveChallenge
+			if type(challenge) ~= "table" or challenge.RoundState == "Complete" or challenge.RoundState == "Lost" then return end
+			local round = rbc.RoundKey(challenge.Round)
+			local titleRound = rbc.RoundKey(box.TitleBar.Title.Text)
+			if not round or titleRound and titleRound ~= round then return end
+			return challenge, data, round
+		end,
+		MenuReady = function(key, interval)
+			return not rbc[key] or os.clock() - rbc[key] >= interval
+		end,
+		MenuWait = function(screen, changed)
+			local deadline = os.clock() + 2
+			while cfg and cfg.rbc.enabled and rbc.frame.Visible and screen.Visible and os.clock() < deadline do
+				if changed and changed() then return true end
+				RunService.Heartbeat:Wait()
+			end
+			return not screen.Visible or changed and changed() or false
+		end,
+		QuestScore = function(entry, preset)
+			local kind = entry.Type
+			local color = type(entry.Color) == "string" and string.lower(entry.Color)
+			local zone = entry.Zone
+			if kind == "Convert Pollen" then return -25 end
+			if color == preset or zone and table.find(rbc[preset], zone) then return 2 end
+			if color == "white" or zone and table.find(rbc.white, zone) then return 1 end
+			local other = preset == "blue" and "red" or preset == "red" and "blue"
+			if other and (color == other or zone and table.find(rbc[other], zone)) then return -1 end
+			if not entry.Color and not zone and (kind == "Collect Goo" or kind == "Make Honey" or kind == "Collect Pollen") then return 8 end
+			return 0
+		end,
+		QuestChoice = function(challenge, round)
+			local options = challenge.ActiveQuestOptions
+			local preset = type(cfg.rbc.preset) == "string" and string.lower(cfg.rbc.preset)
+			if type(options) ~= "table" or #options == 0 or not preset or type(rbc[preset]) ~= "table" then return end
+			local high = cfg.rbc.highestcog and rbc.ValidNumber(cfg.rbc.highestcogmax) and round <= cfg.rbc.highestcogmax
+			local best, anyConvert, anyGood
+			local function better(a, b)
+				if high and not cfg.rbc.cogconvert and a.convert ~= b.convert then return not a.convert end
+				if high and (cfg.rbc.cogconvert or not a.convert and not b.convert) and a.reward ~= b.reward then return a.reward > b.reward end
+				if a.score ~= b.score then return a.score > b.score end
+				if a.reward ~= b.reward then return a.reward > b.reward end
+				return a.index < b.index
+			end
+			for i, option in ipairs(options) do
+				if type(option) ~= "table" or not rbc.ValidNumber(option.Reward) or type(option.Tasks) ~= "table" or #option.Tasks == 0 then return end
+				local candidate = { index = i, reward = option.Reward, score = 0, convert = false }
+				for _, entry in ipairs(option.Tasks) do
+					if type(entry) ~= "table" or type(entry.Type) ~= "string" then return end
+					local score = rbc.QuestScore(entry, preset)
+					candidate.score += score
+					if entry.Type == "Convert Pollen" then candidate.convert = true; anyConvert = true end
+					if score > 0 then anyGood = true end
+				end
+				if not best or better(candidate, best) then best = candidate end
+			end
+			-- R6 reroll intent, without the unbound Color/Zone/Type identifiers.
+			local reroll = cfg.rbc.rerollquests and rbc.ValidNumber(cfg.rbc.rerollmin) and round >= cfg.rbc.rerollmin
+				and ((anyConvert and (cfg.rbc.cogconvert or not high)) or not anyGood)
+			return best, reroll
+		end,
+		BeeChoice = function(challenge, data)
+			local options, hive = challenge.ActiveBeeOptions, data.Honeycomb
+			if type(options) ~= "table" or #options == 0 or type(hive) ~= "table" then return end
+			local preset = type(cfg.rbc.preset) == "string" and string.lower(cfg.rbc.preset)
+			local ranks = cfg.rbc.beeprioritiesenabled and cfg.rbc.beepriorities or preset and rbc[preset .. "bees"]
+			if type(ranks) ~= "table" then return end
+			local best
+			local function better(a, b)
+				if a.priority ~= b.priority then return a.priority < b.priority end
+				if a.gifted ~= b.gifted then return a.gifted end
+				if a.beequip ~= b.beequip then return a.beequip end
+				if a.mutated ~= b.mutated then return a.mutated end
+				if a.lvl ~= b.lvl then return a.lvl > b.lvl end
+				return a.index < b.index
+			end
+			for i, option in ipairs(options) do
+				if type(option) ~= "table" or not rbc.ValidNumber(option[1]) or not rbc.ValidNumber(option[2]) then return end
+				local column = hive["x" .. option[1]]
+				local bee = type(column) == "table" and column["y" .. option[2]]
+				if type(bee) ~= "table" or type(bee.Type) ~= "string" or not rbc.ValidNumber(bee.Lvl) then return end
+				local rank = tonumber(ranks[bee.Type])
+				if not rbc.ValidNumber(rank) then rank = 51 end
+				local candidate = {
+					index = i,
+					priority = bee.Type == "Digital" and 0 or rank,
+					gifted = type(bee.Traits) == "table" and table.find(bee.Traits, "Gifted") ~= nil,
+					beequip = type(bee.Equips) == "table" and bee.Equips[1] ~= nil,
+					mutated = type(bee.Mutas) == "table" and next(bee.Mutas) ~= nil,
+					lvl = bee.Lvl,
+				}
+				if not best or better(candidate, best) then best = candidate end
+			end
+			local digital, known = false, type(challenge.ActiveBees) == "table"
+			if known then
+				for x, active in pairs(challenge.ActiveBees) do
+					if type(active) ~= "table" or type(hive[x]) ~= "table" then known = false; break end
+					for y in pairs(active) do
+						local bee = hive[x][y]
+						if type(bee) ~= "table" or type(bee.Type) ~= "string" then known = false; break end
+						if bee.Type == "Digital" then digital = true end
+					end
+					if not known then break end
+				end
+			end
+			return best, known and not digital
+		end,
+		UpgradeChoice = function(challenge, data, round)
+			local options, active = challenge.ActiveUpgradeOptions, challenge.ActiveUpgrades
+			local balance = type(data.Eggs) == "table" and data.Eggs.Cog
+			if type(options) ~= "table" or type(active) ~= "table" or not rbc.ValidNumber(balance) then return nil, false, false end
+			local levels, buy, lock, canReroll = {}, nil, nil, true
+			for _, entry in ipairs(active) do
+				if type(entry) ~= "table" or type(entry[1]) ~= "string" or not rbc.ValidNumber(entry[2]) or entry[2] % 1 ~= 0 then return nil, false, false end
+				levels[entry[1]] = entry[2]
+			end
+			for i, entry in ipairs(options) do
+				if entry == "None" then continue end
+				if type(entry) ~= "table" or type(entry[1]) ~= "string" or not rbc.ValidNumber(entry[2]) then return nil, false, false end
+				local name, cost = entry[1], entry[2]
+				local level = (levels[name] or 0) + 1
+				local rule = cfg.rbc.upgradesenabled and type(cfg.rbc.upgrades) == "table" and cfg.rbc.upgrades[name]
+				local allowed = type(rule) == "table" and rule[1] and rbc.ValidNumber(rule[3]) and level <= rule[3]
+					and (not rule[4] or type(rule[4]) == "table" and not rule[4]["Round " .. round])
+				local cog = cfg.rbc.cogupgrades and table.find(rbc.cogupgrades, name)
+				if cog or allowed then
+					if cost <= balance then
+						buy = buy or { index = i, name = name, level = level, kind = "buy" }
+					else
+						canReroll = false
+						if allowed and rule[2] and entry[3] == false then
+							lock = lock or { index = i, name = name, kind = "lock" }
+						end
+					end
+				end
+			end
+			return buy or lock, canReroll, true
+		end,
 		all = {
 			"Blue Flower Field",
 			"Clover Field",
@@ -62535,9 +62695,9 @@ do
 		if cfg.rbc.upgradesenabled then
 			local v132 = 0
 
-			if cfg.rbc.upgrades then
+			if type(cfg.rbc.upgrades) == "table" then
 				for _, upgrade in pairs(cfg.rbc.upgrades) do
-					if upgrade[1] then
+					if type(upgrade) == "table" and upgrade[1] then
 						v132 += 1
 					end
 				end
@@ -62563,346 +62723,95 @@ do
 					break
 				end
 
-				if questSelectScreen.Visible then
-					local questButtons = {}
-					local v134 = nil
-
-					for _, child in ipairs(questSelectScreen.ButtonFrame:GetChildren()) do
-						if string.find(child.Name, "Button") then
-							local rewardText = string.match(child.RewardLbl.Text, "%d+")
-							local taskTexts = {}
-
-							for _, child2 in ipairs(child:GetChildren()) do
-								if not (not string.find(child2.Name, "TaskLbl") or not child2.Visible) then
-									table.insert(taskTexts, child2.Text)
-								end
-							end
-
-							if #taskTexts > 0 then
-								logger.log(rewardText, "cogs", table.concat(taskTexts, ", "))
-
-								table.insert(questButtons, {
-									button = child,
-									index = tonumber(string.match(child.Name, "%d+")) or 1,
-									reward = rewardText,
-									tasks = taskTexts,
-								})
-							end
-						end
+				if not cfg or not cfg.rbc.enabled then error("return", 0) end
+				visible = box.EndScreen.Visible
+				if not visible and (questSelectScreen.Visible or beeSelectScreen.Visible or upgradeSelectScreen.Visible and (cfg.rbc.cogupgrades or cfg.rbc.upgradesenabled)) then
+					local challenge, data, round = rbc.MenuSnapshot(box)
+					if not challenge then
+						-- Missing or stale snapshots are not permission to select index 1.
+						task.wait(0.1)
+						continue
 					end
 
-					table.sort(questButtons, function(buttonA, buttonB)
-						if cfg.rbc.highestcog then
-							local highestcogmax = cfg.rbc.highestcogmax
-
-							if tonumber(string.match(rbc.challenge.MainFrame.RoundLabel.Text, "%d+")) <= highestcogmax then
-								local hasConvertTask = nil
-
-								if not cfg.rbc.cogconvert then
-									for _, task_ in ipairs(buttonA.tasks) do
-										if string.find(task_, "Convert") then
-											hasConvertTask = true
-										end
-									end
-
-									for _, task_ in ipairs(buttonB.tasks) do
-										if string.find(task_, "Convert") then
-											hasConvertTask = true
-										end
-									end
-								end
-
-								if (not hasConvertTask or cfg.rbc.cogconvert) and buttonA.reward ~= buttonB.reward then
-									return buttonA.reward > buttonB.reward
-								end
-							end
-						end
-
-						local scoreA = 0
-						local scoreB = 0
-
-						for _, task_ in ipairs(buttonA.tasks) do
-							if string.find(task_, "Convert") then
-								scoreA -= 25
-							elseif not (not findMatch(rbc[string.lower(cfg.rbc.preset)], task_) and not findMatch(rbc[string.lower(cfg.rbc.preset) .. "pollen"], task_)) then
-								scoreA += 2
-							elseif not (not findMatch(rbc.white, task_) and not findMatch(rbc.whitepollen, task_)) then
-								scoreA += 1
-							elseif not (cfg.rbc.preset ~= "Blue" or not findMatch(rbc.red, task_) and not findMatch(rbc.redpollen, task_)) then
-								scoreA -= 1
-							elseif not (cfg.rbc.preset ~= "Red" or not findMatch(rbc.blue, task_) and not findMatch(rbc.bluepollen, task_)) then
-								scoreA -= 1
-							elseif not findMatch(rbc.all, task_) and not (not string.find(task_, "Make") and not string.find(task_, "Collect") or not string.find(task_, "Goo")) then
-								scoreA += 3
-							elseif not findMatch(rbc.all, task_) and not (not string.find(task_, "Make") and not string.find(task_, "Collect") or not string.find(task_, "Honey") and not string.find(task_, "Pollen")) then
-								scoreA += 8
-							end
-						end
-
-						for _, task_ in ipairs(buttonB.tasks) do
-							if string.find(task_, "Convert") then
-								scoreB -= 25
-							elseif not (not findMatch(rbc[string.lower(cfg.rbc.preset)], task_) and not findMatch(rbc[string.lower(cfg.rbc.preset) .. "pollen"], task_)) then
-								scoreB += 2
-							elseif not (not findMatch(rbc.white, task_) and not findMatch(rbc.whitepollen, task_)) then
-								scoreB += 1
-							elseif not (cfg.rbc.preset ~= "Blue" or not findMatch(rbc.red, task_) and not findMatch(rbc.redpollen, task_)) then
-								scoreB -= 1
-							elseif not (cfg.rbc.preset ~= "Red" or not findMatch(rbc.blue, task_) and not findMatch(rbc.bluepollen, task_)) then
-								scoreB -= 1
-							elseif not findMatch(rbc.all, task_) and not (not string.find(task_, "Make") and not string.find(task_, "Collect") or not string.find(task_, "Goo")) then
-								scoreB += 3
-							elseif not findMatch(rbc.all, task_) and not (not string.find(task_, "Make") and not string.find(task_, "Collect") or not string.find(task_, "Honey") and not string.find(task_, "Pollen")) then
-								scoreB += 8
-							end
-						end
-
-						if not (not (scoreA < -14) or not (scoreB < -14)) then
-							v134 = true
-						end
-
-						return scoreA > scoreB or scoreA == scoreB and buttonA.reward > buttonB.reward
-					end)
-
-					if not v134 and not (not cfg.rbc.rerollquests or not (cfg.rbc.rerollmin <= tonumber(string.match(rbc.challenge.MainFrame.RoundLabel.Text, "%d+")))) then
-						v134 = true
-
-						for _, task_ in ipairs(questButtons[1].tasks) do
-							if not (not findMatch(rbc[string.lower(cfg.rbc.preset)], task_) and not findMatch(rbc[string.lower(cfg.rbc.preset) .. "pollen"], task_) and not findMatch(rbc.white, task_) and not findMatch(rbc.whitepollen, task_) and not (not findMatch(rbc.all, task_) and not (not string.find(task_, "Make") and not string.find(task_, "Collect") or not string.find(task_, "Goo")) or not findMatch(rbc.all, task_) and not (not string.find(task_, "Make") and not string.find(task_, "Collect") or not string.find(task_, "Honey") and not string.find(task_, "Pollen")))) then
-								v134 = nil
-								break
-							end
-						end
-					end
-
-					if not (not v134 or not box.RerollButton.Visible or box.RerollButton.BackgroundTransparency ~= 0) then
-						if rbc.reroll then
-							local reroll = rbc.reroll
-							local elapsed = os.clock() - reroll
-
-							if elapsed < 0.25 then
-								task.wait(0.25 - elapsed)
-							end
-						end
-
-						logger.log("Rerolling quests")
-						local rerollButton = box.RerollButton
-						local text = rerollButton.Text1.Text
-						local now = os.clock()
-						rbc.reroll = now
-						gameApi:Event("RoboBearReroll")
-
-						while not (text ~= rerollButton.Text1.Text or not (os.clock() - now < 2)) do
-							RunService.Heartbeat:Wait()
-						end
-
-						task.wait(0.25)
-						error("return", 0)
-					end
-
-					if rbc.questselect then
-						local questselect = rbc.questselect
-						local elapsed = os.clock() - questselect
-
-						if elapsed < 0.3 then
-							task.wait(0.3 - elapsed)
-						end
-					end
-
-					local now = os.clock()
-					rbc.questselect = now
-					gameApi:Event("RoboBearQuestSelect", questButtons[1].index)
-
-					while not (not questSelectScreen.Visible or not (os.clock() - now < 2)) do
-						RunService.Heartbeat:Wait()
-					end
-				end
-
-				local attempts = 0
-
-				while not (not (attempts < 5) or not beeSelectScreen.Visible) do
-					local v134 = nil
-					attempts += 1
-
-					for _, child in ipairs(beeSelectScreen.ButtonFrame:GetChildren()) do
-						if not (not string.find(child.Name, "Button") or not child.Visible) then
-							local text = child.Text1.Text
-							local beeLevel = tonumber(string.match(text, "%d+")) or 1
-							local isGifted = string.find(text, "★", 1, true) ~= nil
-							local beeName = string.gsub(string.gsub(string.gsub(text, "★ ", ""), " %(Lvl %d+%)", ""), " Bee", "")
-							local v138
-							if cfg.rbc.beeprioritiesenabled and type(cfg.rbc.beepriorities) == "table" then
-								v138 = tonumber(cfg.rbc.beepriorities[beeName]) or 51
-							else
-								v138 = rbc[string.lower(cfg.rbc.preset) .. "bees"][beeName]
-							end
-							local hasBeequip = string.find(child.Text2.Text, "Beequip: None") == nil
-							local hasMutation = string.find(child.Text2.Text, "Mutation: None") == nil
-
-							if not v134 or not (not v138 or not (v138 < v134.priority) and (v138 ~= v134.priority or not (not v134.gifted and isGifted or not v134.beequip and hasMutation or not v134.mutated and not v134.beequip and hasBeequip or not v134.mutated and not v134.beequip and not (v134.gifted ~= isGifted or not (v134.lvl < beeLevel))))) then
-								v134 = {
-									button = child,
-									index = tonumber(string.match(child.Name, "%d+")) or 1,
-									priority = v138 or 51,
-									beequip = hasMutation,
-									mutated = hasBeequip,
-									gifted = isGifted,
-									lvl = beeLevel,
-								}
-							end
-						end
-					end
-
-					if not (not cfg.rbc.rerollbees or not box.RerollButton.Visible or box.RerollButton.BackgroundTransparency ~= 0 or not (rbc.rerollbeesround ~= box.TitleBar.Title.Text or rbc.rerollbees < cfg.rbc.rerollbeesmax)) then
-						local foundBeeIcon = nil
-
-						for _, child in ipairs(rbc.frame.MainFrame.BeeLog:GetChildren()) do
-							if not (child.Name ~= "BIcon" or child.Image ~= "rbxassetid://11871422222") then
-								foundBeeIcon = true
-								break
-							end
-						end
-
-						if not foundBeeIcon then
-							if rbc.reroll then
-								local reroll = rbc.reroll
-								local sinceReroll = os.clock() - reroll
-
-								if sinceReroll < 0.25 then
-									task.wait(0.25 - sinceReroll)
-								end
-							end
-
-							logger.log("Rerolling bees")
-							local rerollButton = box.RerollButton
-							local text = rerollButton.Text1.Text
-							local now = os.clock()
-							rbc.reroll = now
-
-							if rbc.rerollbeesround ~= box.TitleBar.Title.Text then
-								rbc.rerollbees = 1
-							else
-								rbc.rerollbees = rbc.rerollbees and rbc.rerollbees + 1 or 1
-							end
-
-							rbc.rerollbeesround = box.TitleBar.Title.Text
+					if questSelectScreen.Visible then
+						local best, reroll = rbc.QuestChoice(challenge, round)
+						if not best then continue end
+						local button = box.RerollButton
+						if reroll and button.Visible and button.BackgroundTransparency == 0 then
+							if not rbc.MenuReady("reroll", 0.3) then continue end
+							local text = button.Text1.Text
+							rbc.reroll = os.clock()
+							logger.log("Rerolling quests")
 							gameApi:Event("RoboBearReroll")
-
-							while not (text ~= rerollButton.Text1.Text or not (os.clock() - now < 2)) do
-								RunService.Heartbeat:Wait()
-							end
-
-							task.wait(0.25)
-							error("return", 0)
-						end
-					end
-
-					if rbc.beeselect then
-						local beeselect = rbc.beeselect
-						local sinceBeeSelect = os.clock() - beeselect
-
-						if sinceBeeSelect < 0.3 then
-							task.wait(0.3 - sinceBeeSelect)
-						end
-					end
-
-					local text = rbc.frame.MainFrame.ActiveBeesTxt.Text
-					local now = os.clock()
-					rbc.beeselect = now
-					gameApi:Event("RoboBearBeeSelect", v134 and v134.index or 1)
-
-					while not (text ~= rbc.frame.MainFrame.ActiveBeesTxt.Text or not (os.clock() - now < 2)) do
-						RunService.Heartbeat:Wait()
-					end
-				end
-
-				if not (not upgradeSelectScreen.Visible or not cfg.rbc.cogupgrades and not cfg.rbc.upgradesenabled) then
-					local canRerollUpgrades = true
-
-					for _, child in ipairs(upgradeSelectScreen.ButtonFrame:GetChildren()) do
-						if not (not string.find(child.Name, "Button") or not child.Visible or not child.TextTitle.Visible) then
-							local pickUpgrade = cfg.rbc.cogupgrades and not child.FadeOut.Visible and findMatch(rbc.cogupgrades, child.TextTitle.Text)
-
-							if not pickUpgrade and not (not cfg.rbc.upgradesenabled or not cfg.rbc.upgrades) then
-								local roundNumber = tonumber(string.match(box.TitleBar.Title.Text, "%d+"))
-								local upgradeLevel = tonumber(string.match(child.TextTitle.Text, "LVL (%d+)"))
-								local upgradeName = string.gsub(string.gsub(string.match(child.TextTitle.Text, "%[.-%]") or "", "%[", ""), "%]", "")
-								local upgradeSettings = cfg.rbc.upgrades[upgradeName]
-
-								if not upgradeLevel or not roundNumber then
-									logger.warn("Failed to get info for", upgradeName, "Level:", upgradeLevel, "Round:", roundNumber)
-								elseif not (not upgradeSettings or not upgradeSettings[1] or not (not not (upgradeLevel <= upgradeSettings[3]) and (not upgradeSettings[4] or not upgradeSettings[4]["Round " .. roundNumber]))) then
-									if not child.FadeOut.Visible then
-										logger.log("Upgrading", upgradeName, "to level", upgradeLevel)
-										pickUpgrade = true
-									else
-										local lockButton = upgradeSelectScreen.LockFrame["Button" .. (tonumber(string.match(child.Name, "%d+")) or 1)]
-										canRerollUpgrades = nil
-
-										if not (lockButton.ImageTransparency == 0 or not upgradeSettings[2]) then
-											logger.log("Locking upgrade", upgradeName)
-											local now = os.clock()
-
-											while not (lockButton.ImageTransparency == 0 or not (os.clock() - now < 2)) do
-												input:pressButton(lockButton, true, true)
-											end
-										end
-									end
-								end
-							end
-
-							if pickUpgrade then
-								if rbc.upgrade then
-									local upgrade = rbc.upgrade
-									local sinceUpgrade = os.clock() - upgrade
-
-									if sinceUpgrade < 0.3 then
-										task.wait(0.3 - sinceUpgrade)
-									end
-								end
-
-								local now = os.clock()
-								rbc.upgrade = now
-								gameApi:Event("RoboBearUpgradeSelect", tonumber(string.match(child.Name, "%d+")) or 1)
-
-								while not (not child.Visible or not child.TextTitle.Visible or not (os.clock() - now < 2)) do
-									RunService.Heartbeat:Wait()
-								end
-							end
-						end
-					end
-
-					if not (not canRerollUpgrades or not cfg.rbc.rerollupgrades or not box.RerollButton.Visible or box.RerollButton.BackgroundTransparency ~= 0 or not (rbc.rerollupground ~= box.TitleBar.Title.Text or rbc.rerollupg < cfg.rbc.rerollupgmax)) then
-						if rbc.reroll then
-							local reroll = rbc.reroll
-							local sinceUpgradeReroll = os.clock() - reroll
-
-							if sinceUpgradeReroll < 0.25 then
-								task.wait(0.25 - sinceUpgradeReroll)
-							end
-						end
-
-						logger.log("Rerolling upgrades")
-						local rerollButton = box.RerollButton
-						local text = rerollButton.Text1.Text
-						local now = os.clock()
-						rbc.reroll = now
-
-						if rbc.rerollupground ~= box.TitleBar.Title.Text then
-							rbc.rerollupg = 1
+							rbc.MenuWait(questSelectScreen, function() return text ~= button.Text1.Text end)
 						else
-							rbc.rerollupg = rbc.rerollupg and rbc.rerollupg + 1 or 1
+							if not rbc.MenuReady("questselect", 0.3) then continue end
+							rbc.questselect = os.clock()
+							logger.log("Picked quest", best.index, best.reward, "cogs")
+							gameApi:Event("RoboBearQuestSelect", best.index)
+							rbc.MenuWait(questSelectScreen)
 						end
-
-						rbc.rerollupground = box.TitleBar.Title.Text
-						gameApi:Event("RoboBearReroll")
-
-						while not (text ~= rerollButton.Text1.Text or not (os.clock() - now < 2)) do
-							RunService.Heartbeat:Wait()
+						continue
+					elseif beeSelectScreen.Visible then
+						local best, lacksDigital = rbc.BeeChoice(challenge, data)
+						if not best then continue end
+						local button = box.RerollButton
+						local allowed, count = rbc.RerollBudget(round, rbc.RoundKey(rbc.rerollbeesround), rbc.rerollbees, cfg.rbc.rerollbeesmax)
+						if cfg.rbc.rerollbees and lacksDigital and allowed and button.Visible and button.BackgroundTransparency == 0 then
+							if not rbc.MenuReady("reroll", 0.3) then continue end
+							local text = button.Text1.Text
+							rbc.reroll = os.clock()
+							rbc.rerollbees, rbc.rerollbeesround = count, round
+							logger.log("Rerolling bees")
+							gameApi:Event("RoboBearReroll")
+							rbc.MenuWait(beeSelectScreen, function() return text ~= button.Text1.Text end)
+						else
+							if not rbc.MenuReady("beeselect", 0.3) then continue end
+							local text = rbc.frame.MainFrame.ActiveBeesTxt.Text
+							rbc.beeselect = os.clock()
+							gameApi:Event("RoboBearBeeSelect", best.index)
+							rbc.MenuWait(beeSelectScreen, function() return text ~= rbc.frame.MainFrame.ActiveBeesTxt.Text end)
 						end
-
-						task.wait(0.25)
-						error("return", 0)
+						continue
+					elseif upgradeSelectScreen.Visible then
+						local choice, canReroll, valid = rbc.UpgradeChoice(challenge, data, round)
+						if not valid then continue end
+						local button = box.RerollButton
+						if choice then
+							if choice.kind == "lock" then
+								local lock = upgradeSelectScreen.LockFrame:FindFirstChild("Button" .. choice.index)
+								if lock and lock.ImageTransparency ~= 0 then
+									if not rbc.MenuReady("upgradelock", 0.3) then continue end
+									rbc.upgradelock = os.clock()
+									input:pressButton(lock, true, true)
+									rbc.MenuWait(upgradeSelectScreen, function() return lock.ImageTransparency == 0 end)
+									continue
+								end
+							else
+								if not rbc.MenuReady("upgrade", 0.3) then continue end
+								rbc.upgrade = os.clock()
+								logger.log("Upgrading", choice.name, "to level", choice.level)
+								gameApi:Event("RoboBearUpgradeSelect", choice.index)
+								rbc.MenuWait(upgradeSelectScreen, function()
+									local latest = rbc.MenuSnapshot(box)
+									local offers = latest and latest.ActiveUpgradeOptions
+									local offer = type(offers) == "table" and offers[choice.index]
+									return offer == "None" or type(offer) == "table" and offer[1] ~= choice.name
+								end)
+								continue
+							end
+						end
+						local allowed, count = rbc.RerollBudget(round, rbc.RoundKey(rbc.rerollupground), rbc.rerollupg, cfg.rbc.rerollupgmax)
+						if canReroll and cfg.rbc.rerollupgrades and allowed and button.Visible and button.BackgroundTransparency == 0 then
+							if not rbc.MenuReady("reroll", 0.3) then continue end
+							local text = button.Text1.Text
+							rbc.reroll = os.clock()
+							rbc.rerollupg, rbc.rerollupground = count, round
+							logger.log("Rerolling upgrades")
+							gameApi:Event("RoboBearReroll")
+							rbc.MenuWait(upgradeSelectScreen, function() return text ~= button.Text1.Text end)
+							continue
+						end
 					end
 				end
 
@@ -62916,6 +62825,8 @@ do
 						end
 					end
 
+					if not cfg or not cfg.rbc.enabled or not rbc.frame.Visible or not startRoundButton.Visible then error("return", 0) end
+					visible = box.EndScreen.Visible
 					local now = os.clock()
 					rbc.starttime = now
 
