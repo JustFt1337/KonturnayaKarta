@@ -100,4 +100,20 @@ gameApi.Cache=function() return {RoboChallenges={ActiveChallenge={Round=6,RoundS
 eq(rbc.MenuSnapshot(box),nil)
 gameApi.Cache=function() error("synthetic failure") end
 eq(rbc.MenuSnapshot(box),nil)
+-- Active-round identity is independent of the menu title.
+gameApi.Cache=function() return {RoboChallenges={ActiveChallenge={Round=12,RoundState="Running"}}} end
+local live, _, liveRound = rbc.ChallengeSnapshot()
+eq(liveRound,12)
+eq(live.RoundState,"Running")
+eq(rbc.MenuSnapshot(box),nil)
+gameApi.Cache=function() return {RoboChallenges={ActiveChallenge={Round=nil,RoundState="Running"}}} end
+eq(rbc.ChallengeSnapshot(),nil)
+gameApi.Cache=nil
+eq(rbc.ChallengeSnapshot(),nil)
+up.ActiveUpgradeOptions={{"Orb",2}}
+up.ActiveUpgrades={}
+choice,canReroll,valid=rbc.UpgradeChoice(up,{Eggs={Cog=0}},5)
+eq(choice.kind,"lock")
+eq(canReroll,false)
+eq(valid,true)
 return count
