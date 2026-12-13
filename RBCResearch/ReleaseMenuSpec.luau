@@ -304,6 +304,74 @@ cfg.rbc.materials={Stinger={true,15,{},{}}}
 rbc.UseMaterials(5,nil,"goldcogs")
 eq(used.Stinger,2)
 eq(saves,5)
+do
+	local auraRule={true,2,{}, {},false,true,false,true}
+	local active={Materials={}}
+	local ctx={round=5,quests={Goo=true},buffs=active}
+	local function check(expected)
+		eq(due("Blue Extract",auraRule,ctx,879,1000),expected)
+	end
+	check(false)
+	active["Scorching Star Aura"]=true
+	check(false)
+	auraRule[7]=true
+	check(true)
+	active["Scorching Star Aura"]=nil
+	active["Pop Star Aura"]=true
+	check(true)
+	eq(due("Blue Extract",auraRule,ctx,880,1000),false)
+	active.Materials.BlueExtract=true
+	check(false)
+	active.Materials.BlueExtract=nil
+	active["Pop Star Aura"]=nil
+	active["Gummy Star Aura"]=true
+	check(true)
+	local previous=secureCall
+	secureCall=function(fn,name) return fn(name) end
+	local effect="Cloud Boost+"
+	gameApi.BuffInfo=function(name) return effect==name and 123 end
+	eq(due("Cloud Vial",auraRule,ctx,nil,1000),false)
+	effect="Cloud Boost"
+	eq(due("Cloud Vial",auraRule,ctx,nil,1000),false)
+	effect="Blue Extract"
+	eq(due("Cloud Vial",auraRule,ctx,nil,1000),true)
+	check(false)
+	gameApi.BuffInfo=function() error("unavailable") end
+	check(false)
+	gameApi.BuffInfo=nil
+	secureCall=previous
+	ctx.mobs={Cogturrets=true}
+	local sawOnly={true,15,{},{},true,false}
+	eq(due("Stinger",sawOnly,ctx,nil,1000),false)
+	ctx.starSaw=true
+	eq(due("Stinger",sawOnly,ctx,989,1000),true)
+
+	local group={rounds={["Round 5"]=true},materials={Oil={false,1},["Blue Extract"]=auraRule},
+		driverules={["White Drive"]={false,0,{},{}}}}
+	local settings=cfg.rbc
+	settings.materialgroups={["Group 1"]=group}
+	settings.materials=false
+	eq(rbc.HasMaterials(settings),true)
+	settings.usedrives={White=true}
+	eq(rbc.DriveRule(settings,"White",5)[1],false)
+	eq(rbc.DriveRule(settings,"White",6)[1],true)
+	buffs=active
+	rbc.UseMaterials(5,sunflower)
+	eq(used["Blue Extract"],1)
+	settings.materials={Oil={true,1},Glue={true,1},["Blue Extract"]={true,1}}
+	rbc.UseMaterials(5,sunflower)
+	eq(used.Glue,1)
+	eq(used.Oil,1)
+	settings.materialgroups["Group 2"]={rounds={["Round 5"]=true}}
+	eq(rbc.RoundGroup(settings,5),false)
+	eq(rbc.DriveRule(settings,"White",5),nil)
+	testRound.Round=6
+	rbc.UseMaterials(6,sunflower)
+	eq(used.Oil,2)
+	eq(used["Blue Extract"],1)
+	testRound.Round=5
+	settings.materialgroups=false
+end
 -- One-dimensional vector stand-in for short and uneven projectile paths.
 local mt = {}
 local function point(x) return setmetatable({x=x,Magnitude=math.abs(x)},mt) end
@@ -928,5 +996,86 @@ do
 	eq(rbcStep(),true)
 	eq(table.concat(events,","),"RoboBearReroll,RoboBearBeeSelect")
 	eq(rbc.rerollbees,1)
+end
+do
+	local profile={materialgroups=false,materials={Oil={true,5,{["Round 1"]=true}}}}
+	local api={env={config={rbc=profile},image=function() end},window={}}
+	local route, fields, values, apply, validate
+	api.window.ImageDropdown=function(_,rows,select)
+		local id=table.remove(route,1)
+		for _,row in rows do
+			if row.id==id then return select(row) end
+		end
+		error("Missing choice "..id)
+	end
+	local function copy(x)
+		if type(x)~="table" then return x end
+		local t={}
+		for k,v in pairs(x) do t[k]=copy(v) end
+		return t
+	end
+	form=function(_,title,read,write,build,guard)
+		fields,values,validate={},copy(read()),guard
+		local function field(name,t,k) fields[name]=function(v) t[k]=v end end
+		build({toggle=field,slider=field,section=function() end},values)
+		apply=function()
+			eq(guard(values),nil)
+			return write(values)
+		end
+	end
+	local function open(...)
+		route={...}
+		E.items(api,"RBC Groups",{"Oil"})
+		eq(#route,0)
+	end
+	open("Group 1")
+	eq(type(validate(values)),"string")
+	fields["Round 1"](true)
+	fields["Round 25"](true)
+	local rollback=apply()
+	eq(rbc.RoundGroup(profile,25),profile.materialgroups["Group 1"])
+	rollback()
+	eq(profile.materialgroups,false)
+	apply()
+	open("Group 2")
+	eq(fields["Round 1"],nil)
+	values.rounds["Round 1"]=true
+	eq(type(validate(values)),"string")
+	open("Group 1","materials","Oil")
+	eq(values.inherit,true)
+	eq(fields["Round 1"],nil)
+	fields["Use default rule (ignore settings below)"](false)
+	fields["Interval (minutes)"](2)
+	fields["Use after interval without an aura"](false)
+	fields["Pop Star"](true)
+	apply()
+	local group=rbc.RoundGroup(profile,1)
+	eq(group.materials.Oil[2],2)
+	eq(group.materials.Oil[5],false)
+	eq(group.materials.Oil[6],true)
+	eq(#group.materials.Oil,8)
+	eq(next(group.materials.Oil[3]),nil)
+	eq(profile.materials.Oil[2],5)
+	eq(profile.materials.Oil[3]["Round 1"],true)
+	open("Group 1","drives","Blue Drive")
+	fields["Use default rule (ignore settings below)"](false)
+	fields.Enabled(true)
+	apply()
+	eq(rbc.DriveRule(profile,"Blue",1)[1],true)
+	open("Group 1","rounds")
+	fields["Round 1"](false)
+	apply()
+	eq(rbc.RoundGroup(profile,1),nil)
+	eq(rbc.RoundGroup(profile,25).materials.Oil[2],2)
+	open("Group 1","materials","Oil")
+	fields["Use default rule (ignore settings below)"](true)
+	apply()
+	eq(rbc.RoundGroup(profile,25).materials.Oil,nil)
+	open("Group 1","rounds")
+	fields["Delete group and its rules"](true)
+	rollback=apply()
+	eq(rbc.RoundGroup(profile,25),nil)
+	rollback()
+	eq(rbc.DriveRule(profile,"Blue",25)[1],true)
 end
 return count

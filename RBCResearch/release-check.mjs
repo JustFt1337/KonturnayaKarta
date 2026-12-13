@@ -30,7 +30,7 @@ const uiBlock = source.slice(uiStart, uiEnd);
 const keys = new Set([...defaults.matchAll(/^\t\t(\w+) = /gm)].map(m => m[1]));
 const bound = new Set([...uiBlock.matchAll(/"rbc", "(\w+)"/g)].map(m => m[1]));
 for (const key of bound) if (!keys.has(key)) throw new Error("Unknown RBC control: " + key);
-const special = new Set(["beepriorities", "beepriorityrounds", "usedrives", "driverules", "materials", "upgrades"]);
+const special = new Set(["beepriorities", "beepriorityrounds", "usedrives", "driverules", "materials", "materialgroups", "upgrades"]);
 for (const key of keys) {
     if (!bound.has(key) && !special.has(key)) throw new Error("Unbound RBC setting: " + key);
 }

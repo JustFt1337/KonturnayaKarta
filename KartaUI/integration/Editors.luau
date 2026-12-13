@@ -73,7 +73,7 @@ function E.hive(api, config, key)
 	end)
 end
 -- A session owns only the relevant fragment. Unrelated profile changes are allowed.
-local function form(api, title, read, write, build)
+local function form(api, title, read, write, build, validate)
 	local w, p, a, h = panel(api, title, 490, 490)
 	local r = api.UI.SettingsRegistry.new()
 	r:Register({ id = "fragment", default = read() })
@@ -130,6 +130,13 @@ local function form(api, title, read, write, build)
 			errorLabel.Text = "Changed elsewhere. Reopen to edit."
 			return
 		end
+		if validate then
+			local problem = validate(values)
+			if problem then
+				errorLabel.Text = problem
+				return
+			end
+		end
 		session:Set("fragment", values)
 		local ok, msg = session:Apply()
 		if not ok then
@@ -166,11 +173,114 @@ local mobs = {
 	"Quest Mega Mechsquitoes",
 	"Cogturrets",
 }
-function E.items(api, kind, names, info)
+function E.groups(api, names)
+	local cfg = api.env.config.rbc
+	local groups = type(cfg.materialgroups) == "table" and cfg.materialgroups or {}
+	local function owner(round, except)
+		for id, group in pairs(groups) do
+			if id ~= except and type(group) == "table" and type(group.rounds) == "table" and group.rounds[round] then
+				return id
+			end
+		end
+	end
+	local rows, free = {}, nil
+	for i = 1, 25 do
+		local id = "Group " .. i
+		local group = groups[id]
+		if type(group) == "table" then
+			local numbers = {}
+			for n = 1, 25 do
+				if group.rounds and group.rounds["Round " .. n] then
+					table.insert(numbers, tostring(n))
+				end
+			end
+			table.insert(rows, { id = id, name = id .. "  ·  " .. table.concat(numbers, ", ") })
+		elseif not free then
+			free = id
+		end
+	end
+	if free then
+		for n = 1, 25 do
+			if not owner("Round " .. n) then
+				table.insert(rows, { id = free, name = "+ New group" })
+				break
+			end
+		end
+	end
+	api.window:ImageDropdown(rows, function(row)
+		local id = row.id
+		local group = groups[id]
+		local function edit()
+			local function read()
+				return { rounds = group and group.rounds or {}, remove = false }
+			end
+			local function validate(t)
+				if (cfg.materialgroups or groups) ~= groups or groups[id] ~= group then
+					return "Reopen the group list."
+				end
+				if t.remove then return end
+				local selected = false
+				for i = 1, 25 do
+					local k = "Round " .. i
+					if t.rounds[k] then
+						if owner(k, id) then return k .. " is already taken." end
+						selected = true
+					end
+				end
+				if not selected then return "Select at least one round." end
+			end
+			local function write(t)
+				local before = cfg.materialgroups
+				cfg.materialgroups = groups
+				if t.remove then
+					groups[id] = nil
+				else
+					groups[id] = table.clone(group or {})
+					groups[id].rounds = t.rounds
+				end
+				return function()
+					groups[id] = group
+					cfg.materialgroups = before
+				end
+			end
+			form(api, id, read, write, function(f, t)
+				if group then f.toggle("Delete group and its rules", t, "remove") end
+				f.section("Available rounds")
+				for i = 1, 25 do
+					local k = "Round " .. i
+					if not owner(k, id) then f.toggle(k, t.rounds, k) end
+				end
+			end, validate)
+		end
+		if not group then return edit() end
+		api.window:ImageDropdown({
+			{ id = "rounds", name = "Edit rounds or delete group" },
+			{ id = "materials", name = "Materials" },
+			{ id = "drives", name = "Drives" },
+		}, function(choice)
+			if choice.id == "rounds" then return edit() end
+			if choice.id == "drives" then
+				return E.items(api, "RBC Drives", { "Blue Drive", "Red Drive", "White Drive", "Glitched Drive" }, nil, id)
+			end
+			E.items(api, "RBC Materials", names, nil, id)
+		end, id, true)
+	end, "Material Round Groups", true)
+end
+function E.items(api, kind, names, info, groupId)
+	if kind == "RBC Groups" then return E.groups(api, names) end
 	local path = assert(namesByKind[kind], kind)
-	local cfg, key = api.env.config[path[1]], path[2]
+	local base, key = api.env.config[path[1]], path[2]
+	local cfg = base
+	if groupId then
+		cfg = base.materialgroups[groupId]
+		if not cfg then return end
+	end
+	local function override(n)
+		return type(cfg[key]) == "table" and cfg[key][n]
+	end
 	local function getItem(n)
-		local entry = type(cfg[key]) == "table" and cfg[key][n]
+		local entry = override(n)
+		if groupId and not entry and type(base[key]) == "table" then entry = base[key][n] end
 		if kind == "RBC Drives" and not entry then
 			local color = string.match(n, "^(%a+) Drive$")
 			local enabled = type(cfg.usedrives) == "table" and cfg.usedrives[color] == true
@@ -183,7 +293,7 @@ function E.items(api, kind, names, info)
 		local entry = getItem(n)
 		list[i] = {
 			id = n,
-			name = (entry and entry[1] and "✓  " or "") .. (info and info[n][1] or n),
+			name = (entry and entry[1] and "✓  " or "") .. (info and info[n][1] or n) .. (groupId and not override(n) and " (default)" or ""),
 			image = api.env.image("item", n),
 		}
 	end
@@ -192,13 +302,13 @@ function E.items(api, kind, names, info)
 		local stinger = n == "Stinger"
 		local spec = info and info[n]
 		local function read()
-			return { item = getItem(n) }
+			return { item = getItem(n), inherit = groupId and not override(n) or false }
 		end
 		local function write(t)
 			local before = cfg[key]
 			local item = before and before[n]
 			cfg[key] = before or {}
-			cfg[key][n] = t.item
+			cfg[key][n] = if t.inherit then nil else t.item
 			return function()
 				if before then
 					before[n] = item
@@ -206,7 +316,7 @@ function E.items(api, kind, names, info)
 				cfg[key] = before
 			end
 		end
-		form(api, spec and spec[1] or n, read, write, function(f, t)
+		form(api, groupId and (groupId .. " / " .. n) or spec and spec[1] or n, read, write, function(f, t)
 			local defaults = {
 				["BQs To Buy"] = { false, 0 },
 				["BQs To Delete"] = { false, 1, false },
@@ -217,6 +327,10 @@ function E.items(api, kind, names, info)
 			}
 			t.item = t.item or defaults[kind]
 			local v = t.item
+			if groupId then
+				f.toggle("Use default rule (ignore settings below)", t, "inherit")
+				v[3] = {}
+			end
 			f.toggle("Enabled", v, 1)
 			if spec then
 				f.slider("Minimum", v, 2, spec[2], spec[3], spec[2] < 1 and 0.01 or 1)
@@ -244,7 +358,15 @@ function E.items(api, kind, names, info)
 					f.toggle("Use at 5 with Digital regardless of quest", v, 6)
 					f.toggle("Reset to use multiple with Digital", v, 7)
 				else
+					v[3], v[4] = v[3] or {}, v[4] or {}
 					if not stinger then
+						if v[5] == nil then v[5] = true end
+						f.toggle("Use after interval without an aura", v, 5)
+						f.section("Otherwise require any selected aura")
+						for i, label in { "Pop Star", "Scorching Star", "Gummy Star" } do
+							v[i + 5] = v[i + 5] == true
+							f.toggle(label, v, i + 5)
+						end
 						f.slider((n == "Gumdrops" or n == "Snowflake") and "Interval (seconds)" or "Interval (minutes)", v, 2, 1, 60)
 					end
 				end
@@ -267,6 +389,8 @@ function E.items(api, kind, names, info)
 					allowed(4, { "Honey", "Blue Pollen", "Red Pollen", "White Pollen", "Goo",
 						"Convert Pollen", "Quest Cogmowers", "Quest Mechsquitoes", "Quest Mega Mechsquitoes" })
 				elseif stinger and not upgrade then
+					v[5], v[6] = v[5] == true, v[6] ~= false
+					f.toggle("Auto Stinger", v, 6)
 					f.toggle("Auto Star Saw", v, 5)
 					f.section("Mobs")
 					allowed(4, mobs)
@@ -274,12 +398,17 @@ function E.items(api, kind, names, info)
 					f.section("Quest types (any enabled)")
 					allowed(4, { "Honey", "Blue Pollen", "Red Pollen", "White Pollen", "Goo" })
 				end
+				if groupId then return end
 				local rounds = {}
 				for i = 1, 25 do
 					rounds[i] = "Round " .. i
 				end
 				f.section("Rounds")
 				allowed(upgrade and 4 or 3, rounds)
+			end
+		end, function()
+			if groupId and (not base.materialgroups or base.materialgroups[groupId] ~= cfg) then
+				return "Reopen the group list."
 			end
 		end)
 	end, kind, true)
