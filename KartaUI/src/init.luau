@@ -1,0 +1,119 @@
+local Core = require(script.Core)
+local Themes = require(script.Themes)
+local GlassMaterial = require(script.GlassMaterial)
+local Icons = require(script.Icons)
+local Layout = require(script.Layout)
+local Controls = require(script.Controls)
+local Overlays = require(script.Overlays)
+local Search = require(script.Search)
+local Appearance = require(script.Appearance)
+local KartaUI = {}
+function KartaUI:RegisterTheme(name: string, palette)
+	Themes.register(name, palette)
+end
+function KartaUI:CreateWindow(options)
+	options = options or {}
+	local make = Core.make
+	local w = Core.new(Themes, options)
+	GlassMaterial(w, make, options)
+	Icons(w, make)
+	local Node = Layout(w, make)
+	local row = Controls(w, make, Node)
+	Overlays(w, make, Node)
+	Appearance(w, make, Node, row)
+	local gui = make("ScreenGui", options.Parent or game.Players.LocalPlayer:WaitForChild("PlayerGui"), {
+		Name = "KartaUI",
+		DisplayOrder = 90,
+		ResetOnSpawn = false,
+		ScreenInsets = Enum.ScreenInsets.None,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	})
+	w.gui = gui
+	gui.Destroying:Once(function()
+		if not w.dead then
+			w:Destroy()
+		end
+	end)
+	local root = w:glass(gui, 0, 0, 720, 510, 40, "Background", "BackgroundEnd", 0, true)
+	root.Name = "Window"
+	w.root = root
+	root.AnchorPoint = Vector2.new(0.5, 0.5)
+	w.scale = make("UIScale", root)
+	local delta = Vector2.zero
+	function w:resize()
+		local size = gui.AbsoluteSize
+		local preferred = options.Size or Vector2.new(720, 510)
+		local scale = math.max(
+			0.1,
+			math.min(
+				(size.X - 18) / 720,
+				(size.Y - 18) / 510,
+				math.clamp(math.min(preferred.X / 720, preferred.Y / 510) * self.appearance.Scale, 0.45, 2)
+			)
+		)
+		self.scale.Scale = scale
+		local x = math.max(0, (size.X - 720 * scale) / 2)
+		local y = math.max(0, (size.Y - 510 * scale) / 2)
+		delta = Vector2.new(math.clamp(delta.X, -x, x), math.clamp(delta.Y, -y, y))
+		root.Position = UDim2.new(0.5, delta.X, 0.5, delta.Y)
+	end
+	w:listen(gui:GetPropertyChangedSignal("AbsoluteSize"), function()
+		w:resize()
+	end)
+	w:resize()
+	local contours = w:box(root, 0, 0, 720, 510)
+	contours.ZIndex = 0
+	w:contours(contours)
+	local header = w:glass(root, 38, 24, 644, 65, 21, "Glass", "Glass", 0.055)
+	header.Name = "Header"
+	local title = w:text(header, options.Title or "KARTA", 21, 0, 315, 65, 24, "Text", true)
+	title.Font = Enum.Font.BuilderSansExtraBold
+	local handle = w:box(header, 0, 0, 385, 65)
+	w:dragOn(handle, function(start)
+		local initial = delta
+		return function(pos)
+			delta = initial + Vector2.new(pos.X - start.X, pos.Y - start.Y)
+			w:resize()
+		end
+	end)
+	local search = w:box(header, 392, 18, 139, 29, 15, "Surface", 0.44)
+	w:rim(search)
+	w:icon(search, "Search", 10, 7, 15, "Muted")
+	w.search = w:text(search, "", 31, 0, 101, 29, 11, "Text", false, nil, true)
+	w.search.PlaceholderText = "Find a setting..."
+	Search(w, w.search)
+	w.body = w:glass(root, 38, 100, 644, 337, 23, "Surface", "Panel", 0.105)
+	w.body.Name = "Workspace"
+	w.title = w:text(w.body, "", 56, 15, 559, 45, 29, "Text", true)
+	w.dock = w:glass(root, 28, 450, 664, 45, 20, "Glass", "Glass", 0.16)
+	w.dock.Name = "Dock"
+	make("UIListLayout", w.dock, {
+		FillDirection = Enum.FillDirection.Horizontal,
+		VerticalAlignment = Enum.VerticalAlignment.Center,
+		HorizontalAlignment = Enum.HorizontalAlignment.Center,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Padding = UDim.new(0, 1),
+	})
+	function w:Minimize(value)
+		self.minimized = value
+		contours.Visible = not value
+		self:closePopup()
+		self.search.Text = ""
+		self.body.Visible = not value
+		self.dock.Visible = not value
+		self:animate(root, { Size = UDim2.fromOffset(720, value and 113 or 510) })
+	end
+	local function action(x, icon, fn)
+		local bg = w:box(header, x, 18, 29, 29, 9, "Surface", 0.38)
+		w:icon(bg, icon, 7, 7, 15, "Text")
+		w:button(bg, 0, 0, 29, 29, fn)
+	end
+	action(542, "Min", function()
+		w:Minimize(not w.minimized)
+	end)
+	action(578, "Close", function()
+		w:Destroy()
+	end)
+	return w
+end
+return KartaUI

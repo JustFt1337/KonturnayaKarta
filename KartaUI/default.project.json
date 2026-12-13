@@ -1,0 +1,14 @@
+{
+  "name": "KartaUI",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "KartaUI": { "$path": "src" }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "Showcase": { "$path": "examples/Showcase.client.luau" }
+      }
+    }
+  }
+}
