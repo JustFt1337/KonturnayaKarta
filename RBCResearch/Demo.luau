@@ -186,14 +186,17 @@ return function(UI, manifest)
 		local function rules(w, v)
 			v.rows.cap = w:Setting(v.host, "cap", 0, 0, v.width)
 			w:Action(v.host, "Edit draft", 0, 65, math.min(240, v.width), function()
+				if closed then return end
 				-- EditorHost opens an EditorSession against the same registry.
 				w:EditorHost("Level limit", function(p, draft, a)
+					if closed then return end
 					-- Consume taps on the interior before they reach the backdrop dismiss button.
 					w:button(p, 0, 0, a, 332, function() end, 22).ZIndex = 0
 					local n = w:label(p, tostring(draft:Get("cap")), 22, 75, a - 44, 54, "NumericValue")
 					w:Slider(p, 28, 158, a - 56, 1, 6, 1, function()
 						return draft:Get("cap")
 					end, function(value)
+						if closed then return end
 						draft:Set("cap", value)
 						n.Text = tostring(value)
 					end)
@@ -205,6 +208,7 @@ return function(UI, manifest)
 			local span = v.width / cols
 			for i, name in w.themes.Names do
 				w:Action(v.host, name, 4 + (i - 1) % cols * span, 8 + math.floor((i - 1) / cols) * 65, span - 9, function()
+					if closed then return end
 					w:SetTheme(name)
 				end, false, 55)
 			end
