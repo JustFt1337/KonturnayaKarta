@@ -23,15 +23,22 @@ const editorStart = editors.indexOf("local namesByKind = {");
 const editorEnd = editors.indexOf("local function suffix(", editorStart);
 if (editorStart < 0 || editorEnd <= editorStart) throw new Error("Missing item editor");
 const itemEditor = editors.slice(editorStart, editorEnd);
+const outsideFrom = source.indexOf("\ttoyUse.Outside = function(kind)");
+const outsideTo = source.indexOf("\n\tpickBoostedField = function", outsideFrom);
+const stackFrom = source.indexOf("\t\ttoyUse.CanDonate = function(name)");
+const stackTo = source.indexOf("\n\t\tlocal function discardStickers()", stackFrom);
+if (outsideFrom < 0 || outsideTo <= outsideFrom || stackFrom < 0 || stackTo <= stackFrom)
+    throw new Error("Missing RBC toy helpers");
+const toys = source.slice(outsideFrom, outsideTo) + "\n" + source.slice(stackFrom, stackTo);
 const vm = await LuauState.createAsync();
 try {
     vm.loadstring(source, "ReleaseCompileOnly", true);
     console.log("Release compiled (not executed)");
     const fixtures = readFileSync(new URL("./ReleaseMenuSpec.luau", import.meta.url), "utf8");
     const run = vm.loadstring(
-        "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal Vector3, distanceTo, goTo, task, secureCall, localPlayer\nrbc = {\n" +
+        "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\n" + toys + "\nrbc = {\n" +
         helpers + "\n" + handlers + "\nblue={'Pine Tree Forest'}, red={'Rose Field'}, white={'Sunflower Field'}, bluebees={Basic=7, Cool=8}, cogupgrades={'Credit'}}\n" +
-        "local controls, RunService, handleAmuletPopup\n" + controller + "\nlocal E, form = {}, nil\n" + itemEditor + "\n" + fixtures,
+        controller + "\nlocal E, form = {}, nil\n" + itemEditor + "\n" + fixtures,
         "ReleaseMenuSynthetic", true);
     const [count] = await run();
     console.log(count + " release menu assertions passed");

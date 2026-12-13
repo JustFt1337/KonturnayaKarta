@@ -545,6 +545,12 @@ local cfg = {
 		driverules = false,
 		goldcogmowers = true,
 		goldcogmax = 6,
+		boosters = false,
+		boostersrbc = false,
+		boostersround = 20,
+		stacker = false,
+		stackerrbc = false,
+		stackerround = 20,
 		trackmobs = false,
 		precise = false,
 		precisemin = 5,
@@ -1027,6 +1033,7 @@ gameApi.Setup = function(api)
 	api.StickerStack = require(ReplicatedStorage.StickerStack)
 	api.Quests = require(ReplicatedStorage.Quests)
 	api.BuffTile = require(ReplicatedStorage.Gui.TileDisplay.BuffTile).GetBuffTile
+	api.BuffInfo = require(ReplicatedStorage.Gui.TileDisplay.BuffTile).GetBuffInfo
 	api.MemoryMatch = require(ReplicatedStorage.Gui.MemoryMatch).RegisterTileSelected
 	api.LocalCollect = require(ReplicatedStorage.Collectors.LocalCollect).Run
 	api.LocalPlanters = require(ReplicatedStorage.LocalPlanters).CheckForNearbyHarvestablePlanters
@@ -1040,6 +1047,7 @@ gameApi.Setup = function(api)
 	api.BeeMutations = require(ReplicatedStorage.BeeStats.BeeMutations)
 	api.Amulets = require(game.ReplicatedStorage.Amulets).ModsDescription
 	api.StatModifiers = require(ReplicatedStorage.StatModifiers).Description
+	api.ModsBySource = require(ReplicatedStorage.StatModifiers).GetModsBySource
 	api.BeeStatMods = require(ReplicatedStorage.BeeStats.BeeStatMods).GetType
 	api.WaxTypes = require(game.ReplicatedStorage.WaxTypes).ByID
 	local activatables = ReplicatedStorage.Activatables
@@ -42526,7 +42534,15 @@ do
 		return topField, wanted
 	end
 
+	toyUse.Outside = function(kind)
+		local settings = cfg.rbc
+		if settings[kind] and settings[kind .. "rbc"] then return false end
+		local challenge = state.rbc and state.rbc.challenge
+		return not (settings.enabled and challenge and challenge.Visible and challenge.Position.X.Scale < 0.9)
+	end
+
 	pickBoostedField = function(v119, v120)
+		if v120 and not toyUse.Outside("boosters") then return end
 		if not v119 then
 			if not v120 then
 				local candidates = {}
@@ -46521,75 +46537,80 @@ do
 			input:closeEggMenu()
 		end
 
-		useToyTimed = function(label)
-			local ok = not toyUse.time[label]
+		toyUse.CanDonate = function(name)
+			return type(name) == "string" and name ~= "" and not string.find(name, "Star Sign", 1, true)
+				and not string.find(name, "Cub Skin", 1, true) and not string.find(name, "Hive Skin", 1, true)
+		end
 
-			if not ok then
-				local lastUse = toyUse.time[label]
-				ok = not (os.clock() - lastUse < 300)
+		toyUse.StackRemaining = function(now)
+			if type(gameApi.ModsBySource) ~= "function" then return 0 end
+			local ok, mods = pcall(function()
+				return secureCall(gameApi.ModsBySource, gameApi:Cache(), "Sticker Stack")
+			end)
+			if not ok or type(mods) ~= "table" then return 0 end
+			local remaining = 0
+			for _, mod in ipairs(mods) do
+				if type(mod) == "table" and type(mod.Start) == "number" and type(mod.Dur) == "number" then
+					remaining = math.max(remaining, mod.Start + mod.Dur - now)
+				end
 			end
+			return remaining
+		end
 
-			if ok then
-				if cfg.toys.stackmethod ~= "Tickets" or inventory:Has({ Ticket = 25 }) then
-					if cfg.toys.stackmethod ~= "Stickers" then
-						reportStatus(3)
-						logger.log("Doing Sticker Stacker")
-						goTo(workspace.Toys[label].Platform.Position, label)
-						toyUse.time[label] = os.clock()
-						gameApi:Event("StickerStackActivate", "Tickets")
-					else
-						local selectedCount = 0
-
-						if cfg.toys.stackselect then
-							for k in pairs(cfg.toys.stackselect) do
-								selectedCount += 1
-							end
-						end
-
-						if selectedCount == 0 then
-							controls["Auto Sticker Stacker"].Set(false)
-							ui.Notify("Auto Sticker Stacker", "No stickers selected")
-							return
-						end
-
-						local stickerFile = nil
-						local stickerName = nil
-						local donatableFiles = secureCall(gameApi.StickerStack.GetDonatableStickerFiles, gameApi:Cache())
-						if not donatableFiles then
-							toyUse.time[label] = os.clock()
-							return
-						end
-
-						for _, file in ipairs(donatableFiles) do
-							local typeName = secureCall(file.GetTypeName, file)
-
-							if typeName then
-								if not string.find(typeName, "Star Sign") then
-									if not string.find(typeName, "Cub Skin") then
-										if cfg.toys.stackselect[typeName] then
-											stickerName = typeName
-											stickerFile = file
-											break
-										end
-									end
-								end
-							end
-						end
-
-						if not stickerFile then
-							toyUse.time[label] = os.clock()
-							return
-						end
-						reportStatus(3)
-						logger.log("Doing Sticker Stacker (" .. stickerName .. ")")
-						goTo(workspace.Toys[label].Platform.Position, label)
-						toyUse.time[label] = os.clock()
-						gameApi:Event("StickerStackActivate", stickerFile)
+		useToyTimed = function(label, stillValid)
+			local now, last = os.clock(), toyUse.time[label]
+			if last and now - last < 300 or now < (toyUse.nextStackCheck or 0) then return end
+			local method = cfg.toys.stackmethod
+			if method ~= "Tickets" and method ~= "Stickers" then return end
+			local function ready()
+				if not cfg or not cfg.toys.stickerstacker or cfg.toys.stackmethod ~= method or buffs["Sticker Stacker"] then return false end
+				if stillValid then return stillValid() end
+				return toyUse.Outside("stacker")
+			end
+			if not ready() then return end
+			local remaining = toyUse.StackRemaining(os.time())
+			if remaining > 0 then
+				toyUse.nextStackCheck = now + math.min(remaining, 300)
+				return
+			end
+			toyUse.nextStackCheck = now + 5
+			local payment, stickerName
+			if method == "Tickets" then
+				if not inventory:Has({ Ticket = 25 }) then return end
+				payment = "Tickets"
+			else
+				local selected = cfg.toys.stackselect
+				if type(selected) ~= "table" or not next(selected) then
+					controls["Auto Sticker Stacker"].Set(false)
+					ui.Notify("Auto Sticker Stacker", "No stickers selected")
+					return
+				end
+				local files = secureCall(gameApi.StickerStack.GetDonatableStickerFiles, gameApi:Cache())
+				if type(files) ~= "table" then return end
+				for _, file in ipairs(files) do
+					local name = secureCall(file.GetTypeName, file)
+					if toyUse.CanDonate(name) and selected[name] then
+						payment, stickerName = file, name
+						break
 					end
-
+				end
+				if not payment then
+					toyUse.nextStackCheck = now + 60
 					return
 				end
 			end
+			reportStatus(3)
+			logger.log("Doing Sticker Stacker", stickerName or method)
+			goTo(workspace.Toys[label].Platform.Position, label)
+			if not ready() or toyUse.StackRemaining(os.time()) > 0 then return true end
+			if method == "Tickets" then
+				if not inventory:Has({ Ticket = 25 }) then return true end
+			elseif type(cfg.toys.stackselect) ~= "table" or not cfg.toys.stackselect[stickerName] then
+				return true
+			end
+			toyUse.time[label] = os.clock()
+			gameApi:Event("StickerStackActivate", payment)
+			return true
 		end
 
 		local function discardStickers()
@@ -55453,7 +55474,8 @@ do
 			["earn 2 goo badges to use the glue dispenser"] = "Auto Glue Dispenser",
 		}
 
-		toyUse.Do = function(toySelf, name, v141)
+		toyUse.Do = function(toySelf, name, v141, stillValid)
+			if not stillValid and string.find(name, "Field Booster", 1, true) and not toyUse.Outside("boosters") then return end
 			local toyObject, position2, toyText, toyColor, text2, matchedKey, timeText, timeDigits, hours, minutes, strippedText, colonCount, seconds, now, ok2, ok3, activateButton, text, v155, v156, v157, v158, v159, v160, v161, v162, v163, now2, v164, now3, options, now4, v166, v167, v168, minigameLayer, now5, GuiGrid, v169, now6, now7, ok4, result, now8, ok5, result2
 
 			if name == "Ant Pass Dispenser" or name == "Robo Pass Dispenser" then
@@ -55611,6 +55633,7 @@ do
 					goTo(position2 + Vector3.new(0, 10, 0))
 				end
 
+				if stillValid and not stillValid() then return end
 				if not input:pressActivateButton() then
 					logger.warn("Failed to activate", name)
 					toySelf.time[name] = os.clock()
@@ -55718,6 +55741,7 @@ do
 							end
 						end
 
+						if stillValid and not stillValid() then return end
 						secureCall(gameApi.Toys, localPlayer, toyObject)
 						now3 = os.clock()
 
@@ -56039,6 +56063,7 @@ do
 						goTo(position2 + Vector3.new(0, 10, 0))
 					end
 
+					if stillValid and not stillValid() then return end
 					if not input:pressActivateButton() then
 						logger.warn("Failed to activate", name)
 						toySelf.time[name] = os.clock()
@@ -56141,6 +56166,7 @@ do
 								end
 							end
 
+							if stillValid and not stillValid() then return end
 							secureCall(gameApi.Toys, localPlayer, toyObject)
 							now3 = os.clock()
 
@@ -56558,17 +56584,8 @@ do
 				toyUse:Do("Winter Memory Match")
 			end
 
-			if bees >= 15 and not (not cfg.toys.stickerstacker or buffs["Sticker Stacker"]) then
-				local ok3 = not toyUse.time["Sticker Stacker"]
-
-				if not ok3 then
-					local stickerStacker = toyUse.time["Sticker Stacker"]
-					ok3 = not not (os.clock() - stickerStacker > 60)
-				end
-
-				if ok3 then
-					useToyTimed("Sticker Stack")
-				end
+			if bees >= 15 and cfg.toys.stickerstacker and not buffs["Sticker Stacker"] and toyUse.Outside("stacker") then
+				useToyTimed("Sticker Stack")
 			end
 
 			if cfg.toys.discardstickers then
@@ -62486,7 +62503,130 @@ do
 			end
 			return best and { Field = best.Field, Pollen = best.Pollen } or { Pollen = preset }
 		end,
-		ResolveField = function(target, upgrades, settings, blocked)
+		CanPrepare = function()
+			return cfg and cfg.rbc.enabled and not rbc.frame.Visible
+				and not (rbc.challenge.Visible and rbc.challenge.Position.X.Scale < 0.9)
+		end,
+		EntryStatus = function()
+			local ok, data = pcall(gameApi.Cache, gameApi)
+			if not ok or type(data) ~= "table" or type(data.Eggs) ~= "table" or type(data.RoboChallenges) ~= "table" then return "wait" end
+			local active = data.RoboChallenges.ActiveChallenge
+			if type(active) == "table" then
+				if active.RoundState == "Running" then return "wait" end
+				return "resume"
+			end
+			local passes = data.Eggs.RoboPass
+			if passes == nil then passes = 0 end
+			if not rbc.ValidNumber(passes) or passes % 1 ~= 0 then return "wait" end
+			if passes > 0 then return "start" end
+			local tickets, cooldown = data.Eggs.Ticket, cfg.rbc.passcooldown
+			if cfg.rbc.buypass and state.bees >= 30 and rbc.ValidNumber(tickets) and tickets >= 50
+				and rbc.ValidNumber(cooldown) and (not rbc.pass or os.clock() - rbc.pass >= cooldown * 60) then
+				return "buy"
+			end
+			return "skip"
+		end,
+		BuyPass = function()
+			local function ready()
+				return rbc.CanPrepare() and rbc.EntryStatus() == "buy"
+			end
+			if os.clock() < (rbc.nextPassCheck or 0) or not ready() then return false end
+			rbc.nextPassCheck = os.clock() + 10
+			if not toyUse:Do("Robo Pass Dispenser", false, ready) then return false end
+			rbc.nextPassCheck = os.clock() + 30
+			inventory.time["Robo Pass"], inventory.time.Ticket = nil, nil
+			local deadline = os.clock() + 4
+			repeat
+				if not rbc.CanPrepare() then return false end
+				if rbc.EntryStatus() == "start" then
+					rbc.pass = os.clock()
+					rbc.nextPassCheck = nil
+					return true
+				end
+				task.wait(0.1)
+			until os.clock() >= deadline
+			return false
+		end,
+		NeedsPrecision = function(round)
+			local minimum = cfg.rbc.precisemin
+			if not cfg.rbc.precise or type(minimum) ~= "number" or not rbc.RoundKey(minimum)
+				or minimum > 1 and (not round or round < minimum) then return false end
+			if type(gameApi.BuffInfo) == "function" then
+				local ok, started, stacks = pcall(secureCall, gameApi.BuffInfo, "Precision")
+				if ok and rbc.ValidNumber(started) and rbc.ValidNumber(stacks) then
+					return stacks < 10 or os.time() - started > 30
+				end
+			end
+			local buff = buffs.Precision
+			return not buff or not buff.Text or buff.Text.Text ~= "x10" or not buff.Percent or buff.Percent.Size.Y.Scale < 0.5
+		end,
+		ToyEnabled = function(kind, round)
+			if not cfg or not cfg.rbc.enabled or not cfg.toys.enabled or not cfg.rbc[kind] then return false end
+			local minimum = cfg.rbc[kind .. "round"]
+			if type(minimum) ~= "number" or not rbc.RoundKey(minimum) or type(round) ~= "number" or not rbc.RoundKey(round) or round < minimum then return false end
+			if kind == "stacker" then return cfg.toys.stickerstacker == true end
+			return kind == "boosters" and cfg.boosters.enabled2 == true
+		end,
+		ToyReady = function(kind, round)
+			if not rbc.ToyEnabled(kind, round) or rbc.frame.Visible or not rbc.challenge.Visible or rbc.challenge.Position.X.Scale >= 0.9 then return false end
+			local live = rbc.RunningSnapshot(round)
+			return live ~= nil and rbc.RoundAction(cfg.rbc, live, round) == "play"
+		end,
+		StackerStep = function(round)
+			if not rbc.ToyEnabled("stacker", round) or state.bees < 15 or buffs["Sticker Stacker"] then return end
+			return useToyTimed("Sticker Stack", function() return rbc.ToyReady("stacker", round) end)
+		end,
+		BoostChoice = function(color, fields, available, settings, favorite, blocked)
+			local list = rbc[string.lower(color)]
+			if type(list) ~= "table" or type(fields) ~= "table" or not rbc.ValidNumber(settings.min) or settings.min < 1 then return nil, 0 end
+			local ranks = { ["Pepper Patch"]=3, ["Coconut Field"]=3, ["Pine Tree Forest"]=3, ["Rose Field"]=2, ["Strawberry Field"]=1 }
+			local best, amount, rank = nil, 0, 0
+			for _, name in ipairs(list) do
+				local buff = fields[name]
+				if not available[name] or not buff or not buff.Text or type(settings.fieldsblacklist) == "table" and settings.fieldsblacklist[name] then continue end
+				local text = buff.Text.Text
+				if type(text) ~= "string" then continue end
+				local combo = text == "" and 1 or tonumber(string.match(text, "^%s*[xX]?(%d+)%s*$"))
+				if not combo or combo < settings.min or combo > 4 or blocked(name) then continue end
+				local priority = name == favorite and 4 or ranks[name] or 0
+				if combo > amount or combo == amount and priority > rank then
+					best, amount, rank = name, combo, priority
+				end
+			end
+			return best, amount
+		end,
+		BoosterName = function(color, allowed, access)
+			if type(allowed) ~= "table" then return end
+			if color == "Blue" and access.bluehq and allowed["Blue Field Booster"] then return "Blue Field Booster" end
+			if color == "Red" and access.redhq and access.bees >= 15 and allowed["Red Field Booster"] then return "Red Field Booster" end
+			if color == "White" and access.bees >= 25 and allowed["Field Booster"] then return "Field Booster" end
+		end,
+		BoosterStep = function(target, round, upgrades)
+			if not rbc.ToyEnabled("boosters", round) or rbc.RequiredField(target, upgrades, cfg.rbc) then return end
+			local function blocked(name)
+				return name == "Stump Field" and not mobCooldown(monsterSpawners.StumpSnail)
+					or name == "Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab)
+					or name == "Mountain Top Field" and tracked.mondo
+			end
+			local settings = cfg.boosters
+			local best, amount = rbc.BoostChoice(target.Pollen, buffs.Fields, availableFields, settings, cfg.autofarm.field1, blocked)
+			local name = rbc.BoosterName(target.Pollen, settings.allowed, state)
+			if not name or not rbc.ValidNumber(settings.wanted) or amount >= settings.wanted then return best end
+			local now = os.clock()
+			rbc.boosterChecks = rbc.boosterChecks or {}
+			if now < (rbc.boosterChecks[name] or 0) then return best end
+			rbc.boosterChecks[name] = now + 5
+			local function ready()
+				return rbc.ToyReady("boosters", round) and rbc.BoosterName(target.Pollen, cfg.boosters.allowed, state) == name
+			end
+			if ready() and toyUse:Do(name, true, ready) == true and ready() then
+				rbc.boosterChecks[name] = now + 30
+				toyUse:Do(name, false, ready)
+				return nil, true
+			end
+			return best
+		end,
+		RequiredField = function(target, upgrades, settings)
 			if target.Field then return target.Field end
 			local color = target.Pollen
 			local home = { Red = "Mushroom Field", Blue = "Blue Flower Field", White = "Dandelion Field" }
@@ -62500,6 +62640,13 @@ do
 					end
 				end
 			end
+		end,
+		ResolveField = function(target, upgrades, settings, blocked, boosted)
+			local required = rbc.RequiredField(target, upgrades, settings)
+			if required then return required end
+			local color = target.Pollen
+			if color ~= "Red" and color ~= "Blue" and color ~= "White" then return end
+			if boosted then return boosted end
 			local field = settings["best" .. string.lower(color) .. "field"]
 			if field == "Stump Field" and blocked("StumpSnail") then return "Pine Tree Forest" end
 			if field == "Coconut Field" and blocked("CoconutCrab") then return "Spider Field" end
@@ -62693,10 +62840,7 @@ do
 		frame = localPlayer.PlayerGui.ScreenGui.RoboBearPrompt,
 		challenge = localPlayer.PlayerGui.ScreenGui.ChallengeInfo.RBChallengeInfo,
 		BuyDrives = function()
-			local function ready()
-				return cfg and cfg.rbc.enabled and not rbc.frame.Visible
-					and not (rbc.challenge.Visible and rbc.challenge.Position.X.Scale < 0.9)
-			end
+			local ready = rbc.CanPrepare
 			local shop = Vector3.new(-473, 61, 111)
 			local expectedBalance
 			-- Four stacks of five. Never repeat an unconfirmed purchase.
@@ -63074,9 +63218,10 @@ do
 			end
 		end
 
-		local between
-		if cfg.rbc.disableroundend and not rbc.frame.Visible and not (rbc.challenge.Visible and rbc.challenge.Position.X.Scale < 0.9) then
-			between = rbc.BetweenRoundsAction()
+		local between, entry
+		if rbc.CanPrepare() then
+			if cfg.rbc.disableroundend then between = rbc.BetweenRoundsAction() end
+			entry = rbc.EntryStatus()
 		end
 		if rbc.frame.Visible then
 			local box = rbc.frame.MainFrame.Box
@@ -63257,19 +63402,6 @@ do
 			end
 			if action ~= "play" then return end
 
-			if not (not cfg.toys.stickerstacker or not (not not (state.bees >= 15) and not buffs["Sticker Stacker"])) then
-				local ok3 = not toyUse.time["Sticker Stacker"]
-
-				if not ok3 then
-					local stickerStacker = toyUse.time["Sticker Stacker"]
-					ok3 = not not (os.clock() - stickerStacker > 30)
-				end
-
-				if ok3 then
-					useToyTimed("Sticker Stack")
-				end
-			end
-
 			local now = os.clock()
 
 			while true do
@@ -63305,28 +63437,18 @@ do
 							task.wait(0.15)
 							continue
 						end
+						if rbc.StackerStep(currentRound) then continue end
 						if rbc.DriveStep(currentRound, live, data, groups) then continue end
 						local cogmowerTask = #groups.cogs > 0
 						if not rbc:HandleCogmowers(cogmowerTask, currentRound) then
 							if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
-								if not (not cfg.toys.stickerstacker or not (not not (state.bees >= 15) and not buffs["Sticker Stacker"])) then
-									local ok4 = not toyUse.time["Sticker Stacker"]
-
-									if not ok4 then
-										local stickerStacker = toyUse.time["Sticker Stacker"]
-										ok4 = not not (os.clock() - stickerStacker > 30)
-									end
-
-									if ok4 then
-										useToyTimed("Sticker Stack")
-									end
-								end
-
 								local target = rbc.TaskTarget(groups, cfg.rbc.preset)
 								if not target then error("return", 0) end
+								local boosted, travelled = rbc.BoosterStep(target, currentRound, live.ActiveUpgrades)
+								if travelled then continue end
 								target.Field = rbc.ResolveField(target, live.ActiveUpgrades, cfg.rbc, function(name)
 									return not mobCooldown(monsterSpawners[name])
-								end)
+								end, boosted)
 								if type(target.Field) ~= "string" or not availableFields[target.Field] then error("return", 0) end
 								local mask, tool = rbc.RoundEquipment(target, cfg.rbc, currentRound)
 								if mask or tool then
@@ -63464,7 +63586,10 @@ do
 			disableRBC()
 			rbc.DefaultMask()
 			return
-		elseif inventory:Has({ ["Robo Pass"] = 1 }, true) or inventory:Has({ Cog = 1 }) then
+		elseif entry == "wait" then
+			task.wait(0.1)
+			return
+		elseif entry == "resume" or entry == "start" then
 			if not (not cfg.combat.killcrab or state.bees ~= 35) then
 				local ok2 = not toyUse.time.crab
 
@@ -63519,23 +63644,20 @@ do
 				end
 			end
 
-			if cfg.rbc.precise then
-				local activeChallenge = gameApi:Cache({ "RoboChallenges", "ActiveChallenge" })
-				local precision = buffs.Precision
-
-				if (cfg.rbc.precisemin == 1 or not (not activeChallenge or not (cfg.rbc.precisemin <= activeChallenge.Round))) and (not precision or precision.Text.Text ~= "x10" or precision.Percent.Size.Y.Scale < 0.5) then
+			if not rbc.CanPrepare() then return end
+			if cfg.rbc.precise and availableFields["Rose Field"] then
+				local active = gameApi:Cache({ "RoboChallenges", "ActiveChallenge" })
+				local prepRound = type(active) == "table" and rbc.RoundKey(active.Round)
+				if rbc.NeedsPrecision(prepRound) then
 					logger.log("Maintaining 10x Precision")
 					setField("Rose Field")
 					local now = os.clock()
-
-					while not (not (os.clock() - now < 90) or not (not buffs.Precision or buffs.Precision.Text.Text ~= "x10" or buffs.Precision.Percent.Size.Y.Scale < 0.5)) do
-						if not RunService.Heartbeat:Wait() then
-							break
-						end
-
+					while rbc.CanPrepare() and os.clock() - now < 90 and rbc.NeedsPrecision(prepRound) do
+						if not RunService.Heartbeat:Wait() or not rbc.CanPrepare() then return end
 						if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
 							reportStatus(1, "Rose Field")
 							goToField()
+							if not rbc.CanPrepare() then return end
 
 							if cfg.combat.avoidmobs then
 								getAggroMobs()
@@ -63557,29 +63679,34 @@ do
 				end
 			end
 
+			if not rbc.CanPrepare() or rbc.EntryStatus() ~= entry then return end
 			rbc.BuyDrives()
-			if not cfg or not cfg.rbc.enabled or rbc.frame.Visible or rbc.challenge.Visible and rbc.challenge.Position.X.Scale < 0.9 then return end
+			if not rbc.CanPrepare() or rbc.EntryStatus() ~= entry then return end
 
 			local dialog = gameGui.Dialog
 			local roboBear = workspace.NPCs["Robo Bear"]
 			goTo(roboBear.Platform.Position, "Robo Bear")
+			if not rbc.CanPrepare() then return end
 
 			if not (not rbc.frame.Visible and (not rewardsPopUp.Visible or not string.find(rewardsPopUp.AmuletFrame.Title.Text, "Cog Amulet"))) then
 				handleAmuletPopup(rbc.frame)
 			end
 
+			if not rbc.CanPrepare() then return end
 			input:open(dialog, "Robo Bear", "NPCs", roboBear)
+			if not rbc.CanPrepare() then return end
 			local optionFrame = dialog.OptionFrame
 
 			if not (not optionFrame.Visible or not optionFrame.Option2.Visible) then
 				input:pressButton(optionFrame.Option2, true, true)
 				local now = os.clock()
 
-				while not string.find(dialog.TextBox.Text, "BEEP") and not string.find(dialog.TextBox.Text, "Welcome User") and os.clock() - now < 2 do
+				while rbc.CanPrepare() and not string.find(dialog.TextBox.Text, "BEEP") and not string.find(dialog.TextBox.Text, "Welcome User") and os.clock() - now < 2 do
 					RunService.Heartbeat:Wait()
 				end
 			end
 
+			if not rbc.CanPrepare() then return end
 			if not string.find(dialog.TextBox.Text, "BEEP") and not string.find(dialog.TextBox.Text, "Welcome User") then
 				controls["Auto RBC"].Set(false)
 				skipDialog(dialog, true)
@@ -63588,7 +63715,7 @@ do
 				local optionFrame2 = dialog.OptionFrame
 				local now = os.clock()
 
-				while not (not dialog.Visible or not (os.clock() - now < 10)) do
+				while rbc.CanPrepare() and dialog.Visible and os.clock() - now < 10 do
 					if not optionFrame2.Visible then
 						local incrementDialogue = localPlayer.PlayerGui.Camera.Controllers.NPC.IncrementDialogue
 						secureCall(incrementDialogue.Invoke, incrementDialogue)
@@ -63600,7 +63727,7 @@ do
 
 				local now2 = os.clock()
 
-				while not rbc.frame.Visible and os.clock() - now2 < 2 do
+				while rbc.CanPrepare() and os.clock() - now2 < 2 do
 					RunService.Heartbeat:Wait()
 				end
 
@@ -63609,33 +63736,10 @@ do
 					return true
 				end
 			end
-		elseif not cfg.rbc.buypass or not (state.bees >= 30) then
-			if not (not cfg.rbc.mask and not cfg.rbc.tool) then
-				rbc.DefaultMask()
-			end
-		else
-			local ok = cfg.rbc.passcooldown == 0 or not rbc.pass
-
-			if not ok then
-				local pass = rbc.pass
-				ok = cfg.rbc.passcooldown * 60 < os.clock() - pass
-			end
-
-			if ok then
-				if not inventory:Has({ Ticket = 50, ["Robo Pass"] = "lessthan10" }) or not toyUse:Do("Robo Pass Dispenser") then
-					if not (not cfg.rbc.mask and not cfg.rbc.tool) then
-						rbc.DefaultMask()
-					end
-				else
-					inventory.time["Robo Pass"] = nil
-					inventory.time.Ticket = nil
-					rbc.pass = os.clock()
-					task.wait(0.2)
-					return true
-				end
-			elseif not (not cfg.rbc.mask and not cfg.rbc.tool) then
-				rbc.DefaultMask()
-			end
+		elseif entry == "buy" and rbc.BuyPass() then
+			return true
+		elseif cfg and cfg.rbc.enabled and (cfg.rbc.mask or cfg.rbc.tool) then
+			rbc.DefaultMask()
 		end
 	end
 
@@ -67259,7 +67363,7 @@ which bees and get all 3 targets if
 					for _, stickerFile in ipairs(stickerFiles) do
 						local stickerType = secureCall(stickerFile.GetTypeName, stickerFile)
 
-						if not (not stickerType or not (not string.find(stickerType, "Star Sign") and not string.find(stickerType, "Cub Skin"))) then
+						if toyUse.CanDonate(stickerType) then
 							cfg.toys.stackselect[stickerType] = true
 							saveConfig()
 							foundAny = true
@@ -67925,6 +68029,14 @@ which bees and get all 3 targets if
 				controls["Auto RBC"] = rbcFolder.AddSwitch("Auto RBC", nil, "rbc", "enabled")
 				local rbcBeePriorityFolder = controls.rbc.AddFolder("Bee Priorities", true)
 				-- Keep every RBC folder alive: controls below are added to these folders.
+				local rbcToys = controls.rbc.AddFolder("Toys", true)
+				rbcToys.AddSwitch("Auto Boosters", nil, "rbc", "boosters", { Tooltip = "Requires Toys and Auto Boosters. Uses allowed field boosters matching the quest color." })
+				rbcToys.AddSwitch("Only Use Boosters During RBC", nil, "rbc", "boostersrbc")
+				rbcToys.AddSlider("First Booster Round", nil, 1, 25, "rbc", "boostersround", { Left = true })
+				rbcToys.AddSwitch("Auto Sticker Stacker", nil, "rbc", "stacker", { Tooltip = "Requires Toys and Auto Sticker Stacker. Uses your selected stack method." })
+				rbcToys.AddSwitch("Only Use Stacker During RBC", nil, "rbc", "stackerrbc")
+				rbcToys.AddSlider("First Stacker Round", nil, 1, 25, "rbc", "stackerround", { Left = true })
+				rbcToys.Toggle(true, true)
 				local rbcQuestFolder = controls.rbc.AddFolder("Quest Settings", true)
 				local rbcUpgradeFolder = controls.rbc.AddFolder("Upgrade Settings", true)
 				local rbcEquipmentFolder = controls.rbc.AddFolder("Equipment Settings", true)

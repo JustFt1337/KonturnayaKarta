@@ -614,4 +614,194 @@ eq(sentEvents[3],"RoboBearClaimRewards")
 eq(#sentEvents,3)
 eq(handled,1)
 eq(limits.enabled,false)
+-- RBC toy settings and the real stacker handler, with fake travel and payments.
+do
+	local round={RoundState="Running",Round=20}
+	gameApi.Cache=function() return {RoboChallenges={ActiveChallenge=round}} end
+	cfg.rbc={enabled=true,boosters=true,boostersround=20,stacker=true,stackerround=20}
+	cfg.toys={enabled=true,stickerstacker=true,stackmethod="Tickets"}
+	cfg.boosters={enabled2=true,min=2,wanted=3,allowed={["Blue Field Booster"]=true}}
+	cfg.autofarm={field1="Bamboo Field"}
+	state.bees,state.bluehq,state.redhq,state.rbc=35,true,true,rbc
+	rbc.challenge.Visible=true
+	rbc.frame.Visible=false
+	eq(rbc.ToyEnabled("stacker",19),false)
+	eq(rbc.ToyEnabled("stacker",20),true)
+	eq(rbc.ToyEnabled("boosters",19),false)
+	eq(rbc.ToyEnabled("boosters",20),true)
+	cfg.toys.enabled=false
+	eq(rbc.ToyEnabled("stacker",20),false)
+	eq(rbc.ToyEnabled("boosters",20),false)
+	cfg.toys.enabled=true
+	cfg.boosters.enabled2=false
+	eq(rbc.ToyEnabled("boosters",20),false)
+	cfg.boosters.enabled2=true
+	eq(toyUse.Outside("stacker"),false)
+	rbc.challenge.Visible=false
+	eq(toyUse.Outside("stacker"),true)
+	cfg.rbc.stackerrbc,cfg.rbc.boostersrbc=true,true
+	eq(toyUse.Outside("stacker"),false)
+	eq(toyUse.Outside("boosters"),false)
+	cfg.rbc.boosters=false
+	eq(toyUse.Outside("boosters"),true)
+	cfg.rbc.boosters=true
+	rbc.challenge.Visible=true
+	eq(toyUse.CanDonate("Aries Star Sign"),false)
+	eq(toyUse.CanDonate("Brown Cub Skin"),false)
+	eq(toyUse.CanDonate("Red Hive Skin"),false)
+	eq(toyUse.CanDonate("Small Dandelion"),true)
+	local mods={{Start=100,Dur=50},{Start=90,Dur=70}}
+	gameApi.ModsBySource=function(_,source)
+		assert(source=="Sticker Stack")
+		return mods
+	end
+	secureCall=function(fn,...) return fn(...) end
+	eq(toyUse.StackRemaining(110),50)
+	eq(toyUse.StackRemaining(170),0)
+	workspace={Toys={["Sticker Stack"]={Platform={Position="stack"}}}}
+	availableFields={["Pine Tree Forest"]=true,["Bamboo Field"]=true,["Stump Field"]=true,["Mountain Top Field"]=true}
+	toyUse.time={}
+	local payments,trips={},0
+	gameApi.Event=function(_,event,payment)
+		assert(event=="StickerStackActivate")
+		table.insert(payments,payment)
+	end
+	reportStatus=function() end
+	inventory.Has=function(_,items) return items.Ticket==25 end
+	goTo=function() trips+=1 round.Round=21 end
+	mods={{Start=os.time(),Dur=300}}
+	rbc.StackerStep(20)
+	eq(trips,0)
+	mods={}
+	toyUse.nextStackCheck=nil
+	eq(rbc.StackerStep(20),true)
+	eq(trips,1)
+	eq(#payments,0)
+	round.Round=20
+	toyUse.nextStackCheck=nil
+	goTo=function() trips+=1 end
+	eq(rbc.StackerStep(20),true)
+	eq(payments[1],"Tickets")
+	rbc.StackerStep(20)
+	eq(trips,2)
+	toyUse.nextStackCheck=nil
+	toyUse.time={}
+	cfg.toys.stackmethod="Stickers"
+	cfg.toys.stackselect={["Blue Hive Skin"]=true,["Small Dandelion"]=true}
+	local skin={GetTypeName=function() return "Blue Hive Skin" end}
+	local sticker={GetTypeName=function() return "Small Dandelion" end}
+	gameApi.StickerStack={GetDonatableStickerFiles=function() return {skin,sticker} end}
+	eq(rbc.StackerStep(20),true)
+	eq(payments[2],sticker)
+	toyUse.time={}
+	toyUse.nextStackCheck=nil
+	goTo=function() cfg.toys.stackselect["Small Dandelion"]=nil end
+	rbc.StackerStep(20)
+	eq(#payments,2)
+
+	-- Candidate filtering and R6 tie-breaking, including fallback to Homepage.
+	rbc.blue={"Blue Flower Field","Bamboo Field","Stump Field","Pine Tree Forest","Mountain Top Field"}
+	local function tile(text) return {Text={Text=text}} end
+	buffs.Fields={["Bamboo Field"]=tile("x2"),["Pine Tree Forest"]=tile("x2"),
+		["Stump Field"]=tile("x4"),["Mountain Top Field"]=tile("x4"),["Rose Field"]=tile("x4")}
+	monsterSpawners={StumpSnail="snail"}
+	mobCooldown=function() return false end
+	tracked.mondo=true
+	local attempts,activations=0,0
+	toyUse.Do=function(_,name,probe,valid)
+		assert(name=="Blue Field Booster")
+		if probe then attempts+=1 return true end
+		if valid() then activations+=1 end
+	end
+	local colorTarget={Pollen="Blue"}
+	local forced={Field="Pine Tree Forest",Pollen="Blue"}
+	eq(rbc.BoosterStep(forced,20),nil)
+	eq(rbc.BoosterStep(colorTarget,19),nil)
+	cfg.rbc.homepage,cfg.rbc.homepagemin=true,2
+	eq(rbc.BoosterStep(colorTarget,20,{{"Homepage",2}}),nil)
+	eq(attempts,0)
+	local chosen,travelled=rbc.BoosterStep(colorTarget,20)
+	eq(travelled,true)
+	eq(activations,1)
+	eq(rbc.BoosterStep(colorTarget,20),"Bamboo Field")
+	eq(attempts,1)
+	cfg.autofarm.field1="Sunflower Field"
+	eq(rbc.BoosterStep(colorTarget,20),"Pine Tree Forest")
+	cfg.boosters.fieldsblacklist={["Pine Tree Forest"]=true}
+	eq(rbc.BoosterStep(colorTarget,20),"Bamboo Field")
+	buffs.Fields["Bamboo Field"]=tile("x1")
+	eq(rbc.BoosterStep(colorTarget,20),nil)
+	tracked.mondo=false
+	rbc.boosterChecks=nil
+	eq(rbc.BoosterStep(colorTarget,20),"Mountain Top Field")
+	eq(attempts,1)
+	eq(rbc.ResolveField(forced,nil,cfg.rbc,nil,"Bamboo Field"),"Pine Tree Forest")
+	eq(rbc.ResolveField(colorTarget,{{"Homepage",2}},cfg.rbc,nil,"Bamboo Field"),"Blue Flower Field")
+	eq(rbc.ResolveField(colorTarget,nil,cfg.rbc,nil,"Bamboo Field"),"Bamboo Field")
+	eq(rbc.BoosterName("Red",{["Red Field Booster"]=true},state),"Red Field Booster")
+	eq(rbc.BoosterName("White",{["Field Booster"]=true},state),"Field Booster")
+	eq(rbc.BoosterName("White",{["Field Booster"]=true},{bees=24}),nil)
+	eq(rbc.BoosterName("Blue",false,state),nil)
+end
+do
+	local data={Eggs={Ticket=50,Cog=100},RoboChallenges={}}
+	gameApi.Cache=function() return data end
+	cfg.rbc={enabled=true,buypass=true,passcooldown=10,precise=true,precisemin=5}
+	state.bees=30
+	rbc.frame.Visible=false
+	rbc.challenge.Visible=false
+	eq(rbc.EntryStatus(),"buy")
+	data.Eggs.Ticket=49
+	eq(rbc.EntryStatus(),"skip")
+	data.Eggs.Ticket=50
+	state.bees=29
+	eq(rbc.EntryStatus(),"skip")
+	state.bees=30
+	data.RoboChallenges.ActiveChallenge={RoundState="Menu"}
+	eq(rbc.EntryStatus(),"resume")
+	data.RoboChallenges.ActiveChallenge.RoundState="Running"
+	eq(rbc.EntryStatus(),"wait")
+	data.RoboChallenges.ActiveChallenge=nil
+	data.Eggs.RoboPass=1
+	eq(rbc.EntryStatus(),"start")
+	data.Eggs.RoboPass=nil
+	local attempts,waited=0,0
+	toyUse.Do=function(_,name,_,ready)
+		assert(name=="Robo Pass Dispenser" and ready())
+		attempts+=1
+		return true
+	end
+	task.wait=function()
+		waited+=1
+		if waited==3 then data.Eggs.RoboPass=1 end
+		assert(waited<=3)
+	end
+	eq(rbc.BuyPass(),true)
+	eq(attempts,1)
+	eq(waited,3)
+	data.Eggs.RoboPass=0
+	eq(rbc.EntryStatus(),"skip")
+	rbc.pass=nil
+	task.wait=function() cfg.rbc.enabled=false end
+	eq(rbc.BuyPass(),false)
+	eq(rbc.pass,nil)
+	cfg.rbc.enabled=true
+	eq(rbc.BuyPass(),false)
+	eq(attempts,2)
+	gameApi.BuffInfo=function() return os.time()-10,10 end
+	eq(rbc.NeedsPrecision(5),false)
+	gameApi.BuffInfo=function() return os.time()-40,10 end
+	eq(rbc.NeedsPrecision(5),true)
+	eq(rbc.NeedsPrecision(4),false)
+	eq(rbc.NeedsPrecision(nil),false)
+	cfg.rbc.precisemin=1
+	eq(rbc.NeedsPrecision(nil),true)
+	gameApi.BuffInfo=function() return os.time(),9 end
+	eq(rbc.NeedsPrecision(5),true)
+	gameApi.BuffInfo=nil
+	buffs.Precision={Text={Text="x10"},Percent={Size={Y={Scale=0.6}}}}
+	eq(rbc.NeedsPrecision(5),false)
+	buffs.Precision.Percent.Size.Y.Scale=0.4
+	eq(rbc.NeedsPrecision(5),true)
+end
 return count
