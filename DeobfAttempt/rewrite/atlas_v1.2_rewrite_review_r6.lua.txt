@@ -53,7 +53,7 @@ local Events, u61, configSettings, activePresetName, mergePresetSettings, Positi
 local u70, t14, t15, t16, v74, t17, t18, t19, v78, t20
 local u80, u81, u82, t21, t22, vector2, vector22, vector23, vector24, tweenInfo
 local u90, u91, u92, t23, color3, color32, color33, color34, ImageLabel, v99
-local color35, v101, Frame
+local color35, attachDraggableTitleBar, Frame
 
 do
 	local Instance_ = Instance
@@ -61964,16 +61964,16 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 		v99 = ScreenGui.AbsoluteSize.X >= 850 and ScreenGui.AbsoluteSize.Y >= 500
 		color35 = Color3.fromRGB(41, 74, 122)
 		v99 = _G.desktop or v99
-		v101 = function(p495, p496, p497, p498)
+		attachDraggableTitleBar = function(parentWindow, windowTitle, onVisibilityChanged, excludeFromTheme)
 			local clone = uiTemplates.bar:Clone()
-			local Position2
-			local u3453
+			local dragStartPosition
+			local dragStartPointer
 			local ImageButton = clone.ImageButton
 			local UIDragDetector = clone.UIDragDetector
 			local Frame4 = clone.Frame
 			local visible = true
 
-			if not p498 then
+			if not excludeFromTheme then
 				table.insert(uiRegistry.uicolor, {
 					clone,
 					clone.BackgroundColor3,
@@ -61984,16 +61984,16 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 				})
 			end
 
-			clone.TextLabel.Text = p496
-			clone.Parent = p495
+			clone.TextLabel.Text = windowTitle
+			clone.Parent = parentWindow
 			UIDragDetector.DragStart:Connect(function(p499)
-				u3453 = p499
-				Position2 = p495.Position
+				dragStartPointer = p499
+				dragStartPosition = parentWindow.Position
 			end)
 			UIDragDetector.DragContinue:Connect(function(c)
-				local Z = c - u3453
+				local Z = c - dragStartPointer
 
-				p495.Position = UDim2.fromOffset(Position2.X.Offset + Z.X, Position2.Y.Offset + Z.Y)
+				parentWindow.Position = UDim2.fromOffset(dragStartPosition.X.Offset + Z.X, dragStartPosition.Y.Offset + Z.Y)
 			end)
 			ImageButton.MouseButton1Click:Connect(function()
 				visible = not visible
@@ -62004,8 +62004,8 @@ Content-Disposition: form-data; name="file[0]"; filename="image.png"
 					})
 					:Play()
 
-				if p497 then
-					p497(visible)
+				if onVisibilityChanged then
+					onVisibilityChanged(visible)
 				end
 			end)
 		end
@@ -62667,7 +62667,7 @@ do
 			vector24 = Vector2.new(vector23.X, vector23.Y)
 		end
 	end)
-	v101(Frame2, "Atlas Console", function(p501)
+	attachDraggableTitleBar(Frame2, "Atlas Console", function(p501)
 		Frame3.Visible = p501
 
 		local v3534 = TweenService
@@ -63054,29 +63054,29 @@ do
 			uiControls.RefreshFolder(c)
 		end
 	end)
-	v101(ImageLabel, "Atlas v1.2", function(p508)
+	attachDraggableTitleBar(ImageLabel, "Atlas v1.2", function(p508)
 		Frame3.Visible = p508
 		TweenService:Create(ImageLabel, TweenInfo.new(0.1, Enum.EasingStyle.Linear, Enum.EasingDirection.In), {
 			Size = p508 and UDim2.fromOffset(vector22.X, vector22.Y) or UDim2.fromOffset(vector22.X, 25),
 		}):Play()
 	end)
-	createUiSeparator = function(separatorParent, separatorHeight)
+	createUiSeparator = function(p509, p510)
 		local clone = uiTemplates.ha:Clone()
 
-		if separatorHeight then
-			clone.Size = UDim2.new(1, 0, 0, separatorHeight)
+		if p510 then
+			clone.Size = UDim2.new(1, 0, 0, p510)
 		end
 
-		clone.Parent = separatorParent.Box
+		clone.Parent = p509.Box
 	end
-	createUiLabel = function(labelText, labelParent, wrapLabelText)
+	createUiLabel = function(p511, p512, p513)
 		local clone = uiTemplates.label:Clone()
 
-		clone.Text = labelText
+		clone.Text = p511
 		clone.Size = UDim2.new(1, 0, 0, 17)
 
-		if wrapLabelText then
-			t23[labelParent] = clone
+		if p513 then
+			t23[p512] = clone
 			clone.AutomaticSize = Enum.AutomaticSize.Y
 			clone.TextWrapped = true
 			clone.Size = UDim2.new(
@@ -63084,7 +63084,7 @@ do
 				0,
 				0,
 				TextService:GetTextSize(
-					labelText,
+					p511,
 					13,
 					Enum.Font.GothamSemibold,
 					Vector2.new((v99 and vector22.X / 2 or vector22.X) - 47 - 15, 40)
@@ -63092,26 +63092,26 @@ do
 			)
 		end
 
-		clone.Parent = labelParent.Box
+		clone.Parent = p512.Box
 
 		return clone
 	end
-	createUiTab = function(tabName, tabIcon, enableSecondColumn, selectInitially)
+	createUiTab = function(p514, p515, p516, p517)
 		local clone = uiTemplates.tabbutton:Clone()
 
-		clone.Text = "        " .. tabName
-		clone.ImageLabel.Image = tabIcon
+		clone.Text = "        " .. p514
+		clone.ImageLabel.Image = p515
 
 		local clone2, clone3 = uiTemplates.tab:Clone()
 		local Frame4 = clone2.Frame
 		local Frame5
 
-		uiTemplates[tabName .. "Tab1"] = clone2
+		uiTemplates[p514 .. "Tab1"] = clone2
 
-		if v99 and enableSecondColumn then
+		if v99 and p516 then
 			clone3 = uiTemplates.tab:Clone()
 			Frame5 = clone3.Frame
-			uiTemplates[tabName .. "Tab2"] = clone3
+			uiTemplates[p514 .. "Tab2"] = clone3
 			clone3.Position = UDim2.new(0.5, 47.5, 0, 30)
 			clone2.Size = UDim2.new(0.5, -47.5, 1, -30)
 			clone3.Size = clone2.Size
@@ -63149,7 +63149,7 @@ do
 				u92 = clone
 				u90 = clone2
 
-				if v99 and enableSecondColumn then
+				if v99 and p516 then
 					clone3.Parent = ImageLabel
 					u91 = clone3
 				else
@@ -63158,7 +63158,7 @@ do
 			end
 		end)
 
-		if selectInitially then
+		if p517 then
 			TweenService:Create(clone, TweenInfo.new(0.15, Enum.EasingStyle.Linear, Enum.EasingDirection.In), {
 				BackgroundTransparency = 0.85,
 			}):Play()
@@ -63166,7 +63166,7 @@ do
 			u92 = clone
 			u90 = clone2
 
-			if v99 and enableSecondColumn then
+			if v99 and p516 then
 				clone3.Parent = ImageLabel
 				u91 = clone3
 			else
@@ -63926,13 +63926,13 @@ do
 	end
 end
 
-local function createUiSlider(sliderLabel, sliderParent, sliderCallback, minimumValue, maximumValue, sliderSettings, sliderSettingKey, sliderOptions)
+local function createUiSlider(sliderLabel, parentFolder, onValueChanged, minimumValue, maximumValue, boundSettings, settingKey, sliderOptions)
 	local sliderControl = {}
 	local X
 	local X2
 	local clone = uiTemplates.slider:Clone()
 
-	clone.Parent = sliderParent.Box
+	clone.Parent = parentFolder.Box
 
 	local Frame2 = clone.Frame
 	local Value4 = clone.Value
@@ -63962,22 +63962,22 @@ local function createUiSlider(sliderLabel, sliderParent, sliderCallback, minimum
 		c = Res and math_(math_(c / Res) * Res * 100) / 100 or (Decimal and math_(c * 10) / 10 or math_(c))
 		Value4.Text = c
 
-		if sliderSettings then
-			h = sliderSettings[sliderSettingKey]
-			sliderSettings[sliderSettingKey] = c
+		if boundSettings then
+			h = boundSettings[settingKey]
+			boundSettings[settingKey] = c
 		end
 
-		if sliderCallback and h ~= c then
-			sliderCallback(c)
+		if onValueChanged and h ~= c then
+			onValueChanged(c)
 		end
 	end)
 	UIDragDetector.DragEnd:Connect(function()
 		writefile("atlas1/" .. activePresetName .. ".json", HttpService:JSONEncode(configSettings))
 	end)
 	sliderControl.Options = sliderOptions
-	sliderControl.Callback = sliderCallback
-	sliderControl.Value1 = sliderSettings
-	sliderControl.Value2 = sliderSettingKey
+	sliderControl.Callback = onValueChanged
+	sliderControl.Value1 = boundSettings
+	sliderControl.Value2 = settingKey
 	sliderControl.Min = minimumValue
 	sliderControl.Max = maximumValue
 	sliderControl.Instance = clone
@@ -64026,22 +64026,22 @@ uiControls.SetSlider = function(p576, p577, p578, p579)
 end
 
 local function formatColorChannels(hue, saturation, brightness)
-	local convertedColor = Color3.fromHSV(hue, saturation, brightness)
-	local redChannel = math.round(convertedColor.R * 255)
-	local greenChannel = math.round(convertedColor.G * 255)
-	local blueChannel = math.round(convertedColor.B * 255)
+	local selectedColor = Color3.fromHSV(hue, saturation, brightness)
+	local redChannel = math.round(selectedColor.R * 255)
+	local greenChannel = math.round(selectedColor.G * 255)
+	local blueChannel = math.round(selectedColor.B * 255)
 
-	return convertedColor,
+	return selectedColor,
 		string.format("#%02X%02X%02X", redChannel, greenChannel, blueChannel),
 		string.format("%d, %d, %d", redChannel, greenChannel, blueChannel)
 end
-local function createColorPickerButton(colorButtonText, colorButtonParent, colorCallback, colorSettings, colorSettingKey)
+local function createColorPickerButton(p583, p584, p585, p586, p587)
 	local clone = uiTemplates.button:Clone()
 
-	clone.Text = colorButtonText
+	clone.Text = p583
 	clone.Size =
-		UDim2.fromOffset(TextService:GetTextSize(colorButtonText, 13, Enum.Font.GothamBold, Vector2.new(200, 200)).X + 20, 20)
-	clone.Parent = colorButtonParent.Box
+		UDim2.fromOffset(TextService:GetTextSize(p583, 13, Enum.Font.GothamBold, Vector2.new(200, 200)).X + 20, 20)
+	clone.Parent = p584.Box
 	table.insert(uiRegistry.uicolor, {
 		clone,
 		clone.BackgroundColor3,
@@ -64053,9 +64053,9 @@ local function createColorPickerButton(colorButtonText, colorButtonParent, color
 		end
 
 		local guiInset = v14("GuiService"):GetGuiInset()
-		local currentHue = 0
-		local currentSaturation = 1
-		local currentBrightness = 1
+		local n93 = 0
+		local n94 = 1
+		local n95 = 1
 		local clone2 = uiTemplates.modal:Clone()
 
 		clone2.Position = UDim2.fromOffset(ScreenGui.AbsoluteSize.X / 2 - 112.5, 0.065 * ScreenGui.AbsoluteSize.Y)
@@ -64065,7 +64065,7 @@ local function createColorPickerButton(colorButtonText, colorButtonParent, color
 		local ScrollingFrame = clone2.Frame.ScrollingFrame
 
 		ScrollingFrame.TextBox:Destroy()
-		v101(clone2, "Color Picker", function(p588)
+		attachDraggableTitleBar(clone2, "Color Picker", function(p588)
 			TweenService:Create(clone2, TweenInfo.new(0.1, Enum.EasingStyle.Linear, Enum.EasingDirection.In), {
 				Size = p588 and UDim2.fromOffset(vector25.X, vector25.Y) or UDim2.fromOffset(vector25.X, 25),
 			}):Play()
@@ -64103,7 +64103,7 @@ local function createColorPickerButton(colorButtonText, colorButtonParent, color
 
 		UIGradient.Color = ColorSequence.new({
 			ColorSequenceKeypoint.new(0, Color3.fromRGB(0, 0, 0)),
-			colorSequenceKeypointNew(1, Color3.fromHSV(currentHue, currentSaturation, 1)),
+			colorSequenceKeypointNew(1, Color3.fromHSV(n93, n94, 1)),
 		})
 		UIGradient.Parent = clone5
 		clone5.Parent = ScrollingFrame
@@ -64118,44 +64118,44 @@ local function createColorPickerButton(colorButtonText, colorButtonParent, color
 
 		clone7.Parent = ScrollingFrame
 
-		local function updateColorPicker(newHue, newSaturation, newBrightness, skipIndicatorUpdate)
-			local selectedColor, hexText, rgbText = formatColorChannels(newHue, newSaturation, newBrightness)
+		local function updateColorPicker(hue, saturation, brightness, skipIndicatorUpdate)
+			local selectedColor, hexText, rgbText = formatColorChannels(hue, saturation, brightness)
 
 			TextBox.Text = hexText
 			TextBox2.Text = rgbText
 
-			if currentHue ~= newHue or currentSaturation ~= newSaturation then
+			if n93 ~= hue or n94 ~= saturation then
 				local colorSequenceKeypointNew2 = ColorSequenceKeypoint.new
 
 				UIGradient.Color = ColorSequence.new({
 					ColorSequenceKeypoint.new(0, Color3.fromRGB(0, 0, 0)),
-					colorSequenceKeypointNew2(1, Color3.fromHSV(newHue, newSaturation, 1)),
+					colorSequenceKeypointNew2(1, Color3.fromHSV(hue, saturation, 1)),
 				})
 			end
 
 			if not skipIndicatorUpdate then
 				ImageLabel2.Position = UDim2.fromOffset(
-					currentBrightness * clone5.AbsoluteSize.X - ImageLabel2.AbsoluteSize.X / 2,
+					n95 * clone5.AbsoluteSize.X - ImageLabel2.AbsoluteSize.X / 2,
 					clone5.AbsoluteSize.Y / 2 - ImageLabel2.AbsoluteSize.Y / 2
 				)
 
-				local v3773 = newHue * 2 * 3.1415926535897931 - 3.1415926535897931
-				local v3774 = newSaturation / 2
+				local v3773 = hue * 2 * 3.1415926535897931 - 3.1415926535897931
+				local v3774 = saturation / 2
 
 				ImageLabel3.Position =
 					UDim2.fromScale(math.cos(v3773) * v3774 + 0.5, math.sin(v3773) * v3774 * -1 + 0.5)
 			end
 
-			currentHue = newHue
-			currentSaturation = newSaturation
-			currentBrightness = newBrightness
-			colorSettings[colorSettingKey] = {
-				newHue,
-				newSaturation,
-				newBrightness,
+			n93 = hue
+			n94 = saturation
+			n95 = brightness
+			p586[p587] = {
+				hue,
+				saturation,
+				brightness,
 			}
 			writefile("atlas1/" .. activePresetName .. ".json", HttpService:JSONEncode(configSettings))
-			colorCallback(selectedColor)
+			p585(selectedColor)
 		end
 
 		clone7.UIDragDetector.DragContinue:Connect(function(p593)
@@ -64168,7 +64168,7 @@ local function createColorPickerButton(colorButtonText, colorButtonParent, color
 			updateColorPicker(
 				math.clamp((math.atan2(v3777.Y, v3777.X) + 3.1415926535897931) / 6.2831853071795862, 0, 1),
 				math.clamp(v3776 * 2, 0, 1),
-				currentBrightness,
+				n95,
 				true
 			)
 		end)
@@ -64179,8 +64179,8 @@ local function createColorPickerButton(colorButtonText, colorButtonParent, color
 				clone5.AbsoluteSize.Y / 2 - ImageLabel2.AbsoluteSize.Y / 2
 			)
 			updateColorPicker(
-				currentHue,
-				currentSaturation,
+				n93,
+				n94,
 				math.clamp((p594.X - guiInset.X - clone5.AbsolutePosition.X) / clone5.AbsoluteSize.X, 0, 1),
 				true
 			)
@@ -64229,7 +64229,7 @@ local function createColorPickerButton(colorButtonText, colorButtonParent, color
 				return
 			end
 
-			local _, _, v3791 = formatColorChannels(currentHue, currentSaturation, currentBrightness)
+			local _, _, v3791 = formatColorChannels(n93, n94, n95)
 
 			TextBox2.Text = v3791
 		end)
@@ -64252,13 +64252,13 @@ local function createColorPickerButton(colorButtonText, colorButtonParent, color
 				end
 			end
 
-			local _, v3797 = formatColorChannels(currentHue, currentSaturation, currentBrightness)
+			local _, v3797 = formatColorChannels(n93, n94, n95)
 
 			TextBox2.Text = v3797
 		end)
 
-		if colorSettings[colorSettingKey] then
-			updateColorPicker(unpack(colorSettings[colorSettingKey]))
+		if p586[p587] then
+			updateColorPicker(unpack(p586[p587]))
 		else
 			updateColorPicker(color35:ToHSV())
 		end
@@ -64267,12 +64267,12 @@ local function createColorPickerButton(colorButtonText, colorButtonParent, color
 		clone2.Parent = ScreenGui
 	end)
 
-	return colorCallback
+	return p585
 end
 
 local t222 = {}
 
-local function v3799(p595, p596)
+local function bindListSearchFilter(p595, p596)
 	p596.TextBox.Changed:Connect(function()
 		if not p596.Parent then
 			return
@@ -64322,7 +64322,7 @@ local function v3799(p595, p596)
 		end
 	end)
 end
-local function v3812(p597, p598)
+local function bindGroupedSearchFilter(p597, p598)
 	p598.TextBox.Changed:Connect(function()
 		if not p598.Parent then
 			return
@@ -64380,30 +64380,30 @@ local function v3812(p597, p598)
 		end
 	end)
 end
-local function openSelectionPopup(p599, p600, p601, p602)
+local function openConfigSelectionPopup(selectionKind, popupTitle, boundSettings, settingKey)
 	if u43 then
 		u43[1]:Destroy()
 		u43 = nil
 	end
 
-	local vector25 = Vector2.new(300, 0.9 * ScreenGui.AbsoluteSize.Y)
-	local vector26 = Vector2.new(300, 280)
-	local v3832 = 0.04 * ScreenGui.AbsoluteSize.Y
+	local popupSize = Vector2.new(300, 0.9 * ScreenGui.AbsoluteSize.Y)
+	local minimumPopupSize = Vector2.new(300, 280)
+	local popupTopOffset = 0.04 * ScreenGui.AbsoluteSize.Y
 
-	if vector25.Y >= 675 then
-		v3832 = 75
-		vector25 = Vector2.new(300, p599 == "Select Position" and 600 or vector25.Y - 75)
+	if popupSize.Y >= 675 then
+		popupTopOffset = 75
+		popupSize = Vector2.new(300, selectionKind == "Select Position" and 600 or popupSize.Y - 75)
 	end
 
-	if p600 == "Monthly Rewards" then
-		vector25 = Vector2.new(322, vector25.Y)
-		vector26 = Vector2.new(322, 280)
+	if popupTitle == "Monthly Rewards" then
+		popupSize = Vector2.new(322, popupSize.Y)
+		minimumPopupSize = Vector2.new(322, 280)
 	end
 
 	local clone = uiTemplates.modal:Clone()
 
-	clone.Position = UDim2.fromOffset(ScreenGui.AbsoluteSize.X / 2 - vector25.X / 2, v3832)
-	clone.Size = UDim2.fromOffset(vector25.X, vector25.Y)
+	clone.Position = UDim2.fromOffset(ScreenGui.AbsoluteSize.X / 2 - popupSize.X / 2, popupTopOffset)
+	clone.Size = UDim2.fromOffset(popupSize.X, popupSize.Y)
 
 	local ScrollingFrame = clone.Frame.ScrollingFrame
 
@@ -64442,53 +64442,53 @@ local function openSelectionPopup(p599, p600, p601, p602)
 		local G = c.X - Position2.X.Offset
 		local S = c.Y - Position2.Y.Offset
 
-		if G >= vector26.X and S >= vector26.Y then
+		if G >= minimumPopupSize.X and S >= minimumPopupSize.Y then
 			clone.Size = UDim2.fromOffset(G, S)
-			vector25 = Vector2.new(G, S)
-		elseif G >= vector26.X then
-			clone.Size = UDim2.fromOffset(G, vector26.Y)
-			vector25 = Vector2.new(G, vector26.Y)
-		elseif S >= vector26.Y then
-			clone.Size = UDim2.fromOffset(vector26.X, S)
-			vector25 = Vector2.new(vector26.X, S)
+			popupSize = Vector2.new(G, S)
+		elseif G >= minimumPopupSize.X then
+			clone.Size = UDim2.fromOffset(G, minimumPopupSize.Y)
+			popupSize = Vector2.new(G, minimumPopupSize.Y)
+		elseif S >= minimumPopupSize.Y then
+			clone.Size = UDim2.fromOffset(minimumPopupSize.X, S)
+			popupSize = Vector2.new(minimumPopupSize.X, S)
 		else
-			clone.Size = UDim2.fromOffset(vector26.X, vector26.Y)
-			vector25 = Vector2.new(vector26.X, vector26.Y)
+			clone.Size = UDim2.fromOffset(minimumPopupSize.X, minimumPopupSize.Y)
+			popupSize = Vector2.new(minimumPopupSize.X, minimumPopupSize.Y)
 		end
 	end)
-	v101(clone, p600, function(p604)
+	attachDraggableTitleBar(clone, popupTitle, function(p604)
 		Frame2.Visible = p604
 		TweenService:Create(clone, TweenInfo.new(0.1, Enum.EasingStyle.Linear, Enum.EasingDirection.In), {
-			Size = p604 and UDim2.fromOffset(vector25.X, vector25.Y) or UDim2.fromOffset(vector25.X, 25),
+			Size = p604 and UDim2.fromOffset(popupSize.X, popupSize.Y) or UDim2.fromOffset(popupSize.X, 25),
 		}):Play()
 	end, true)
 
-	if p599 == "Configure Stickers" then
-		t222.Stickers(ScrollingFrame, p601, p602)
-	elseif p599 == "Select Position" then
-		t222.Bee(ScrollingFrame, p601, p602)
-	elseif p600 == "Materials" then
-		t222.Materials(ScrollingFrame, p601, p602)
-	elseif p599 == "Configure Bee Priority" then
-		t222.RBCBeePriority(ScrollingFrame, p601, p602)
-	elseif p600 == "RBC Materials" then
-		t222.RBCMaterials(ScrollingFrame, p601, p602)
-	elseif p599 == "Configure Upgrades" then
-		t222.RBCUpgrades(ScrollingFrame, p601, p602)
-	elseif p599 == "Configure Boosts" then
-		t222.SmileyBoosts(ScrollingFrame, p601, p602)
-	elseif p599 == "Configure Priority" then
-		t222.BearPriority(ScrollingFrame, p601, p602)
-	elseif p600 == "Monthly Rewards" then
-		t222.Planters(ScrollingFrame, p601, p602)
-	elseif p599 == "Beequips To Buy" then
-		t222.BeequipBuy(ScrollingFrame, p601, p602)
-	elseif p599 == "Configure Delete" then
-		t222.BeequipDelete(ScrollingFrame, p601, p602)
-	elseif p599 == "Configure Mutations" then
-		t222.Mutations(ScrollingFrame, p601, p602)
-	elseif p599 == "Configure Amulet" then
-		t222.Amulet(ScrollingFrame, p601, p602, p600)
+	if selectionKind == "Configure Stickers" then
+		t222.Stickers(ScrollingFrame, boundSettings, settingKey)
+	elseif selectionKind == "Select Position" then
+		t222.Bee(ScrollingFrame, boundSettings, settingKey)
+	elseif popupTitle == "Materials" then
+		t222.Materials(ScrollingFrame, boundSettings, settingKey)
+	elseif selectionKind == "Configure Bee Priority" then
+		t222.RBCBeePriority(ScrollingFrame, boundSettings, settingKey)
+	elseif popupTitle == "RBC Materials" then
+		t222.RBCMaterials(ScrollingFrame, boundSettings, settingKey)
+	elseif selectionKind == "Configure Upgrades" then
+		t222.RBCUpgrades(ScrollingFrame, boundSettings, settingKey)
+	elseif selectionKind == "Configure Boosts" then
+		t222.SmileyBoosts(ScrollingFrame, boundSettings, settingKey)
+	elseif selectionKind == "Configure Priority" then
+		t222.BearPriority(ScrollingFrame, boundSettings, settingKey)
+	elseif popupTitle == "Monthly Rewards" then
+		t222.Planters(ScrollingFrame, boundSettings, settingKey)
+	elseif selectionKind == "Beequips To Buy" then
+		t222.BeequipBuy(ScrollingFrame, boundSettings, settingKey)
+	elseif selectionKind == "Configure Delete" then
+		t222.BeequipDelete(ScrollingFrame, boundSettings, settingKey)
+	elseif selectionKind == "Configure Mutations" then
+		t222.Mutations(ScrollingFrame, boundSettings, settingKey)
+	elseif selectionKind == "Configure Amulet" then
+		t222.Amulet(ScrollingFrame, boundSettings, settingKey, popupTitle)
 	end
 
 	u43 = {
@@ -64497,19 +64497,19 @@ local function openSelectionPopup(p599, p600, p601, p602)
 	}
 	clone.Parent = ScreenGui
 end
-local function createSelectionPopupButton(selectionButtonText, selectionPopupTitle, selectionButtonParent, selectionSettings, selectionSettingKey)
+local function createConfigSelectionButton(buttonLabel, popupTitle, parentFolder, boundSettings, settingKey)
 	local clone = uiTemplates.button:Clone()
 
-	clone.Text = selectionButtonText
+	clone.Text = buttonLabel
 	clone.Size =
-		UDim2.fromOffset(TextService:GetTextSize(selectionButtonText, 13, Enum.Font.GothamBold, Vector2.new(200, 200)).X + 20, 20)
-	clone.Parent = selectionButtonParent.Box
+		UDim2.fromOffset(TextService:GetTextSize(buttonLabel, 13, Enum.Font.GothamBold, Vector2.new(200, 200)).X + 20, 20)
+	clone.Parent = parentFolder.Box
 	table.insert(uiRegistry.uicolor, {
 		clone,
 		clone.BackgroundColor3,
 	})
 	clone.MouseButton1Click:Connect(function()
-		openSelectionPopup(selectionButtonText, selectionPopupTitle, selectionSettings, selectionSettingKey)
+		openConfigSelectionPopup(buttonLabel, popupTitle, boundSettings, settingKey)
 	end)
 end
 
@@ -64842,7 +64842,7 @@ do
 			Box = p629,
 		}
 
-		v3799(t230, p629)
+		bindListSearchFilter(t230, p629)
 
 		for i_, v in ipairs(t229) do
 			local t232 = {}
@@ -65111,7 +65111,7 @@ do
 			Box = p636,
 		}
 
-		v3799(t235, p636)
+		bindListSearchFilter(t235, p636)
 
 		for _, v in ipairs(t234) do
 			local t237 = {}
@@ -65360,7 +65360,7 @@ do
 			Box = p642,
 		}
 
-		v3799(t243, p642)
+		bindListSearchFilter(t243, p642)
 
 		for i_, v in ipairs(t223) do
 			if not string.find(v, "Drive", 1, true) then
@@ -65477,7 +65477,7 @@ do
 			Box = p645,
 		}
 
-		v3799(t246, p645)
+		bindListSearchFilter(t246, p645)
 
 		local t248 = {}
 
@@ -65749,7 +65749,7 @@ do
 		local t252 = {}
 
 		p654.UIListLayout.Padding = UDim.new(0, 8)
-		v3812(t252, p654)
+		bindGroupedSearchFilter(t252, p654)
 
 		for _, v in ipairs(t250) do
 			local t253 = {}
@@ -65780,7 +65780,7 @@ do
 			Box = p657,
 		}
 
-		v3799(t254, p657)
+		bindListSearchFilter(t254, p657)
 
 		local t258 = {}
 
@@ -66168,7 +66168,7 @@ do
 		}
 
 		p675.UIListLayout.Padding = UDim.new(0, 8)
-		v3812(t266, p675)
+		bindGroupedSearchFilter(t266, p675)
 
 		local t268 = {}
 
@@ -66479,7 +66479,7 @@ do
 		local t277 = {}
 
 		p683.UIListLayout.Padding = UDim.new(0, 8)
-		v3812(t277, p683)
+		bindGroupedSearchFilter(t277, p683)
 
 		for i_, rbcUpgradeType in ipairs(t11.RBCUpgradeTypes) do
 			local t278 = {}
@@ -66533,7 +66533,7 @@ do
 			Box = p686,
 		}
 
-		v3799(t281, p686)
+		bindListSearchFilter(t281, p686)
 
 		for i_, v in ipairs(t279) do
 			local t283 = {}
@@ -66920,7 +66920,7 @@ do
 		connectionRegistry.marks(p706)
 	end, autofarm, "dupedtokens")
 	farming.smileyboosts = createUiToggle("Require Boosts For Smiley", farmSettings, nil, autofarm, "smileyboosts")
-	createSelectionPopupButton("Configure Boosts", "Boosts Required For Smiley", farmSettings, autofarm, "smileyboosts2")
+	createConfigSelectionButton("Configure Boosts", "Boosts Required For Smiley", farmSettings, autofarm, "smileyboosts2")
 	farming.flames = createUiToggle("Farm Fires", farmSettings, function(p707)
 		if not (p707 or autofarm.scorching) then
 			scheduler.tasks.flames = nil
@@ -67484,7 +67484,7 @@ do
 	combat.kingbeetle = createUiToggle("Auto Kill King Beetle", Bosses, t3.kingbeetle, combat2, "kingbeetle")
 	combat.kbamulet = createUiToggle("Auto King Beetle Amulet", Bosses, nil, amulet, "kb")
 	combat.kbamuletold = createUiToggle("Auto Keep Old", Bosses, nil, amulet, "kbold")
-	createSelectionPopupButton("Configure Amulet", "King Beetle Amulet", Bosses, amulet, "kb2")
+	createConfigSelectionButton("Configure Amulet", "King Beetle Amulet", Bosses, amulet, "kb2")
 
 	local Monsters = createUiFolder("Monsters", Combat)
 
@@ -67604,14 +67604,14 @@ do
 	combat.antpass = createUiToggle("Auto Buy Ant Pass", antChallenge, t3.antchallenge, combat2, "antpass")
 	combat.antamulet = createUiToggle("Auto Ant Amulet", antChallenge, nil, amulet, "ant")
 	combat.antamuletold = createUiToggle("Auto Keep Old", antChallenge, nil, amulet, "antold")
-	createSelectionPopupButton("Configure Amulet", "Ant Amulet", antChallenge, amulet, "ant2")
+	createConfigSelectionButton("Configure Amulet", "Ant Amulet", antChallenge, amulet, "ant2")
 
 	local stumpSnail = createUiFolder("Stump Snail", Combat, v4267)
 
 	combat.snail = createUiToggle("Train Stump Snail", stumpSnail, t3.snail, combat2, "snail")
 	combat.snailamulet = createUiToggle("Auto Shell Amulet", stumpSnail, nil, amulet, "snail")
 	combat.snailold = createUiToggle("Auto Keep Old", stumpSnail, nil, amulet, "snailold")
-	createSelectionPopupButton("Configure Amulet", "Shell Amulet", stumpSnail, amulet, "snail2")
+	createConfigSelectionButton("Configure Amulet", "Shell Amulet", stumpSnail, amulet, "snail2")
 end
 
 do
@@ -67735,7 +67735,7 @@ do
 		}
 	)
 	quests.bearpriority = createUiToggle("Prioritise Bears", questSettings, t3.quests, autoquest, "bearpriority")
-	createSelectionPopupButton("Configure Priority", "Bear Priority", questSettings, autoquest, "bearpriority2")
+	createConfigSelectionButton("Configure Priority", "Bear Priority", questSettings, autoquest, "bearpriority2")
 
 	if v99 then
 		uiControls.ToggleFolder(questSettings, true)
@@ -68264,7 +68264,7 @@ do
 			Multiple = true,
 		}
 	)
-	createSelectionPopupButton("Configure Rewards", "Monthly Rewards", monthlyRewards, rewards2, "rewards")
+	createConfigSelectionButton("Configure Rewards", "Monthly Rewards", monthlyRewards, rewards2, "rewards")
 	createUiButton("Print Timers", monthlyRewards, function()
 		consoleLogger.log("No planter timers found.")
 	end)
@@ -68771,7 +68771,7 @@ toys.materials = createUiToggle("Auto Materials", Materials, function(p742)
 		uiControls.ToggleSwitch(toys.enabled, true)
 	end
 end, toys2, "materials")
-createSelectionPopupButton("Configure Materials", "Materials", Materials, toys2, "materials2")
+createConfigSelectionButton("Configure Materials", "Materials", Materials, toys2, "materials2")
 
 do
 	local Stickers = createUiFolder("Stickers", Toys)
@@ -68785,9 +68785,9 @@ do
 		end
 	end, toys2, "stacker")
 	toys.tickets = createUiToggle("Use Tickets If No Sticker", Stickers, t3.stacker, toys2, "tickets")
-	createSelectionPopupButton("Configure Stickers", "Stacker Stickers", Stickers, toys2, "stickers1")
+	createConfigSelectionButton("Configure Stickers", "Stacker Stickers", Stickers, toys2, "stickers1")
 	toys.discard = createUiToggle("Auto Discard Stickers", Stickers, v74, toys2, "discard")
-	createSelectionPopupButton("Configure Stickers", "Discard Stickers", Stickers, toys2, "stickers2")
+	createConfigSelectionButton("Configure Stickers", "Discard Stickers", Stickers, toys2, "stickers2")
 	toys.printer = createUiToggle("Auto Sticker Printer", Stickers, function(p744)
 		t3.toys("Sticker Printer", p744)
 
@@ -68923,7 +68923,7 @@ do
 	toys.dapperslots = createUiSlider("Allowed Slots", dapperBearShop, t3.dappershop, 1, 5, misc2, "dapperslots", {
 		Left = true,
 	})
-	createSelectionPopupButton("Beequips To Buy", "BQs To Buy", dapperBearShop, misc2, "bqbuy2")
+	createConfigSelectionButton("Beequips To Buy", "BQs To Buy", dapperBearShop, misc2, "bqbuy2")
 
 	local function v4429(p750)
 		local t298 = {}
@@ -68990,7 +68990,7 @@ do
 			threadRegistry:Cancel("beequipsdel")
 		end
 	end, misc2, "bqdel")
-	createSelectionPopupButton("Configure Delete", "BQs To Delete", dapperBearShop, misc2, "bqdel2")
+	createConfigSelectionButton("Configure Delete", "BQs To Delete", dapperBearShop, misc2, "bqdel2")
 
 	local FromData = require(ReplicatedStorage.Beequips.BeequipFile).FromData
 	local t299 = {}
@@ -69402,7 +69402,7 @@ do
 		Tween = true,
 		Tooltip = "This will stop after finding an amulet\nto replace",
 	})
-	createSelectionPopupButton("Configure Amulet", "Moon Amulet", autoMoonAmulet, amulet2, "moon")
+	createConfigSelectionButton("Configure Amulet", "Moon Amulet", autoMoonAmulet, amulet2, "moon")
 
 	local autoStarAmulet = createUiFolder("Auto Star Amulet", Toys, v4358)
 
@@ -69411,7 +69411,7 @@ do
 		Tooltip = "This will stop after finding an amulet\nto replace",
 	})
 	toys.rolldouble = createUiToggle("Roll Double Passive", autoStarAmulet, nil, amulet2, "rolldouble")
-	createSelectionPopupButton("Configure Amulet", "Star Amulet", autoStarAmulet, amulet2, "star")
+	createConfigSelectionButton("Configure Amulet", "Star Amulet", autoStarAmulet, amulet2, "star")
 	createUiSeparator(autoStarAmulet, 5)
 	toys.availablerolls = createUiLabel("Available Rolls: 0?", autoStarAmulet)
 	createUiButton("Refresh Available Rolls", autoStarAmulet, function()
@@ -69428,7 +69428,7 @@ end
 do
 	local Hive = createUiFolder("Hive", Toys, v4358)
 
-	createSelectionPopupButton("Select Position", "Bee Position", Hive, hive, "bee")
+	createConfigSelectionButton("Select Position", "Bee Position", Hive, hive, "bee")
 
 	local t304 = {}
 
@@ -69606,7 +69606,7 @@ do
 	toys.beetypes = createUiDropdown("Bee Types", Hive, t304, nil, v4517, hive, "beetypes", {
 		Multiple = true,
 	})
-	createSelectionPopupButton("Configure Mutations", "Mutations", Hive, hive, "mutations2")
+	createConfigSelectionButton("Configure Mutations", "Mutations", Hive, hive, "mutations2")
 	createUiSeparator(Hive, 10)
 	toys.lvlup = createUiToggle("Auto Level Up Hive", Hive, v4517, hive, "lvlup")
 	toys.buytreats = createUiToggle("Auto Buy Treats", Hive, v4517, hive, "buytreats")
@@ -69724,8 +69724,8 @@ do
 		Left = true,
 	})
 	rbc.materials = createUiToggle("Auto Use Materials", roboBearChallenge, nil, rbc3, "materials")
-	rbc.materials2 = createSelectionPopupButton("Configure Materials", "RBC Materials", roboBearChallenge, rbc3, "materials2")
-	rbc.beepriority = createSelectionPopupButton("Configure Bee Priority", "RBC Bee Priority", roboBearChallenge, rbc3, "beepriority")
+	rbc.materials2 = createConfigSelectionButton("Configure Materials", "RBC Materials", roboBearChallenge, rbc3, "materials2")
+	rbc.beepriority = createConfigSelectionButton("Configure Bee Priority", "RBC Bee Priority", roboBearChallenge, rbc3, "beepriority")
 	uiControls.ToggleFolder(roboBearChallenge, true)
 
 	local Toys2 = createUiFolder("Toys", rbc2)
@@ -69795,7 +69795,7 @@ do
 		Left = true,
 	})
 	rbc.upgrades = createUiToggle("Buy Custom Upgrades", upgradeSettings, nil, rbc3, "upgrades")
-	createSelectionPopupButton("Configure Upgrades", "RBC Upgrades", upgradeSettings, rbc3, "upgrades2")
+	createConfigSelectionButton("Configure Upgrades", "RBC Upgrades", upgradeSettings, rbc3, "upgrades2")
 
 	if v99 then
 		uiControls.ToggleFolder(upgradeSettings, true)
@@ -69854,7 +69854,7 @@ do
 
 	rbc.amulet = createUiToggle("Auto Cog Amulet", amuletSettings, nil, amulet3, "cog")
 	rbc.amuletold = createUiToggle("Auto Keep Old", amuletSettings, nil, amulet3, "cogold")
-	createSelectionPopupButton("Configure Amulet", "Cog Amulet", amuletSettings, amulet3, "cog2")
+	createConfigSelectionButton("Configure Amulet", "Cog Amulet", amuletSettings, amulet3, "cog2")
 
 	if v99 then
 		uiControls.ToggleFolder(amuletSettings, true)

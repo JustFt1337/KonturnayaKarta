@@ -1,62 +1,41 @@
-# Rewrite R6 — UI utility naming
+# Rewrite R6 — UI naming pass
 
-Non-executable static review. Base R4 blob: `8635b7b52780bd0ae7f72e2ef9e13809c8f9c990`. R6 blob: `ea4faa0da8d90c90285781c71c120e61970d55f2`. R5 is documentation only.
+Non-executable static review only. R5 remains a documentation-only catalog. R6 is based on R4.
 
-50 name mappings; 266 token occurrences. The five function names are based on inspected definitions and call sites. Other names are limited to the listed source windows.
+Base R4 blob: 8635b7b52780bd0ae7f72e2ef9e13809c8f9c990
+R6 blob: bf4ebd3d3434f531c6676dbe52883bcd372a8d95
 
-| Scope (review lines) | Old | New | Occurrences |
-|---|---|---|---:|
-| whole body | `v3720` | `createUiSlider` | 68 |
-| whole body | `v3748` | `createColorPickerButton` | 2 |
-| whole body | `v3829` | `openSelectionPopup` | 2 |
-| whole body | `v3842` | `createSelectionPopupButton` | 20 |
-| whole body | `v3768` | `updateColorPicker` | 8 |
-| 63063–63071 | `p509` | `separatorParent` | 2 |
-| 63063–63071 | `p510` | `separatorHeight` | 3 |
-| 63072–63098 | `p511` | `labelText` | 3 |
-| 63072–63098 | `p512` | `labelParent` | 3 |
-| 63072–63098 | `p513` | `wrapLabelText` | 2 |
-| 63099–63180 | `p514` | `tabName` | 4 |
-| 63099–63180 | `p515` | `tabIcon` | 2 |
-| 63099–63180 | `p516` | `enableSecondColumn` | 4 |
-| 63099–63180 | `p517` | `selectInitially` | 2 |
-| 63929–63989 | `p568` | `sliderLabel` | 3 |
-| 63929–63989 | `p569` | `sliderParent` | 2 |
-| 63929–63989 | `p570` | `sliderCallback` | 4 |
-| 63929–63989 | `p571` | `minimumValue` | 2 |
-| 63929–63989 | `p572` | `maximumValue` | 2 |
-| 63929–63989 | `p573` | `sliderSettings` | 5 |
-| 63929–63989 | `p574` | `sliderSettingKey` | 4 |
-| 63929–63989 | `p575` | `sliderOptions` | 10 |
-| 63929–63989 | `t221` | `sliderControl` | 15 |
-| 64028–64037 | `p580` | `hue` | 2 |
-| 64028–64037 | `p581` | `saturation` | 2 |
-| 64028–64037 | `p582` | `brightness` | 2 |
-| 64028–64037 | `color36` | `convertedColor` | 5 |
-| 64028–64037 | `v3745` | `redChannel` | 3 |
-| 64028–64037 | `v3746` | `greenChannel` | 3 |
-| 64028–64037 | `v3747` | `blueChannel` | 3 |
-| 64038–64271 | `p583` | `colorButtonText` | 3 |
-| 64038–64271 | `p584` | `colorButtonParent` | 2 |
-| 64038–64271 | `p585` | `colorCallback` | 3 |
-| 64038–64271 | `p586` | `colorSettings` | 4 |
-| 64038–64271 | `p587` | `colorSettingKey` | 4 |
-| 64038–64271 | `n93` | `currentHue` | 7 |
-| 64038–64271 | `n94` | `currentSaturation` | 7 |
-| 64038–64271 | `n95` | `currentBrightness` | 6 |
-| 64121–64159 | `p589` | `newHue` | 7 |
-| 64121–64159 | `p590` | `newSaturation` | 7 |
-| 64121–64159 | `p591` | `newBrightness` | 4 |
-| 64121–64159 | `p592` | `skipIndicatorUpdate` | 2 |
-| 64121–64159 | `v3769` | `selectedColor` | 2 |
-| 64121–64159 | `v3770` | `hexText` | 2 |
-| 64121–64159 | `v3771` | `rgbText` | 2 |
-| 64500–64514 | `p605` | `selectionButtonText` | 4 |
-| 64500–64514 | `p606` | `selectionPopupTitle` | 2 |
-| 64500–64514 | `p607` | `selectionButtonParent` | 2 |
-| 64500–64514 | `p608` | `selectionSettings` | 2 |
-| 64500–64514 | `p609` | `selectionSettingKey` | 2 |
+## Function identifiers
 
-## Verification
+| Original | R6 | Occurrences | Definition line | Evidence |
+|---|---|---:|---:|---|
+| v101 | attachDraggableTitleBar | 6 | 61967 | Clones bar, attaches drag and visibility events |
+| v3720 | createUiSlider | 68 | 63929 | Clones slider, binds drag and value callback |
+| v3748 | createColorPickerButton | 2 | 64038 | Button opens HSV/RGB/hex color picker |
+| v3768 | updateColorPicker | 8 | 64121 | Updates text, indicators, color state and callback |
+| v3799 | bindListSearchFilter | 7 | 64275 | Connects textbox change to list visibility |
+| v3812 | bindGroupedSearchFilter | 4 | 64325 | Filters nested groups and refreshes folders |
+| v3829 | openConfigSelectionPopup | 2 | 64383 | Resizable configuration modal, dispatch by selection kind |
+| v3842 | createConfigSelectionButton | 20 | 64500 | Button calls selection popup |
 
-Pinned source SHA, absence of new-name collisions in edited windows, token replacement excluding quoted strings and comments, reverse mapping for each transformation, preserved line count and outer long comment. This is not a full parser or semantic scope proof. No source was executed or compiled. No algorithm, access-control or network changes. No new safety guarantees. Existing revisions and release untouched.
+## Local arguments and state
+
+| Review lines | Area | Mappings |
+|---|---|---|
+| 61967–62011 | Title bar | p495→parentWindow; p496→windowTitle; p497→onVisibilityChanged; p498→excludeFromTheme; Position2→dragStartPosition; u3453→dragStartPointer |
+| 63929–63989 | Slider | p568→sliderLabel; p569→parentFolder; p570→onValueChanged; p571→minimumValue; p572→maximumValue; p573→boundSettings; p574→settingKey; p575→sliderOptions; t221→sliderControl |
+| 64028–64037 | HSV conversion | p580→hue; p581→saturation; p582→brightness; color36→selectedColor; v3745→redChannel; v3746→greenChannel; v3747→blueChannel |
+| 64121–64159 | Color refresh | p589→hue; p590→saturation; p591→brightness; p592→skipIndicatorUpdate; v3769→selectedColor; v3770→hexText; v3771→rgbText |
+| 64383–64499 | Config modal | p599→selectionKind; p600→popupTitle; p601→boundSettings; p602→settingKey; vector25→popupSize; vector26→minimumPopupSize; v3832→popupTopOffset |
+| 64500–64514 | Modal button | p605→buttonLabel; p606→popupTitle; p607→parentFolder; p608→boundSettings; p609→settingKey |
+
+8 function identifiers, 117 occurrences; 41 scoped argument/local mappings, 203 occurrences. Total 49 mappings and 320 occurrences.
+
+## Review observations (not fixes)
+
+- Slider drag math divides by track width at 63959/63961; SetSlider divides by Max-Min at 63995–63996. No explicit zero-denominator checks in these functions.
+- Selection button wrapper at 64500–64514 returns no value, yet a caller assigns its result at 69728. This could be intentional or a reconstruction defect; runtime equivalence unverified.
+
+## Verification and limitations
+
+Pinned R4 blob verified. Token-aware replacement avoids strings/comments and member accesses, with interpolation checks, expected function occurrence counts, per-range collision checks and exact reverse checks. Original line mapping and the non-executable outer comment are retained. The initial checker misidentified concatenation as member access; no output was written from that attempt. Corrected checker distinguishes '..' from '.'. Ambiguous X/X2 names deliberately left unchanged. These checks are not a full parser/scope proof; no compilation, execution or new safety audit. Existing revisions and release untouched. R6 is not a repaired or validated executable.
