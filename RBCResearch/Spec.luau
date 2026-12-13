@@ -1,5 +1,6 @@
 local Policy = require(script.Parent.Policy)
 local Model = require(script.Parent.Model)
+local Demo = require(script.Parent.Demo)
 return function()
 	local count = 0
 	local function eq(actual, expected)
@@ -237,5 +238,63 @@ return function()
 	mixed:Update(event(6, 3, "Complete"))
 	eq(mixed:Begin(1, 1), "Rejected")
 	mixed:Destroy()
+	-- Fake UI: resource ownership only; no Roblox instances or game access.
+	local function fakeUI(failAt, failDestroy)
+		local calls, released, created = {}, {}, 0
+		local function resource(name)
+			created += 1
+			if created == failAt then error("synthetic constructor failure") end
+			table.insert(calls, name)
+			local obj = {}
+			function obj:Destroy()
+				table.insert(released, name)
+				if name == failDestroy then error("synthetic cleanup failure") end
+			end
+			return obj
+		end
+		local ui = {}
+		ui.SettingsRegistry = { new = function()
+			local r = resource("registry")
+			local values = {}
+			function r:Register(d) values[d.id] = d.default end
+			function r:Get(id) return values[id] end
+			function r:Subscribe(_, callback)
+				ui.callback = callback
+				return function() table.insert(released, "subscription") end
+			end
+			return r
+		end }
+		ui.AssetProvider = { new = function() return resource("assets") end }
+		ui.EntitySource = { new = function()
+			local r = resource("source" .. tostring(created + 1))
+			function r:Replace() end
+			return r
+		end }
+		function ui:CreateApp(options)
+			self.cleanup = options.Cleanup
+			if failAt == 6 then error("synthetic app failure") end
+			return { Destroy = options.Cleanup }
+		end
+		return ui, calls, released
+	end
+	local ui, _, released = fakeUI()
+	local app = Demo(ui)
+	app:Destroy()
+	app:Destroy()
+	eq(table.concat(released, ","), "subscription,source5,source4,source3,assets,registry")
+	eq(pcall(ui.callback), true)
+	eq(#released, 6)
+	for i = 1, 6 do
+		local broken, created, disposed = fakeUI(i)
+		eq(pcall(Demo, broken), false)
+		local expected = {}
+		if i == 6 then table.insert(expected, "subscription") end
+		for j = #created, 1, -1 do table.insert(expected, created[j]) end
+		eq(table.concat(disposed, ","), table.concat(expected, ","))
+	end
+	local broken, _, disposed = fakeUI(nil, "source4")
+	local surviving = Demo(broken)
+	eq(pcall(surviving.Destroy, surviving), true)
+	eq(table.concat(disposed, ","), "subscription,source5,source4,source3,assets,registry")
 	return count
 end
