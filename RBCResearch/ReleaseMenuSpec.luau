@@ -41,7 +41,7 @@ cfg.rbc.rerollmin=10
 best, reroll = rbc.QuestChoice(challenge, 9)
 eq(not not reroll, false)
 best, reroll = rbc.QuestChoice(challenge, 10)
-eq(not not reroll, true)
+eq(not not reroll, false)
 eq(rbc.QuestChoice({ActiveQuestOptions={}}, 10), nil)
 eq(rbc.QuestChoice({ActiveQuestOptions={{Reward=1,Tasks={}}}}, 10), nil)
 eq(rbc.QuestChoice({ActiveQuestOptions={{Reward=1,Tasks={{}}}}}, 10), nil)
@@ -700,7 +700,6 @@ do
 	eq(#payments,2)
 
 	-- Candidate filtering and R6 tie-breaking, including fallback to Homepage.
-	rbc.blue={"Blue Flower Field","Bamboo Field","Stump Field","Pine Tree Forest","Mountain Top Field"}
 	local function tile(text) return {Text={Text=text}} end
 	buffs.Fields={["Bamboo Field"]=tile("x2"),["Pine Tree Forest"]=tile("x2"),
 		["Stump Field"]=tile("x4"),["Mountain Top Field"]=tile("x4"),["Rose Field"]=tile("x4")}
@@ -803,5 +802,131 @@ do
 	eq(rbc.NeedsPrecision(5),false)
 	buffs.Precision.Percent.Size.Y.Scale=0.4
 	eq(rbc.NeedsPrecision(5),true)
+end
+-- Verify the actual preset tables, editor and menu controller together.
+do
+	local profile={enabled=true,preset="Blue",beepriorities={Basic=1,Cool=2},rerollbees=true,rerollbeesmax=2}
+	cfg.rbc=profile
+	local cells={x1={y1={Type="Basic",Lvl=5},y2={Type="Cool",Lvl=10},y3={Type="Digital",Lvl=1}}}
+	local data={Honeycomb=cells,RoboChallenges={}}
+	local offer={Round=5,RoundState="Menu",ActiveBeeOptions={{1,1},{1,2}},ActiveBees={}}
+	data.RoboChallenges.ActiveChallenge=offer
+	local picked,seek=rbc.BeeChoice(offer,data)
+	eq(picked.index,1)
+	eq(seek,true)
+	offer.ActiveBeeOptions={{1,1},{1,3}}
+	picked,seek=rbc.BeeChoice(offer,data)
+	eq(picked.index,2)
+	eq(seek,false)
+	offer.ActiveBeeOptions={{1,1},{1,2}}
+	offer.ActiveBees={x1={y3=true}}
+	picked,seek=rbc.BeeChoice(offer,data)
+	eq(seek,false)
+	offer.ActiveBees={}
+	cells.x1.y3=nil
+	picked,seek=rbc.BeeChoice(offer,data)
+	eq(seek,false)
+	cells.x1.y3={Type="Digital",Lvl=1}
+	cells.x1.y1.Type="Vicious"
+	cells.x1.y2.Type="Tabby"
+	profile.preset="Red"
+	eq(rbc.BeeChoice(offer,data).index,1)
+	profile.preset="White"
+	eq(rbc.BeeChoice(offer,data).index,2)
+	profile.preset="Blue"
+	eq(rbc.BeeChoice(offer,data).index,2)
+	cells.x1.y1.Type="Basic"
+	cells.x1.y2.Type="Cool"
+	profile.beeprioritiesenabled=true
+	local columns,rows,writes=nil,nil,0
+	local window={W=500,H=440,Overlay=function() return {} end,label=function() end,Action=function() end}
+	window.DataTable=function(_,_,_,_,_,_,model,options)
+		columns=options.columns
+		rows=model.source.map
+	end
+	local api={window=window,env={config=cfg,save=function() writes+=1 end,image=function() end},
+		UI={EntitySource={new=function(list)
+			local map={}
+			for _,row in ipairs(list) do map[row.id]=row end
+			return {map=map,Update=function(_,id,patch)
+				for key,value in pairs(patch) do map[id][key]=value end
+			end}
+		end},CollectionModel={new=function(source) return {source=source} end}}}
+	E.priority(api,{"Basic","Cool","Digital"},profile.beepriorities)
+	eq(rows.Digital,nil)
+	eq(rows.Basic.first,1)
+	eq(#columns,3)
+	columns[3].edit(rows.Basic,"6")
+	eq(profile.beepriorityrounds.Basic,6)
+	eq(rbc.BeeChoice(offer,data).index,2)
+	offer.Round=6
+	eq(rbc.BeeChoice(offer,data).index,1)
+	columns[3].edit(rows.Basic,"bad")
+	eq(writes,1)
+	columns[3].edit(rows.Basic,"999")
+	eq(profile.beepriorityrounds.Basic,24)
+	columns[3].edit(rows.Basic,"0")
+	eq(profile.beepriorityrounds.Basic,1)
+	columns[2].edit(rows.Basic,"3")
+	eq(profile.beepriorities.Basic,3)
+	eq(rbc.BeeChoice(offer,data).index,2)
+	E.priority(api,{"Basic","Cool","Digital"},profile.beepriorities)
+	eq(rows.Basic.rank,3)
+	eq(rows.Basic.first,1)
+	eq(writes,4)
+	offer.ActiveBeeOptions={[1]={1,1},[3]={1,3}}
+	eq(rbc.BeeChoice(offer,data),nil)
+	eq(rbc.ValidList({[1]=true,[2]=true,[4]=true,[6]=true}),false)
+	eq(rbc.ValidList({}),false)
+	eq(rbc.ValidList({},true),true)
+	eq(rbc.QuestChoice({ActiveQuestOptions={[1]=tied,[3]=tied}},6),nil)
+	eq(rbc.QuestChoice({ActiveQuestOptions={{Reward=1,Tasks={[1]={Type="Make Honey"},[3]={Type="Convert Pollen"}}}}},6),nil)
+	local _,_,validUp=rbc.UpgradeChoice({ActiveUpgrades={},ActiveUpgradeOptions={[1]="None",[3]="None"}},{Eggs={Cog=3}},6)
+	eq(validUp,false)
+	profile.rerollquests,profile.rerollmin=true,6
+	local convert={Tasks={{Type="Convert Pollen"}},Reward=20}
+	local good={Tasks={{Type="Collect Pollen",Color="Blue"}},Reward=5}
+	local wrong={Tasks={{Type="Collect Pollen",Color="Red"}},Reward=8}
+	local quests={ActiveQuestOptions={convert,good}}
+	local q,roll=rbc.QuestChoice(quests,6)
+	eq(q.index,2)
+	eq(roll,false)
+	quests.ActiveQuestOptions={convert,wrong}
+	q,roll=rbc.QuestChoice(quests,6)
+	eq(roll,true)
+	profile.highestcog,profile.highestcogmax,profile.cogconvert=true,6,true
+	q,roll=rbc.QuestChoice(quests,6)
+	eq(q.index,1)
+	eq(roll,false)
+
+	-- An actual menu reroll yields Digital. Do not spend a second reroll.
+	rbc.ResetChallenge()
+	popup.Visible=false
+	menu.EndScreen.Visible=false
+	menu.StartRoundButton.Visible=false
+	menu.BeeSelectScreen.Visible=true
+	menu.TitleBar.Title.Text="Round 6"
+	menu.RerollButton={Visible=true,BackgroundTransparency=0,Text1={Text="2"}}
+	rbc.frame={Visible=true,MainFrame={Box=menu,ActiveBeesTxt={Text="1"}}}
+	rbc.challenge.Visible=false
+	offer.ActiveBeeOptions={{1,1},{1,2}}
+	gameApi.Cache=function() return data end
+	local events={}
+	gameApi.Event=function(_,name,index)
+		table.insert(events,name)
+		if name=="RoboBearReroll" then
+			offer.ActiveBeeOptions={{1,1},{1,3}}
+			menu.RerollButton.Text1.Text="1"
+		else
+			eq(index,2)
+			menu.BeeSelectScreen.Visible=false
+			rbc.frame.Visible=false
+			rbc.challenge.Visible=true
+		end
+	end
+	ticks=0
+	eq(rbcStep(),true)
+	eq(table.concat(events,","),"RoboBearReroll,RoboBearBeeSelect")
+	eq(rbc.rerollbees,1)
 end
 return count

@@ -13,36 +13,43 @@ local function panel(api, title, width, height)
 	return w, p, a, h
 end
 function E.priority(api, names, config)
-	local w, p, a, h = panel(api, "Bee priorities", 530, 520)
+	local w, p, a, h = panel(api, "Bee priorities", 560, 520)
+	local settings = api.env.config.rbc
+	local rounds = type(settings.beepriorityrounds) == "table" and settings.beepriorityrounds or {}
 	local rows = {}
-	for i, name in names do
-		rows[i] = { id = name, name = name, rank = config[name], image = api.env.image("bee", name) }
+	local function bounded(value, limit, fallback)
+		local n = tonumber(value)
+		if not n or n ~= n or math.abs(n) == math.huge then return fallback end
+		return math.clamp(math.floor(n), 1, limit)
+	end
+	for i, name in ipairs(names) do
+		if name ~= "Digital" then
+			table.insert(rows, {
+				id = name, name = name, image = api.env.image("bee", name),
+				rank = bounded(config[name], #names, i), first = bounded(rounds[name], 24, 1),
+			})
+		end
 	end
 	local m = model(api, rows)
 	w.onDismiss = function()
 		m.source:Destroy()
 	end
+	local function edit(key, values, limit)
+		return function(row, input)
+			local value = bounded(input, limit, row[key] or values[row.id])
+			if value ~= nil and value ~= (row[key] or values[row.id]) then
+				values[row.id] = value
+				if key == "first" then settings.beepriorityrounds = rounds end
+				api.env.save()
+			end
+			m.source:Update(row.id, { [key] = value })
+		end
+	end
 	w:DataTable(p, 14, 57, a - 28, h - 73, m, {
 		columns = {
-			{ title = "Bee", x = 0, w = 0.65, key = "name", image = true },
-			{
-				title = "Priority",
-				x = 0.65,
-				w = 0.34,
-				key = "rank",
-				align = "Right",
-				edit = function(row, val)
-					local n = tonumber(val)
-					if n and n == n then
-						n = math.clamp(math.floor(n), 1, #names)
-						if n ~= config[row.id] then
-							config[row.id] = n
-							api.env.save()
-						end
-					end
-					m.source:Update(row.id, { rank = config[row.id] })
-				end,
-			},
+			{ title = "Bee", x = 0, w = 0.50, key = "name", image = true },
+			{ title = "Priority", x = 0.50, w = 0.22, key = "rank", align = "Right", edit = edit("rank", config, #names) },
+			{ title = "Min round", x = 0.72, w = 0.27, key = "first", align = "Right", edit = edit("first", rounds, 24) },
 		},
 		filterName = "Top 10",
 		filter = function(row)

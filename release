@@ -568,6 +568,7 @@ local cfg = {
 		maxround = 15,
 		beeprioritiesenabled = false,
 		beepriorities = {},
+		beepriorityrounds = {},
 		bestbluefield = false,
 		bestredfield = false,
 		bestwhitefield = false,
@@ -5899,36 +5900,43 @@ local function panel(api, title, width, height)
 	return w, p, a, h
 end
 function E.priority(api, names, config)
-	local w, p, a, h = panel(api, "Bee priorities", 530, 520)
+	local w, p, a, h = panel(api, "Bee priorities", 560, 520)
+	local settings = api.env.config.rbc
+	local rounds = type(settings.beepriorityrounds) == "table" and settings.beepriorityrounds or {}
 	local rows = {}
-	for i, name in names do
-		rows[i] = { id = name, name = name, rank = config[name], image = api.env.image("bee", name) }
+	local function bounded(value, limit, fallback)
+		local n = tonumber(value)
+		if not n or n ~= n or math.abs(n) == math.huge then return fallback end
+		return math.clamp(math.floor(n), 1, limit)
+	end
+	for i, name in ipairs(names) do
+		if name ~= "Digital" then
+			table.insert(rows, {
+				id = name, name = name, image = api.env.image("bee", name),
+				rank = bounded(config[name], #names, i), first = bounded(rounds[name], 24, 1),
+			})
+		end
 	end
 	local m = model(api, rows)
 	w.onDismiss = function()
 		m.source:Destroy()
 	end
+	local function edit(key, values, limit)
+		return function(row, input)
+			local value = bounded(input, limit, row[key] or values[row.id])
+			if value ~= nil and value ~= (row[key] or values[row.id]) then
+				values[row.id] = value
+				if key == "first" then settings.beepriorityrounds = rounds end
+				api.env.save()
+			end
+			m.source:Update(row.id, { [key] = value })
+		end
+	end
 	w:DataTable(p, 14, 57, a - 28, h - 73, m, {
 		columns = {
-			{ title = "Bee", x = 0, w = 0.65, key = "name", image = true },
-			{
-				title = "Priority",
-				x = 0.65,
-				w = 0.34,
-				key = "rank",
-				align = "Right",
-				edit = function(row, val)
-					local n = tonumber(val)
-					if n and n == n then
-						n = math.clamp(math.floor(n), 1, #names)
-						if n ~= config[row.id] then
-							config[row.id] = n
-							api.env.save()
-						end
-					end
-					m.source:Update(row.id, { rank = config[row.id] })
-				end,
-			},
+			{ title = "Bee", x = 0, w = 0.50, key = "name", image = true },
+			{ title = "Priority", x = 0.50, w = 0.22, key = "rank", align = "Right", edit = edit("rank", config, #names) },
+			{ title = "Min round", x = 0.72, w = 0.27, key = "first", align = "Right", edit = edit("first", rounds, 24) },
 		},
 		filterName = "Top 10",
 		filter = function(row)
@@ -62259,6 +62267,16 @@ do
 			if not cfg or not cfg.rbc.enabled then return false end
 			return not screen.Visible or changed and changed() or false
 		end,
+		-- A hole truncates ipairs and could hide a better option or a Digital Bee.
+		ValidList = function(list, allowEmpty)
+			if type(list) ~= "table" then return false end
+			local count, length = 0, #list
+			for index in pairs(list) do
+				if not rbc.ValidNumber(index) or index < 1 or index > length or index % 1 ~= 0 then return false end
+				count += 1
+			end
+			return count == length and (count > 0 or allowEmpty == true)
+		end,
 		QuestScore = function(entry, preset)
 			local kind = entry.Type
 			local color = type(entry.Color) == "string" and string.lower(entry.Color)
@@ -62274,9 +62292,9 @@ do
 		QuestChoice = function(challenge, round)
 			local options = challenge.ActiveQuestOptions
 			local preset = type(cfg.rbc.preset) == "string" and string.lower(cfg.rbc.preset)
-			if type(options) ~= "table" or #options == 0 or not preset or type(rbc[preset]) ~= "table" then return end
+			if not rbc.ValidList(options) or (preset ~= "red" and preset ~= "blue" and preset ~= "white") then return end
 			local high = cfg.rbc.highestcog and rbc.ValidNumber(cfg.rbc.highestcogmax) and round <= cfg.rbc.highestcogmax
-			local best, anyConvert, anyGood
+			local best, anyGood
 			local function better(a, b)
 				if high and not cfg.rbc.cogconvert and a.convert ~= b.convert then return not a.convert end
 				if high and (cfg.rbc.cogconvert or not a.convert and not b.convert) and a.reward ~= b.reward then return a.reward > b.reward end
@@ -62285,27 +62303,31 @@ do
 				return a.index < b.index
 			end
 			for i, option in ipairs(options) do
-				if type(option) ~= "table" or not rbc.ValidNumber(option.Reward) or type(option.Tasks) ~= "table" or #option.Tasks == 0 then return end
+				if type(option) ~= "table" or not rbc.ValidNumber(option.Reward) or not rbc.ValidList(option.Tasks) then return end
 				local candidate = { index = i, reward = option.Reward, score = 0, convert = false }
 				for _, entry in ipairs(option.Tasks) do
 					if type(entry) ~= "table" or type(entry.Type) ~= "string" then return end
 					local score = rbc.QuestScore(entry, preset)
 					candidate.score += score
-					if entry.Type == "Convert Pollen" then candidate.convert = true; anyConvert = true end
-					if score > 0 then anyGood = true end
+					if entry.Type == "Convert Pollen" then candidate.convert = true end
+					if score > 0 then candidate.matches = true end
 				end
+				if candidate.matches and (not candidate.convert or high and cfg.rbc.cogconvert) then anyGood = true end
 				if not best or better(candidate, best) then best = candidate end
 			end
-			-- R6 reroll intent, without the unbound Color/Zone/Type identifiers.
+			-- A conversion in another offer cannot disqualify a matching quest.
 			local reroll = cfg.rbc.rerollquests and rbc.ValidNumber(cfg.rbc.rerollmin) and round >= cfg.rbc.rerollmin
-				and ((anyConvert and (cfg.rbc.cogconvert or not high)) or not anyGood)
+				and not anyGood and not (high and cfg.rbc.cogconvert and best.convert)
 			return best, reroll
 		end,
 		BeeChoice = function(challenge, data)
 			local options, hive = challenge.ActiveBeeOptions, data.Honeycomb
-			if type(options) ~= "table" or #options == 0 or type(hive) ~= "table" then return end
+			if not rbc.ValidList(options) or type(hive) ~= "table" then return end
 			local preset = type(cfg.rbc.preset) == "string" and string.lower(cfg.rbc.preset)
-			local ranks = cfg.rbc.beeprioritiesenabled and cfg.rbc.beepriorities or preset and rbc[preset .. "bees"]
+			local custom = cfg.rbc.beeprioritiesenabled
+			local ranks = custom and cfg.rbc.beepriorities or preset and rbc[preset .. "bees"]
+			local thresholds = custom and cfg.rbc.beepriorityrounds
+			local round = rbc.RoundKey(challenge.Round)
 			if type(ranks) ~= "table" then return end
 			local best
 			local function better(a, b)
@@ -62322,7 +62344,10 @@ do
 				local bee = type(column) == "table" and column["y" .. option[2]]
 				if type(bee) ~= "table" or type(bee.Type) ~= "string" or not rbc.ValidNumber(bee.Lvl) then return end
 				local rank = tonumber(ranks[bee.Type])
-				if not rbc.ValidNumber(rank) then rank = 51 end
+				local minimum = type(thresholds) == "table" and thresholds[bee.Type] or 1
+				if not rbc.ValidNumber(rank) or rank < 1 or rank > 46 or rank % 1 ~= 0
+					or not rbc.ValidNumber(minimum) or minimum < 1 or minimum > 24 or minimum % 1 ~= 0
+					or minimum > 1 and (not round or round < minimum) then rank = 100 end
 				local candidate = {
 					index = i,
 					priority = bee.Type == "Digital" and 0 or rank,
@@ -62333,7 +62358,16 @@ do
 				}
 				if not best or better(candidate, best) then best = candidate end
 			end
-			return best, rbc.HasDigital(challenge, hive) == false
+			-- R6 only checked already active bees, so it could reroll Digital itself.
+			if best.priority == 0 or rbc.HasDigital(challenge, hive) ~= false then return best, false end
+			for _, column in pairs(hive) do
+				if type(column) == "table" then
+					for _, cell in pairs(column) do
+						if type(cell) == "table" and cell.Type == "Digital" then return best, true end
+					end
+				end
+			end
+			return best, false
 		end,
 		HasDigital = function(challenge, hive)
 			if type(hive) ~= "table" or type(challenge.ActiveBees) ~= "table" then return nil end
@@ -62414,7 +62448,7 @@ do
 		UpgradeChoice = function(challenge, data, round)
 			local options, active = challenge.ActiveUpgradeOptions, challenge.ActiveUpgrades
 			local balance = type(data.Eggs) == "table" and data.Eggs.Cog
-			if type(options) ~= "table" or type(active) ~= "table" or not rbc.ValidNumber(balance) then return nil, false, false end
+			if not rbc.ValidList(options) or not rbc.ValidList(active, true) or not rbc.ValidNumber(balance) then return nil, false, false end
 			local levels, buy, lock, canReroll = {}, nil, nil, true
 			for _, entry in ipairs(active) do
 				if type(entry) ~= "table" or type(entry[1]) ~= "string" or not rbc.ValidNumber(entry[2]) or entry[2] % 1 ~= 0 then return nil, false, false end
@@ -62446,14 +62480,7 @@ do
 		TaskGroups = function(challenge, data, getStat)
 			local quest = challenge.ActiveQuest
 			local tasks = type(quest) == "table" and quest.Tasks
-			if type(tasks) ~= "table" or #tasks == 0 then return end
-			-- ipairs stops at the first hole. A partial snapshot cannot prove completion.
-			local count = 0
-			for index in pairs(tasks) do
-				if not rbc.ValidNumber(index) or index < 1 or index % 1 ~= 0 then return end
-				count += 1
-			end
-			if count ~= #tasks then return end
+			if not rbc.ValidList(tasks) then return end
 			local groups = { pollen = {}, goo = {}, convert = {}, cogs = {}, mech = {}, mega = {}, remaining = 0 }
 			for i, entry in ipairs(tasks) do
 				if type(entry) ~= "table" or type(entry.Type) ~= "string" or not rbc.ValidNumber(entry.Amount) or entry.Amount == 0 or not rbc.ValidNumber(entry.StartValue) then return end
@@ -63271,11 +63298,11 @@ do
 						end
 						continue
 					elseif beeSelectScreen.Visible then
-						local best, lacksDigital = rbc.BeeChoice(challenge, data)
+						local best, shouldSeekDigital = rbc.BeeChoice(challenge, data)
 						if not best then continue end
 						local button = box.RerollButton
 						local allowed, count = rbc.RerollBudget(round, rbc.RoundKey(rbc.rerollbeesround), rbc.rerollbees, cfg.rbc.rerollbeesmax)
-						if cfg.rbc.rerollbees and lacksDigital and allowed and button.Visible and button.BackgroundTransparency == 0 then
+						if cfg.rbc.rerollbees and shouldSeekDigital and allowed and button.Visible and button.BackgroundTransparency == 0 then
 							if not rbc.MenuReady("reroll", 0.3) then continue end
 							local text = button.Text1.Text
 							rbc.reroll = os.clock()
@@ -68027,6 +68054,7 @@ which bees and get all 3 targets if
 			do
 				local rbcFolder = controls.rbc.AddFolder("Robo Bear Challenge")
 				controls["Auto RBC"] = rbcFolder.AddSwitch("Auto RBC", nil, "rbc", "enabled")
+				rbcFolder.AddDropdown("Preset", { "Blue", "Red", "White" }, nil, nil, "rbc", "preset", { Width = 250 })
 				local rbcBeePriorityFolder = controls.rbc.AddFolder("Bee Priorities", true)
 				-- Keep every RBC folder alive: controls below are added to these folders.
 				local rbcToys = controls.rbc.AddFolder("Toys", true)
@@ -68056,8 +68084,10 @@ which bees and get all 3 targets if
 				end
 				saveConfig()
 
-				rbcBeePriorityFolder.AddSwitch("Bee Priorities", nil, "rbc", "beeprioritiesenabled")
-rbcBeePriorityFolder.AddPriorities(beePriorityNames, cfg.rbc.beepriorities)
+				rbcBeePriorityFolder.AddSwitch("Bee Priorities", nil, "rbc", "beeprioritiesenabled", {
+					Tooltip = "Priority 1 comes first. Before Min round, a bee is a fallback. Digital Bee always comes first.",
+				})
+				rbcBeePriorityFolder.AddPriorities(beePriorityNames, cfg.rbc.beepriorities)
 
 
 				if not cfg.rbc.buydrives then
