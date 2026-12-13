@@ -62211,14 +62211,21 @@ do
 			if not rbc.ValidNumber(count) or count % 1 ~= 0 or count >= limit then return false end
 			return true, count + 1
 		end,
-		MenuSnapshot = function(box)
+		ChallengeSnapshot = function()
+			if not gameApi or type(gameApi.Cache) ~= "function" then return end
 			local ok, data = pcall(gameApi.Cache, gameApi)
 			if not ok or type(data) ~= "table" or type(data.RoboChallenges) ~= "table" then return end
 			local challenge = data.RoboChallenges.ActiveChallenge
 			if type(challenge) ~= "table" or challenge.RoundState == "Complete" or challenge.RoundState == "Lost" then return end
 			local round = rbc.RoundKey(challenge.Round)
+			if not round then return end
+			return challenge, data, round
+		end,
+		MenuSnapshot = function(box)
+			local challenge, data, round = rbc.ChallengeSnapshot()
+			if not challenge then return end
 			local titleRound = rbc.RoundKey(box.TitleBar.Title.Text)
-			if not round or titleRound and titleRound ~= round then return end
+			if titleRound and titleRound ~= round then return end
 			return challenge, data, round
 		end,
 		MenuReady = function(key, interval)
@@ -62230,6 +62237,7 @@ do
 				if changed and changed() then return true end
 				RunService.Heartbeat:Wait()
 			end
+			if not cfg or not cfg.rbc.enabled then return false end
 			return not screen.Visible or changed and changed() or false
 		end,
 		QuestScore = function(entry, preset)
@@ -62343,7 +62351,7 @@ do
 						buy = buy or { index = i, name = name, level = level, kind = "buy" }
 					else
 						canReroll = false
-						if allowed and rule[2] and entry[3] == false then
+						if allowed and rule[2] and not entry[3] then
 							lock = lock or { index = i, name = name, kind = "lock" }
 						end
 					end
@@ -62918,7 +62926,9 @@ do
 			end
 
 			local mainFrame = rbc.challenge.MainFrame
-			local currentRound = tonumber(string.match(mainFrame.RoundLabel.Text, "%d+")) or 25
+			local activeChallenge, _, currentRound = rbc.ChallengeSnapshot()
+			-- A missing round is not the final round, and must not trigger termination.
+			if not activeChallenge then error("return", 0) end
 			rbc.disableroundend = nil
 
 			if not cfg.rbc.disableroundend or not (cfg.rbc.maxround <= currentRound) then
@@ -63023,6 +63033,9 @@ do
 						exitTo2 = 1
 						break
 					else
+						if not cfg or not cfg.rbc.enabled then error("return", 0) end
+						local live, _, liveRound = rbc.ChallengeSnapshot()
+						if not live or liveRound ~= currentRound then error("return", 0) end
 						local v140 = nil
 						local needGumdrops = nil
 						local hasPollenQuest = nil
@@ -63034,7 +63047,8 @@ do
 									break
 								else
 									local value = localPlayer.CoreStats.Pollen.Value
-									if tonumber(string.match(string.gsub(convertTask.Text, ",", ""), "%d+")) < value then
+									local target = tonumber(string.match(string.gsub(convertTask.Text, ",", ""), "%d+"))
+									if target and target < value then
 										convertHoney()
 										break
 									end
@@ -63201,7 +63215,7 @@ do
 										useItems({
 											RBC = true,
 											Field = hasPollenQuest,
-											Round = "Round " .. tonumber(string.match(mainFrame.RoundLabel.Text, "%d+")),
+											Round = "Round " .. currentRound,
 										})
 									end
 								else
@@ -63280,7 +63294,7 @@ do
 										RBC = true,
 										Mobs = mobFlags,
 										Field = hasPollenQuest,
-										Round = "Round " .. tonumber(string.match(mainFrame.RoundLabel.Text, "%d+")),
+										Round = "Round " .. currentRound,
 									})
 								end
 
