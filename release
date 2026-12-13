@@ -53480,7 +53480,7 @@ do
 			for i = 1, 4 do
 				succeeded = succeeded or pcall(function()
 					if label == "Bubble Mask" then
-						goTo(locations.BlueHQ, tool)
+						goTo(locations.BlueHQ, label)
 					elseif label == "Diamond Mask" then
 						goTo(locations.DiamondMaskShop, label)
 					elseif label == "Fire Mask" then
@@ -62364,6 +62364,13 @@ do
 			local quest = challenge.ActiveQuest
 			local tasks = type(quest) == "table" and quest.Tasks
 			if type(tasks) ~= "table" or #tasks == 0 then return end
+			-- ipairs stops at the first hole. A partial snapshot cannot prove completion.
+			local count = 0
+			for index in pairs(tasks) do
+				if not rbc.ValidNumber(index) or index < 1 or index % 1 ~= 0 then return end
+				count += 1
+			end
+			if count ~= #tasks then return end
 			local groups = { pollen = {}, goo = {}, convert = {}, cogs = {}, mech = {}, mega = {}, remaining = 0 }
 			for i, entry in ipairs(tasks) do
 				if type(entry) ~= "table" or type(entry.Type) ~= "string" or not rbc.ValidNumber(entry.Amount) or entry.Amount == 0 or not rbc.ValidNumber(entry.StartValue) then return end
@@ -62397,7 +62404,7 @@ do
 		end,
 		TaskTarget = function(groups, preset)
 			local color = type(preset) == "string" and string.lower(preset)
-			if not color or type(rbc[color]) ~= "table" then return end
+			if preset ~= "Blue" and preset ~= "Red" and preset ~= "White" then return end
 			local best, bestRank
 			for _, list in ipairs({groups.pollen, groups.goo}) do
 				for _, task in ipairs(list) do
@@ -62412,6 +62419,46 @@ do
 				end
 			end
 			return best and { Field = best.Field, Pollen = best.Pollen } or { Pollen = preset }
+		end,
+		ResolveField = function(target, upgrades, settings, blocked)
+			if target.Field then return target.Field end
+			local color = target.Pollen
+			local home = { Red = "Mushroom Field", Blue = "Blue Flower Field", White = "Dandelion Field" }
+			if not home[color] then return end
+			local minimum = settings.homepagemin
+			if settings.homepage and type(upgrades) == "table" and rbc.ValidNumber(minimum) and minimum >= 1 and minimum % 1 == 0 then
+				for _, entry in ipairs(upgrades) do
+					if type(entry) == "table" and entry[1] == "Homepage" and rbc.ValidNumber(entry[2])
+						and entry[2] % 1 == 0 and entry[2] >= minimum then
+						return home[color]
+					end
+				end
+			end
+			local field = settings["best" .. string.lower(color) .. "field"]
+			if field == "Stump Field" and blocked("StumpSnail") then return "Pine Tree Forest" end
+			if field == "Coconut Field" and blocked("CoconutCrab") then return "Spider Field" end
+			return field
+		end,
+		RoundEquipment = function(target, settings, round)
+			if type(round) ~= "number" or not rbc.RoundKey(round) then return end
+			local color = target.Pollen
+			if not color then
+				if target.Field == "Mountain Top Field" and (settings.preset == "Red" or settings.preset == "Blue") then
+					color = settings.preset
+				elseif table.find(rbc.red, target.Field) then color = "Red"
+				elseif table.find(rbc.blue, target.Field) then color = "Blue"
+				elseif table.find(rbc.white, target.Field) then color = "White" end
+			end
+			if not color then return end
+			local function selected(kind)
+				local minimum = settings[kind .. "round"]
+				if not settings[kind] or type(minimum) ~= "number" or not rbc.RoundKey(minimum) or round < minimum then return end
+				local name = settings[string.lower(color) .. kind]
+				if type(name) == "string" and name ~= "" then return name end
+			end
+			local mask
+			if round ~= 10 and round ~= 20 then mask = selected("mask") end
+			return mask, selected("tool")
 		end,
 		ReadTaskGroups = function(challenge, data)
 			-- Same task-type registry as R6; resolve lazily so unrelated modes do not depend on it.
@@ -63062,18 +63109,25 @@ do
 							continue
 						end
 						if not cfg or not cfg.rbc.enabled or not rbc.challenge.Visible then error("return", 0) end
-						local v140 = nil
 						local needGumdrops = nil
-						local hasPollenQuest = #groups.pollen > 0
 
 						for _, convertTask in ipairs(groups.convert) do
 							local value = localPlayer.CoreStats.Pollen.Value
 							if value >= convertTask.remaining or bagPercent() > (cfg.rbc.preset == "Blue" and 50 or 25) then
 								convertHoney()
+								if not cfg or not cfg.rbc.enabled or not rbc.challenge.Visible then error("return", 0) end
+								live, data, liveRound = rbc.ChallengeSnapshot()
+								if not live or liveRound ~= currentRound then error("return", 0) end
+								groups = rbc.ReadTaskGroups(live, data)
 								break
 							end
 						end
 
+						if not groups or groups.remaining == 0 then
+							task.wait(0.15)
+							continue
+						end
+						local hasPollenQuest = #groups.pollen > 0
 						local cogmowerTask = #groups.cogs > 0
 						if not cogmowerTask and (not cfg.rbc.goldcogmowers or not (currentRound < 20)) or not rbc:HandleCogmowers(cogmowerTask, currentRound) then
 							if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
@@ -63090,109 +63144,50 @@ do
 									end
 								end
 
-								v140 = rbc.TaskTarget(groups, cfg.rbc.preset)
-								if not v140 then error("return", 0) end
-								if not v140.Field and v140.Pollen == "Red" then
-									local homepageMatched = nil
-
-									if cfg.rbc.homepage then
-										for _, child in ipairs(rbc.frame.MainFrame.UpgradeLog:GetChildren()) do
-											if child.Name == "UGEntry" then
-												local text = child.TitleLbl.Text
-
-												if not (not string.find(text, "Homepage") or not (cfg.rbc.homepagemin <= tonumber(string.match(text, "%d+")))) then
-													homepageMatched = true
-													v140 = { Field = "Mushroom Field", Pollen = "Red" }
-												end
-
-												break
-											end
+								local target = rbc.TaskTarget(groups, cfg.rbc.preset)
+								if not target then error("return", 0) end
+								target.Field = rbc.ResolveField(target, live.ActiveUpgrades, cfg.rbc, function(name)
+									return not mobCooldown(monsterSpawners[name])
+								end)
+								if type(target.Field) ~= "string" or not availableFields[target.Field] then error("return", 0) end
+								local mask, tool = rbc.RoundEquipment(target, cfg.rbc, currentRound)
+								if mask or tool then
+									local character = localPlayer.Character
+									if not character then continue end
+									local changeMask = mask and not character:FindFirstChild(mask)
+									local changeTool = tool and not character:FindFirstChild(tool)
+									if changeMask then equipAccessory(mask, true) end
+									if changeTool then
+										if changeMask then
+											local _, _, latestRound = rbc.ChallengeSnapshot()
+											if not cfg or not cfg.rbc.enabled or latestRound ~= currentRound or not rbc.challenge.Visible then error("return", 0) end
 										end
+										if character ~= localPlayer.Character then continue end
+										equipCollector(tool, true)
 									end
-
-									if not homepageMatched then
-										v140 = { Field = cfg.rbc.bestredfield, Pollen = "Red" }
-									end
-								elseif not v140.Field and v140.Pollen == "Blue" then
-									local homepageMatched = nil
-
-									if cfg.rbc.homepage then
-										for _, child in ipairs(rbc.frame.MainFrame.UpgradeLog:GetChildren()) do
-											if child.Name == "UGEntry" then
-												local text = child.TitleLbl.Text
-
-												if not (not string.find(text, "Homepage") or not (cfg.rbc.homepagemin <= tonumber(string.match(text, "%d+")))) then
-													homepageMatched = true
-													v140 = { Field = "Blue Flower Field", Pollen = "Blue" }
-												end
-
-												break
-											end
+									if changeMask or changeTool then
+										if character == localPlayer.Character and character.Parent and distanceTo(locations.GummyBearShop) < 500 then
+											local humanoid = character:FindFirstChildOfClass("Humanoid")
+											if humanoid then humanoid.Health = 0 end
 										end
-									end
-
-									if not homepageMatched then
-										v140 = { Field = cfg.rbc.bestbluefield == "Stump Field" and not mobCooldown(monsterSpawners.StumpSnail) and "Pine Tree Forest" or cfg.rbc.bestbluefield, Pollen = "Blue" }
-									end
-								elseif not v140.Field and v140.Pollen == "White" then
-									local homepageMatched = nil
-
-									if cfg.rbc.homepage then
-										for _, child in ipairs(rbc.frame.MainFrame.UpgradeLog:GetChildren()) do
-											if child.Name == "UGEntry" then
-												local text = child.TitleLbl.Text
-
-												if not (not string.find(text, "Homepage") or not (cfg.rbc.homepagemin <= tonumber(string.match(text, "%d+")))) then
-													homepageMatched = true
-													v140 = { Field = "Dandelion Field", Pollen = "White" }
-												end
-
-												break
-											end
-										end
-									end
-
-									if not homepageMatched then
-										v140 = { Field = cfg.rbc.bestwhitefield == "Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab) and "Spider Field" or cfg.rbc.bestwhitefield, Pollen = "White" }
-									end
-								end
-
-								if type(v140.Field) ~= "string" or not availableFields[v140.Field] then error("return", 0) end
-								if not (not cfg.rbc.mask and not cfg.rbc.tool) then
-									local pollen = v140.Pollen and string.lower(v140.Pollen) or v140.Field == "Mountain Top Field" and (cfg.rbc.preset == "Red" or cfg.rbc.preset == "Blue") and string.lower(cfg.rbc.preset) or findMatch(rbc.red, v140.Field) and "red" or findMatch(rbc.blue, v140.Field) and "blue" or findMatch(rbc.white, v140.Field) and "white"
-
-									if not (not pollen or not cfg.rbc.mask) then
-										if not localPlayer.Character:FindFirstChild(cfg.rbc[pollen .. "mask"]) then
-											equipAccessory(cfg.rbc[pollen .. "mask"], true)
-										end
-									end
-
-									if not (not pollen or not cfg.rbc.tool) then
-										if not localPlayer.Character:FindFirstChild(cfg.rbc[pollen .. "tool"]) then
-											equipCollector(cfg.rbc[pollen .. "tool"], true)
-										end
-									end
-
-									if distanceTo(locations.GummyBearShop) < 500 then
-										getHumanoid().Health = 0
-										localPlayer.CharacterAdded:Wait()
+										-- Refresh progress after the trip to the shop, including any respawn.
 										task.wait(1)
+										continue
 									end
 								end
-
 								if cfg.rbc.goomethod == "Gumdrops" then
 									for _, gooTask in ipairs(groups.goo) do
-										if (not gooTask.Field or gooTask.Field == v140.Field) and (not gooTask.Pollen or gooTask.Pollen == v140.Pollen or table.find(rbc[string.lower(gooTask.Pollen)], v140.Field)) then
+										if (not gooTask.Field or gooTask.Field == target.Field) and (not gooTask.Pollen or gooTask.Pollen == target.Pollen or table.find(rbc[string.lower(gooTask.Pollen)], target.Field)) then
 											needGumdrops = true
 										end
 									end
 								end
 
-								reportStatus(1, v140.Field)
-								setField(v140.Field)
+								reportStatus(1, target.Field)
+								setField(target.Field)
 								goToField()
 
-								if not (v140.Field ~= "Mountain Top Field" or not tracked.mondo) then
+								if not (target.Field ~= "Mountain Top Field" or not tracked.mondo) then
 									killMondo(true, true)
 								end
 
@@ -63200,7 +63195,7 @@ do
 									getAggroMobs()
 								end
 
-								if not (not cfg.autofarm.autosprinkler or farmState.field == v140.Field) then
+								if not (not cfg.autofarm.autosprinkler or farmState.field == target.Field) then
 									farmState:Handle()
 								end
 
@@ -63224,7 +63219,7 @@ do
 
 										if Body then
 											local field = getFieldAt(Body.Position)
-											if not (not field or field.Name ~= v140.Field) then
+											if not (not field or field.Name ~= target.Field) then
 												mobFlags["Field Cogmowers"] = true
 												break
 											end
@@ -63236,7 +63231,7 @@ do
 
 										if Body then
 											local field = getFieldAt(Body.Position)
-											if not (not field or field.Name ~= v140.Field) then
+											if not (not field or field.Name ~= target.Field) then
 												mobFlags["Field Mechsquitoes"] = true
 												break
 											end
@@ -63248,7 +63243,7 @@ do
 
 										if Body then
 											local field = getFieldAt(Body.Position)
-											if not (not field or field.Name ~= v140.Field) then
+											if not (not field or field.Name ~= target.Field) then
 												mobFlags["Field Mega Mechsquitoes"] = true
 												break
 											end
@@ -63260,7 +63255,7 @@ do
 
 										if Body then
 											local field = getFieldAt(Body.Position)
-											if not (not field or field.Name ~= v140.Field) then
+											if not (not field or field.Name ~= target.Field) then
 												mobFlags.Cogturrets = true
 												break
 											end
@@ -63293,7 +63288,7 @@ do
 										if Body then
 											local field = getFieldAt(Body.Position)
 
-											if not (not field or field.Name ~= v140.Field) then
+											if not (not field or field.Name ~= target.Field) then
 												avoidMap[Body.Position] = 15
 												position2 = position2 or Body.Position
 											end
@@ -63306,7 +63301,7 @@ do
 										if Body then
 											local field = getFieldAt(Body.Position)
 
-											if not (not field or field.Name ~= v140.Field) then
+											if not (not field or field.Name ~= target.Field) then
 												avoidMap[Body.Position] = 20
 												position2 = position2 or Body.Position
 											end
@@ -63319,7 +63314,7 @@ do
 										if Body then
 											local field = getFieldAt(Body.Position)
 
-											if not (not field or field.Name ~= v140.Field) then
+											if not (not field or field.Name ~= target.Field) then
 												avoidMap[Body.Position] = 20
 												position2 = position2 or Body.Position
 											end
@@ -63332,7 +63327,7 @@ do
 												if k2.Alive then
 													local field = getFieldAt(k2.Pos)
 
-													if not (not field or field.Name ~= v140.Field) then
+													if not (not field or field.Name ~= target.Field) then
 														avoidMap[k2.Pos] = 20
 														position2 = position2 or k2.Pos
 

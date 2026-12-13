@@ -159,6 +159,53 @@ eq(rbc.TaskGroups({ActiveQuest={Tasks={task("Collect Pollen",10,nil)}}},values,s
 eq(rbc.TaskGroups({ActiveQuest={Tasks={task("Collect Pollen",1000,0,"unknown")}}},values,stat),nil)
 eq(rbc.TaskGroups({ActiveQuest={Tasks={task("Unknown",10,0)}}},{Unknown=1},stat),nil)
 eq(rbc.TaskTarget({pollen={},goo={}},"Blue").Pollen,"Blue")
+local sparse = {[1]=task("Make Honey",1,0),[3]=task("Collect Pollen",200,0)}
+eq(rbc.TaskGroups({ActiveQuest={Tasks=sparse}},values,stat),nil)
 local completed=rbc.TaskGroups({ActiveQuest={Tasks={task("Make Honey",1,0)}}},values,stat)
 eq(completed.remaining,0)
+-- Homepage may appear anywhere in the active upgrade list.
+local settings = {
+	homepage=true, homepagemin=2, preset="Blue",
+	bestbluefield="Stump Field", bestwhitefield="Coconut Field", bestredfield="Rose Field",
+	mask=true, tool=true, maskround=5, toolround=4,
+	bluemask="Diamond Mask", bluetool="Tide Popper", redmask="Demon Mask", redtool="Dark Scythe",
+	whitemask="Gummy Mask", whitetool="Gummyballer",
+}
+local upgrades = {{"Other",5},{"Homepage",2}}
+local function blocked(name) return name=="StumpSnail" or name=="CoconutCrab" end
+local blue = {Pollen="Blue"}
+local white = {Pollen="White"}
+eq(rbc.ResolveField(blue,upgrades,settings,blocked),"Blue Flower Field")
+eq(rbc.ResolveField(white,upgrades,settings,blocked),"Dandelion Field")
+eq(rbc.ResolveField({Pollen="Red"},upgrades,settings,blocked),"Mushroom Field")
+eq(rbc.ResolveField({Field="Stump Field",Pollen="Blue"},upgrades,settings,blocked),"Stump Field")
+eq(rbc.ResolveField(blue,{{"Homepage",1}},settings,blocked),"Pine Tree Forest")
+eq(rbc.ResolveField(white,nil,settings,blocked),"Spider Field")
+eq(rbc.ResolveField(blue,{{"Homepage","2"}},settings,function() return false end),"Stump Field")
+eq(rbc.ResolveField(white,{{"Homepage",math.huge}},settings,function() return false end),"Coconut Field")
+settings.homepage=false
+eq(rbc.ResolveField({Pollen="Red"},upgrades,settings,blocked),"Rose Field")
+eq(rbc.TaskTarget(groups,"bluebees"),nil)
+local function equipment(target,round,mask,tool)
+	local actualMask,actualTool=rbc.RoundEquipment(target,settings,round)
+	eq(actualMask,mask)
+	eq(actualTool,tool)
+end
+equipment(blue,3,nil,nil)
+equipment(blue,4,nil,"Tide Popper")
+equipment(blue,5,"Diamond Mask","Tide Popper")
+equipment(blue,10,nil,"Tide Popper")
+equipment(white,20,nil,"Gummyballer")
+equipment(white,21,"Gummy Mask","Gummyballer")
+equipment({Field="Mountain Top Field"},6,"Diamond Mask","Tide Popper")
+equipment({Field="Rose Field"},6,"Demon Mask","Dark Scythe")
+equipment({Field="Unknown"},6,nil,nil)
+equipment(blue,nil,nil,nil)
+settings.tool=false
+equipment(blue,6,"Diamond Mask",nil)
+settings.maskround=false
+equipment(blue,6,nil,nil)
+settings.maskround=5
+settings.bluemask=""
+equipment(blue,6,nil,nil)
 return count
