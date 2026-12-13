@@ -106,9 +106,12 @@ return function(w, make, S)
 		local b = w:glass(w.root, (w.W - a) / 2, w.H - 128, a, 44, 15, "Active", "Panel", 0)
 		b.ZIndex = 50
 		w.toast = b
-		w:label(b, message, 10, 0, a - 20, 44, "Body", "Text", "Center")
-		w:animate(b, { Position = O((w.W - a) / 2, w.H - 142) }, "Entrance")
-		task.delay(2, function()
+		local height = math.clamp(24 * math.ceil(#message * 9 / (a - 20)) + 22, 44, 130)
+		b.Size = O(a, height)
+		local msg = w:label(b, message, 10, 0, a - 20, height, "Body", "Text", "Center")
+		msg.TextWrapped = true
+		w:animate(b, { Position = O((w.W - a) / 2, w.H - 98 - height) }, "Entrance")
+		task.delay(4, function()
 			if b.Parent then
 				w:animate(b, { Position = O((w.W - a) / 2, w.H - 125) }, "Exit")
 				task.delay(0.16, function()
@@ -117,7 +120,7 @@ return function(w, make, S)
 			end
 		end)
 	end
-	function w:Choose(list, fn, title, search, command)
+	function w:Choose(list, fn, title, search, command, observe)
 		local a = math.min(w.W - 36, command and 540 or 410)
 		search = search or #list > 9
 		local top = search and 81 or 58
@@ -157,10 +160,12 @@ return function(w, make, S)
 					w:label(sc, d.name, x, y, a - x - 88, command and 30 or step, "ControlLabel")
 					if command then
 						w:label(sc, d.path, x, y + 26, a - x - 88, 25, "Caption")
-						local pin = w:Action(sc, reg.pins[d.id] and "−" or "+", a - 78, y + 7, 39, function()
-							reg:Pin(d.id, not reg.pins[d.id])
-							draw()
-						end, false)
+						if not d.action then
+							w:Action(sc, reg.pins[d.id] and "−" or "+", a - 78, y + 7, 39, function()
+								reg:Pin(d.id, not reg.pins[d.id])
+								draw()
+							end, false)
+						end
 					end
 					local function pick()
 						w:Close()
@@ -188,6 +193,15 @@ return function(w, make, S)
 			sc.CanvasSize = O(0, math.max(1, n) * step)
 		end
 		draw()
+		if observe then
+			observe(function(newItems)
+				if w.popup == p.Parent and p.Parent then
+					list = newItems
+					start = 1
+					draw()
+				end
+			end)
+		end
 		if field then
 			field:GetPropertyChangedSignal("Text"):Connect(function()
 				start = 1
@@ -203,7 +217,9 @@ return function(w, make, S)
 		return field
 	end
 	function w:Jump(d)
-		reg:Visit(d.id)
+		if not d.action then
+			reg:Visit(d.id)
+		end
 		local v = w:Show(d.tab, d.section)
 		local function focus()
 			if w.dead or v ~= w.current then
@@ -235,7 +251,7 @@ return function(w, make, S)
 		local list = {}
 		local seen = {}
 		local function add(d)
-			if d and not seen[d.id] and d.tab and not d.hidden then
+			if d and not d.hidden and not seen[d.id] and d.tab then
 				seen[d.id] = true
 				table.insert(list, d)
 			end
@@ -247,6 +263,9 @@ return function(w, make, S)
 			add(reg.defs[id])
 		end
 		for _, d in reg:Find("") do
+			add(d)
+		end
+		for _, d in w.commands or {} do
 			add(d)
 		end
 		return w:Choose(list, function(d)
@@ -360,6 +379,10 @@ return function(w, make, S)
 			return reg:Get(id)
 		end
 		local function set(v)
+			if d.commit then
+				d.commit(v)
+				return
+			end
 			local ok, msg = reg:Set(id, v, "user")
 			if not ok then
 				w:Notify(msg)
@@ -385,14 +408,34 @@ return function(w, make, S)
 		elseif d.kind == "X" then
 			local edit = w:label(b, "", a - cut, 0, cut - 6, h, "Body", "Accent", "Right", true)
 			edit.PlaceholderText = "Enter value"
-			edit.FocusLost:Connect(function()
-				set(edit.Text)
+			local function display(v)
+				return d.secret and v ~= "" and "••••••••" or tostring(v)
+			end
+			local before
+			edit.Focused:Connect(function()
+				before = tostring(get())
+				edit.Text = before
+			end)
+			edit.FocusLost:Connect(function(enter)
+				if edit.Parent and b.Parent and not w.dead and before then
+					if edit.Text ~= before or enter then
+						set(edit.Text)
+					end
+					before = nil
+					edit.Text = display(get())
+				end
 			end)
 			render = function(v)
-				edit.Text = v
+				if not edit:IsFocused() then
+					edit.Text = display(v)
+				end
 			end
 		else
 			local name = w:Action(b, "", a - cut, (h - 34) / 2, cut - 5, function()
+				if d.open then
+					d.open(w)
+					return
+				end
 				w:Choose(d.items, function(v)
 					if d.kind == "M" then
 						local selected = get()
@@ -409,6 +452,10 @@ return function(w, make, S)
 				end, d.name, true)
 			end, false, 34)
 			render = function(v)
+				if d.format then
+					name.Text = d.format(v) .. "  ›"
+					return
+				end
 				name.Text = (type(v) == "table" and (#v == 0 and "None" or table.concat(v, ", ")) or tostring(v))
 					.. "   ›"
 			end
@@ -525,14 +572,28 @@ return function(w, make, S)
 	end
 	function w:ProgressCard(p, row, x, y, a, activate)
 		local b = w:box(p, x, y, a, 80)
-		w:Thumbnail(b, row.image, 3, 7, 60)
-		w:label(b, row.name, 77, 0, a - 147, 32, "ControlLabel")
-		w:label(b, row.detail or "", 77, 30, a - 86, 25, "Description")
+		local img, alt = w:Thumbnail(b, row.image, 3, 7, 60)
+		local image = row.image
+		local title = w:label(b, row.name, 77, 0, a - 147, 32, "ControlLabel")
+		local detail = w:label(b, row.detail or "", 77, 30, a - 86, 25, "Description")
 		local readout = w:label(b, "", a - 79, 0, 74, 32, "Body", "Accent", "Right")
 		local track = w:box(b, 77, 65, a - 87, 5, 3, "Inactive", 0.18)
 		local fill = w:box(track, 0, 0, 0, 5, 3, "White")
 		w:gradient(fill, "Accent", "Secondary")
-		local function update(v, status)
+		local function update(v, status, name, desc, key)
+			if name then
+				title.Text = name
+				detail.Text = desc or ""
+				if key ~= image then
+					image = key
+					w.assets:Bind(img, key, alt, nil, true)
+				end
+			end
+			local short, remaining = tostring(status or ""):match("^(%d+%%)%s+·%s+(.+)$")
+			if remaining and desc then
+				detail.Text = desc .. "   ·   " .. remaining
+				status = short
+			end
 			local progress = if status then status elseif v ~= nil then tostring(math.round(v * 100)) .. "%" else "—"
 			readout.Text = progress
 			track.Visible = v ~= nil
