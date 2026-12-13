@@ -11,16 +11,22 @@ return function(w, make, options)
 			Color = self.colors.White,
 			Transparency = alpha or 0.64,
 			Thickness = 1,
+			BorderStrokePosition = Enum.BorderStrokePosition.Inner,
 			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		})
 		local light = self:gradient(stroke, "Text", "Muted", 55)
-		light.Transparency = NumberSequence.new(0.08, 0.72)
+		light.Transparency = NumberSequence.new(0.04, 0.46)
 		return stroke
 	end
 	function w:glass(parent, x, y, width, height, radius, a, b, alpha, native)
 		local panel = self:box(parent, x, y, width, height, radius, "White", alpha)
-		self:gradient(panel, a, b, 42)
-		self:rim(panel)
+		local g = self:gradient(panel, a, b, native and 31 or 68)
+		g.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(0.38, 0.035),
+			NumberSequenceKeypoint.new(1, 0.09),
+		})
+		self:rim(panel, native and 0.52 or 0.65)
 		if native then
 			local blur
 			self:bind(panel, function(t)
@@ -45,6 +51,7 @@ return function(w, make, options)
 						self.blurFailed = true
 					end
 				end
+				self.nativeBlur = use and blur ~= nil
 				panel.BackgroundTransparency =
 					math.clamp(alpha + ap.Transparency * (blur and use and 1 or 0.6), 0, 0.76)
 			end)

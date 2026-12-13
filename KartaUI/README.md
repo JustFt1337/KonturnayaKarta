@@ -1,37 +1,19 @@
-# KartaUI 1.0 · Liquid Glass
+# KartaUI 2.0 — Reimagined & Fluid Glass
 
-Клиентская библиотека Luau для Roblox Studio. Все компоненты работают локально. Нет HTTP, телеметрии, сохранения данных и зависимости от игрового скрипта.
+Клиентский UI для Roblox Studio. Рабочая ветка 2.0 для проверки перед интеграцией. Модуль не запускает приложение, не хранит данные на диске и не обращается к игровым объектам.
 
-![Farming в Roblox Studio](docs/screenshots/Farming.jpg)
+![Farming и Inspector](docs/screenshots/v2/Farming.jpg)
 
-## Запуск за минуту
+## Запуск
 
-1. Создайте ModuleScript `ReplicatedStorage.KartaUI` и вставьте [сборку](dist/KartaUI.luau).
-2. Создайте LocalScript в `StarterPlayer.StarterPlayerScripts` и вставьте [Showcase](examples/Showcase.client.luau).
-3. Нажмите Play. Откроется Farming → Farm в Amethyst. Для выбора оформления перейдите в Home. Крестик уничтожает окно.
+1. Скопируйте содержимое `dist/KartaUI.luau` в ModuleScript `ReplicatedStorage.KartaUI`.
+2. Вставьте `examples/Showcase.client.luau` в LocalScript под StarterPlayerScripts. Запустите Play. Альтернативный способ — подключить `default.project.json` через Rojo.
+3. Откройте Home → Appearance для настройки темы и масштаба. В Farming нажмите название строки для просмотра и отдельно переключатель для изменения. В Toys доступны Hive, Stickers и Beequip. В RBC можно редактировать приоритеты, в Config сравнить два локальных набора. Поиск открывается также по Ctrl+K.
 
-Для работы с исходниками используйте [Rojo-проект](default.project.json) в тестовом месте или создайте ModuleScript из `src/init.luau` и поместите в него соседние модули с именами без расширений. Выберите один способ установки.
+В Showcase 550 локальных записей по каталогу предыдущего исследования и 13 дополнительных параметров. Значения, изображения, имена демонстрационных предметов и профили условные. Доступ к оригинальным ресурсам не предполагается. Изменения живут до конца сеанса. Для старого API запустите отдельно `examples/Classic.client.luau`.
 
-```luau
-local UI = require(game.ReplicatedStorage.KartaUI)
-local window = UI:CreateWindow({Title = "KARTA"})
-local tab = window:AddTab({Name = "Farming", Icon = "Sprout", Layout = "Split"})
-local section = tab:AddSection({Name = "Farm preferences"})
-local toggle = section:AddToggle({Name = "Farm Precise", Default = true})
-local inspector = tab:AddInspector({Title = "Farm Precise", For = toggle})
-local timer = inspector:AddSlider({
-    Name = "Minimum Time Left", Max = 60, Default = 30,
-    Increment = 1, Suffix = "secs", Callback = print,
-})
-timer:Set(45)
-```
+## Сборка
 
-## Разработка
+В каталоге KartaUI запустите `python build.py` с Python 3.9+. Генератор читает только src, разворачивает прямые require из init и записывает UTF-8 с LF. Вручную редактируйте модули, затем пересобирайте dist.
 
-Из каталога KartaUI запустите `python build.py` с Python 3.9+. Скрипт читает локальные модули, встраивает их в порядке require и записывает UTF-8 с LF. Внешние пакеты не нужны. Изменяйте src, затем пересобирайте dist.
-
-Для проверки поместите [Smoke](tests/Smoke.client.luau) отдельным LocalScript в StarterPlayerScripts и запустите Play. В Output должна появиться строка `KartaUI smoke passed`. Числа рядом показывают количество модификаторов при разрешённом и принудительно отключённом размытии.
-
-[API](docs/API.md) · [Дизайн](docs/DESIGN.md) · [Интеграция](docs/INTEGRATION.md) · [Сопоставление с release](docs/COMPATIBILITY.md) · [Проверки](docs/TESTS.md) · [История](CHANGELOG.md)
-
-![Оформление](docs/screenshots/Appearance.jpg)
+[API](docs/API.md) · [Архитектура](docs/ARCHITECTURE.md) · [Дизайн и движение](docs/DESIGN.md) · [Совместимость](docs/COMPATIBILITY.md) · [Интеграция](docs/INTEGRATION.md) · [Тесты и ограничения](docs/TESTS.md) · [Кадры Studio](docs/screenshots/v2)
