@@ -14,6 +14,10 @@ function Policy.round(value)
 	end
 	return nil
 end
+-- Display fields must not pass arbitrary tables or booleans to UI consumers.
+local function validText(value)
+	return type(value) == "string" and value:find("%S") ~= nil
+end
 local function numberField(value, min)
 	if value == nil then
 		return "Missing"
@@ -104,19 +108,28 @@ function Policy.inspect(snapshot, rule, offers)
 end
 -- Stable display order only. Ties never depend on input iteration.
 function Policy.roster(rows)
+	if rows == nil then
+		return nil, "Missing"
+	end
 	if type(rows) ~= "table" then
 		return nil, "Invalid"
 	end
 	local out, seen = {}, {}
 	for _, row in pairs(rows) do
-		if
-			type(row) ~= "table"
-			or type(row.id) ~= "string"
-			or row.id == ""
-			or seen[row.id]
-			or not Policy.integer(row.rank, 1, 46)
-		then
-			return nil, "Invalid"
+		if type(row) ~= "table" then
+			return nil, "Invalid", "record"
+		end
+		if row.id == nil then
+			return nil, "Missing", "id"
+		end
+		if not validText(row.id) or seen[row.id] then
+			return nil, "Invalid", "id"
+		end
+		if row.rank == nil then
+			return nil, "Missing", "rank"
+		end
+		if not Policy.integer(row.rank, 1, 46) then
+			return nil, "Invalid", "rank"
 		end
 		seen[row.id] = true
 		table.insert(out, { id = row.id, rank = row.rank })
@@ -142,13 +155,22 @@ function Policy.tasks(rows)
 	end
 	local seen, out = {}, {}
 	for _, row in pairs(rows) do
-		if type(row) ~= "table" or type(row.id) ~= "string" or row.id == "" or seen[row.id] then
-			return nil, "Invalid"
+		if type(row) ~= "table" then
+			return nil, "Invalid", "record"
+		end
+		if row.id == nil then
+			return nil, "Missing", "id"
+		end
+		if not validText(row.id) or seen[row.id] then
+			return nil, "Invalid", "id"
+		end
+		if row.name ~= nil and not validText(row.name) then
+			return nil, "Invalid", "name"
 		end
 		for _, field in { "reward", "completed", "goal" } do
 			local problem = numberField(row[field], field == "goal" and 1 or 0)
 			if problem then
-				return nil, problem
+				return nil, problem, field
 			end
 		end
 		seen[row.id] = true
