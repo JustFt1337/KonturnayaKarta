@@ -23,7 +23,7 @@ return function(UI, manifest)
 		local assets = own(UI.AssetProvider.new(manifest or {}))
 		local model = own(Model.new())
 		local function menu(round, revision)
-			model:Update({ phase = "Menu", round = round, revision = revision })
+			return model:Update({ phase = "Menu", round = round, revision = revision })
 		end
 		menu(6, 1)
 		local _, token = model:Begin(2, 3)
@@ -100,19 +100,23 @@ return function(UI, manifest)
 			local box = w:glass(p, 2, 2, wide - 5, 248, 18, "Panel", "Glass", 0.16)
 			local title = w:label(box, "", 18, 12, wide - 48, 48, "PageTitle")
 			local status = w:StatusIndicator(box, "", 18, 63, wide - 40)
+			local revisionLabel = w:label(box, "", 18, 158, wide - 40, 22, "Muted")
 			local attempts = w:StatCard(box, "Attempts", "", 18, 105, wide * 0.48)
 			local clock = w:StatCard(box, "Tick", "", wide * 0.58, 105, wide * 0.38)
 			local x = w.mobile and 2 or wide + 20
 			local y = w.mobile and 268 or 4
 			local b = a - x - 4
 			local function draw()
+				if closed then return end
 				local s = model:Read()
 				title.Text = "Round " .. s.round
 				status.Text = s.pending and "Waiting for confirmation" or s.last or s.phase
 				attempts.Text = s.used .. " / " .. registry:Get("budget")
 				clock.Text = tostring(s.now)
+				revisionLabel.Text = "Simulation · revision " .. s.revision
 			end
 			local function begin()
+				if closed then return end
 				local code, t = model:Begin(registry:Get("duration"), registry:Get("budget"))
 				if t then
 					token = t
@@ -124,8 +128,9 @@ return function(UI, manifest)
 			w:Action(box, "Begin", 16, 188, wide - 38, begin, true, 42)
 			local function action(i, label, fn)
 				w:Action(p, label, x, y + (i - 1) * 49, b, function()
+					if closed then return end
 					local code = fn()
-					if code == "Stale" or code == "Invalid" then
+					if code == "Stale" or code == "Invalid" or code == "Rejected" or code == "Conflict" or code == "Missing" then
 						w:Notify(code)
 					end
 					draw()
@@ -148,9 +153,12 @@ return function(UI, manifest)
 				if s.round >= 25 then
 					return "Invalid"
 				end
-				menu(s.round + 1, s.revision + 1)
-				snapshot.round = s.round + 1
-				review()
+				local code = menu(s.round + 1, s.revision + 1)
+				if code == "Updated" or code == "Changed" then
+					snapshot.round = model:Read().round
+					review()
+				end
+				return code
 			end)
 			v.resume = draw
 		end
@@ -245,6 +253,7 @@ return function(UI, manifest)
 									w = 0.34,
 									align = "Right",
 									edit = function(row, value)
+										if closed then return end
 										local rank = tonumber(value)
 										if Policy.integer(rank, 1, 46) then
 											bees:Update(row.id, { rank = rank })
@@ -311,6 +320,7 @@ return function(UI, manifest)
 								return row.name ~= "Updated" and row.name ~= "Success" and row.name ~= "Pending"
 							end,
 							function()
+								if closed then return end
 								local rows = model:Events()
 								local ordered = {}
 								for i = #rows, 1, -1 do
