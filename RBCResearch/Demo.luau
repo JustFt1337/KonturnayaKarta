@@ -94,13 +94,13 @@ return function(UI, manifest)
 			end
 		end
 		local function overview(w, v)
-			local p = w:Scroll(v.host, 0, 0, v.width, v.height, w.mobile and 500 or 270)
+			local p = w:Scroll(v.host, 0, 0, v.width, v.height, w.mobile and 520 or 270)
 			local a = v.width - 8
 			local wide = w.mobile and a or math.floor(a * 0.52)
 			local box = w:glass(p, 2, 2, wide - 5, 248, 18, "Panel", "Glass", 0.16)
 			local title = w:label(box, "", 18, 12, wide - 48, 48, "PageTitle")
 			local status = w:StatusIndicator(box, "", 18, 63, wide - 40)
-			local revisionLabel = w:label(box, "", 18, 158, wide - 40, 22, "Muted")
+			local revisionLabel = w:label(box, "", 18, 167, wide - 40, 19, "Caption")
 			local attempts = w:StatCard(box, "Attempts", "", 18, 105, wide * 0.48)
 			local clock = w:StatCard(box, "Tick", "", wide * 0.58, 105, wide * 0.38)
 			local x = w.mobile and 2 or wide + 20
