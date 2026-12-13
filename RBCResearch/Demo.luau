@@ -12,7 +12,9 @@ return function(UI, manifest)
 		closed = true
 		for i = #disposers, 1, -1 do
 			local ok, issue = pcall(disposers[i])
-			if not ok then warn("RBC demo cleanup:", issue) end
+			if not ok and type(warn) == "function" then
+				pcall(warn, "RBC demo cleanup:", issue)
+			end
 		end
 		table.clear(disposers)
 	end
