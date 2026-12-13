@@ -42,6 +42,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node RBCResearch/test.mjs "$RUNNER_TEMP/rbc-a/Tests.luau" | tee "$RUNNER_TEMP/rbc-results.txt"
-          # The V1.4 README documents 351 expected assertions, not a completed run.
-          grep -Fx '351 assertions passed' "$RUNNER_TEMP/rbc-results.txt"
+          node RBCResearch/test.mjs "$RUNNER_TEMP/rbc-a/Tests.luau" "$RUNNER_TEMP/rbc-a/RBC.client.luau" | tee "$RUNNER_TEMP/rbc-results.txt"
+          # V1.4 baseline: 351; six new lifecycle assertions: 357.
+          grep -Fx 'Standalone demo compiled (not executed)' "$RUNNER_TEMP/rbc-results.txt"
+          grep -Fx '357 assertions passed' "$RUNNER_TEMP/rbc-results.txt"
