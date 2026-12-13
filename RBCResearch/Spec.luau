@@ -319,7 +319,24 @@ return function()
 	eq(widgets.PageTitle.Text, "Round 7")
 	eq(widgets.Caption.Text, "Simulation · revision 2")
 	eq(widgets.status.Text, "Menu")
+	-- The draft and theme actions must not touch the disposed app either.
+	local editorCalls, themeCalls = 0, 0
+	function window:Setting() return {} end
+	function window:EditorHost() editorCalls += 1 end
+	function window:SetTheme() themeCalls += 1 end
+	window.themes = { Names = { "Amethyst" } }
+	view.rows = {}
+	viewUI.pages[3].sections[2].build(window, view)
+	viewUI.pages[5].sections[1].build(window, view)
+	actions["Edit draft"]()
+	actions.Amethyst()
+	eq(editorCalls, 1)
+	eq(themeCalls, 1)
 	viewApp:Destroy()
+	eq(pcall(actions["Edit draft"]), true)
+	eq(pcall(actions.Amethyst), true)
+	eq(editorCalls, 1)
+	eq(themeCalls, 1)
 	widgets.Caption.Text = "closed"
 	eq(pcall(view.resume), true)
 	eq(pcall(actions.Begin), true)
