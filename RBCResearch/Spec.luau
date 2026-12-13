@@ -196,6 +196,38 @@ return function()
 	eq(Policy.remaining(5, 5), 0)
 	eq(Policy.remaining(0, nil), nil)
 	eq(Policy.remaining(6, 0), nil)
+	-- Inspector-only data contract: no client or game actions.
+	local function diagnostic(fn, rows, expectedCode, expectedField)
+		local projected, code, field = fn(rows)
+		eq(projected, nil)
+		eq(code, expectedCode)
+		eq(field, expectedField)
+	end
+	diagnostic(Policy.roster, nil, "Missing", nil)
+	diagnostic(Policy.roster, false, "Invalid", nil)
+	diagnostic(Policy.roster, { false }, "Invalid", "record")
+	diagnostic(Policy.roster, { { rank = 1 } }, "Missing", "id")
+	diagnostic(Policy.roster, { { id = "  ", rank = 1 } }, "Invalid", "id")
+	diagnostic(Policy.roster, { { id = "a" } }, "Missing", "rank")
+	diagnostic(Policy.roster, { { id = "a", rank = 47 } }, "Invalid", "rank")
+	diagnostic(Policy.roster, { a, a }, "Invalid", "id")
+	diagnostic(Policy.tasks, nil, "Missing", nil)
+	diagnostic(Policy.tasks, { { reward = 0 } }, "Missing", "id")
+	for _, value in { false, 1, {}, "", "  " } do
+		diagnostic(Policy.tasks, { { id = "a", name = value, reward = 0, completed = 0, goal = 1 } }, "Invalid", "name")
+	end
+	diagnostic(Policy.tasks, { { id = "a", reward = 0, completed = 0 } }, "Missing", "goal")
+	diagnostic(Policy.tasks, { { id = "a", reward = 0, completed = 0, goal = 0 } }, "Invalid", "goal")
+	local source = { id = "label", reward = 0, completed = 0, goal = 1 }
+	local projection = Policy.tasks({ source })
+	eq(projection[1].name, "label")
+	eq(projection[1].progress, 0)
+	projection[1].id = "changed"
+	eq(source.id, "label")
+	local rosterSource = { id = "label", rank = 1 }
+	local rosterProjection = Policy.roster({ rosterSource })
+	rosterProjection[1].rank = 46
+	eq(rosterSource.rank, 1)
 	local mixed = Model.new()
 	mixed:Update(event(5, 1))
 	local _, req = mixed:Begin(1, 1)
