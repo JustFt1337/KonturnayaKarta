@@ -62359,6 +62359,74 @@ do
 			end
 			return buy or lock, canReroll, true
 		end,
+		-- R6 active quest progress: unknown statistics are not zero or complete.
+		TaskGroups = function(challenge, data, getStat)
+			local quest = challenge.ActiveQuest
+			local tasks = type(quest) == "table" and quest.Tasks
+			if type(tasks) ~= "table" or #tasks == 0 then return end
+			local groups = { pollen = {}, goo = {}, convert = {}, cogs = {}, mech = {}, mega = {}, remaining = 0 }
+			for i, entry in ipairs(tasks) do
+				if type(entry) ~= "table" or type(entry.Type) ~= "string" or not rbc.ValidNumber(entry.Amount) or entry.Amount == 0 or not rbc.ValidNumber(entry.StartValue) then return end
+				local ok, value = pcall(getStat, entry, data)
+				if not ok or not rbc.ValidNumber(value) then return end
+				local remaining = math.max(0, entry.Amount - math.max(0, value - entry.StartValue))
+				if remaining == 0 then continue end
+				local color
+				if entry.Color ~= nil then
+					if type(entry.Color) ~= "string" then return end
+					local normalized = string.lower(entry.Color)
+					if normalized ~= "red" and normalized ~= "blue" and normalized ~= "white" then return end
+					color = string.upper(string.sub(normalized, 1, 1)) .. string.sub(normalized, 2)
+				end
+				if entry.Zone ~= nil and (type(entry.Zone) ~= "string" or entry.Zone == "") then return end
+				local task = { index = i, Pollen = color, Field = entry.Zone, remaining = remaining }
+				local group
+				if entry.Type == "Collect Pollen" or entry.Type == "Make Honey" then group = groups.pollen
+				elseif entry.Type == "Collect Goo" then group = groups.goo
+				elseif entry.Type == "Convert Pollen" then group = groups.convert
+				elseif entry.Type == "Defeat Monsters" then
+					if entry.MonsterType == "Cogmower" then group = groups.cogs
+					elseif entry.MonsterType == "Mechsquito" then group = groups.mech
+					elseif entry.MonsterType == "Mega Mechsquito" then group = groups.mega end
+				end
+				if not group then return end
+				table.insert(group, task)
+				groups.remaining += 1
+			end
+			return groups
+		end,
+		TaskTarget = function(groups, preset)
+			local color = type(preset) == "string" and string.lower(preset)
+			if not color or type(rbc[color]) ~= "table" then return end
+			local best, bestRank
+			for _, list in ipairs({groups.pollen, groups.goo}) do
+				for _, task in ipairs(list) do
+					if not task.Field and not task.Pollen then continue end
+					local rank
+					if task.Pollen == preset or task.Field and table.find(rbc[color], task.Field) then rank = 1
+					elseif task.Pollen == "White" or task.Field and table.find(rbc.white, task.Field) then rank = 2
+					else rank = 3 end
+					if not best or rank < bestRank or rank == bestRank and task.Field and not best.Field then
+						best, bestRank = task, rank
+					end
+				end
+			end
+			return best and { Field = best.Field, Pollen = best.Pollen } or { Pollen = preset }
+		end,
+		ReadTaskGroups = function(challenge, data)
+			-- Same task-type registry as R6; resolve lazily so unrelated modes do not depend on it.
+			if not rbc.taskTypes then
+				if not gameApi or not gameApi.Quests or type(gameApi.Quests.GetTaskTypes) ~= "function" then return end
+				local ok, types = pcall(debug.getupvalue, gameApi.Quests.GetTaskTypes, 1)
+				if not ok or type(types) ~= "table" then return end
+				rbc.taskTypes = types
+			end
+			return rbc.TaskGroups(challenge, data, function(entry, snapshot)
+				local definition = rbc.taskTypes[entry.Type]
+				if type(definition) ~= "table" or type(definition.GetStat) ~= "function" then return end
+				return secureCall(definition.GetStat, entry, snapshot)
+			end)
+		end,
 		all = {
 			"Blue Flower Field",
 			"Clover Field",
@@ -62446,7 +62514,7 @@ do
 		whitepollen = { "White Pollen", "White Flowers" },
 		frame = localPlayer.PlayerGui.ScreenGui.RoboBearPrompt,
 		challenge = localPlayer.PlayerGui.ScreenGui.ChallengeInfo.RBChallengeInfo,
-		HandleCogmowers = function(v131, allowNormalCogs)
+		HandleCogmowers = function(v131, allowNormalCogs, round)
 			local goldcogs = nil
 			local cogField = nil
 			local cogType = nil
@@ -62480,6 +62548,13 @@ do
 				reportStatus(3)
 
 				while true do
+					if not cfg or not cfg.rbc.enabled or not v131.challenge.Visible then break end
+					local active, data, liveRound = v131.ChallengeSnapshot()
+					if not active or liveRound ~= round then break end
+					if cogType ~= "goldcogs" then
+						local groups = v131.ReadTaskGroups(active, data)
+						if not groups or #groups.cogs == 0 then break end
+					end
 					if os.clock() - now < (cogType == "goldcogs" and 6 or 1) then
 						if RunService.Heartbeat:Wait() then
 							if goldcogs then
@@ -62505,7 +62580,7 @@ do
 
 									local materialOptions = {
 										RBC = true,
-										Round = "Round " .. (tonumber(string.match(v131.challenge.MainFrame.RoundLabel.Text, "%d+")) or 99),
+										Round = "Round " .. round,
 									}
 
 									local mobs = {}
@@ -62588,10 +62663,8 @@ do
 					break
 				end
 
-				if (not allowNormalCogs or string.find(allowNormalCogs.Text, "Complete")) and (not cfg.rbc.goldcogmowers or not v131.Mob("goldcogs", true)) then
-					return true
-				end
-				v131:HandleCogmowers(allowNormalCogs)
+				-- Re-enter the outer round loop for a fresh snapshot instead of recursing.
+				return true
 			end
 		end,
 		Mob = function(mobType, v132)
@@ -62969,59 +63042,6 @@ do
 			end
 
 			local now = os.clock()
-			local incompleteLabels = {}
-			local convertTasks = {}
-			local cogmowerTasks = {}
-			local megaMechsquitoTasks = {}
-			local mechsquitoTasks = {}
-			local gooTasks = {}
-			local pollenTasks = {}
-
-			for _, child in ipairs(mainFrame.TaskFrame:GetChildren()) do
-				if not (not string.find(child.Name, "ProgressBar") or not child.Visible) then
-					local textLabel = child.TextLabel
-					local text = textLabel.Text
-
-					if not string.find(text, "Complete") then
-						table.insert(incompleteLabels, textLabel)
-
-						if not (not string.find(text, "Collect") and not string.find(text, "Make") or not string.find(text, "Pollen") and not string.find(text, "Honey")) then
-							local text2 = findMatch(questData.pollentypes, text)
-
-							table.insert(pollenTasks, {
-								Text = textLabel,
-								Pollen = text2 and findMatch({ "Blue", "Red", "White" }, text2) or nil,
-								Field = findMatch(availableFields, text, true),
-							})
-						elseif not (not string.find(text, "Collect") or not string.find(text, "Goo")) then
-							local text2 = findMatch(questData.pollentypes, text)
-
-							table.insert(gooTasks, {
-								Text = textLabel,
-								Pollen = text2 and findMatch({ "Blue", "Red", "White" }, text2) or nil,
-								Field = findMatch(availableFields, text, true),
-							})
-						elseif string.find(text, "Convert") then
-							table.insert(convertTasks, textLabel)
-						elseif string.find(text, "Defeat") then
-							if string.find(text, "Cogmower") then
-								table.insert(cogmowerTasks, textLabel)
-							elseif not string.find(text, "Mega Mechsquito") then
-								if string.find(text, "Mechsquito") then
-									table.insert(mechsquitoTasks, textLabel)
-								end
-							else
-								table.insert(megaMechsquitoTasks, textLabel)
-							end
-						end
-					end
-				end
-			end
-
-			table.sort(pollenTasks, function(taskA, taskB)
-				return rbc.Priority(taskA, cfg.rbc.preset) < rbc.Priority(taskB, cfg.rbc.preset)
-			end)
-
 			local exitTo2 = nil
 
 			while true do
@@ -63034,38 +63054,28 @@ do
 						break
 					else
 						if not cfg or not cfg.rbc.enabled then error("return", 0) end
-						local live, _, liveRound = rbc.ChallengeSnapshot()
+						local live, data, liveRound = rbc.ChallengeSnapshot()
 						if not live or liveRound ~= currentRound then error("return", 0) end
+						local groups = rbc.ReadTaskGroups(live, data)
+						if not groups or groups.remaining == 0 then
+							task.wait(0.15)
+							continue
+						end
+						if not cfg or not cfg.rbc.enabled or not rbc.challenge.Visible then error("return", 0) end
 						local v140 = nil
 						local needGumdrops = nil
-						local hasPollenQuest = nil
+						local hasPollenQuest = #groups.pollen > 0
 
-						for _, convertTask in ipairs(convertTasks) do
-							if not string.find(convertTask.Text, "Complete") then
-								if bagPercent() > 50 then
-									convertHoney()
-									break
-								else
-									local value = localPlayer.CoreStats.Pollen.Value
-									local target = tonumber(string.match(string.gsub(convertTask.Text, ",", ""), "%d+"))
-									if target and target < value then
-										convertHoney()
-										break
-									end
-								end
-							end
-						end
-
-						local cogmowerTask = nil
-
-						for _, cogTaskEntry in ipairs(cogmowerTasks) do
-							if not string.find(cogTaskEntry.Text, "Complete") then
-								cogmowerTask = cogTaskEntry
+						for _, convertTask in ipairs(groups.convert) do
+							local value = localPlayer.CoreStats.Pollen.Value
+							if value >= convertTask.remaining or bagPercent() > (cfg.rbc.preset == "Blue" and 50 or 25) then
+								convertHoney()
 								break
 							end
 						end
 
-						if not cogmowerTask and (not cfg.rbc.goldcogmowers or not (currentRound < 20)) or not rbc:HandleCogmowers(cogmowerTask) then
+						local cogmowerTask = #groups.cogs > 0
+						if not cogmowerTask and (not cfg.rbc.goldcogmowers or not (currentRound < 20)) or not rbc:HandleCogmowers(cogmowerTask, currentRound) then
 							if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
 								if not (not cfg.toys.stickerstacker or not (not not (state.bees >= 15) and not buffs["Sticker Stacker"])) then
 									local ok4 = not toyUse.time["Sticker Stacker"]
@@ -63080,18 +63090,9 @@ do
 									end
 								end
 
-								for _, pollenTask in ipairs(pollenTasks) do
-									if not string.find(pollenTask.Text.Text, "Complete") then
-										if not (not pollenTask.Field and not pollenTask.Pollen) then
-											v140 = { Field = pollenTask.Field, Pollen = pollenTask.Pollen }
-										end
-
-										hasPollenQuest = true
-										break
-									end
-								end
-
-								if not v140 and cfg.rbc.preset == "Red" or not (not v140 or v140.Pollen ~= "Red") then
+								v140 = rbc.TaskTarget(groups, cfg.rbc.preset)
+								if not v140 then error("return", 0) end
+								if not v140.Field and v140.Pollen == "Red" then
 									local homepageMatched = nil
 
 									if cfg.rbc.homepage then
@@ -63112,7 +63113,7 @@ do
 									if not homepageMatched then
 										v140 = { Field = cfg.rbc.bestredfield, Pollen = "Red" }
 									end
-								elseif not v140 and cfg.rbc.preset == "Blue" or not (not v140 or v140.Pollen ~= "Blue") then
+								elseif not v140.Field and v140.Pollen == "Blue" then
 									local homepageMatched = nil
 
 									if cfg.rbc.homepage then
@@ -63131,13 +63132,9 @@ do
 									end
 
 									if not homepageMatched then
-										if not (cfg.rbc.bestbluefield ~= "Stump Field" or mobCooldown(monsterSpawners.StumpSnail)) then
-											cfg.rbc.bestbluefield = "Pine Tree Forest"
-										end
-
-										v140 = { Field = cfg.rbc.bestbluefield, Pollen = "Blue" }
+										v140 = { Field = cfg.rbc.bestbluefield == "Stump Field" and not mobCooldown(monsterSpawners.StumpSnail) and "Pine Tree Forest" or cfg.rbc.bestbluefield, Pollen = "Blue" }
 									end
-								elseif not v140 and cfg.rbc.preset == "White" or not (not v140 or v140.Pollen ~= "White") then
+								elseif not v140.Field and v140.Pollen == "White" then
 									local homepageMatched = nil
 
 									if cfg.rbc.homepage then
@@ -63156,14 +63153,11 @@ do
 									end
 
 									if not homepageMatched then
-										if not (cfg.rbc.bestwhitefield ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) then
-											cfg.rbc.bestwhitefield = "Spider Field"
-										end
-
-										v140 = { Field = cfg.rbc.bestwhitefield, Pollen = "White" }
+										v140 = { Field = cfg.rbc.bestwhitefield == "Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab) and "Spider Field" or cfg.rbc.bestwhitefield, Pollen = "White" }
 									end
 								end
 
+								if type(v140.Field) ~= "string" or not availableFields[v140.Field] then error("return", 0) end
 								if not (not cfg.rbc.mask and not cfg.rbc.tool) then
 									local pollen = v140.Pollen and string.lower(v140.Pollen) or v140.Field == "Mountain Top Field" and (cfg.rbc.preset == "Red" or cfg.rbc.preset == "Blue") and string.lower(cfg.rbc.preset) or findMatch(rbc.red, v140.Field) and "red" or findMatch(rbc.blue, v140.Field) and "blue" or findMatch(rbc.white, v140.Field) and "white"
 
@@ -63187,8 +63181,8 @@ do
 								end
 
 								if cfg.rbc.goomethod == "Gumdrops" then
-									for _, gooTask in ipairs(gooTasks) do
-										if not string.find(gooTask.Text.Text, "Complete") and (not gooTask.Pollen and not gooTask.Field or not (gooTask.Field ~= v140.Field and (not gooTask.Pollen or gooTask.Pollen ~= v140.Pollen))) then
+									for _, gooTask in ipairs(groups.goo) do
+										if (not gooTask.Field or gooTask.Field == v140.Field) and (not gooTask.Pollen or gooTask.Pollen == v140.Pollen or table.find(rbc[string.lower(gooTask.Pollen)], v140.Field)) then
 											needGumdrops = true
 										end
 									end
@@ -63210,8 +63204,8 @@ do
 									farmState:Handle()
 								end
 
-								if not cfg.rbc.materialsenabled or not cfg.rbc.materials.Stinger or not cfg.rbc.materials.Stinger[1] then
-									if cfg.rbc.materialsenabled then
+								if not cfg.rbc.materialsenabled or type(cfg.rbc.materials) ~= "table" or type(cfg.rbc.materials.Stinger) ~= "table" or not cfg.rbc.materials.Stinger[1] then
+									if cfg.rbc.materialsenabled and type(cfg.rbc.materials) == "table" then
 										useItems({
 											RBC = true,
 											Field = hasPollenQuest,
@@ -63221,26 +63215,9 @@ do
 								else
 									local mobFlags = {}
 
-									for _, cogTaskItem in ipairs(cogmowerTasks) do
-										if not string.find(cogTaskItem.Text, "Complete") then
-											mobFlags["Quest Cogmowers"] = true
-											break
-										end
-									end
-
-									for _, megaTaskItem in ipairs(megaMechsquitoTasks) do
-										if not string.find(megaTaskItem.Text, "Complete") then
-											mobFlags["Quest Mega Mechsquitoes"] = true
-											break
-										end
-									end
-
-									for _, mechTaskItem in ipairs(mechsquitoTasks) do
-										if not string.find(mechTaskItem.Text, "Complete") then
-											mobFlags["Quest Mechsquitoes"] = true
-											break
-										end
-									end
+									if #groups.cogs > 0 then mobFlags["Quest Cogmowers"] = true end
+									if #groups.mega > 0 then mobFlags["Quest Mega Mechsquitoes"] = true end
+									if #groups.mech > 0 then mobFlags["Quest Mechsquitoes"] = true end
 
 									for k in pairs(tracked.cogs) do
 										local Body = k:FindFirstChild("Body")
