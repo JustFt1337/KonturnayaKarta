@@ -116,4 +116,49 @@ choice,canReroll,valid=rbc.UpgradeChoice(up,{Eggs={Cog=0}},5)
 eq(choice.kind,"lock")
 eq(canReroll,false)
 eq(valid,true)
+-- Structured active-round progress, independent of localized UI labels.
+local function task(kind, amount, start, color, zone, monster)
+	return {Type=kind,Amount=amount,StartValue=start,Color=color,Zone=zone,MonsterType=monster}
+end
+local active={ActiveQuest={Tasks={
+	task("Collect Pollen",100,20,"BLUE","Pine Tree Forest"),
+	task("Collect Goo",50,10,"White","Sunflower Field"),
+	task("Convert Pollen",100,10),
+	task("Defeat Monsters",3,0,nil,nil,"Cogmower"),
+	task("Defeat Monsters",2,0,nil,nil,"Mechsquito"),
+	task("Defeat Monsters",1,0,nil,nil,"Mega Mechsquito"),
+	task("Make Honey",1000,0),
+}}}
+local values={["Collect Pollen"]=70,["Collect Goo"]=5,["Convert Pollen"]=100,["Defeat Monsters"]=1,["Make Honey"]=1200}
+local function stat(t,d) return d[t.Type] end
+local groups=rbc.TaskGroups(active,values,stat)
+eq(groups.remaining,5)
+eq(#groups.pollen,1)
+eq(groups.pollen[1].remaining,50)
+eq(groups.pollen[1].Pollen,"Blue")
+eq(groups.pollen[1].Field,"Pine Tree Forest")
+eq(groups.goo[1].remaining,50)
+eq(groups.convert[1].remaining,10)
+eq(groups.cogs[1].remaining,2)
+eq(groups.mech[1].remaining,1)
+eq(#groups.mega,0)
+eq(rbc.TaskTarget(groups,"Blue").Field,"Pine Tree Forest")
+eq(rbc.TaskTarget(groups,"White").Field,"Sunflower Field")
+eq(rbc.TaskTarget(groups,"Invalid"),nil)
+eq(active.ActiveQuest.Tasks[1].Color,"BLUE")
+values["Collect Pollen"]=120
+groups=rbc.TaskGroups(active,values,stat)
+eq(#groups.pollen,0)
+eq(rbc.TaskTarget(groups,"Blue").Field,"Sunflower Field")
+eq(rbc.TaskGroups({},values,stat),nil)
+eq(rbc.TaskGroups({ActiveQuest={Tasks={}}},values,stat),nil)
+eq(rbc.TaskGroups(active,{},stat),nil)
+eq(rbc.TaskGroups(active,values,function() error("missing") end),nil)
+eq(rbc.TaskGroups({ActiveQuest={Tasks={task("Collect Pollen",0,0)}}},values,stat),nil)
+eq(rbc.TaskGroups({ActiveQuest={Tasks={task("Collect Pollen",10,nil)}}},values,stat),nil)
+eq(rbc.TaskGroups({ActiveQuest={Tasks={task("Collect Pollen",1000,0,"unknown")}}},values,stat),nil)
+eq(rbc.TaskGroups({ActiveQuest={Tasks={task("Unknown",10,0)}}},{Unknown=1},stat),nil)
+eq(rbc.TaskTarget({pollen={},goo={}},"Blue").Pollen,"Blue")
+local completed=rbc.TaskGroups({ActiveQuest={Tasks={task("Make Honey",1,0)}}},values,stat)
+eq(completed.remaining,0)
 return count
