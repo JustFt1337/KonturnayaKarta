@@ -5,6 +5,7 @@ on:
     branches:
       - feature/rbc-validation
     paths:
+      - 'release'
       - 'RBCResearch/**'
       - 'KartaUI/dist/KartaUI.luau'
       - '.github/workflows/rbc-research.yml'
@@ -46,3 +47,10 @@ jobs:
           # V1.4 baseline: 351; six new lifecycle assertions: 357.
           grep -Fx 'Standalone demo compiled (not executed)' "$RUNNER_TEMP/rbc-results.txt"
           grep -Fx '357 assertions passed' "$RUNNER_TEMP/rbc-results.txt"
+      - name: Compile the release and test its isolated menu decisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          node RBCResearch/release-check.mjs release | tee "$RUNNER_TEMP/rbc-release-results.txt"
+          grep -Fx 'Release compiled (not executed)' "$RUNNER_TEMP/rbc-release-results.txt"
+          grep -E '^[1-9][0-9]* release menu assertions passed$' "$RUNNER_TEMP/rbc-release-results.txt"
