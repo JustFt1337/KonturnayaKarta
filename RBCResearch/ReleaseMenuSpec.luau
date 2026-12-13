@@ -208,4 +208,120 @@ equipment(blue,6,nil,nil)
 settings.maskround=5
 settings.bluemask=""
 equipment(blue,6,nil,nil)
+-- A saw can be the only hazard on a field.
+local hazard = { saw = 15 }
+eq(rbc.FieldOptions({},nil).avoid,nil)
+eq(rbc.FieldOptions(hazard,nil).avoid,hazard)
+eq(rbc.FieldOptions(hazard,nil).range,nil)
+eq(rbc.FieldOptions(hazard,"mob").range,50)
+eq(rbc.FieldOptions(hazard,"mob").origin,"mob")
+
+local pine = {Field="Pine Tree Forest", Pollen="Blue"}
+local sunflower = {Field="Sunflower Field", Pollen="White"}
+local flags, mobs = rbc.MaterialFlags(groups,sunflower,"Blue")
+eq(flags.Goo,true)
+eq(flags.Honey,nil)
+eq(flags["White Pollen"],nil)
+eq(mobs["Quest Cogmowers"],true)
+eq(mobs["Quest Mechsquitoes"],true)
+eq(mobs["Quest Mega Mechsquitoes"],nil)
+eq(next((rbc.MaterialFlags(groups,pine,"Blue"))),nil)
+local context = { round=5, quests=flags, mobs=mobs }
+local rule = {true,2,{},{}}
+local due = rbc.MaterialDue
+eq(due("Oil",rule,context,nil,1000),true)
+eq(due("Oil",rule,context,880,1000),false)
+eq(due("Oil",rule,context,879,1000),true)
+eq(due("Snowflake",rule,context,997,1000),true)
+eq(due("Snowflake",rule,context,998,1000),false)
+rule[3]["Round 5"]=true
+eq(due("Oil",rule,context,nil,1000),false)
+rule[3]={}
+rule[4].Goo=true
+eq(due("Oil",rule,context,nil,1000),false)
+eq(due("Oil",{true,0},context,nil,1000),false)
+eq(due("Oil",{true,2,"broken"},context,nil,1000),false)
+eq(due("Stinger",rule,context,971,1000),false)
+eq(due("Stinger",rule,context,970,1000),true)
+rule[5]=true
+eq(due("Stinger",rule,context,989,1000),false)
+context.starSaw=true
+eq(due("Stinger",rule,context,989,1000),true)
+eq(due("Stinger",rule,context,990,1000),false)
+rule[4]["Quest Cogmowers"]=true
+eq(due("Stinger",rule,context,nil,1000),true)
+rule[4]["Quest Mechsquitoes"]=true
+eq(due("Stinger",rule,context,nil,1000),false)
+context.gumdrops=true
+eq(due("Gumdrops",nil,context,998,1000),false)
+eq(due("Gumdrops",nil,context,997,1000),true)
+context.round=26
+eq(due("Gumdrops",nil,context,nil,1000),false)
+
+-- Run the actual handler with a fake cache, inventory and field.
+local used, saves = {}, 0
+cache, buffs, tracked = {Materials={}}, {}, {}
+inventory = {Use=function(_,name) used[name]=(used[name] or 0)+1 return true end}
+logger = {log=function() end}
+saveConfig = function() saves+=1 end
+getFieldAt = function(pos) return {Name=pos} end
+cfg.rbc = {enabled=true, preset="Blue", goomethod="Gumdrops", materialsenabled=true,
+	materials={Gumdrops={true,1},Oil={true,2},Stinger={true,15,{},{},true}}}
+local testRound = {Round=5,ActiveQuest={Tasks={task("Collect Goo",10,0,"White","Sunflower Field")}}}
+local stats = {RoboChallenges={ActiveChallenge=testRound},PlayerActiveTimes={Oil=os.time()}}
+gameApi.Cache=function() return stats end
+rbc.challenge={Visible=true}
+rbc.ReadTaskGroups=function(live) return rbc.TaskGroups(live,{},function() return 0 end) end
+rbc.UseMaterials(4,sunflower)
+rbc.UseMaterials(5,pine)
+eq(saves,0)
+rbc.UseMaterials(5,sunflower)
+eq(used.Gumdrops,1)
+eq(used.Oil,nil)
+eq(saves,1)
+stats.PlayerActiveTimes.Oil=nil
+local turret = {FindFirstChild=function() return {Position="Sunflower Field"} end}
+tracked.cogturrets={[turret]=true}
+rbc.UseMaterials(5,sunflower)
+eq(used.Stinger,1)
+eq(used.Oil,1)
+eq(used.Gumdrops,1)
+eq(saves,3)
+cache.Materials={}
+rbc.challenge.Visible=false
+rbc.UseMaterials(5,sunflower)
+eq(saves,3)
+rbc.challenge.Visible=true
+cfg.rbc.materials=false
+rbc.UseMaterials(5,sunflower)
+eq(saves,4)
+eq(used.Gumdrops,2)
+cfg.rbc.goomethod="Passive"
+cache.Materials={}
+rbc.UseMaterials(5,sunflower)
+eq(saves,4)
+cfg.rbc.materials={Stinger={true,15,{},{}}}
+rbc.UseMaterials(5,nil,"goldcogs")
+eq(used.Stinger,2)
+eq(saves,5)
+-- One-dimensional vector stand-in for short and uneven projectile paths.
+local mt = {}
+local function point(x) return setmetatable({x=x,Magnitude=math.abs(x)},mt) end
+mt.__sub=function(a,b) return point(a.x-b.x) end
+mt.__add=function(a,b) return point(a.x+b.x) end
+mt.__mul=function(a,k) return point(a.x*k) end
+local from, to = point(0), point(5)
+local path={[from]=20}
+rbc.Avoid(path,from,to,10)
+eq(path[from],20)
+eq(path[to],15)
+rbc.Avoid(path,from,from,10)
+eq(path[from],20)
+path={}
+rbc.Avoid(path,from,point(23),10)
+local xs={}
+for pos in pairs(path) do table.insert(xs,pos.x) end
+table.sort(xs)
+eq(#xs,4)
+for i=2,#xs do eq(xs[i]-xs[i-1]<=10,true) end
 return count

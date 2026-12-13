@@ -222,7 +222,9 @@ function E.items(api, kind, names, info)
 					f.toggle("Lock", v, 2)
 					f.slider("Maximum", v, 3, 1, 100)
 				else
-					f.slider("Interval", v, 2, 1, 60)
+					if not stinger then
+						f.slider((n == "Gumdrops" or n == "Snowflake") and "Interval (seconds)" or "Interval (minutes)", v, 2, 1, 60)
+					end
 				end
 				local function allowed(index, choices)
 					local original = v[index]
@@ -242,6 +244,9 @@ function E.items(api, kind, names, info)
 					f.toggle("Auto Star Saw", v, 5)
 					f.section("Mobs")
 					allowed(4, mobs)
+				elseif not upgrade then
+					f.section("Quest types (any enabled)")
+					allowed(4, { "Honey", "Blue Pollen", "Red Pollen", "White Pollen", "Goo" })
 				end
 				local rounds = {}
 				for i = 1, 25 do

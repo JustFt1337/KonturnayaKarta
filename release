@@ -6098,7 +6098,9 @@ function E.items(api, kind, names, info)
 					f.toggle("Lock", v, 2)
 					f.slider("Maximum", v, 3, 1, 100)
 				else
-					f.slider("Interval", v, 2, 1, 60)
+					if not stinger then
+						f.slider((n == "Gumdrops" or n == "Snowflake") and "Interval (seconds)" or "Interval (minutes)", v, 2, 1, 60)
+					end
 				end
 				local function allowed(index, choices)
 					local original = v[index]
@@ -6118,6 +6120,9 @@ function E.items(api, kind, names, info)
 					f.toggle("Auto Star Saw", v, 5)
 					f.section("Mobs")
 					allowed(4, mobs)
+				elseif not upgrade then
+					f.section("Quest types (any enabled)")
+					allowed(4, { "Honey", "Blue Pollen", "Red Pollen", "White Pollen", "Goo" })
 				end
 				local rounds = {}
 				for i = 1, 25 do
@@ -54968,104 +54973,6 @@ do
 							end
 						end
 					end
-				elseif useOptions.RBC then
-					local rbcMaterial = cfg.rbc.materials[materialName]
-
-					if not (materialName ~= "Stinger" or not rbcMaterial or not rbcMaterial[1] or not (not rbcMaterial[3] or not rbcMaterial[3][useOptions.Round])) then
-						local allowedMobs, hasDisallowedMob
-
-						if not cache.Materials[materialName] then
-							allowedMobs = rbcMaterial[4]
-							hasDisallowedMob = nil
-
-							if allowedMobs then
-								for k in pairs(useOptions.Mobs) do
-									if not allowedMobs[k] then
-										hasDisallowedMob = true
-										break
-									end
-								end
-							end
-
-							if not hasDisallowedMob or not inventory:Use(materialName, true) then
-								continue
-							end
-							logger.log("Using material:", materialName)
-							cache.Materials[materialName] = os.time()
-							saveConfig(true)
-							continue
-						end
-
-						local lastUsed = cache.Materials[materialName]
-
-						if (rbcMaterial[5] and 10 or 29) < os.time() - lastUsed then
-							allowedMobs = rbcMaterial[4]
-							hasDisallowedMob = nil
-
-							if allowedMobs then
-								for k in pairs(useOptions.Mobs) do
-									if not allowedMobs[k] then
-										hasDisallowedMob = true
-										break
-									end
-								end
-							end
-
-							if not hasDisallowedMob or not inventory:Use(materialName, true) then
-								continue
-							end
-							logger.log("Using material:", materialName)
-							cache.Materials[materialName] = os.time()
-							saveConfig(true)
-							continue
-						end
-					end
-
-					if useOptions.Field then
-						if not (materialName ~= "Gumdrops" or not buffs.UnlimitedGumdrops) then
-							if not cache.Materials[materialName] then
-								if not inventory:Use(materialName, true) then
-									continue
-								end
-								logger.log("Using material:", materialName)
-								cache.Materials[materialName] = os.time()
-								saveConfig(true)
-								continue
-							end
-
-							local lastUsed = cache.Materials[materialName]
-
-							if os.time() - lastUsed > 2.5 then
-								if inventory:Use(materialName, true) then
-									logger.log("Using material:", materialName)
-									cache.Materials[materialName] = os.time()
-									saveConfig(true)
-								end
-
-								continue
-							end
-						end
-
-						if not (not useOptions.Field or materialName == "Stinger" or not rbcMaterial or not rbcMaterial[1] or not (not rbcMaterial[3] or not rbcMaterial[3][useOptions.Round])) then
-							if not cache.Materials[materialName] then
-								if inventory:Use(materialName, true) then
-									logger.log("Using material:", materialName)
-									cache.Materials[materialName] = os.time()
-									saveConfig(true)
-								end
-							else
-								local lastUsed = cache.Materials[materialName]
-
-								if rbcMaterial[2] * ((materialName == "Gumdrops" or materialName == "Stinger" or materialName == "Snowflake") and 1 or 60) < os.time() - lastUsed then
-									if inventory:Use(materialName, true) then
-										logger.log("Using material:", materialName)
-										cache.Materials[materialName] = os.time()
-										saveConfig(true)
-									end
-								end
-							end
-						end
-					end
 				end
 			end
 		end
@@ -62439,16 +62346,81 @@ do
 			if field == "Coconut Field" and blocked("CoconutCrab") then return "Spider Field" end
 			return field
 		end,
-		RoundEquipment = function(target, settings, round)
-			if type(round) ~= "number" or not rbc.RoundKey(round) then return end
+		Avoid = function(avoidTable, startPosition, endPosition, spacing)
+			if not startPosition or not endPosition or spacing <= 0 then return end
+			avoidTable[startPosition] = math.max(avoidTable[startPosition] or 0, 15)
+			avoidTable[endPosition] = math.max(avoidTable[endPosition] or 0, 15)
+			local offset = endPosition - startPosition
+			local steps = math.ceil(offset.Magnitude / spacing)
+			for i = 1, steps - 1 do
+				local point = startPosition + offset * (i / steps)
+				avoidTable[point] = math.max(avoidTable[point] or 0, 15)
+			end
+		end,
+		FieldOptions = function(avoid, origin)
+			local options = { rbc = true }
+			if next(avoid) then options.avoid = avoid end
+			if origin then
+				options.origin, options.range, options.skipoverlap = origin, 50, true
+			end
+			return options
+		end,
+		MaterialFlags = function(groups, target, preset)
+			local flags, mobs = {}, {}
+			if #groups.cogs > 0 then mobs["Quest Cogmowers"] = true end
+			if #groups.mech > 0 then mobs["Quest Mechsquitoes"] = true end
+			if #groups.mega > 0 then mobs["Quest Mega Mechsquitoes"] = true end
+			for _, list in ipairs({groups.pollen, groups.goo}) do
+				for _, task in ipairs(list) do
+					if task.Field and task.Field ~= target.Field then continue end
+					if task.Pollen and task.Pollen ~= target.Pollen and not table.find(rbc[string.lower(task.Pollen)], target.Field) then continue end
+					if list == groups.goo then flags.Goo = true continue end
+					local color = task.Pollen
+					if not color and task.Field then color = rbc.FieldColor(target, preset) end
+					if color then flags[color .. " Pollen"] = true else flags.Honey = true end
+				end
+			end
+			return flags, mobs
+		end,
+		MaterialDue = function(name, rule, context, lastUsed, now)
+			if type(context.round) ~= "number" or not rbc.RoundKey(context.round) or not rbc.ValidNumber(now) then return false end
+			if lastUsed ~= nil and not rbc.ValidNumber(lastUsed) then return false end
+			local elapsed = lastUsed and now - lastUsed or math.huge
+			if name == "Gumdrops" and context.gumdrops then return elapsed > 2.5 end
+			if type(rule) ~= "table" or rule[1] ~= true then return false end
+			local rounds, blocked = rule[3], rule[4]
+			if rounds and (type(rounds) ~= "table" or rounds["Round " .. context.round]) then return false end
+			if blocked and type(blocked) ~= "table" then return false end
+			local stinger = name == "Stinger"
+			local flags = context.quests
+			if stinger then flags = context.mobs end
+			for key, active in pairs(flags or {}) do
+				if active and not (blocked and blocked[key]) then
+					if stinger then
+						return elapsed > (rule[5] and context.starSaw and 10 or 29)
+					end
+					local interval = rule[2]
+					if not rbc.ValidNumber(interval) or interval < 1 or interval > 60 then return false end
+					local seconds = name == "Gumdrops" or name == "Snowflake"
+					return elapsed > interval * (seconds and 1 or 60)
+				end
+			end
+			return false
+		end,
+		FieldColor = function(target, preset)
 			local color = target.Pollen
 			if not color then
-				if target.Field == "Mountain Top Field" and (settings.preset == "Red" or settings.preset == "Blue") then
-					color = settings.preset
+				if target.Field == "Mountain Top Field" and (preset == "Red" or preset == "Blue") then
+					color = preset
 				elseif table.find(rbc.red, target.Field) then color = "Red"
 				elseif table.find(rbc.blue, target.Field) then color = "Blue"
 				elseif table.find(rbc.white, target.Field) then color = "White" end
 			end
+			return color
+		end,
+		RoundEquipment = function(target, settings, round)
+			if type(round) ~= "number" or not rbc.RoundKey(round) then return end
+			local color = rbc.FieldColor(target, settings.preset)
 			if not color then return end
 			local function selected(kind)
 				local minimum = settings[kind .. "round"]
@@ -62561,6 +62533,55 @@ do
 		whitepollen = { "White Pollen", "White Flowers" },
 		frame = localPlayer.PlayerGui.ScreenGui.RoboBearPrompt,
 		challenge = localPlayer.PlayerGui.ScreenGui.ChallengeInfo.RBChallengeInfo,
+		UseMaterials = function(round, target, cogType)
+			local settings = cfg.rbc
+			local rules = settings.materialsenabled and settings.materials
+			if type(rules) ~= "table" then rules = nil end
+			if not rules and (not target or settings.goomethod ~= "Gumdrops") then return end
+			-- Travelling to the field can outlast the quest or the round.
+			local live, data, current = rbc.ChallengeSnapshot()
+			if not live or current ~= round or not settings.enabled or not rbc.challenge.Visible then return end
+			local groups = rbc.ReadTaskGroups(live, data)
+			if not groups or groups.remaining == 0 then return end
+			local quests, mobs = {}, {}
+			if target then
+				quests, mobs = rbc.MaterialFlags(groups, target, settings.preset)
+			elseif cogType == "goldcogs" then
+				mobs["Golden Cogmowers"] = true
+			elseif #groups.cogs > 0 then
+				mobs["Quest Cogmowers"], mobs["Field Cogmowers"] = true, true
+			end
+			local stinger = rules and rules.Stinger
+			if target and type(stinger) == "table" and stinger[1] then
+				for kind, label in pairs({
+					cogs = "Field Cogmowers", mech = "Field Mechsquitoes", megamech = "Field Mega Mechsquitoes",
+					cogturrets = "Cogturrets", goldcogs = "Golden Cogmowers",
+				}) do
+					for entity in pairs(tracked[kind] or {}) do
+						local body = entity:FindFirstChild("Body")
+						local field = body and getFieldAt(body.Position)
+						if field and field.Name == target.Field then mobs[label] = true break end
+					end
+				end
+			end
+			local context = {
+				round = round, quests = quests, mobs = mobs,
+				gumdrops = (quests.Goo and settings.goomethod == "Gumdrops") or (rules and next(quests) and buffs.UnlimitedGumdrops),
+				starSaw = type(data.Abilities) == "table" and data.Abilities["Star Saw"]
+					and (buffs["Pop Star Aura"] or buffs["Scorching Star Aura"] or buffs["Gummy Star Aura"]),
+			}
+			local times = type(data.PlayerActiveTimes) == "table" and data.PlayerActiveTimes or {}
+			for _, name in ipairs({"Gumdrops", "Stinger", "Enzymes", "Glue", "Oil", "Snowflake", "Blue Extract",
+				"Red Extract", "Jelly Beans", "Tropical Drink", "Purple Potion", "Super Smoothie"}) do
+				local last = cache.Materials[name]
+				if rbc.ValidNumber(times[name]) and (not last or rbc.ValidNumber(last) and times[name] > last) then last = times[name] end
+				if rbc.MaterialDue(name, rules and rules[name], context, last, os.time()) and inventory:Use(name, true) then
+					cache.Materials[name] = os.time()
+					logger.log("Using material:", name)
+					saveConfig(true)
+				end
+			end
+		end,
 		HandleCogmowers = function(v131, allowNormalCogs, round)
 			local goldcogs = nil
 			local cogField = nil
@@ -62577,10 +62598,10 @@ do
 			end
 
 			if goldcogs then
-				if cfg.rbc.mask then
-					if not localPlayer.Character:FindFirstChild(cfg.rbc.redmask) then
-						equipAccessory(cfg.rbc.redmask)
-					end
+				local mask = rbc.RoundEquipment({ Pollen = "Red" }, cfg.rbc, round)
+				if mask and localPlayer.Character and not localPlayer.Character:FindFirstChild(mask) then
+					equipAccessory(mask)
+					return true
 				end
 
 				if cogType ~= "goldcogs" then
@@ -62622,19 +62643,7 @@ do
 									farmState:Handle()
 								end
 
-								if cfg.rbc.materialsenabled then
-									local v136 = useItems
-
-									local materialOptions = {
-										RBC = true,
-										Round = "Round " .. round,
-									}
-
-									local mobs = {}
-									mobs[cogType == "goldcogs" and "Golden Cogmowers" or "Field Cogmowers"] = true
-									materialOptions.Mobs = mobs
-									v136(materialOptions)
-								end
+								rbc.UseMaterials(round, nil, cogType)
 
 								if cfg.face.shiftlock then
 									input:handleShiftLock(true)
@@ -62673,11 +62682,6 @@ do
 
 													if not (not field or field.Name ~= cogField.Name) then
 														farmOptions[k2.Pos] = 15
-
-														if not mob then
-															mob = k2.Pos
-														end
-
 														if not (not k2.Moving or not k2.PosNext) then
 															rbc.Avoid(farmOptions, k2.Pos, k2.PosNext, 10)
 														end
@@ -62759,18 +62763,6 @@ do
 				end
 			end
 		end,
-		Avoid = function(avoidTable, startPosition, endPosition, spacing)
-			local offset = endPosition - startPosition
-			local magnitude = offset.magnitude
-			if magnitude < spacing then
-				return
-			end
-			local unit = offset.unit
-
-			for i = 1, math.floor(magnitude / spacing) - 1 do
-				avoidTable[startPosition + unit * (i * spacing)] = 15
-			end
-		end,
 		Priority = function(v131, targetPollen)
 			if not v131.Pollen and not v131.Field then
 				return 100
@@ -62806,9 +62798,9 @@ do
 		if cfg.rbc.materialsenabled then
 			local v132 = 0
 
-			if cfg.rbc.materials then
+			if type(cfg.rbc.materials) == "table" then
 				for _, material in pairs(cfg.rbc.materials) do
-					if material[1] then
+					if type(material) == "table" and material[1] then
 						v132 += 1
 					end
 				end
@@ -63109,7 +63101,6 @@ do
 							continue
 						end
 						if not cfg or not cfg.rbc.enabled or not rbc.challenge.Visible then error("return", 0) end
-						local needGumdrops = nil
 
 						for _, convertTask in ipairs(groups.convert) do
 							local value = localPlayer.CoreStats.Pollen.Value
@@ -63127,7 +63118,6 @@ do
 							task.wait(0.15)
 							continue
 						end
-						local hasPollenQuest = #groups.pollen > 0
 						local cogmowerTask = #groups.cogs > 0
 						if not cogmowerTask and (not cfg.rbc.goldcogmowers or not (currentRound < 20)) or not rbc:HandleCogmowers(cogmowerTask, currentRound) then
 							if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
@@ -63175,14 +63165,6 @@ do
 										continue
 									end
 								end
-								if cfg.rbc.goomethod == "Gumdrops" then
-									for _, gooTask in ipairs(groups.goo) do
-										if (not gooTask.Field or gooTask.Field == target.Field) and (not gooTask.Pollen or gooTask.Pollen == target.Pollen or table.find(rbc[string.lower(gooTask.Pollen)], target.Field)) then
-											needGumdrops = true
-										end
-									end
-								end
-
 								reportStatus(1, target.Field)
 								setField(target.Field)
 								goToField()
@@ -63199,80 +63181,7 @@ do
 									farmState:Handle()
 								end
 
-								if not cfg.rbc.materialsenabled or type(cfg.rbc.materials) ~= "table" or type(cfg.rbc.materials.Stinger) ~= "table" or not cfg.rbc.materials.Stinger[1] then
-									if cfg.rbc.materialsenabled and type(cfg.rbc.materials) == "table" then
-										useItems({
-											RBC = true,
-											Field = hasPollenQuest,
-											Round = "Round " .. currentRound,
-										})
-									end
-								else
-									local mobFlags = {}
-
-									if #groups.cogs > 0 then mobFlags["Quest Cogmowers"] = true end
-									if #groups.mega > 0 then mobFlags["Quest Mega Mechsquitoes"] = true end
-									if #groups.mech > 0 then mobFlags["Quest Mechsquitoes"] = true end
-
-									for k in pairs(tracked.cogs) do
-										local Body = k:FindFirstChild("Body")
-
-										if Body then
-											local field = getFieldAt(Body.Position)
-											if not (not field or field.Name ~= target.Field) then
-												mobFlags["Field Cogmowers"] = true
-												break
-											end
-										end
-									end
-
-									for k in pairs(tracked.mech) do
-										local Body = k:FindFirstChild("Body")
-
-										if Body then
-											local field = getFieldAt(Body.Position)
-											if not (not field or field.Name ~= target.Field) then
-												mobFlags["Field Mechsquitoes"] = true
-												break
-											end
-										end
-									end
-
-									for k in pairs(tracked.megamech) do
-										local Body = k:FindFirstChild("Body")
-
-										if Body then
-											local field = getFieldAt(Body.Position)
-											if not (not field or field.Name ~= target.Field) then
-												mobFlags["Field Mega Mechsquitoes"] = true
-												break
-											end
-										end
-									end
-
-									for k in pairs(tracked.cogturrets) do
-										local Body = k:FindFirstChild("Body")
-
-										if Body then
-											local field = getFieldAt(Body.Position)
-											if not (not field or field.Name ~= target.Field) then
-												mobFlags.Cogturrets = true
-												break
-											end
-										end
-									end
-
-									useItems({
-										RBC = true,
-										Mobs = mobFlags,
-										Field = hasPollenQuest,
-										Round = "Round " .. currentRound,
-									})
-								end
-
-								if needGumdrops then
-									useItems({ Skip = true, Gumdrops = true })
-								end
+								rbc.UseMaterials(currentRound, target)
 
 								if cfg.face.shiftlock then
 									input:handleShiftLock(true)
@@ -63345,17 +63254,7 @@ do
 									rbc.Avoid(avoidMap, k.Start, k.End, 10)
 								end
 
-								if not position2 then
-									farmStep({ rbc = true })
-								else
-									farmStep({
-										rbc = true,
-										avoid = avoidMap,
-										skipoverlap = true,
-										origin = position2,
-										range = 50,
-									})
-								end
+								farmStep(rbc.FieldOptions(avoidMap, position2))
 							elseif shouldConvert() then
 								convertHoney()
 							end
