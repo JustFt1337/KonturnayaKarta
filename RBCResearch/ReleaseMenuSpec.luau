@@ -809,6 +809,91 @@ do
 	eq(rbc.BoosterName("White",{["Field Booster"]=true},state),"Field Booster")
 	eq(rbc.BoosterName("White",{["Field Booster"]=true},{bees=24}),nil)
 	eq(rbc.BoosterName("Blue",false,state),nil)
+	-- No real client. Check the same inventory path invoked after travelling.
+	local field = "Bamboo Field"
+	local owned = {["Loaded Dice"]=1,["Field Dice"]=2,Glitter=1}
+	local allowed = {["Loaded Dice"]=true,["Field Dice"]=true}
+	local history, budget = {}, {dice=0}
+	local function pick(combo)
+		return rbc.BoostItem(field,combo,3,2,true,allowed,owned,history,budget,2000,900)
+	end
+	eq(pick(3),nil)
+	eq(pick(4),nil)
+	eq(pick(2),"Glitter")
+	eq(pick(0),"Loaded Dice")
+	history.loaded=1900
+	eq(pick(0),"Field Dice")
+	history.dice1field={time=1800,field=field}
+	eq(pick(0),"Glitter")
+	history.glitter={time=1101,field="Pine Tree Forest"}
+	eq(pick(0),nil)
+	history.glitter.time=1100
+	eq(pick(0),"Glitter")
+	history.usedice=1996
+	eq(pick(2),nil)
+	history.usedice=1995
+	eq(pick(2),"Glitter")
+	budget.glitter=true
+	budget.dice=2
+	eq(pick(2),nil)
+	local originalInventory,originalCache,originalField=inventory,cache,getFieldAt
+	local requests={}
+	inventory={Fetch=function() return owned end,Use=function(_,name) table.insert(requests,name) return true end}
+	local originalPlayer=localPlayer
+	localPlayer={Character={FindFirstChild=function() return {Position=field} end}}
+	getFieldAt=function(pos) return {Name=pos} end
+	cache={Materials={}}
+	cfg.rbc.preset="Blue"
+	cfg.boosters.allowed=allowed
+	cfg.boosters.fieldsblacklist={}
+	round.Round=20
+	round.ActiveQuest={Tasks={questTask("Collect Pollen",100,0,"Blue",field)}}
+	rbc.boostBudget=nil
+	local function attempt()
+		if rbc.boostBudget then rbc.boostBudget.nextCheck=nil end
+		return rbc.BoostInventory(20,field)
+	end
+	eq(attempt(),nil)
+	cfg.rbc.dicelimit=1
+	cfg.rbc.useglitter=true
+	cfg.boosters.fieldsblacklist[field]=true
+	eq(attempt(),nil)
+	cfg.boosters.fieldsblacklist={}
+	local character=localPlayer.Character
+	localPlayer.Character=nil
+	eq(attempt(),nil)
+	localPlayer.Character={FindFirstChild=function() return {Position="Pine Tree Forest"} end}
+	eq(attempt(),nil)
+	localPlayer.Character=character
+	round.Round=21
+	eq(attempt(),nil)
+	round.Round=20
+	round.ActiveQuest.Tasks[1].Zone="Blue Flower Field"
+	eq(attempt(),nil)
+	round.ActiveQuest.Tasks[1].Zone=field
+	round.ActiveQuest.Tasks[1].Type="Convert Pollen"
+	eq(attempt(),nil)
+	round.ActiveQuest.Tasks[1].Type="Collect Pollen"
+	eq(#requests,0)
+	eq(attempt(),"Loaded Dice")
+	eq(rbc.boostBudget.dice,1)
+	eq(attempt(),nil)
+	cache.Materials.usedice=nil
+	rbc.boostBudget.last=nil
+	buffs.Fields[field]=tile("x2")
+	eq(attempt(),"Glitter")
+	eq(cache.Materials.glitter.field,field)
+	eq(#requests,2)
+	rbc.boostBudget.last=nil
+	cache.Materials={}
+	eq(attempt(),nil)
+	round.Round=21
+	owned["Loaded Dice"]=0
+	cfg.rbc.useglitter=false
+	eq(rbc.BoostInventory(21,field),"Field Dice")
+	eq(#requests,3)
+	localPlayer=originalPlayer
+	inventory,cache,getFieldAt=originalInventory,originalCache,originalField
 end
 do
 	local data={Eggs={Ticket=50,Cog=100},RoboChallenges={}}
@@ -939,6 +1024,12 @@ do
 	eq(profile.beepriorities.Basic,3)
 	eq(rbc.BeeChoice(offer,data).index,2)
 	E.priority(api,{"Basic","Cool","Digital"},profile.beepriorities)
+	eq(columns[1].image,true)
+	window.W=346
+	E.priority(api,{"Basic","Cool","Digital"},profile.beepriorities)
+	eq(columns[1].image,false)
+	eq(columns[2].title,"Rank")
+	eq(columns[3].title,"Min rd")
 	eq(rows.Basic.rank,3)
 	eq(rows.Basic.first,1)
 	eq(writes,4)

@@ -14,6 +14,7 @@ local function panel(api, title, width, height)
 end
 function E.priority(api, names, config)
 	local w, p, a, h = panel(api, "Bee priorities", 560, 520)
+	local narrow = a < 450
 	local settings = api.env.config.rbc
 	local rounds = type(settings.beepriorityrounds) == "table" and settings.beepriorityrounds or {}
 	local rows = {}
@@ -47,9 +48,9 @@ function E.priority(api, names, config)
 	end
 	w:DataTable(p, 14, 57, a - 28, h - 73, m, {
 		columns = {
-			{ title = "Bee", x = 0, w = 0.50, key = "name", image = true },
-			{ title = "Priority", x = 0.50, w = 0.22, key = "rank", align = "Right", edit = edit("rank", config, #names) },
-			{ title = "Min round", x = 0.72, w = 0.27, key = "first", align = "Right", edit = edit("first", rounds, 24) },
+			{ title = "Bee", x = 0, w = 0.50, key = "name", image = not narrow },
+			{ title = narrow and "Rank" or "Priority", x = 0.50, w = 0.22, key = "rank", align = "Right", edit = edit("rank", config, #names) },
+			{ title = narrow and "Min rd" or "Min round", x = 0.72, w = 0.27, key = "first", align = "Right", edit = edit("first", rounds, 24) },
 		},
 		filterName = "Top 10",
 		filter = function(row)
@@ -94,6 +95,7 @@ local function form(api, title, read, write, build, validate)
 			return not not t[k]
 		end
 		local l = w:label(sc, name, 0, y, width - 64, 43, "Body")
+		l.TextWrapped = true
 		w:Tooltip(l, name)
 		w:Toggle(sc, width - 54, y + 8, get, function(v)
 			if invert then
@@ -189,9 +191,13 @@ function E.groups(api, names)
 		local group = groups[id]
 		if type(group) == "table" then
 			local numbers = {}
-			for n = 1, 25 do
-				if group.rounds and group.rounds["Round " .. n] then
-					table.insert(numbers, tostring(n))
+			local first
+			for n = 1, 26 do
+				if n <= 25 and group.rounds and group.rounds["Round " .. n] then
+					first = first or n
+				elseif first then
+					table.insert(numbers, first == n - 1 and tostring(first) or first .. "–" .. (n - 1))
+					first = nil
 				end
 			end
 			table.insert(rows, { id = id, name = id .. "  ·  " .. table.concat(numbers, ", ") })

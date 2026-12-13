@@ -548,6 +548,8 @@ local cfg = {
 		boosters = false,
 		boostersrbc = false,
 		boostersround = 20,
+		dicelimit = 0,
+		useglitter = false,
 		stacker = false,
 		stackerrbc = false,
 		stackerround = 20,
@@ -5902,6 +5904,7 @@ local function panel(api, title, width, height)
 end
 function E.priority(api, names, config)
 	local w, p, a, h = panel(api, "Bee priorities", 560, 520)
+	local narrow = a < 450
 	local settings = api.env.config.rbc
 	local rounds = type(settings.beepriorityrounds) == "table" and settings.beepriorityrounds or {}
 	local rows = {}
@@ -5935,9 +5938,9 @@ function E.priority(api, names, config)
 	end
 	w:DataTable(p, 14, 57, a - 28, h - 73, m, {
 		columns = {
-			{ title = "Bee", x = 0, w = 0.50, key = "name", image = true },
-			{ title = "Priority", x = 0.50, w = 0.22, key = "rank", align = "Right", edit = edit("rank", config, #names) },
-			{ title = "Min round", x = 0.72, w = 0.27, key = "first", align = "Right", edit = edit("first", rounds, 24) },
+			{ title = "Bee", x = 0, w = 0.50, key = "name", image = not narrow },
+			{ title = narrow and "Rank" or "Priority", x = 0.50, w = 0.22, key = "rank", align = "Right", edit = edit("rank", config, #names) },
+			{ title = narrow and "Min rd" or "Min round", x = 0.72, w = 0.27, key = "first", align = "Right", edit = edit("first", rounds, 24) },
 		},
 		filterName = "Top 10",
 		filter = function(row)
@@ -5982,6 +5985,7 @@ local function form(api, title, read, write, build, validate)
 			return not not t[k]
 		end
 		local l = w:label(sc, name, 0, y, width - 64, 43, "Body")
+		l.TextWrapped = true
 		w:Tooltip(l, name)
 		w:Toggle(sc, width - 54, y + 8, get, function(v)
 			if invert then
@@ -6077,9 +6081,13 @@ function E.groups(api, names)
 		local group = groups[id]
 		if type(group) == "table" then
 			local numbers = {}
-			for n = 1, 25 do
-				if group.rounds and group.rounds["Round " .. n] then
-					table.insert(numbers, tostring(n))
+			local first
+			for n = 1, 26 do
+				if n <= 25 and group.rounds and group.rounds["Round " .. n] then
+					first = first or n
+				elseif first then
+					table.insert(numbers, first == n - 1 and tostring(first) or first .. "–" .. (n - 1))
+					first = nil
 				end
 			end
 			table.insert(rows, { id = id, name = id .. "  ·  " .. table.concat(numbers, ", ") })
@@ -62766,17 +62774,102 @@ do
 			if not rbc.ToyEnabled("stacker", round) or state.bees < 15 or buffs["Sticker Stacker"] then return end
 			return useToyTimed("Sticker Stack", function() return rbc.ToyReady("stacker", round) end)
 		end,
+		-- Dice and Glitter are optional, independent of the material editor.
+		BoostItem = function(field, combo, wanted, limit, glitter, allowed, owned, history, budget, now, interval)
+			if not rbc.ValidNumber(combo) or not rbc.ValidNumber(wanted) or wanted % 1 ~= 0 or wanted > 4 or combo >= wanted then return end
+			local function recent(time, seconds)
+				return time ~= nil and (not rbc.ValidNumber(time) or now - time < seconds)
+			end
+			if recent(history.usedice, 5) or recent(budget.last, 5) then return end
+			local function have(name)
+				return rbc.ValidNumber(owned[name]) and owned[name] > 0
+			end
+			local last = history.glitter
+			local canGlitter = glitter and have("Glitter") and not budget.glitter
+				and not (last and (type(last) ~= "table" or not last.time or recent(last.time, interval)))
+			if canGlitter and wanted - combo == 1 then return "Glitter" end
+			if type(allowed) == "table" and rbc.ValidNumber(limit) and limit <= 10 and limit % 1 == 0 and budget.dice < limit then
+				if allowed["Loaded Dice"] and have("Loaded Dice") and not recent(history.loaded, 120) then return "Loaded Dice" end
+				local one, two = history.dice1field, history.dice2field
+				if allowed["Field Dice"] and have("Field Dice")
+					and not (one and one.field == field and recent(one.time, 720))
+					and not (two and (two.field1 == field or two.field2 == field) and recent(two.time, 720)) then
+					return "Field Dice"
+				end
+			end
+			if canGlitter then return "Glitter" end
+		end,
+		BoostInventory = function(round, field)
+			local settings, boosters = cfg.rbc, cfg.boosters
+			local limit = settings.dicelimit
+			if not settings.useglitter and not (rbc.ValidNumber(limit) and limit > 0) then return end
+			if not rbc.ToyEnabled("boosters", round) or not availableFields[field]
+				or type(boosters.fieldsblacklist) == "table" and boosters.fieldsblacklist[field] then return end
+			local budget = rbc.boostBudget
+			if not budget or budget.round ~= round then
+				budget = {round = round, dice = 0}
+				rbc.boostBudget = budget
+			end
+			local now = os.time()
+			if now < (budget.nextCheck or 0) then return end
+			budget.nextCheck = now + 2
+			local combo = rbc.FieldCombo(buffs.Fields, field)
+			if not combo or not rbc.ValidNumber(boosters.wanted) or combo >= boosters.wanted then return end
+			local character = localPlayer.Character
+			local root = character and character:FindFirstChild("HumanoidRootPart")
+			local current = root and getFieldAt(root.Position)
+			if not current or current.Name ~= field or rbc.BoostBlocked(field) then return end
+			local live, data = rbc.RunningSnapshot(round)
+			if not live or rbc.RoundAction(settings, live, round) ~= "play" then return end
+			local groups = rbc.ReadTaskGroups(live, data)
+			if not groups or groups.remaining == 0 or #groups.pollen + #groups.goo == 0 then return end
+			local target = rbc.TaskTarget(groups, settings.preset)
+			if not target then return end
+			local forced = rbc.RequiredField(target, live.ActiveUpgrades, settings)
+			if forced then
+				if forced ~= field then return end
+			else
+				local best = rbc.BoostChoice(target.Pollen, buffs.Fields, availableFields, boosters, cfg.autofarm.field1, rbc.BoostBlocked)
+				if best and best ~= field then return end
+				if not best and rbc.ResolveField(target, live.ActiveUpgrades, settings, function(name)
+					return not mobCooldown(monsterSpawners[name])
+				end) ~= field then return end
+			end
+			local interval = math.clamp(tonumber(cfg.autoGlitter and cfg.autoGlitter.interval) or 15, 15, 120) * 60
+			local history = cache.Materials
+			local item = rbc.BoostItem(field, combo, boosters.wanted, limit, settings.useglitter == true,
+				boosters.allowed, inventory:Fetch(), history, budget, now, interval)
+			if not item or not rbc.ToyReady("boosters", round) or character ~= localPlayer.Character then return end
+			if not inventory:Use(item) then return end
+			budget.last = now
+			if item == "Glitter" then
+				budget.glitter = true
+				history.glitter = {field = field, time = now}
+			else
+				budget.dice += 1
+				history.usedice = now
+				if item == "Loaded Dice" then history.loaded = now end
+			end
+			saveConfig(true)
+			logger.log("RBC booster requested:", item, field)
+			return item
+		end,
+		FieldCombo = function(fields, name)
+			if type(fields) ~= "table" then return end
+			local buff = fields[name]
+			if not buff then return 0 end
+			local text = buff.Text and buff.Text.Text
+			if type(text) ~= "string" then return end
+			return text == "" and 1 or tonumber(string.match(text, "^%s*[xX]?(%d+)%s*$"))
+		end,
 		BoostChoice = function(color, fields, available, settings, favorite, blocked)
 			local list = rbc[string.lower(color)]
 			if type(list) ~= "table" or type(fields) ~= "table" or not rbc.ValidNumber(settings.min) or settings.min < 1 then return nil, 0 end
 			local ranks = { ["Pepper Patch"]=3, ["Coconut Field"]=3, ["Pine Tree Forest"]=3, ["Rose Field"]=2, ["Strawberry Field"]=1 }
 			local best, amount, rank = nil, 0, 0
 			for _, name in ipairs(list) do
-				local buff = fields[name]
-				if not available[name] or not buff or not buff.Text or type(settings.fieldsblacklist) == "table" and settings.fieldsblacklist[name] then continue end
-				local text = buff.Text.Text
-				if type(text) ~= "string" then continue end
-				local combo = text == "" and 1 or tonumber(string.match(text, "^%s*[xX]?(%d+)%s*$"))
+				if not available[name] or type(settings.fieldsblacklist) == "table" and settings.fieldsblacklist[name] then continue end
+				local combo = rbc.FieldCombo(fields, name)
 				if not combo or combo < settings.min or combo > 4 or blocked(name) then continue end
 				local priority = name == favorite and 4 or ranks[name] or 0
 				if combo > amount or combo == amount and priority > rank then
@@ -62791,15 +62884,15 @@ do
 			if color == "Red" and access.redhq and access.bees >= 15 and allowed["Red Field Booster"] then return "Red Field Booster" end
 			if color == "White" and access.bees >= 25 and allowed["Field Booster"] then return "Field Booster" end
 		end,
+		BoostBlocked = function(name)
+			return name == "Stump Field" and not mobCooldown(monsterSpawners.StumpSnail)
+				or name == "Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab)
+				or name == "Mountain Top Field" and tracked.mondo
+		end,
 		BoosterStep = function(target, round, upgrades)
 			if not rbc.ToyEnabled("boosters", round) or rbc.RequiredField(target, upgrades, cfg.rbc) then return end
-			local function blocked(name)
-				return name == "Stump Field" and not mobCooldown(monsterSpawners.StumpSnail)
-					or name == "Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab)
-					or name == "Mountain Top Field" and tracked.mondo
-			end
 			local settings = cfg.boosters
-			local best, amount = rbc.BoostChoice(target.Pollen, buffs.Fields, availableFields, settings, cfg.autofarm.field1, blocked)
+			local best, amount = rbc.BoostChoice(target.Pollen, buffs.Fields, availableFields, settings, cfg.autofarm.field1, rbc.BoostBlocked)
 			local name = rbc.BoosterName(target.Pollen, settings.allowed, state)
 			if not name or not rbc.ValidNumber(settings.wanted) or amount >= settings.wanted then return best end
 			local now = os.clock()
@@ -62812,6 +62905,10 @@ do
 			if ready() and toyUse:Do(name, true, ready) == true and ready() then
 				rbc.boosterChecks[name] = now + 30
 				toyUse:Do(name, false, ready)
+				if not rbc.boostBudget or rbc.boostBudget.round ~= round then
+					rbc.boostBudget = {round = round, dice = 0}
+				end
+				rbc.boostBudget.nextCheck = os.time() + 3
 				return nil, true
 			end
 			return best
@@ -63687,6 +63784,7 @@ do
 									farmState:Handle()
 								end
 
+								rbc.BoostInventory(currentRound, target.Field)
 								rbc.UseMaterials(currentRound, target)
 
 								if cfg.face.shiftlock then
@@ -63929,6 +64027,7 @@ do
 
 				if rbc.frame.Visible then
 					rbc.driveState = nil
+					rbc.boostBudget = nil
 					return true
 				end
 			end
@@ -65678,6 +65777,8 @@ threads:Add("Auto Glitter", function()
 
 		if settings.enabled
 			and cfg.autofarm.enabled
+			and not (cfg.rbc.enabled and state.rbc and state.rbc.challenge.Visible and state.rbc.challenge.Position.X.Scale < 0.9)
+			and os.time() - (type(cache.Materials.glitter) == "table" and tonumber(cache.Materials.glitter.time) or 0) >= interval
 			and os.clock() - lastUse >= interval
 			and not gameGui.MinigameLayer.Visible
 			and not state.stop
@@ -65697,6 +65798,8 @@ threads:Add("Auto Glitter", function()
 
 				if ok and usedOrError then
 					lastUse = os.clock()
+					cache.Materials.glitter = {field = targetField, time = os.time()}
+					saveConfig(true)
 					logger.log("Auto Glitter used on active Autofarm field:", targetField)
 				elseif not ok then
 					lastUse = os.clock() - interval + 30
@@ -68230,6 +68333,8 @@ which bees and get all 3 targets if
 				rbcToys.AddSwitch("Auto Boosters", nil, "rbc", "boosters", { Tooltip = "Requires Toys and Auto Boosters. Uses allowed field boosters matching the quest color." })
 				rbcToys.AddSwitch("Only Use Boosters During RBC", nil, "rbc", "boostersrbc")
 				rbcToys.AddSlider("First Booster Round", nil, 1, 25, "rbc", "boostersround", { Left = true })
+				rbcToys.AddSlider("Dice per round", nil, 0, 10, "rbc", "dicelimit", { Left = true, Tooltip = "0 disables dice. Select Field Dice or Loaded Dice in Allowed Boosters." })
+				rbcToys.AddSwitch("Use Glitter", nil, "rbc", "useglitter", { Tooltip = "Once per round, respecting Glitter Interval. Requires Auto Boosters." })
 				rbcToys.AddSwitch("Auto Sticker Stacker", nil, "rbc", "stacker", { Tooltip = "Requires Toys and Auto Sticker Stacker. Uses your selected stack method." })
 				rbcToys.AddSwitch("Only Use Stacker During RBC", nil, "rbc", "stackerrbc")
 				rbcToys.AddSlider("First Stacker Round", nil, 1, 25, "rbc", "stackerround", { Left = true })
