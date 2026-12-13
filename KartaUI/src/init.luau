@@ -7,14 +7,75 @@ local Controls = require(script.Controls)
 local Overlays = require(script.Overlays)
 local Search = require(script.Search)
 local Appearance = require(script.Appearance)
-local KartaUI = {}
+local Motion = require(script.MotionEngine)
+local S = require(script.Settings)
+local Typography = require(script.Typography)
+local Assets = require(script.Assets)
+local Workspace = require(script.Workspace)
+local Widgets = require(script.Widgets)
+local Collections = require(script.Collections)
+local Source, Model = require(script.Entities)(S)
+local KartaUI = {
+	SettingsRegistry = S.Registry,
+	EditorSession = S.EditorSession,
+	CollectionModel = Model,
+	EntitySource = Source,
+	AssetProvider = Assets,
+	Compatibility = require(script.Compatibility)(S),
+}
+function KartaUI:CreateApp(o)
+	local make = Core.make
+	local w = Core.new(Themes, o, Motion)
+	w.density = o.Density or "Auto"
+	w.registry = o.Registry or S.Registry.new()
+	w.assets = o.Assets or Assets.new({})
+	w.gui = make(
+		"ScreenGui",
+		o.Parent or game.Players.LocalPlayer:WaitForChild("PlayerGui"),
+		{
+			Name = "KartaUI",
+			ScreenInsets = Enum.ScreenInsets.None,
+			ResetOnSpawn = false,
+			DisplayOrder = 90,
+			ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		}
+	)
+	w.gui.Destroying:Once(function()
+		if not w.dead then
+			w:Destroy()
+		end
+	end)
+	function w:shutdown()
+		if w.onDismiss then
+			w.onDismiss()
+		end
+		if o.Cleanup then
+			o.Cleanup()
+		end
+		if not o.Registry then
+			w.registry:Destroy()
+		end
+		if not o.Assets then
+			w.assets:Destroy()
+		end
+		table.clear(w.cache)
+		w.current = nil
+	end
+	GlassMaterial(w, make, o)
+	Icons(w, make)
+	Typography(w)
+	Widgets(w, make, S)
+	Collections(w)
+	Workspace(w, make, o)
+	return w
+end
 function KartaUI:RegisterTheme(name: string, palette)
 	Themes.register(name, palette)
 end
 function KartaUI:CreateWindow(options)
 	options = options or {}
 	local make = Core.make
-	local w = Core.new(Themes, options)
+	local w = Core.new(Themes, options, Motion)
 	GlassMaterial(w, make, options)
 	Icons(w, make)
 	local Node = Layout(w, make)

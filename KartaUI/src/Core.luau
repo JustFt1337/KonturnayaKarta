@@ -1,4 +1,3 @@
-local TweenService = game:GetService("TweenService")
 local Input = game:GetService("UserInputService")
 local Core = {}
 local offset = UDim2.fromOffset
@@ -10,7 +9,7 @@ function Core.make(class, parent, props)
 	obj.Parent = parent
 	return obj
 end
-function Core.new(themes, options)
+function Core.new(themes, options, motion)
 	local w = {
 		themes = themes,
 		theme = options.Theme or "Aurora",
@@ -30,45 +29,7 @@ function Core.new(themes, options)
 	}
 	w.colors = assert(themes.Palettes[w.theme], "Unknown theme")
 	local make = Core.make
-	function w:animate(obj, props, duration)
-		local slots = self.running[obj] or {}
-		self.running[obj] = slots
-		for key, value in props do
-			if slots[key] then
-				slots[key]:Cancel()
-				slots[key] = nil
-				self.running[obj] = slots
-			end
-			if
-				obj[key] == value
-				or self.dead
-				or not self.appearance.Animations
-				or self.appearance.Performance
-				or duration == 0
-			then
-				obj[key] = value
-			else
-				local tween = TweenService:Create(
-					obj,
-					TweenInfo.new(duration or 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-					{ [key] = value }
-				)
-				slots[key] = tween
-				tween.Completed:Once(function()
-					if slots[key] == tween then
-						slots[key] = nil
-					end
-					if not next(slots) and self.running[obj] == slots then
-						self.running[obj] = nil
-					end
-				end)
-				tween:Play()
-			end
-		end
-		if not next(slots) then
-			self.running[obj] = nil
-		end
-	end
+	motion(w)
 	function w:bind(obj, fn)
 		if not self.bindings[obj] then
 			self.bindings[obj] = {}
@@ -86,7 +47,11 @@ function Core.new(themes, options)
 	function w:color(obj, prop, token)
 		self:bind(obj, function(t, first)
 			local color = if type(token) == "function" then token(t) else t[token]
-			self:animate(obj, { [prop] = color }, first and 0 or 0.18)
+			if first or self.blending then
+				obj[prop] = color
+			else
+				self:animate(obj, { [prop] = color }, 0.18)
+			end
 		end)
 	end
 	function w:refresh()
@@ -187,6 +152,11 @@ function Core.new(themes, options)
 		local d = w.drag
 		if d and (input == d.input or (not d.touch and input.UserInputType == Enum.UserInputType.MouseButton1)) then
 			w.drag = nil
+			if w.afterDrag then
+				local f = w.afterDrag
+				w.afterDrag = nil
+				f()
+			end
 		end
 	end)
 	w:listen(Input.InputBegan, function(input, handled)
@@ -214,6 +184,9 @@ function Core.new(themes, options)
 			return
 		end
 		self.dead = true
+		if self.shutdown then
+			self:shutdown()
+		end
 		for _, conn in self.connections do
 			conn:Disconnect()
 		end

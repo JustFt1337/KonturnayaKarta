@@ -34,7 +34,7 @@ return function(w, make)
 	end
 	function w:contours(root)
 		for side = 0, 1 do
-			for ring = 1, 14 do
+			for ring = 1, 18 do
 				local points = {}
 				local radius = 32 + ring * 18
 				for step = 0, 50 do
@@ -54,7 +54,7 @@ return function(w, make)
 					p.Visible = not self.appearance.Performance
 					p.Color3 = t.Background
 						:Lerp(t.BackgroundEnd, math.clamp((side == 1 and 1 - radius / 950 or radius / 950), 0, 1))
-						:Lerp(t.Muted, 0.13)
+						:Lerp(t.Text, 0.215)
 				end)
 			end
 		end

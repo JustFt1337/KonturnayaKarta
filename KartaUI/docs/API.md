@@ -1,6 +1,53 @@
+# API 2.0
+
+```lua
+local UI = require(game.ReplicatedStorage.KartaUI)
+local r = UI.SettingsRegistry.new()
+r:Register({id="demo.visible",name="Visible",default=true,kind="T",tab=1,section=1,path="Home / Main"})
+r:Register({id="demo.delay",name="Delay",default=20,kind="S",min=0,max=60,step=1,
+    depends={["demo.visible"]=true},tab=1,section=1,path="Home / Main"})
+local w = UI:CreateApp({Registry=r, Theme="Aurora", Pages={
+    {name="Home",sections={{name="Main",build=function(app,v)
+        app:RuleGroup(v,{"demo.visible","demo.delay"})
+    end}}}
+}})
+```
+
+## Реестр
+
+`Register` требует уникальных непустых id и default отличного от nil. Метаданные name, description, tags, category, path, tab и section задают поиск и маршрут. hidden убирает из поиска. type по умолчанию берётся из typeof. allowed — массив одиночных значений. validate(value, proposedValues) возвращает true либо false, message. depends — словарь равенств. kind выбирает внешний вид T, S, D, M, X для переключателя, числа, одиночного и множественного списка, текста. Для D и M задайте items, для S — min, max и step.
+
+- Get(id), Snapshot() → values, revision. Diff(values) выдаёт изменения известных ключей. Pin(id, bool), Visit(id), Find(query), Enabled(id), Reset(id).
+- Set(id, value, origin), Batch(patch, origin, expectedRevision) → ok, error. Без origin выполняется синхронизация. Только "user" вызывает callback(value, old, id). Subscribe(id или "*", fn) возвращает функцию отключения. Аргументы fn — value, old, origin, id.
+- UI.EditorSession.Open(registry), затем Get, Set, Validate, Apply, Cancel, Destroy. Конфликт общей revision запрещает Apply даже при изменении другого ключа. Откройте новый снимок после сравнения.
+
+## Окно
+
+CreateApp принимает Pages, Registry, Assets, CacheSize, Theme, Size, Scale, Density, UseBlur, Cleanup и Parent. build(app, view) получает host, width, height, rows и может назначить resume. Нумерация с 1. Show(tab, section?, reset?), SetTheme(name), SetDensity(mode), SetViewport(vector или nil), Minimize(bool), CommandPalette(), Jump(def), Close() для оверлея и Destroy() для окна. Параметры appearance.ReducedMotion и appearance.Performance независимы, после изменения вызовите refresh().
+
+## Представления
+
+Координаты x, y, ширина a и высота h в логических пикселях. В примерах ниже p — родительский GuiObject.
+
+- RuleGroup(view, ids, focus), Setting(p,id,x,y,a,focus), Watch(p,id,fn), SplitView(view,ratio) → left,right,width. На узком экране right равен nil.
+- Toggle(p,x,y,get,set), Slider(p,x,y,a,min,max,step,get,set) возвращают функцию обновления. Action(p,text,x,y,a,fn,primary,h) возвращает подпись.
+- Choose(items,fn,title,search), SearchableDropdown, ImageDropdown и ProfilePicker используют одну форму. Пункт — строка или запись с name и image. Для обязательного поиска передайте true. fn получает запись и исходный индекс. EditableList(p,x,y,a,h,id) редактирует массив строк.
+- EntityCard(p,row,x,y,a,fn), Thumbnail(p,key,x,y,size,alt,tint), StatCard(p,title,value,x,y,a), ProgressCard(p,row,x,y,a,activate) → update(value,status). Прогресс 0…1, nil означает отсутствие данных, подпись status задаёт адаптер. Пустой и устаревший слот обозначайте явной строкой.
+- StatusIndicator(p,name,x,y,a,token), InlineAlert(p,name,x,y,a), EmptyState(p,name,x,y,a), LoadingState(p,x,y,a), Tooltip(obj,text), Notify(text), Modal({Title,Message,Callback}), EditorHost(title,build) с build(panel,draft,width).
+
+## Коллекции
+
+UI.EntitySource.new(rows) принимает массив записей с уникальным строковым id и name. Replace(rows), Update(id,patch), Subscribe(fn), Destroy(). UI.CollectionModel.new(source,multi) хранит query, sort, desc, filter, selection и focus. Focus(id) не меняет выбор, Select(id) переключает отметку. Rows() возвращает отсортированный список. Две модели могут делить источник.
+
+- GridSelector(p,x,y,a,h,model,columns,rows,fn). Ключи "x,y", строка 1 снизу. Признаки empty, level, gifted, mutation, image. fn(item,redraw) явно решает, когда записать выбор.
+- ImageGrid и DataTable принимают p,x,y,a,h,model,options. options.focus(row,refresh), filter(row,selected), filterName. У таблицы columns — массив с key, title, x и w в долях ширины, align, image, format(row), edit(row,text). Первая колонка с image использует row.image. Возвращаются scroller, refresh. После прямого изменения модели вызовите refresh.
+- UI.AssetProvider.new(manifest). Значение ключа — {id,version,offset,size,bounds,mask} либо локальный {image=editableImage,offset,size}. Изображения только из доверенного манифеста. Bind(label,key,placeholder,tint,priority) возвращает release. Внешний владелец освобождает провайдер и созданные EditableImage.
+
+## Совместимый API 1.0
+
 # API KartaUI
 
-Вызовы используют двоеточие. Конструкторы принимают таблицу. Пример со всеми компонентами находится в [Showcase](../examples/Showcase.client.luau).
+Вызовы используют двоеточие. Конструкторы принимают таблицу. Пример со всеми компонентами находится в [Showcase](../examples/Classic.client.luau).
 
 ## Окно
 
