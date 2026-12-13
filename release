@@ -542,6 +542,7 @@ local cfg = {
 		preset = "Blue",
 		buydrives = false,
 		usedrives = false,
+		driverules = false,
 		goldcogmowers = true,
 		trackmobs = false,
 		precise = false,
@@ -6021,6 +6022,7 @@ local namesByKind = {
 	["BQs To Delete"] = { "misc", "bqdelconf" },
 	Mutations = { "hive", "mutas3" },
 	Materials = { "toys", "materials2" },
+	["RBC Drives"] = { "rbc", "driverules" },
 	["RBC Materials"] = { "rbc", "materials" },
 	["RBC Upgrades"] = { "rbc", "upgrades" },
 }
@@ -6037,9 +6039,18 @@ local mobs = {
 function E.items(api, kind, names, info)
 	local path = assert(namesByKind[kind], kind)
 	local cfg, key = api.env.config[path[1]], path[2]
+	local function getItem(n)
+		local entry = type(cfg[key]) == "table" and cfg[key][n]
+		if kind == "RBC Drives" and not entry then
+			local color = string.match(n, "^(%a+) Drive$")
+			local enabled = type(cfg.usedrives) == "table" and cfg.usedrives[color] == true
+			return { enabled, 0, {}, {}, true, true, false }
+		end
+		return entry or false
+	end
 	local list = {}
 	for i, n in names do
-		local entry = cfg[key] and cfg[key][n]
+		local entry = getItem(n)
 		list[i] = {
 			id = n,
 			name = (entry and entry[1] and "✓  " or "") .. (info and info[n][1] or n),
@@ -6051,7 +6062,7 @@ function E.items(api, kind, names, info)
 		local stinger = n == "Stinger"
 		local spec = info and info[n]
 		local function read()
-			return { item = cfg[key] and cfg[key][n] or false }
+			return { item = getItem(n) }
 		end
 		local function write(t)
 			local before = cfg[key]
@@ -6097,6 +6108,11 @@ function E.items(api, kind, names, info)
 				if upgrade then
 					f.toggle("Lock", v, 2)
 					f.slider("Maximum", v, 3, 1, 100)
+				elseif kind == "RBC Drives" then
+					f.slider("Keep in inventory", v, 2, 0, 4)
+					f.toggle("Require Digital Bee", v, 5)
+					f.toggle("Use at 5 with Digital regardless of quest", v, 6)
+					f.toggle("Reset to use multiple with Digital", v, 7)
 				else
 					if not stinger then
 						f.slider((n == "Gumdrops" or n == "Snowflake") and "Interval (seconds)" or "Interval (minutes)", v, 2, 1, 60)
@@ -6116,7 +6132,11 @@ function E.items(api, kind, names, info)
 						f.toggle(item, proxy, item, true)
 					end
 				end
-				if stinger and not upgrade then
+				if kind == "RBC Drives" then
+					f.section("Quest types (any enabled)")
+					allowed(4, { "Honey", "Blue Pollen", "Red Pollen", "White Pollen", "Goo",
+						"Convert Pollen", "Quest Cogmowers", "Quest Mechsquitoes", "Quest Mega Mechsquitoes" })
+				elseif stinger and not upgrade then
 					f.toggle("Auto Star Saw", v, 5)
 					f.section("Mobs")
 					allowed(4, mobs)
@@ -62221,19 +62241,83 @@ do
 				}
 				if not best or better(candidate, best) then best = candidate end
 			end
-			local digital, known = false, type(challenge.ActiveBees) == "table"
-			if known then
-				for x, active in pairs(challenge.ActiveBees) do
-					if type(active) ~= "table" or type(hive[x]) ~= "table" then known = false; break end
-					for y in pairs(active) do
-						local bee = hive[x][y]
-						if type(bee) ~= "table" or type(bee.Type) ~= "string" then known = false; break end
-						if bee.Type == "Digital" then digital = true end
-					end
-					if not known then break end
+			return best, rbc.HasDigital(challenge, hive) == false
+		end,
+		HasDigital = function(challenge, hive)
+			if type(hive) ~= "table" or type(challenge.ActiveBees) ~= "table" then return nil end
+			local digital = false
+			for x, active in pairs(challenge.ActiveBees) do
+				if type(active) ~= "table" or type(hive[x]) ~= "table" then return nil end
+				for y, selected in pairs(active) do
+					if selected == false then continue end
+					local bee = hive[x][y]
+					if type(bee) ~= "table" or type(bee.Type) ~= "string" then return nil end
+					if bee.Type == "Digital" then digital = true end
 				end
 			end
-			return best, known and not digital
+			return digital
+		end,
+		DriveColors = { "Blue", "Red", "White", "Glitched" },
+		DriveCount = function(eggs, color)
+			if type(eggs) ~= "table" then return nil end
+			local amount = eggs[color .. "Drive"]
+			if amount == nil then return 0 end
+			if rbc.ValidNumber(amount) and amount % 1 == 0 then return amount end
+			return nil
+		end,
+		DrivePurchase = function(data, selected)
+			if type(data) ~= "table" or type(data.Eggs) ~= "table" or type(selected) ~= "table" then return nil end
+			local cogs = data.Eggs.Cog
+			if not rbc.ValidNumber(cogs) or cogs < 50 or cogs % 1 ~= 0 then return nil end
+			local highest = type(data.RoboChallenges) == "table" and data.RoboChallenges.HighestRound
+			local best, lowest
+			for _, color in ipairs(rbc.DriveColors) do
+				if selected[color] ~= true then continue end
+				local count = rbc.DriveCount(data.Eggs, color)
+				if not count or count >= 5 then continue end
+				if color == "Glitched" then
+					if best or cogs <= 100 or not rbc.ValidNumber(highest) or highest < 15 then continue end
+				end
+				if not best or count < lowest then best, lowest = color, count end
+			end
+			if not best then return nil end
+			return best, lowest, cogs
+		end,
+		DriveFlags = function(groups, preset)
+			local flags = {}
+			for _, task in ipairs(groups.pollen) do
+				local color = rbc.FieldColor(task, preset)
+				flags[color and color .. " Pollen" or "Honey"] = true
+			end
+			if #groups.goo > 0 then flags.Goo = true end
+			if #groups.convert > 0 then flags["Convert Pollen"] = true end
+			if #groups.cogs > 0 then flags["Quest Cogmowers"] = true end
+			if #groups.mech > 0 then flags["Quest Mechsquitoes"] = true end
+			if #groups.mega > 0 then flags["Quest Mega Mechsquitoes"] = true end
+			return flags
+		end,
+		DriveRule = function(settings, color)
+			local rules = settings.driverules
+			if rules and type(rules) ~= "table" then return nil end
+			local rule = rules and rules[color .. " Drive"]
+			if type(rules) == "table" and rule ~= nil then return rule end
+			if type(settings.usedrives) == "table" and settings.usedrives[color] == true then
+				return { true, 0, {}, {}, true, true, false }
+			end
+			return nil
+		end,
+		DriveAllowed = function(rule, round, count, digital, flags)
+			if type(rule) ~= "table" or rule[1] ~= true or type(round) ~= "number" or not rbc.RoundKey(round) then return false end
+			if not rbc.ValidNumber(count) or count % 1 ~= 0 or count > 5 then return false end
+			local reserve, rounds, blocked = rule[2], rule[3], rule[4]
+			if not rbc.ValidNumber(reserve) or reserve % 1 ~= 0 or reserve > 4 or count <= reserve then return false end
+			if type(rounds) ~= "table" or rounds["Round " .. round] or type(blocked) ~= "table" then return false end
+			if rule[5] ~= false and digital ~= true then return false end
+			if digital and count == 5 and rule[6] == true then return true end
+			for key, active in pairs(flags) do
+				if active and not blocked[key] then return true end
+			end
+			return false
 		end,
 		UpgradeChoice = function(challenge, data, round)
 			local options, active = challenge.ActiveUpgradeOptions, challenge.ActiveUpgrades
@@ -62533,6 +62617,87 @@ do
 		whitepollen = { "White Pollen", "White Flowers" },
 		frame = localPlayer.PlayerGui.ScreenGui.RoboBearPrompt,
 		challenge = localPlayer.PlayerGui.ScreenGui.ChallengeInfo.RBChallengeInfo,
+		BuyDrives = function()
+			local function ready()
+				return cfg and cfg.rbc.enabled and not rbc.frame.Visible
+					and not (rbc.challenge.Visible and rbc.challenge.Position.X.Scale < 0.9)
+			end
+			local shop = Vector3.new(-473, 61, 111)
+			local expectedBalance
+			-- Four stacks of five. Never repeat an unconfirmed purchase.
+			for _ = 1, 20 do
+				if not ready() then return end
+				local data = gameApi:Cache()
+				local color, _, balance = rbc.DrivePurchase(data, cfg.rbc.buydrives)
+				if not color or expectedBalance and balance ~= expectedBalance then return end
+				local item = { Category = "Bundle", Type = "Robo Bear " .. color .. " Drive", Amount = 1 }
+				if not gameApi:CanBuy(data, nil, item) then return end
+				if distanceTo(shop) > 10 then goTo(shop, "Digital Bee Shop") end
+				task.wait(0.25)
+				if not ready() or distanceTo(shop) > 10 then return end
+				data = gameApi:Cache()
+				local latest, before, cogs = rbc.DrivePurchase(data, cfg.rbc.buydrives)
+				if latest ~= color or cogs ~= balance or not gameApi:CanBuy(data, nil, item) or not ready() then return end
+				local ok, result = pcall(gameApi.Event, gameApi, "ItemPackageEvent", "Purchase", item)
+				if not ok or result == false then return end
+				task.wait(0.25)
+				local refreshed, snapshot = pcall(gameApi.CacheUpdate, gameApi)
+				if not refreshed or type(snapshot) ~= "table" then return end
+				local after = rbc.DriveCount(snapshot.Eggs, color)
+				if after ~= before + 1 or not rbc.ValidNumber(snapshot.Eggs.Cog) or snapshot.Eggs.Cog >= cogs then return end
+				expectedBalance = snapshot.Eggs.Cog
+				inventory.time[color .. " Drive"], inventory.time.Cog = nil, nil
+				logger.log("Bought", color, "Drive")
+			end
+		end,
+		DriveStep = function(round, live, data, groups)
+			if not cfg or not cfg.rbc.enabled or rbc.frame.Visible or not rbc.challenge.Visible or rbc.challenge.Position.X.Scale >= 0.9 then return end
+			if not groups or groups.remaining == 0 or rbc.RoundKey(live.Round) ~= round then return end
+			local settings = cfg.rbc
+			local state = rbc.driveState
+			if not state or state.round ~= round then
+				state = { round = round, sent = {}, pending = {} }
+				rbc.driveState = state
+			end
+			local character = localPlayer.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			if not humanoid or humanoid.Health <= 0 then return end
+			local digital = rbc.HasDigital(live, data.Honeycomb)
+			local flags = rbc.DriveFlags(groups, settings.preset)
+			local reset
+			for _, color in ipairs(rbc.DriveColors) do
+				local rule = rbc.DriveRule(settings, color)
+				local count = rbc.DriveCount(data.Eggs, color)
+				if not rbc.DriveAllowed(rule, round, count, digital, flags) then continue end
+				local previous = state.sent[color]
+				if previous and (not digital or rule[7] ~= true or count ~= previous - 1) then continue end
+				local name = color .. " Drive"
+				local ok, active = pcall(secureCall, gameApi.BuffTile, name)
+				if not ok then continue end
+				if active then
+					if state.pending[color] then reset = true end
+					continue
+				end
+				inventory.time[name] = nil
+				state.sent[color] = count
+				state.pending[color] = nil
+				if inventory:Use(name, true) then
+					state.pending[color] = digital and rule[7] == true
+					task.wait(0.25)
+					return true
+				end
+			end
+			if reset then
+				local latest, _, latestRound = rbc.ChallengeSnapshot()
+				if not latest or latestRound ~= round or not cfg or not cfg.rbc.enabled or not rbc.challenge.Visible or rbc.frame.Visible then return end
+				if character == localPlayer.Character and humanoid.Health > 0 then
+					state.pending = {}
+					humanoid.Health = 0
+					task.wait(1)
+					return true
+				end
+			end
+		end,
 		UseMaterials = function(round, target, cogType)
 			local settings = cfg.rbc
 			local rules = settings.materialsenabled and settings.materials
@@ -62959,6 +63124,7 @@ do
 						end
 					end
 
+					rbc.driveState = nil
 					gameApi:Event(visible and "RoboBearClaimRewards" or "RoboBearRoundStart")
 
 					if visible then
@@ -62991,53 +63157,6 @@ do
 				rbcAmuletCheck()
 			end
 		elseif not (not rbc.challenge.Visible or not (rbc.challenge.Position.X.Scale < 0.9)) then
-			if not rbc.disableusedrives and not (not cfg.rbc.usedrives.Blue and not cfg.rbc.usedrives.Red and not cfg.rbc.usedrives.White and not cfg.rbc.usedrives.Glitched) then
-				local exitTo = nil
-
-				for _, child in ipairs(rbc.frame.MainFrame.BeeLog:GetChildren()) do
-					if not (child.Name ~= "BIcon" or child.Image ~= "rbxassetid://11871422222") then
-						exitTo = 1
-						break
-					end
-				end
-
-				if exitTo == 1 then
-					local now = os.clock()
-
-					while not (not rbc.challenge.Visible or not (rbc.challenge.Position.X.Scale < 0.9) or not (os.clock() - now < 300)) do
-						if RunService.Heartbeat:Wait() then
-							local hasSpareDrive = nil
-
-							for k in pairs(cfg.rbc.usedrives) do
-								local driveCount = inventory:Get(k .. " Drive", true) or 0
-								inventory.time[k .. " Drive"] = nil
-
-								if driveCount > 1 then
-									hasSpareDrive = true
-								end
-
-								if driveCount > 0 and inventory:Use(k .. " Drive", true) then
-									task.wait(0.25)
-								end
-							end
-
-							if hasSpareDrive then
-								task.wait(0.5)
-								getHumanoid().Health = 0
-								localPlayer.CharacterAdded:Wait()
-								task.wait(1)
-								continue
-							end
-						end
-
-						break
-					end
-				end
-
-				rbc.disableusedrives = true
-			end
-
-			local mainFrame = rbc.challenge.MainFrame
 			local activeChallenge, _, currentRound = rbc.ChallengeSnapshot()
 			-- A missing round is not the final round, and must not trigger termination.
 			if not activeChallenge then error("return", 0) end
@@ -63118,6 +63237,7 @@ do
 							task.wait(0.15)
 							continue
 						end
+						if rbc.DriveStep(currentRound, live, data, groups) then continue end
 						local cogmowerTask = #groups.cogs > 0
 						if not cogmowerTask and (not cfg.rbc.goldcogmowers or not (currentRound < 20)) or not rbc:HandleCogmowers(cogmowerTask, currentRound) then
 							if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
@@ -63376,49 +63496,8 @@ do
 				end
 			end
 
-			local buyAttempts = 0
-			local cacheData = gameApi:Cache()
-			local Cog = inventory:Get("Cog", true) or 0
-			inventory.time.Cog = nil
-
-			while Cog >= 50 and buyAttempts < 5 do
-				if RunService.Heartbeat:Wait() then
-					buyAttempts += 1
-					local bestDrive = nil
-
-					for k in pairs(cfg.rbc.buydrives) do
-						local driveCount = inventory:Get(k .. " Drive", true) or 0
-						inventory.time[k .. " Drive"] = nil
-
-						if not (not (driveCount < 5) or not ((not bestDrive or not ((not (driveCount < bestDrive.amount) or k == "Glitched") and (bestDrive.drive ~= "Glitched" or k == "Glitched"))) and (k ~= "Glitched" or not (Cog < 100)))) then
-							bestDrive = { drive = k, amount = driveCount }
-						end
-					end
-
-					if bestDrive then
-						local drivePurchase = { Category = "Bundle", Type = "Robo Bear " .. bestDrive.drive .. " Drive", Amount = 1 }
-
-						if (bestDrive.drive ~= "Glitched" or cacheData.RoboChallenges.HighestRound > 14) and gameApi:CanBuy(cacheData, nil, drivePurchase) then
-							local vector2 = Vector3.new(-473, 61, 111)
-							logger.log("Buying", bestDrive.drive, "Drive")
-
-							if distanceTo(vector2) > 10 then
-								goTo(vector2, "Digital Bee Shop")
-							end
-
-							task.wait(0.25)
-							gameApi:Event("ItemPackageEvent", "Purchase", drivePurchase)
-							cacheData = gameApi:CacheUpdate()
-							Cog = inventory:Get("Cog") or 0
-							inventory.time.Cog = nil
-						end
-
-						continue
-					end
-				end
-
-				break
-			end
+			rbc.BuyDrives()
+			if not cfg or not cfg.rbc.enabled or rbc.frame.Visible or rbc.challenge.Visible and rbc.challenge.Position.X.Scale < 0.9 then return end
 
 			local dialog = gameGui.Dialog
 			local roboBear = workspace.NPCs["Robo Bear"]
@@ -63465,7 +63544,7 @@ do
 				end
 
 				if rbc.frame.Visible then
-					rbc.disableusedrives = nil
+					rbc.driveState = nil
 					rbcAmuletCheck()
 				end
 			end
@@ -67811,7 +67890,9 @@ rbcBeePriorityFolder.AddPriorities(beePriorityNames, cfg.rbc.beepriorities)
 					cfg.rbc.usedrives = { Blue = true, Red = true, White = true, Glitched = true }
 				end
 
-				rbcFolder.AddDropdown("Drives To Use", { "Blue", "Red", "White", "Glitched" }, nil, nil, "rbc", "usedrives", { Multiple = true })
+				rbcFolder.AddModal("Configure Drives", {
+					"Blue Drive", "Red Drive", "White Drive", "Glitched Drive",
+				}, 135, "RBC Drives")
 				rbcFolder.AddSwitch("Quit After Round", nil, "rbc", "stoproundend")
 				rbcFolder.AddSwitch("Disable RBC After Round", nil, "rbc", "disableroundend", { Tooltip = "This is useful for when you want to do\nthe next round manually" })
 				rbcFolder.AddSlider("Maximum Round", nil, 4, 25, "rbc", "maxround", { Left = true })

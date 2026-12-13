@@ -145,6 +145,7 @@ local namesByKind = {
 	["BQs To Delete"] = { "misc", "bqdelconf" },
 	Mutations = { "hive", "mutas3" },
 	Materials = { "toys", "materials2" },
+	["RBC Drives"] = { "rbc", "driverules" },
 	["RBC Materials"] = { "rbc", "materials" },
 	["RBC Upgrades"] = { "rbc", "upgrades" },
 }
@@ -161,9 +162,18 @@ local mobs = {
 function E.items(api, kind, names, info)
 	local path = assert(namesByKind[kind], kind)
 	local cfg, key = api.env.config[path[1]], path[2]
+	local function getItem(n)
+		local entry = type(cfg[key]) == "table" and cfg[key][n]
+		if kind == "RBC Drives" and not entry then
+			local color = string.match(n, "^(%a+) Drive$")
+			local enabled = type(cfg.usedrives) == "table" and cfg.usedrives[color] == true
+			return { enabled, 0, {}, {}, true, true, false }
+		end
+		return entry or false
+	end
 	local list = {}
 	for i, n in names do
-		local entry = cfg[key] and cfg[key][n]
+		local entry = getItem(n)
 		list[i] = {
 			id = n,
 			name = (entry and entry[1] and "✓  " or "") .. (info and info[n][1] or n),
@@ -175,7 +185,7 @@ function E.items(api, kind, names, info)
 		local stinger = n == "Stinger"
 		local spec = info and info[n]
 		local function read()
-			return { item = cfg[key] and cfg[key][n] or false }
+			return { item = getItem(n) }
 		end
 		local function write(t)
 			local before = cfg[key]
@@ -221,6 +231,11 @@ function E.items(api, kind, names, info)
 				if upgrade then
 					f.toggle("Lock", v, 2)
 					f.slider("Maximum", v, 3, 1, 100)
+				elseif kind == "RBC Drives" then
+					f.slider("Keep in inventory", v, 2, 0, 4)
+					f.toggle("Require Digital Bee", v, 5)
+					f.toggle("Use at 5 with Digital regardless of quest", v, 6)
+					f.toggle("Reset to use multiple with Digital", v, 7)
 				else
 					if not stinger then
 						f.slider((n == "Gumdrops" or n == "Snowflake") and "Interval (seconds)" or "Interval (minutes)", v, 2, 1, 60)
@@ -240,7 +255,11 @@ function E.items(api, kind, names, info)
 						f.toggle(item, proxy, item, true)
 					end
 				end
-				if stinger and not upgrade then
+				if kind == "RBC Drives" then
+					f.section("Quest types (any enabled)")
+					allowed(4, { "Honey", "Blue Pollen", "Red Pollen", "White Pollen", "Goo",
+						"Convert Pollen", "Quest Cogmowers", "Quest Mechsquitoes", "Quest Mega Mechsquitoes" })
+				elseif stinger and not upgrade then
 					f.toggle("Auto Star Saw", v, 5)
 					f.section("Mobs")
 					allowed(4, mobs)

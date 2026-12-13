@@ -117,17 +117,17 @@ eq(choice.kind,"lock")
 eq(canReroll,false)
 eq(valid,true)
 -- Structured active-round progress, independent of localized UI labels.
-local function task(kind, amount, start, color, zone, monster)
+local function questTask(kind, amount, start, color, zone, monster)
 	return {Type=kind,Amount=amount,StartValue=start,Color=color,Zone=zone,MonsterType=monster}
 end
 local active={ActiveQuest={Tasks={
-	task("Collect Pollen",100,20,"BLUE","Pine Tree Forest"),
-	task("Collect Goo",50,10,"White","Sunflower Field"),
-	task("Convert Pollen",100,10),
-	task("Defeat Monsters",3,0,nil,nil,"Cogmower"),
-	task("Defeat Monsters",2,0,nil,nil,"Mechsquito"),
-	task("Defeat Monsters",1,0,nil,nil,"Mega Mechsquito"),
-	task("Make Honey",1000,0),
+	questTask("Collect Pollen",100,20,"BLUE","Pine Tree Forest"),
+	questTask("Collect Goo",50,10,"White","Sunflower Field"),
+	questTask("Convert Pollen",100,10),
+	questTask("Defeat Monsters",3,0,nil,nil,"Cogmower"),
+	questTask("Defeat Monsters",2,0,nil,nil,"Mechsquito"),
+	questTask("Defeat Monsters",1,0,nil,nil,"Mega Mechsquito"),
+	questTask("Make Honey",1000,0),
 }}}
 local values={["Collect Pollen"]=70,["Collect Goo"]=5,["Convert Pollen"]=100,["Defeat Monsters"]=1,["Make Honey"]=1200}
 local function stat(t,d) return d[t.Type] end
@@ -154,14 +154,14 @@ eq(rbc.TaskGroups({},values,stat),nil)
 eq(rbc.TaskGroups({ActiveQuest={Tasks={}}},values,stat),nil)
 eq(rbc.TaskGroups(active,{},stat),nil)
 eq(rbc.TaskGroups(active,values,function() error("missing") end),nil)
-eq(rbc.TaskGroups({ActiveQuest={Tasks={task("Collect Pollen",0,0)}}},values,stat),nil)
-eq(rbc.TaskGroups({ActiveQuest={Tasks={task("Collect Pollen",10,nil)}}},values,stat),nil)
-eq(rbc.TaskGroups({ActiveQuest={Tasks={task("Collect Pollen",1000,0,"unknown")}}},values,stat),nil)
-eq(rbc.TaskGroups({ActiveQuest={Tasks={task("Unknown",10,0)}}},{Unknown=1},stat),nil)
+eq(rbc.TaskGroups({ActiveQuest={Tasks={questTask("Collect Pollen",0,0)}}},values,stat),nil)
+eq(rbc.TaskGroups({ActiveQuest={Tasks={questTask("Collect Pollen",10,nil)}}},values,stat),nil)
+eq(rbc.TaskGroups({ActiveQuest={Tasks={questTask("Collect Pollen",1000,0,"unknown")}}},values,stat),nil)
+eq(rbc.TaskGroups({ActiveQuest={Tasks={questTask("Unknown",10,0)}}},{Unknown=1},stat),nil)
 eq(rbc.TaskTarget({pollen={},goo={}},"Blue").Pollen,"Blue")
-local sparse = {[1]=task("Make Honey",1,0),[3]=task("Collect Pollen",200,0)}
+local sparse = {[1]=questTask("Make Honey",1,0),[3]=questTask("Collect Pollen",200,0)}
 eq(rbc.TaskGroups({ActiveQuest={Tasks=sparse}},values,stat),nil)
-local completed=rbc.TaskGroups({ActiveQuest={Tasks={task("Make Honey",1,0)}}},values,stat)
+local completed=rbc.TaskGroups({ActiveQuest={Tasks={questTask("Make Honey",1,0)}}},values,stat)
 eq(completed.remaining,0)
 -- Homepage may appear anywhere in the active upgrade list.
 local settings = {
@@ -267,7 +267,7 @@ saveConfig = function() saves+=1 end
 getFieldAt = function(pos) return {Name=pos} end
 cfg.rbc = {enabled=true, preset="Blue", goomethod="Gumdrops", materialsenabled=true,
 	materials={Gumdrops={true,1},Oil={true,2},Stinger={true,15,{},{},true}}}
-local testRound = {Round=5,ActiveQuest={Tasks={task("Collect Goo",10,0,"White","Sunflower Field")}}}
+local testRound = {Round=5,ActiveQuest={Tasks={questTask("Collect Goo",10,0,"White","Sunflower Field")}}}
 local stats = {RoboChallenges={ActiveChallenge=testRound},PlayerActiveTimes={Oil=os.time()}}
 gameApi.Cache=function() return stats end
 rbc.challenge={Visible=true}
@@ -324,4 +324,185 @@ for pos in pairs(path) do table.insert(xs,pos.x) end
 table.sort(xs)
 eq(#xs,4)
 for i=2,#xs do eq(xs[i]-xs[i-1]<=10,true) end
+-- R6 buys ordinary drives first, preferring the smallest stack.
+local stock={Cog=100,BlueDrive=4,RedDrive=1,WhiteDrive=2}
+local shopData={Eggs=stock,RoboChallenges={HighestRound=15}}
+local selected={Blue=true,Red=true,White=true,Glitched=true}
+eq(rbc.DrivePurchase(shopData,selected),"Red")
+eq(rbc.DrivePurchase(shopData,{Red=false,White=true}),"White")
+eq(rbc.DrivePurchase(shopData,false),nil)
+eq(rbc.DrivePurchase(shopData,{Glitched=true}),nil)
+stock.Cog=101
+eq(rbc.DrivePurchase(shopData,{Glitched=true}),"Glitched")
+shopData.RoboChallenges.HighestRound=14
+eq(rbc.DrivePurchase(shopData,{Glitched=true}),nil)
+eq(rbc.DrivePurchase(shopData,selected),"Red")
+shopData.RoboChallenges.HighestRound=15
+stock.RedDrive,stock.WhiteDrive=5,5
+eq(rbc.DrivePurchase(shopData,selected),"Blue")
+stock.BlueDrive=5
+eq(rbc.DrivePurchase(shopData,selected),"Glitched")
+stock.GlitchedDrive=5
+eq(rbc.DrivePurchase(shopData,selected),nil)
+stock.Cog,stock.RedDrive=49,nil
+eq(rbc.DrivePurchase(shopData,selected),nil)
+stock.Cog=50
+eq(rbc.DrivePurchase(shopData,selected),"Red")
+stock.RedDrive=-1
+eq(rbc.DrivePurchase(shopData,selected),nil)
+eq(rbc.DrivePurchase({},selected),nil)
+eq(rbc.HasDigital({ActiveBees={x1={y3=false}}},hive),false)
+eq(rbc.HasDigital({ActiveBees={x1={y3=true}}},hive),true)
+eq(rbc.HasDigital({ActiveBees={x1={y4=true}}},hive),nil)
+
+local driveSettings={usedrives={Red=true,Blue=false},driverules=false}
+local redRule=rbc.DriveRule(driveSettings,"Red")
+eq(redRule[1],true)
+eq(redRule[7],false)
+eq(rbc.DriveRule(driveSettings,"Blue"),nil)
+local questFlags={Goo=true}
+local eligible=rbc.DriveAllowed
+eq(eligible(redRule,5,1,nil,questFlags),false)
+eq(eligible(redRule,5,1,true,questFlags),true)
+eq(eligible(redRule,5,0,true,questFlags),false)
+eq(eligible(redRule,5,6,true,questFlags),false)
+redRule[2]=3
+eq(eligible(redRule,5,3,true,questFlags),false)
+eq(eligible(redRule,5,4,true,questFlags),true)
+redRule[4].Goo=true
+eq(eligible(redRule,5,4,true,questFlags),false)
+eq(eligible(redRule,5,5,true,questFlags),true)
+redRule[3]["Round 5"]=true
+eq(eligible(redRule,5,5,true,questFlags),false)
+redRule[5]=false
+eq(eligible(redRule,6,4,false,{Honey=true}),true)
+eq(eligible(redRule,6,5,false,questFlags),false)
+driveSettings.driverules={["Red Drive"]={false,0,{},{},true,true,false}}
+eq(rbc.DriveRule(driveSettings,"Red")[1],false)
+local activeFlags=rbc.DriveFlags(groups,"Blue")
+eq(activeFlags.Goo,true)
+eq(activeFlags["Convert Pollen"],true)
+eq(activeFlags["Quest Cogmowers"],true)
+eq(activeFlags["Quest Mega Mechsquitoes"],nil)
+
+-- Exercise both integrated handlers without Roblox or network access.
+local orders={}
+rbc.frame={Visible=false}
+rbc.challenge={Visible=false,Position={X={Scale=0}}}
+cfg.rbc={enabled=true,buydrives={Blue=true,Red=true},usedrives={Blue=true},preset="Blue"}
+Vector3={new=function() return {} end}
+task={wait=function() end}
+distanceTo=function() return 0 end
+inventory.time={}
+gameApi.Cache=function() return shopData end
+gameApi.CanBuy=function() return true end
+gameApi.CacheUpdate=function() return shopData end
+gameApi.Event=function(_,_,_,item)
+	local color=string.match(item.Type,"Robo Bear (%a+) Drive")
+	table.insert(orders,color)
+	local key=color.."Drive"
+	stock[key]=(stock[key] or 0)+1
+	stock.Cog-=50
+	return true
+end
+stock.BlueDrive,stock.RedDrive,stock.Cog=1,0,150
+rbc.BuyDrives()
+eq(table.concat(orders,","),"Red,Blue,Red")
+eq(stock.Cog,0)
+stock.Cog=200
+gameApi.Event=function() table.insert(orders,"unchanged") return true end
+rbc.BuyDrives()
+eq(#orders,4)
+gameApi.Event=function() table.insert(orders,"rejected") return false end
+rbc.BuyDrives()
+eq(#orders,5)
+distanceTo=function() return 20 end
+goTo=function() cfg.rbc.enabled=false end
+rbc.BuyDrives()
+eq(#orders,5)
+cfg.rbc.enabled=true
+rbc.challenge.Visible=true
+rbc.BuyDrives()
+eq(#orders,5)
+
+local hp={Health=100}
+localPlayer={Character={FindFirstChildOfClass=function() return hp end}}
+local running={Round=5,ActiveBees={x1={y3=true}}}
+local liveData={Eggs={BlueDrive=3},Honeycomb=hive,RoboChallenges={ActiveChallenge=running}}
+gameApi.Cache=function() return liveData end
+local buff=false
+secureCall=function(fn,name) return fn(name) end
+gameApi.BuffTile=function() return buff end
+local function step() return rbc.DriveStep(5,running,liveData,groups) end
+eq(step(),true)
+eq(used["Blue Drive"],1)
+step()
+eq(used["Blue Drive"],1)
+buff=true
+liveData.Eggs.BlueDrive=2
+step()
+eq(hp.Health,100)
+cfg.rbc.driverules={["Blue Drive"]={true,1,{},{},true,true,true}}
+rbc.driveState=nil
+liveData.Eggs.BlueDrive=3
+buff=false
+eq(step(),true)
+buff=true
+step()
+eq(hp.Health,100)
+liveData.Eggs.BlueDrive=2
+gameApi.Cache=function() return {RoboChallenges={ActiveChallenge={Round=6}}} end
+step()
+eq(hp.Health,100)
+gameApi.Cache=function() return liveData end
+eq(step(),true)
+eq(hp.Health,0)
+hp.Health=100
+step()
+eq(hp.Health,100)
+buff=false
+eq(step(),true)
+liveData.Eggs.BlueDrive=1
+buff=true
+step()
+eq(hp.Health,100)
+eq(used["Blue Drive"],3)
+-- The actual editor must save the exact rule consumed by DriveStep.
+local profile={usedrives={White=true},driverules=false}
+local fakeApi={env={config={rbc=profile},image=function() end},window={}}
+fakeApi.window.ImageDropdown=function(_,rows,select)
+	eq(rows[1].id,"White Drive")
+	select(rows[1])
+end
+local undo
+form=function(_,title,read,write,build)
+	eq(title,"White Drive")
+	local values=read()
+	eq(values.item[1],true)
+	eq(values.item[7],false)
+	build({
+		section=function() end,
+		slider=function(label,t,k,min,max)
+			eq(label,"Keep in inventory")
+			eq(min,0)
+			eq(max,4)
+			t[k]=2
+		end,
+		toggle=function(label,t,k,inverted)
+			if label=="Goo" or label=="Round 8" then
+				eq(inverted,true)
+				t[k]=true
+			end
+		end,
+	},values)
+	undo=write(values)
+end
+E.items(fakeApi,"RBC Drives",{"White Drive"})
+local whiteRule=rbc.DriveRule(profile,"White")
+eq(eligible(whiteRule,7,2,true,{Honey=true}),false)
+eq(eligible(whiteRule,7,3,true,{Honey=true}),true)
+eq(eligible(whiteRule,7,3,true,{Goo=true}),false)
+eq(eligible(whiteRule,8,3,true,{Honey=true}),false)
+undo()
+eq(profile.driverules,false)
 return count
