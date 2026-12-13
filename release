@@ -60329,6 +60329,28 @@ do
 	local rbc
 
 	rbc = {
+		-- Numeric round identity; never treat an unknown title as a new round.
+		RoundKey = function(value)
+			if type(value) == "string" then
+				value = tonumber(string.match(value, "[Rr]ound%s+(%d+)") or string.match(value, "^%s*(%d+)%s*$"))
+			end
+			if type(value) ~= "number" or value ~= value or value < 1 or value >= math.huge or value % 1 ~= 0 then
+				return nil
+			end
+			return value
+		end,
+		RerollBudget = function(roundKey, previousKey, count, limit)
+			if not roundKey or type(limit) ~= "number" or limit ~= limit or limit < 1 or limit > 5 or limit % 1 ~= 0 then
+				return false
+			end
+			if roundKey ~= previousKey then
+				count = 0
+			end
+			if type(count) ~= "number" or count ~= count or count < 0 or count >= math.huge or count % 1 ~= 0 or count >= limit then
+				return false
+			end
+			return true, count + 1
+		end,
 		all = {
 			"Blue Flower Field",
 			"Clover Field",
@@ -60673,9 +60695,9 @@ do
 		if cfg.rbc.upgradesenabled then
 			local v132 = 0
 
-			if cfg.rbc.upgrades then
+			if type(cfg.rbc.upgrades) == "table" then
 				for _, upgrade in pairs(cfg.rbc.upgrades) do
-					if upgrade[1] then
+					if type(upgrade) == "table" and upgrade[1] then
 						v132 += 1
 					end
 				end
@@ -60727,6 +60749,10 @@ do
 								})
 							end
 						end
+					end
+
+					if #questButtons == 0 then
+						error("return", 0)
 					end
 
 					table.sort(questButtons, function(buttonA, buttonB)
@@ -60891,7 +60917,11 @@ do
 						end
 					end
 
-					if not (not cfg.rbc.rerollbees or not box.RerollButton.Visible or box.RerollButton.BackgroundTransparency ~= 0 or not (rbc.rerollbeesround ~= box.TitleBar.Title.Text or rbc.rerollbees < cfg.rbc.rerollbeesmax)) then
+					if not v134 then
+						error("return", 0)
+					end
+					local beeRoundKey = rbc.RoundKey(box.TitleBar.Title.Text)
+					if cfg.rbc.rerollbees and box.RerollButton.Visible and box.RerollButton.BackgroundTransparency == 0 and rbc.RerollBudget(beeRoundKey, rbc.RoundKey(rbc.rerollbeesround), rbc.rerollbees, cfg.rbc.rerollbeesmax) then
 						local foundBeeIcon = nil
 
 						for _, child in ipairs(rbc.frame.MainFrame.BeeLog:GetChildren()) do
@@ -60917,13 +60947,12 @@ do
 							local now = os.clock()
 							rbc.reroll = now
 
-							if rbc.rerollbeesround ~= box.TitleBar.Title.Text then
-								rbc.rerollbees = 1
-							else
-								rbc.rerollbees = rbc.rerollbees and rbc.rerollbees + 1 or 1
+							local allowed, nextCount = rbc.RerollBudget(beeRoundKey, rbc.RoundKey(rbc.rerollbeesround), rbc.rerollbees, cfg.rbc.rerollbeesmax)
+							if not allowed or not cfg.rbc.rerollbees or not beeSelectScreen.Visible or not box.RerollButton.Visible or box.RerollButton.BackgroundTransparency ~= 0 or beeRoundKey ~= rbc.RoundKey(box.TitleBar.Title.Text) then
+								error("return", 0)
 							end
-
-							rbc.rerollbeesround = box.TitleBar.Title.Text
+							rbc.rerollbees = nextCount
+							rbc.rerollbeesround = beeRoundKey
 							gameApi:Event("RoboBearReroll")
 
 							while not (text ~= rerollButton.Text1.Text or not (os.clock() - now < 2)) do
@@ -60961,15 +60990,15 @@ do
 						if not (not string.find(child.Name, "Button") or not child.Visible or not child.TextTitle.Visible) then
 							local pickUpgrade = cfg.rbc.cogupgrades and not child.FadeOut.Visible and findMatch(rbc.cogupgrades, child.TextTitle.Text)
 
-							if not pickUpgrade and not (not cfg.rbc.upgradesenabled or not cfg.rbc.upgrades) then
-								local roundNumber = tonumber(string.match(box.TitleBar.Title.Text, "%d+"))
+							if not pickUpgrade and cfg.rbc.upgradesenabled and type(cfg.rbc.upgrades) == "table" then
+								local roundNumber = rbc.RoundKey(box.TitleBar.Title.Text)
 								local upgradeLevel = tonumber(string.match(child.TextTitle.Text, "LVL (%d+)"))
 								local upgradeName = string.gsub(string.gsub(string.match(child.TextTitle.Text, "%[.-%]") or "", "%[", ""), "%]", "")
 								local upgradeSettings = cfg.rbc.upgrades[upgradeName]
 
 								if not upgradeLevel or not roundNumber then
 									logger.warn("Failed to get info for", upgradeName, "Level:", upgradeLevel, "Round:", roundNumber)
-								elseif not (not upgradeSettings or not upgradeSettings[1] or not (not not (upgradeLevel <= upgradeSettings[3]) and (not upgradeSettings[4] or not upgradeSettings[4]["Round " .. roundNumber]))) then
+								elseif type(upgradeSettings) == "table" and upgradeSettings[1] and type(upgradeSettings[3]) == "number" and upgradeLevel <= upgradeSettings[3] and (not upgradeSettings[4] or type(upgradeSettings[4]) == "table" and not upgradeSettings[4]["Round " .. roundNumber]) then
 									if not child.FadeOut.Visible then
 										logger.log("Upgrading", upgradeName, "to level", upgradeLevel)
 										pickUpgrade = true
@@ -61010,7 +61039,8 @@ do
 						end
 					end
 
-					if not (not canRerollUpgrades or not cfg.rbc.rerollupgrades or not box.RerollButton.Visible or box.RerollButton.BackgroundTransparency ~= 0 or not (rbc.rerollupground ~= box.TitleBar.Title.Text or rbc.rerollupg < cfg.rbc.rerollupgmax)) then
+					local upgradeRoundKey = rbc.RoundKey(box.TitleBar.Title.Text)
+					if canRerollUpgrades and cfg.rbc.rerollupgrades and box.RerollButton.Visible and box.RerollButton.BackgroundTransparency == 0 and rbc.RerollBudget(upgradeRoundKey, rbc.RoundKey(rbc.rerollupground), rbc.rerollupg, cfg.rbc.rerollupgmax) then
 						if rbc.reroll then
 							local reroll = rbc.reroll
 							local sinceUpgradeReroll = os.clock() - reroll
@@ -61026,13 +61056,12 @@ do
 						local now = os.clock()
 						rbc.reroll = now
 
-						if rbc.rerollupground ~= box.TitleBar.Title.Text then
-							rbc.rerollupg = 1
-						else
-							rbc.rerollupg = rbc.rerollupg and rbc.rerollupg + 1 or 1
+						local allowed, nextCount = rbc.RerollBudget(upgradeRoundKey, rbc.RoundKey(rbc.rerollupground), rbc.rerollupg, cfg.rbc.rerollupgmax)
+						if not allowed or not cfg.rbc.rerollupgrades or not upgradeSelectScreen.Visible or not box.RerollButton.Visible or box.RerollButton.BackgroundTransparency ~= 0 or upgradeRoundKey ~= rbc.RoundKey(box.TitleBar.Title.Text) then
+							error("return", 0)
 						end
-
-						rbc.rerollupground = box.TitleBar.Title.Text
+						rbc.rerollupg = nextCount
+						rbc.rerollupground = upgradeRoundKey
 						gameApi:Event("RoboBearReroll")
 
 						while not (text ~= rerollButton.Text1.Text or not (os.clock() - now < 2)) do
