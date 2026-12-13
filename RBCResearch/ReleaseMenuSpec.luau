@@ -194,8 +194,8 @@ end
 equipment(blue,3,nil,nil)
 equipment(blue,4,nil,"Tide Popper")
 equipment(blue,5,"Diamond Mask","Tide Popper")
-equipment(blue,10,nil,"Tide Popper")
-equipment(white,20,nil,"Gummyballer")
+equipment(blue,10,"Demon Mask","Tide Popper")
+equipment(white,20,"Demon Mask","Gummyballer")
 equipment(white,21,"Gummy Mask","Gummyballer")
 equipment({Field="Mountain Top Field"},6,"Diamond Mask","Tide Popper")
 equipment({Field="Rose Field"},6,"Demon Mask","Dark Scythe")
@@ -267,7 +267,7 @@ saveConfig = function() saves+=1 end
 getFieldAt = function(pos) return {Name=pos} end
 cfg.rbc = {enabled=true, preset="Blue", goomethod="Gumdrops", materialsenabled=true,
 	materials={Gumdrops={true,1},Oil={true,2},Stinger={true,15,{},{},true}}}
-local testRound = {Round=5,ActiveQuest={Tasks={questTask("Collect Goo",10,0,"White","Sunflower Field")}}}
+local testRound = {Round=5,RoundState="Running",ActiveQuest={Tasks={questTask("Collect Goo",10,0,"White","Sunflower Field")}}}
 local stats = {RoboChallenges={ActiveChallenge=testRound},PlayerActiveTimes={Oil=os.time()}}
 gameApi.Cache=function() return stats end
 rbc.challenge={Visible=true}
@@ -427,7 +427,7 @@ eq(#orders,5)
 
 local hp={Health=100}
 localPlayer={Character={FindFirstChildOfClass=function() return hp end}}
-local running={Round=5,ActiveBees={x1={y3=true}}}
+local running={Round=5,RoundState="Running",ActiveBees={x1={y3=true}}}
 local liveData={Eggs={BlueDrive=3},Honeycomb=hive,RoboChallenges={ActiveChallenge=running}}
 gameApi.Cache=function() return liveData end
 local buff=false
@@ -505,4 +505,113 @@ eq(eligible(whiteRule,7,3,true,{Goo=true}),false)
 eq(eligible(whiteRule,8,3,true,{Honey=true}),false)
 undo()
 eq(profile.driverules,false)
+-- End-of-round limits and controller transitions.
+local limits={enabled=true,disableroundend=true,stoproundend=true,maxround=15}
+local liveRound={Round=15,RoundState="Running",FinishedRound=14}
+cfg.rbc=limits
+gameApi.Cache=function() return {RoboChallenges={ActiveChallenge=liveRound}} end
+eq(rbc.RoundAction(limits,liveRound,15),"play")
+eq(rbc.RoundAction(limits,liveRound,16),"disable")
+eq(rbc.BetweenRoundsAction(),"wait")
+eq(rbc.MenuSnapshot({TitleBar={Title={Text="Round 15"}}}),nil)
+liveRound.RoundState="Menu"
+eq(rbc.RunningSnapshot(15),nil)
+eq(rbc.BetweenRoundsAction(),"play")
+liveRound.FinishedRound=15
+eq(rbc.BetweenRoundsAction(),"disable")
+eq(rbc.RoundAction(limits,liveRound,15),"disable")
+limits.disableroundend=false
+eq(rbc.RoundAction(limits,liveRound,16),"play")
+liveRound.RoundState="Running"
+liveRound.Round=16
+eq(rbc.RoundAction(limits,liveRound,16),"quit")
+limits.maxround=0
+eq(rbc.RoundAction(limits,liveRound,16),"wait")
+limits.maxround=15
+local sentEvents={}
+gameApi.Event=function(_,event) table.insert(sentEvents,event) end
+rbc.starttime=os.clock()
+task.wait=function() liveRound.Round=17 end
+eq(rbc.QuitRound(16),false)
+eq(#sentEvents,0)
+task.wait=function() end
+liveRound.Round=16
+eq(rbc.QuitRound(16),true)
+eq(rbc.QuitRound(16),false)
+eq(#sentEvents,1)
+eq(sentEvents[1],"RoboBearRoundEnd")
+rbc.rerollbeesround,rbc.rerollupground=1,1
+rbc.ResetChallenge()
+eq(rbc.rerollbeesround,nil)
+eq(rbc.rerollupground,nil)
+eq(rbc.quitRound,nil)
+eq(rbc.driveState,nil)
+local gold={goldcogmowers=true,goldcogmax=6}
+eq(rbc.GoldAllowed(gold,5),true)
+eq(rbc.GoldAllowed(gold,6),false)
+eq(rbc.GoldAllowed(gold,20),false)
+gold.goldcogmowers=false
+eq(rbc.GoldAllowed(gold,1),false)
+local priorities={}
+local token="11804999942"
+eq(rbc.WithGoldPriority(priorities,function() return priorities[token] end),true)
+eq(priorities[token],nil)
+priorities[token]=false
+eq(pcall(rbc.WithGoldPriority,priorities,function() error("cancel") end),false)
+eq(priorities[token],false)
+
+-- Real controller with a fake menu. Bound the heartbeat so a stalled test fails.
+local ticks=0
+RunService={Heartbeat={Wait=function()
+	ticks+=1
+	assert(ticks<25,"stuck in round transition")
+	return true
+end}}
+local popup={Visible=false}
+localPlayer.PlayerGui={ScreenGui={RewardsPopUp=popup}}
+controls={["Auto RBC"]={Set=function(on) limits.enabled=on end}}
+local menu={TitleBar={Title={Text="Round 16"}},EndScreen={Visible=false,InfoLbl={Text="localized"}},
+	StartRoundButton={Visible=true},QuestSelectScreen={Visible=false},BeeSelectScreen={Visible=false},
+	UpgradeSelectScreen={Visible=false}}
+rbc.frame={Visible=true,MainFrame={Box=menu}}
+rbc.challenge.Visible=false
+limits.disableroundend=true
+liveRound.RoundState="Menu"
+rbcAmuletCheck()
+eq(limits.enabled,false)
+eq(#sentEvents,1)
+limits.enabled=true
+liveRound.FinishedRound=14
+liveRound.Round=15
+menu.TitleBar.Title.Text="Round 15"
+gameApi.Event=function(_,event)
+	table.insert(sentEvents,event)
+	rbc.frame.Visible=false
+	rbc.challenge.Visible=true
+end
+eq(rbcStep(),true)
+eq(sentEvents[2],"RoboBearRoundStart")
+liveRound.RoundState="Complete"
+liveRound.FinishedRound=15
+eq(rbc.CompletedRounds("localized"),15)
+liveRound.RoundState="Lost"
+liveRound.FinishedRound=0
+eq(rbc.CompletedRounds("Rounds Completed: 25"),0)
+liveRound.FinishedRound=nil
+eq(rbc.CompletedRounds("localized"),nil)
+eq(rbc.CompletedRounds("Rounds Completed: 9"),9)
+eq(rbc.CompletedRounds("Rounds Completed: 99"),nil)
+liveRound.FinishedRound=15
+rbc.frame.Visible=true
+rbc.challenge.Visible=false
+menu.EndScreen.Visible=true
+popup.Visible=true
+local handled=0
+handleAmuletPopup=function() handled+=1 end
+secureCall=function() end
+rbcAmuletCheck()
+eq(sentEvents[3],"RoboBearClaimRewards")
+eq(#sentEvents,3)
+eq(handled,1)
+eq(limits.enabled,false)
 return count

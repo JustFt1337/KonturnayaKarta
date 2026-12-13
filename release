@@ -544,6 +544,7 @@ local cfg = {
 		usedrives = false,
 		driverules = false,
 		goldcogmowers = true,
+		goldcogmax = 6,
 		trackmobs = false,
 		precise = false,
 		precisemin = 5,
@@ -62138,6 +62139,80 @@ do
 			if not rbc.ValidNumber(count) or count % 1 ~= 0 or count >= limit then return false end
 			return true, count + 1
 		end,
+		-- "After round N" in KartaUI means round N is played in full.
+		RoundAction = function(settings, challenge, round)
+			local limit = settings.maxround
+			if not settings.disableroundend and not settings.stoproundend then return "play" end
+			if type(limit) ~= "number" or not rbc.RoundKey(limit) or limit < 4 then return "wait" end
+			if type(challenge) ~= "table" then return "play" end
+			local finished = rbc.RoundKey(challenge.FinishedRound)
+			local running = challenge.RoundState == "Running"
+			if settings.disableroundend and not running and finished and finished >= limit then
+				return "disable"
+			end
+			if round and round > limit then
+				if settings.disableroundend then return "disable" end
+				if running and settings.stoproundend then return "quit" end
+			end
+			return "play"
+		end,
+		CompletedRounds = function(label)
+			local ok, data = pcall(gameApi.Cache, gameApi)
+			local challenges = ok and type(data) == "table" and data.RoboChallenges
+			local live = type(challenges) == "table" and challenges.ActiveChallenge
+			if type(live) == "table" and (live.RoundState == "Complete" or live.RoundState == "Lost") then
+				local count = live.FinishedRound
+				if count == 0 or rbc.RoundKey(count) then return rbc.RoundKey(count) or 0 end
+			end
+			local count = type(label) == "string" and tonumber(string.match(label, "Rounds Completed:%s*(%d+)"))
+			if count == 0 then return 0 end
+			return rbc.RoundKey(count)
+		end,
+		BetweenRoundsAction = function()
+			local ok, data = pcall(gameApi.Cache, gameApi)
+			if not ok or type(data) ~= "table" or type(data.RoboChallenges) ~= "table" then return "wait" end
+			local live = data.RoboChallenges.ActiveChallenge
+			if type(live) == "table" and live.RoundState == "Running" then return "wait" end
+			return rbc.RoundAction(cfg.rbc, live, nil)
+		end,
+		GoldAllowed = function(settings, round)
+			local maximum = settings.goldcogmax
+			return settings.goldcogmowers == true and type(maximum) == "number" and rbc.RoundKey(maximum) ~= nil
+				and maximum <= 22 and type(round) == "number" and rbc.RoundKey(round) ~= nil and round < maximum
+		end,
+		WithGoldPriority = function(priorities, run, ...)
+			local id = "11804999942"
+			local previous = priorities[id]
+			priorities[id] = true
+			local ok, result = pcall(run, ...)
+			priorities[id] = previous
+			if not ok then error(result, 0) end
+			return result
+		end,
+		ResetChallenge = function()
+			rbc.driveState, rbc.quitRound, rbc.quitTime = nil, nil, nil
+			rbc.rerollbeesround, rbc.rerollbees = nil, nil
+			rbc.rerollupground, rbc.rerollupg = nil, nil
+		end,
+		RunningSnapshot = function(expected)
+			local live, data, round = rbc.ChallengeSnapshot()
+			if not live or live.RoundState ~= "Running" or expected and round ~= expected then return end
+			return live, data, round
+		end,
+		QuitRound = function(expected)
+			if rbc.starttime then
+				local delay = 0.25 - (os.clock() - rbc.starttime)
+				if delay > 0 then task.wait(delay) end
+			end
+			local live = rbc.RunningSnapshot(expected)
+			if not live or not cfg or not cfg.rbc.enabled or rbc.frame.Visible or not rbc.challenge.Visible
+				or rbc.challenge.Position.X.Scale >= 0.9 or rbc.RoundAction(cfg.rbc, live, expected) ~= "quit" then return false end
+			local now = os.clock()
+			if rbc.quitRound == expected and now - rbc.quitTime < 4 then return false end
+			rbc.quitRound, rbc.quitTime = expected, now
+			gameApi:Event("RoboBearRoundEnd", true)
+			return true
+		end,
 		ChallengeSnapshot = function()
 			if not gameApi or type(gameApi.Cache) ~= "function" then return end
 			local ok, data = pcall(gameApi.Cache, gameApi)
@@ -62150,7 +62225,7 @@ do
 		end,
 		MenuSnapshot = function(box)
 			local challenge, data, round = rbc.ChallengeSnapshot()
-			if not challenge then return end
+			if not challenge or challenge.RoundState == "Running" then return end
 			local titleRound = rbc.RoundKey(box.TitleBar.Title.Text)
 			if titleRound and titleRound ~= round then return end
 			return challenge, data, round
@@ -62506,15 +62581,15 @@ do
 			if type(round) ~= "number" or not rbc.RoundKey(round) then return end
 			local color = rbc.FieldColor(target, settings.preset)
 			if not color then return end
-			local function selected(kind)
+			local function selected(kind, itemColor)
 				local minimum = settings[kind .. "round"]
 				if not settings[kind] or type(minimum) ~= "number" or not rbc.RoundKey(minimum) or round < minimum then return end
-				local name = settings[string.lower(color) .. kind]
+				local name = settings[string.lower(itemColor) .. kind]
 				if type(name) == "string" and name ~= "" then return name end
 			end
-			local mask
-			if round ~= 10 and round ~= 20 then mask = selected("mask") end
-			return mask, selected("tool")
+			-- R6 forces the red mask on boss rounds, but leaves the tool field-specific.
+			local maskColor = (round == 10 or round == 20) and "Red" or color
+			return selected("mask", maskColor), selected("tool", color)
 		end,
 		ReadTaskGroups = function(challenge, data)
 			-- Same task-type registry as R6; resolve lazily so unrelated modes do not depend on it.
@@ -62688,7 +62763,7 @@ do
 				end
 			end
 			if reset then
-				local latest, _, latestRound = rbc.ChallengeSnapshot()
+				local latest, _, latestRound = rbc.RunningSnapshot(round)
 				if not latest or latestRound ~= round or not cfg or not cfg.rbc.enabled or not rbc.challenge.Visible or rbc.frame.Visible then return end
 				if character == localPlayer.Character and humanoid.Health > 0 then
 					state.pending = {}
@@ -62704,7 +62779,7 @@ do
 			if type(rules) ~= "table" then rules = nil end
 			if not rules and (not target or settings.goomethod ~= "Gumdrops") then return end
 			-- Travelling to the field can outlast the quest or the round.
-			local live, data, current = rbc.ChallengeSnapshot()
+			local live, data, current = rbc.RunningSnapshot(round)
 			if not live or current ~= round or not settings.enabled or not rbc.challenge.Visible then return end
 			local groups = rbc.ReadTaskGroups(live, data)
 			if not groups or groups.remaining == 0 then return end
@@ -62752,7 +62827,7 @@ do
 			local cogField = nil
 			local cogType = nil
 
-			if cfg.rbc.goldcogmowers then
+			if rbc.GoldAllowed(cfg.rbc, round) then
 				goldcogs, cogField = v131.Mob("goldcogs", true)
 				cogType = "goldcogs"
 			end
@@ -62769,119 +62844,121 @@ do
 					return true
 				end
 
-				if cogType ~= "goldcogs" then
-					logger.log("RBC: Killing cogmowers in", cogField.Name)
-				else
-					tokenPriority.autofarm["11804999942"] = true
+				if cogType == "goldcogs" then
 					logger.log("RBC: Killing gold cogmowers in", cogField.Name)
+					return rbc.WithGoldPriority(tokenPriority.autofarm, rbc.FarmCogmowers, v131, cogField, cogType, goldcogs, round)
 				end
+				logger.log("RBC: Killing cogmowers in", cogField.Name)
+				return rbc.FarmCogmowers(v131, cogField, cogType, goldcogs, round)
+			end
+		end,
+		FarmCogmowers = function(v131, cogField, cogType, goldcogs, round)
+			local now = os.clock()
+			setField(cogField.Name)
+			reportStatus(3)
 
-				local now = os.clock()
-				setField(cogField.Name)
-				reportStatus(3)
+			while true do
+				if not cfg or not cfg.rbc.enabled or not v131.challenge.Visible then break end
+				if cogType == "goldcogs" and not rbc.GoldAllowed(cfg.rbc, round) then break end
+				local active, data, liveRound = v131.RunningSnapshot(round)
+				if not active or liveRound ~= round then break end
+				if cogType ~= "goldcogs" then
+					local groups = v131.ReadTaskGroups(active, data)
+					if not groups or #groups.cogs == 0 then break end
+				end
+				if os.clock() - now < (cogType == "goldcogs" and 6 or 1) then
+					if RunService.Heartbeat:Wait() then
+						if goldcogs then
+							now = os.clock()
+						end
 
-				while true do
-					if not cfg or not cfg.rbc.enabled or not v131.challenge.Visible then break end
-					local active, data, liveRound = v131.ChallengeSnapshot()
-					if not active or liveRound ~= round then break end
-					if cogType ~= "goldcogs" then
-						local groups = v131.ReadTaskGroups(active, data)
-						if not groups or #groups.cogs == 0 then break end
-					end
-					if os.clock() - now < (cogType == "goldcogs" and 6 or 1) then
-						if RunService.Heartbeat:Wait() then
-							if goldcogs then
-								now = os.clock()
+						goldcogs = v131.Mob(cogType)
+
+						if cogField.Name ~= "Mountain Top Field" or not tracked.mondo then
+							local farmOptions = {}
+							goToField()
+
+							if cfg.combat.avoidmobs then
+								getAggroMobs()
 							end
 
-							goldcogs = v131.Mob(cogType)
+							if not (not cfg.autofarm.autosprinkler or farmState.field == cogField.Name) then
+								farmState:Handle()
+							end
 
-							if cogField.Name ~= "Mountain Top Field" or not tracked.mondo then
-								local farmOptions = {}
-								goToField()
+							rbc.UseMaterials(round, nil, cogType)
 
-								if cfg.combat.avoidmobs then
-									getAggroMobs()
+							if cfg.face.shiftlock then
+								input:handleShiftLock(true)
+							end
+
+							if not cfg.rbc.trackmobs then
+								for k in pairs(tracked.cogs) do
+									local Body = k:FindFirstChild("Body")
+
+									if Body then
+										farmOptions[Body.Position] = 20
+									end
 								end
 
-								if not (not cfg.autofarm.autosprinkler or farmState.field == cogField.Name) then
-									farmState:Handle()
+								for k in pairs(tracked.goldcogs) do
+									local Body = k:FindFirstChild("Body")
+
+									if Body then
+										farmOptions[Body.Position] = 20
+									end
 								end
 
-								rbc.UseMaterials(round, nil, cogType)
+								for k in pairs(tracked.cogturrets) do
+									local Body = k:FindFirstChild("Body")
 
-								if cfg.face.shiftlock then
-									input:handleShiftLock(true)
+									if Body then
+										farmOptions[Body.Position] = 20
+									end
 								end
+							else
+								for k, entitySet in pairs(getupvalue(require(ReplicatedStorage.LocalFlyingEntity).Destroy, 3)) do
+									if not (k == "Bee" or k == "Mechsquito") then
+										for k2 in pairs(entitySet) do
+											if k2.Alive then
+												local field = getFieldAt(k2.Pos)
 
-								if not cfg.rbc.trackmobs then
-									for k in pairs(tracked.cogs) do
-										local Body = k:FindFirstChild("Body")
-
-										if Body then
-											farmOptions[Body.Position] = 20
-										end
-									end
-
-									for k in pairs(tracked.goldcogs) do
-										local Body = k:FindFirstChild("Body")
-
-										if Body then
-											farmOptions[Body.Position] = 20
-										end
-									end
-
-									for k in pairs(tracked.cogturrets) do
-										local Body = k:FindFirstChild("Body")
-
-										if Body then
-											farmOptions[Body.Position] = 20
-										end
-									end
-								else
-									for k, entitySet in pairs(getupvalue(require(ReplicatedStorage.LocalFlyingEntity).Destroy, 3)) do
-										if not (k == "Bee" or k == "Mechsquito") then
-											for k2 in pairs(entitySet) do
-												if k2.Alive then
-													local field = getFieldAt(k2.Pos)
-
-													if not (not field or field.Name ~= cogField.Name) then
-														farmOptions[k2.Pos] = 15
-														if not (not k2.Moving or not k2.PosNext) then
-															rbc.Avoid(farmOptions, k2.Pos, k2.PosNext, 10)
-														end
+												if not (not field or field.Name ~= cogField.Name) then
+													farmOptions[k2.Pos] = 15
+													if not (not k2.Moving or not k2.PosNext) then
+														rbc.Avoid(farmOptions, k2.Pos, k2.PosNext, 10)
 													end
 												end
 											end
 										end
 									end
 								end
-
-								for k in pairs(tracked.cogsaws) do
-									rbc.Avoid(farmOptions, k.Start, k.End, 10)
-								end
-
-								farmStep({
-									rbc = true,
-									avoid = farmOptions,
-									origin = goldcogs and goldcogs.Position or nil,
-									range = goldcogs and 44 or nil,
-									skipoverlap = true,
-								})
-							else
-								killMondo(true, true)
 							end
 
-							continue
-						end
-					end
+							for k in pairs(tracked.cogsaws) do
+								rbc.Avoid(farmOptions, k.Start, k.End, 10)
+							end
 
-					break
+							farmStep({
+								rbc = true,
+								avoid = farmOptions,
+								origin = goldcogs and goldcogs.Position or nil,
+								range = goldcogs and 44 or nil,
+								skipoverlap = true,
+							})
+						else
+							killMondo(true, true)
+						end
+
+						continue
+					end
 				end
 
-				-- Re-enter the outer round loop for a fresh snapshot instead of recursing.
-				return true
+				break
 			end
+
+			-- Re-enter the outer round loop for a fresh snapshot instead of recursing.
+			return true
 		end,
 		Mob = function(mobType, v132)
 			local v133 = nil
@@ -62951,9 +63028,12 @@ do
 	-- Expose the runtime RBC priority table to the later UI-building scope.
 	state.rbc = rbc
 
-	local rbcAmuletCheck
+	local function disableRBC()
+		controls["Auto RBC"].Set(false)
+		rbc.ResetChallenge()
+	end
 
-	rbcAmuletCheck = function()
+	local function rbcStep()
 		local rewardsPopUp = localPlayer.PlayerGui.ScreenGui.RewardsPopUp
 
 		if not rbc.frame.Visible and rewardsPopUp.Visible then
@@ -62994,6 +63074,10 @@ do
 			end
 		end
 
+		local between
+		if cfg.rbc.disableroundend and not rbc.frame.Visible and not (rbc.challenge.Visible and rbc.challenge.Position.X.Scale < 0.9) then
+			between = rbc.BetweenRoundsAction()
+		end
 		if rbc.frame.Visible then
 			local box = rbc.frame.MainFrame.Box
 			local startRoundButton = box.StartRoundButton
@@ -63001,7 +63085,7 @@ do
 			local beeSelectScreen = box.BeeSelectScreen
 			local upgradeSelectScreen = box.UpgradeSelectScreen
 			local visible = box.EndScreen.Visible
-			local v132 = 25
+			local completedRounds
 
 			while rbc.frame.Visible do
 				if not RunService.Heartbeat:Wait() then
@@ -63010,14 +63094,18 @@ do
 
 				if not cfg or not cfg.rbc.enabled then error("return", 0) end
 				visible = box.EndScreen.Visible
-				if not visible and (questSelectScreen.Visible or beeSelectScreen.Visible or upgradeSelectScreen.Visible and (cfg.rbc.cogupgrades or cfg.rbc.upgradesenabled)) then
-					local challenge, data, round = rbc.MenuSnapshot(box)
+				local challenge, data, round
+				if not visible then
+					challenge, data, round = rbc.MenuSnapshot(box)
 					if not challenge then
-						-- Missing or stale snapshots are not permission to select index 1.
 						task.wait(0.1)
 						continue
 					end
-
+					local action = rbc.RoundAction(cfg.rbc, challenge, round)
+					if action == "disable" then disableRBC() return end
+					if action ~= "play" then return end
+				end
+				if not visible and (questSelectScreen.Visible or beeSelectScreen.Visible or upgradeSelectScreen.Visible and (cfg.rbc.cogupgrades or cfg.rbc.upgradesenabled)) then
 					if questSelectScreen.Visible then
 						local best, reroll = rbc.QuestChoice(challenge, round)
 						if not best then continue end
@@ -63112,18 +63200,15 @@ do
 
 					if not cfg or not cfg.rbc.enabled or not rbc.frame.Visible or not startRoundButton.Visible then error("return", 0) end
 					visible = box.EndScreen.Visible
+					if visible then
+						completedRounds = rbc.CompletedRounds(box.EndScreen.InfoLbl.Text)
+					else
+						local latest, _, latestRound = rbc.MenuSnapshot(box)
+						if not latest or latestRound ~= round or rbc.RoundAction(cfg.rbc, latest, latestRound) ~= "play" then continue end
+						if questSelectScreen.Visible or beeSelectScreen.Visible then continue end
+					end
 					local now = os.clock()
 					rbc.starttime = now
-
-					if visible then
-						v132 = tonumber(string.match(box.EndScreen.InfoLbl.Text, "Rounds Completed: (%d+)")) or 25
-
-						if rbc.disableroundend then
-							controls["Auto RBC"].Set(false)
-							rbc.disableroundend = nil
-						end
-					end
-
 					rbc.driveState = nil
 					gameApi:Event(visible and "RoboBearClaimRewards" or "RoboBearRoundStart")
 
@@ -63131,60 +63216,46 @@ do
 						secureCall(gameApi.RoboBearGuiClose)
 					end
 
-					while not (not rbc.frame.Visible or not (os.clock() - now < 2)) do
-						if RunService.Heartbeat:Wait() then
-							RunService.Heartbeat:Wait()
-							continue
-						end
-						break
+					while cfg and cfg.rbc.enabled and rbc.frame.Visible and os.clock() - now < 2 do
+						RunService.Heartbeat:Wait()
 					end
 				end
 			end
 
+			if not cfg or not cfg.rbc.enabled then return end
 			local now = os.clock()
 
 			if not visible then
-				while (not rbc.challenge.Visible or rbc.challenge.Position.X.Scale > 0.9) and os.clock() - now < 2 do
+				while cfg and cfg.rbc.enabled and not rbc.frame.Visible and (not rbc.challenge.Visible or rbc.challenge.Position.X.Scale >= 0.9) and os.clock() - now < 2 do
 					RunService.Heartbeat:Wait()
 				end
-			elseif v132 > 4 then
-				while not rewardsPopUp.Visible and os.clock() - now < 2 do
+			elseif not completedRounds or completedRounds > 4 then
+				while cfg and cfg.rbc.enabled and not rewardsPopUp.Visible and os.clock() - now < 2 do
 					RunService.Heartbeat:Wait()
 				end
 			end
 
-			if not (not cfg.rbc.enabled and not (not visible and not (not rbc.challenge.Visible or not (rbc.challenge.Position.X.Scale < 0.9)))) then
-				rbcAmuletCheck()
+			if not cfg or not cfg.rbc.enabled then return end
+			if visible then
+				rbc.ResetChallenge()
+				if rbc.RoundAction(cfg.rbc, { FinishedRound = completedRounds }, nil) == "disable" then
+					if rewardsPopUp.Visible then handleAmuletPopup(rbc.frame) end
+					disableRBC()
+					return
+				end
 			end
-		elseif not (not rbc.challenge.Visible or not (rbc.challenge.Position.X.Scale < 0.9)) then
-			local activeChallenge, _, currentRound = rbc.ChallengeSnapshot()
-			-- A missing round is not the final round, and must not trigger termination.
+			return true
+		elseif rbc.challenge.Visible and rbc.challenge.Position.X.Scale < 0.9 then
+			local activeChallenge, _, currentRound = rbc.RunningSnapshot()
 			if not activeChallenge then error("return", 0) end
-			rbc.disableroundend = nil
-
-			if not cfg.rbc.disableroundend or not (cfg.rbc.maxround <= currentRound) then
-				if not (not cfg.rbc.stoproundend or not (cfg.rbc.maxround < currentRound)) then
-					if rbc.starttime then
-						local starttime = rbc.starttime
-						local sinceStartClick = os.clock() - starttime
-
-						if sinceStartClick < 0.25 then
-							task.wait(0.25 - sinceStartClick)
-						end
-					end
-
-					local now = os.clock()
-					gameApi:Event("RoboBearRoundEnd", true)
-
-					while not (not rbc.challenge.Visible or not (rbc.challenge.Position.X.Scale < 0.9) or not (os.clock() - now < 2)) do
-						RunService.Heartbeat:Wait()
-					end
-
-					error("return", 0)
-				end
-			else
-				rbc.disableroundend = true
+			local action = rbc.RoundAction(cfg.rbc, activeChallenge, currentRound)
+			if action == "disable" then disableRBC() return end
+			if action == "quit" then
+				rbc.QuitRound(currentRound)
+				task.wait(0.2)
+				error("return", 0)
 			end
+			if action ~= "play" then return end
 
 			if not (not cfg.toys.stickerstacker or not (not not (state.bees >= 15) and not buffs["Sticker Stacker"])) then
 				local ok3 = not toyUse.time["Sticker Stacker"]
@@ -63200,19 +63271,16 @@ do
 			end
 
 			local now = os.clock()
-			local exitTo2 = nil
 
 			while true do
 				if not rbc.challenge.Visible or not (rbc.challenge.Position.X.Scale < 0.9) or not (os.clock() - now < 300) then
-					exitTo2 = 1
 					break
 				else
 					if not RunService.Heartbeat:Wait() then
-						exitTo2 = 1
 						break
 					else
 						if not cfg or not cfg.rbc.enabled then error("return", 0) end
-						local live, data, liveRound = rbc.ChallengeSnapshot()
+						local live, data, liveRound = rbc.RunningSnapshot(currentRound)
 						if not live or liveRound ~= currentRound then error("return", 0) end
 						local groups = rbc.ReadTaskGroups(live, data)
 						if not groups or groups.remaining == 0 then
@@ -63226,7 +63294,7 @@ do
 							if value >= convertTask.remaining or bagPercent() > (cfg.rbc.preset == "Blue" and 50 or 25) then
 								convertHoney()
 								if not cfg or not cfg.rbc.enabled or not rbc.challenge.Visible then error("return", 0) end
-								live, data, liveRound = rbc.ChallengeSnapshot()
+								live, data, liveRound = rbc.RunningSnapshot(currentRound)
 								if not live or liveRound ~= currentRound then error("return", 0) end
 								groups = rbc.ReadTaskGroups(live, data)
 								break
@@ -63239,7 +63307,7 @@ do
 						end
 						if rbc.DriveStep(currentRound, live, data, groups) then continue end
 						local cogmowerTask = #groups.cogs > 0
-						if not cogmowerTask and (not cfg.rbc.goldcogmowers or not (currentRound < 20)) or not rbc:HandleCogmowers(cogmowerTask, currentRound) then
+						if not rbc:HandleCogmowers(cogmowerTask, currentRound) then
 							if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
 								if not (not cfg.toys.stickerstacker or not (not not (state.bees >= 15) and not buffs["Sticker Stacker"])) then
 									local ok4 = not toyUse.time["Sticker Stacker"]
@@ -63269,7 +63337,7 @@ do
 									if changeMask then equipAccessory(mask, true) end
 									if changeTool then
 										if changeMask then
-											local _, _, latestRound = rbc.ChallengeSnapshot()
+											local _, _, latestRound = rbc.RunningSnapshot(currentRound)
 											if not cfg or not cfg.rbc.enabled or latestRound ~= currentRound or not rbc.challenge.Visible then error("return", 0) end
 										end
 										if character ~= localPlayer.Character then continue end
@@ -63387,23 +63455,16 @@ do
 				end
 			end
 
-			if exitTo2 ~= 1 then
-				rbcAmuletCheck()
-				return
-			end
-
-			if cfg.rbc.enabled then
-				task.wait(0.2)
-				rbcAmuletCheck()
-			end
-		elseif not (not inventory:Has({ ["Robo Pass"] = 1 }, true) and not inventory:Has({ Cog = 1 })) then
-			if rbc.disableroundend then
-				controls["Auto RBC"].Set(false)
-				rbc.disableroundend = nil
-				rbc.DefaultMask()
-				return
-			end
-
+			task.wait(0.2)
+			return true
+		elseif between == "wait" then
+			task.wait(0.1)
+			return true
+		elseif between == "disable" then
+			disableRBC()
+			rbc.DefaultMask()
+			return
+		elseif inventory:Has({ ["Robo Pass"] = 1 }, true) or inventory:Has({ Cog = 1 }) then
 			if not (not cfg.combat.killcrab or state.bees ~= 35) then
 				local ok2 = not toyUse.time.crab
 
@@ -63545,7 +63606,7 @@ do
 
 				if rbc.frame.Visible then
 					rbc.driveState = nil
-					rbcAmuletCheck()
+					return true
 				end
 			end
 		elseif not cfg.rbc.buypass or not (state.bees >= 30) then
@@ -63570,11 +63631,18 @@ do
 					inventory.time.Ticket = nil
 					rbc.pass = os.clock()
 					task.wait(0.2)
-					rbcAmuletCheck()
+					return true
 				end
 			elseif not (not cfg.rbc.mask and not cfg.rbc.tool) then
 				rbc.DefaultMask()
 			end
+		end
+	end
+
+	-- Re-read each phase without growing the call stack over long sessions.
+	local function rbcAmuletCheck()
+		while cfg and cfg.rbc.enabled and rbcStep() do
+			RunService.Heartbeat:Wait()
 		end
 	end
 
@@ -67903,6 +67971,7 @@ rbcBeePriorityFolder.AddPriorities(beePriorityNames, cfg.rbc.beepriorities)
 				rbcFolder.AddSwitch("Reroll Bees For Digital", nil, "rbc", "rerollbees")
 				rbcFolder.AddSlider("Maximum Rerolls", nil, 0, 5, "rbc", "rerollbeesmax", { Left = true })
 				rbcFolder.AddSwitch("Kill Gold Cogmowers", nil, "rbc", "goldcogmowers")
+				rbcFolder.AddSlider("Gold Cogmowers Before Round", nil, 1, 22, "rbc", "goldcogmax", { Left = true })
 
 				rbcFolder.AddSwitch("Track Mobs", function(n)
 					if n then

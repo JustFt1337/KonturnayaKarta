@@ -13,6 +13,10 @@ const handlerStart = source.indexOf("\t\tBuyDrives = function()", to);
 const handlerEnd = source.indexOf("\n\t\tHandleCogmowers = function", handlerStart);
 if (handlerStart < 0 || handlerEnd <= handlerStart) throw new Error("Missing drive or material handlers");
 const handlers = source.slice(handlerStart, handlerEnd);
+const stepStart = source.indexOf("\tlocal function disableRBC()", handlerEnd);
+const stepEnd = source.indexOf("\n\tlocal function findPartyMob(", stepStart);
+if (stepStart < 0 || stepEnd <= stepStart) throw new Error("Missing RBC controller");
+const controller = source.slice(stepStart, stepEnd);
 const editors = readFileSync(new URL("../KartaUI/integration/Editors.luau", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 if (!source.includes(editors)) throw new Error("Embedded KartaUI editors are stale");
 const editorStart = editors.indexOf("local namesByKind = {");
@@ -27,7 +31,7 @@ try {
     const run = vm.loadstring(
         "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal Vector3, distanceTo, goTo, task, secureCall, localPlayer\nrbc = {\n" +
         helpers + "\n" + handlers + "\nblue={'Pine Tree Forest'}, red={'Rose Field'}, white={'Sunflower Field'}, bluebees={Basic=7, Cool=8}, cogupgrades={'Credit'}}\n" +
-        "local E, form = {}, nil\n" + itemEditor + "\n" + fixtures,
+        "local controls, RunService, handleAmuletPopup\n" + controller + "\nlocal E, form = {}, nil\n" + itemEditor + "\n" + fixtures,
         "ReleaseMenuSynthetic", true);
     const [count] = await run();
     console.log(count + " release menu assertions passed");
