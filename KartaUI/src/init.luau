@@ -29,17 +29,14 @@ function KartaUI:CreateApp(o)
 	w.density = o.Density or "Auto"
 	w.registry = o.Registry or S.Registry.new()
 	w.assets = o.Assets or Assets.new({})
-	w.gui = make(
-		"ScreenGui",
-		o.Parent or game.Players.LocalPlayer:WaitForChild("PlayerGui"),
-		{
+	w.gui = o.ScreenGui
+		or make("ScreenGui", o.Parent or game.Players.LocalPlayer:WaitForChild("PlayerGui"), {
 			Name = "KartaUI",
 			ScreenInsets = Enum.ScreenInsets.None,
 			ResetOnSpawn = false,
 			DisplayOrder = 90,
 			ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-		}
-	)
+		})
 	w.gui.Destroying:Once(function()
 		if not w.dead then
 			w:Destroy()

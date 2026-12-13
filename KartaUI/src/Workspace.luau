@@ -18,14 +18,46 @@ return function(w, make, o)
 	contours.ZIndex = 0
 	w:contours(contours)
 	local header, body, dock, cap, slots, nav, parts
+	local positions = {}
+	local function remember(view)
+		local saved = {}
+		for _, node in view.frame:GetDescendants() do
+			if node:IsA("ScrollingFrame") then
+				table.insert(saved, node.CanvasPosition / w.scale.Scale)
+			end
+		end
+		positions[view.key] = saved
+	end
 	local function discard(view)
+		if not positions[view.key] then
+			remember(view)
+		end
 		view.disposed = true
 		view.frame:Destroy()
 		w.cache[view.key] = nil
 	end
+	function w:Invalidate(tab, section)
+		local cached = w.cache[tab .. "/" .. section]
+		if not cached then
+			return
+		end
+		if cached == w.current then
+			w:Show(tab, section, true)
+		else
+			discard(cached)
+		end
+	end
 	function w:Show(tab, section, reset)
 		local page = assert(w.pages[tab])
 		section = section or w.sections[tab] or 1
+		if page.sections[section] and page.sections[section].hidden then
+			for i, s in page.sections do
+				if not s.hidden then
+					section = i
+					break
+				end
+			end
+		end
 		local sub = assert(page.sections[section])
 		local key = tab .. "/" .. section
 		local prev = w.current
@@ -39,6 +71,7 @@ return function(w, make, o)
 		end
 		local direction = prev and (prev.tab > tab or prev.tab == tab and prev.section > section) and -1 or 1
 		if prev then
+			remember(prev)
 			prev.ticket += 1
 			prev.frame.Interactable = false
 			if reset and prev.key == key then
@@ -55,7 +88,7 @@ return function(w, make, o)
 			end
 		end
 		w.sections[tab] = section
-		if w.tab ~= tab then
+		if w.tab ~= tab or reset then
 			if nav then
 				local old = nav
 				old.Interactable = false
@@ -79,6 +112,9 @@ return function(w, make, o)
 			local lengths = {}
 			local total = 0
 			for i, s in list do
+				if s.hidden then
+					continue
+				end
 				local tw = game:GetService("TextService")
 					:GetTextSize(s.name, 17, Enum.Font.BuilderSans, Vector2.new(2000, 44)).X
 				local width = math.max(w.mobile and 86 or 106, tw + 32)
@@ -97,6 +133,9 @@ return function(w, make, o)
 			w.strip = strip
 			local x = 0
 			for i, s in list do
+				if s.hidden then
+					continue
+				end
 				local width = lengths[i]
 				local plate = w:box(strip, x, 2, width, 36, 12, "Active", 1)
 				local caption = w:label(plate, s.name, 4, 0, width - 8, 36, "Body", function(t)
@@ -185,6 +224,23 @@ return function(w, make, o)
 			w.cache[key] = view
 			w.current = view
 			sub.build(w, view)
+			local saved = positions[key]
+			if saved then
+				task.defer(function()
+					if view.disposed or w.current ~= view or w.dead then
+						return
+					end
+					local i = 0
+					for _, node in view.frame:GetDescendants() do
+						if node:IsA("ScrollingFrame") then
+							i += 1
+							if saved[i] then
+								node.CanvasPosition = saved[i] * w.scale.Scale
+							end
+						end
+					end
+				end)
+			end
 		else
 			w.current = view
 		end
@@ -317,6 +373,9 @@ return function(w, make, o)
 			return
 		end
 		local tab = w.tab or 1
+		if w.current then
+			remember(w.current)
+		end
 		w:Close()
 		for _, view in table.clone(w.cache) do
 			discard(view)
