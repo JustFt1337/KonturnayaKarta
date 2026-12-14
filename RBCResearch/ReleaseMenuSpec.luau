@@ -1244,10 +1244,9 @@ do
 		eq(E.parseRounds(text),nil)
 	end
 	local list
-	w.ImageDropdown=function(_,rows) list=rows end
 	for _,preset in ipairs({"Red","Blue","White"}) do
 		config.preset=preset
-		E.items(api,"RBC Upgrades",upgradeNames)
+		list=E.upgradeRows(api,upgradeNames)
 		eq(#list,#upgradeNames)
 		for _,row in ipairs(list) do
 			eq(type(row.tip),"string")
@@ -1259,12 +1258,12 @@ do
 	config.upgrades={Credit={false,true,2,{}}}
 	for _,enabled in ipairs({true,false}) do
 		config.cogupgrades=enabled
-		E.items(api,"RBC Upgrades",upgradeNames)
+		list=E.upgradeRows(api,upgradeNames)
 		local count=0
 		for _,row in ipairs(list) do
-			if row.name:find("·  Income") then
+			if row.managed then
 				count+=1
-				eq(row.name:sub(1,#"✓"),"✓")
+				eq(enabled,true)
 				assert(table.find(rbc.cogupgrades,row.id))
 			end
 		end
@@ -1344,5 +1343,99 @@ do
 	eq(second.Parent.Parent.Size.y,48)
 	eq(view.rows.b,second)
 	eq(#callbacks,2)
+end
+do
+	-- Drive the actual overlay callbacks with fake controls at all three window sizes.
+	for _,size in ipairs({{864,584},{804,444},{346,590}}) do
+		local narrow = size[1] < 650
+		local profile={preset="Blue",cogupgrades=true,upgrades=false,upgradesenabled=true}
+		local rows,actions,inputs,scrolls,toggles={},{},{},{},{}
+		local search,closed,fail,notice,current
+		local function signal()
+			return {Connect=function(self,callback) self.fire=callback end}
+		end
+		local w={W=size[1],H=size[2]}
+		function w:Overlay() return {} end
+		function w:Close() closed=true end
+		function w:Notify(text) notice=text end
+		function w:Scroll(parent)
+			local sc={Parent=parent,ClearAllChildren=function() inputs={} current=nil end}
+			table.insert(scrolls,sc)
+			return sc
+		end
+		function w:box(parent,x,y,a,h)
+			assert(a>0 and h>0)
+			return {Parent=parent}
+		end
+		function w:icon() end
+		function w:label(parent,text,x,y,a,h,role,_,align,edit)
+			assert(a>0 and h>0)
+			if parent.Parent == scrolls[1] and x==40 then rows[text]=parent end
+			if parent==scrolls[2] and role=="SectionTitle" and x==0 then current=text end
+			local l={Text=text,FocusLost=signal(),changed=signal(),GetPropertyChangedSignal=function(self) return self.changed end}
+			if edit then
+				if not search then search=l else table.insert(inputs,l) end
+			end
+			return l
+		end
+		function w:Action(parent,title,x,y,a,fn) actions[title]=fn end
+		function w:button(parent,x,y,a,h,fn) parent.click=fn end
+		function w:Toggle(parent,x,y,get,set)
+			local t={value=get(),set=set}
+			toggles[parent]=t
+			return function(value) t.value=value end
+		end
+		local api={window=w,env={config={rbc=profile},incomeUpgrades=function() return rbc.cogupgrades end,
+			save=function() if fail then error("disk") end end}}
+		E.items(api,"RBC Upgrades",upgradeNames)
+		eq(#scrolls,2)
+		eq(scrolls[1].CanvasSize.y,#upgradeNames*47)
+		eq(scrolls[2].Parent.Visible,not narrow)
+		local function filter(text) search.Text=text search.changed.fire() end
+		filter("  HoMeP  ")
+		eq(current,"Homepage")
+		eq(rows.Homepage.Visible,true)
+		eq(rows.Credit.Visible,false)
+		rows.Homepage.click()
+		eq(scrolls[2].Parent.Visible,true)
+		toggles[rows.Homepage].set(true)
+		eq(profile.upgrades.Homepage[1],true)
+		toggles[scrolls[2]].set(true)
+		eq(profile.upgrades.Homepage[2],true)
+		inputs[1].Text="6"
+		inputs[1].FocusLost.fire()
+		actions["+"]()
+		eq(profile.upgrades.Homepage[3],7)
+		inputs[2].Text="1-3, 10"
+		inputs[2].FocusLost.fire()
+		eq(E.roundText(profile.upgrades.Homepage[4]),"1-3, 10")
+		inputs[2].Text="26"
+		inputs[2].FocusLost.fire()
+		eq(inputs[2].Text,"1-3, 10")
+		actions["All"]()
+		eq(E.roundText(profile.upgrades.Homepage[4]),"1-25")
+		fail=true
+		actions["−"]()
+		eq(profile.upgrades.Homepage[3],7)
+		assert(notice:find("Save failed"))
+		if narrow then
+			actions["‹  Back"]()
+			eq(search.Text,"  HoMeP  ")
+			eq(scrolls[1].Parent.Visible,true)
+		end
+		filter("zzz-no-result")
+		eq(current,nil)
+		filter("")
+		eq(rows.Credit.Visible,true)
+		eq(toggles[rows.Credit],nil)
+		scrolls[1].CanvasPosition={Y=120}
+		rows.Credit.click()
+		eq(current,"Credit")
+		eq(#inputs,0)
+		eq(scrolls[1].CanvasPosition.Y,120)
+		if narrow then actions["‹  Back"]() end
+		actions["‹  Back"]()
+		eq(closed,true)
+	end
 end
 return count

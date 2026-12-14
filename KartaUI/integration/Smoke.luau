@@ -100,18 +100,24 @@ return function(api)
 	end
 	assert(not cfg.toys.materials2 and api.result().writes == baseline.writes)
 	result.cancelled = 30
-	for _, k in { "BQs To Buy", "BQs To Delete", "Mutations", "Materials", "RBC Materials", "RBC Upgrades" } do
+	for _, k in { "BQs To Buy", "BQs To Delete", "Mutations", "Materials", "RBC Materials" } do
 		open(k)
 		apply()
 		assert(not w.popup, k)
 	end
+	switch = {}
+	E.items(api, "RBC Upgrades", { "Homepage" })
+	assert(w.popup and #switch >= 1)
+	switch[1](true)
+	assert(w.popup and cfg.rbc.upgrades.Homepage[1])
+	w:Close()
 	assert(
 		cfg.misc.bqbuyconf.Stinger[2] == 0
 			and cfg.misc.bqdelconf.Stinger[2] == 1
 			and cfg.hive.mutas3.Stinger[2] == 0.01
 			and cfg.toys.materials2.Stinger[1]
 			and cfg.rbc.materials.Stinger[5] == false
-			and cfg.rbc.upgrades.Stinger[3] == 100
+			and cfg.rbc.upgrades.Homepage[3] == 100
 	)
 	open("Materials")
 	cfg.toys.materials2.Stinger[2] = 32

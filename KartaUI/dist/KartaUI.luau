@@ -2723,7 +2723,7 @@ local Widgets = (function()
 			end)
 		end
 		function w:Choose(list, fn, title, search, command, observe)
-			local a = math.min(w.W - 36, command and 540 or title == "RBC Upgrades" and 510 or 410)
+			local a = math.min(w.W - 36, command and 540 or 410)
 			search = search or #list > 9
 			local top = search and 81 or 58
 			local step = command and 57 or 47
@@ -2782,7 +2782,7 @@ local Widgets = (function()
 							local mark = w:label(sc, d.grade, a - 72, y, 38, step, "ControlLabel", "Accent", "Center")
 							mark.TextColor3 = d.color
 						end
-						if n >= 60 and title ~= "RBC Upgrades" then
+						if n >= 60 then
 							if i < #list then
 								w:Action(sc, "More results", 5, n * step, a - 44, function()
 									start = i + 1

@@ -4095,7 +4095,7 @@ local Widgets = (function()
 			end)
 		end
 		function w:Choose(list, fn, title, search, command, observe)
-			local a = math.min(w.W - 36, command and 540 or title == "RBC Upgrades" and 510 or 410)
+			local a = math.min(w.W - 36, command and 540 or 410)
 			search = search or #list > 9
 			local top = search and 81 or 58
 			local step = command and 57 or 47
@@ -4154,7 +4154,7 @@ local Widgets = (function()
 							local mark = w:label(sc, d.grade, a - 72, y, 38, step, "ControlLabel", "Accent", "Center")
 							mark.TextColor3 = d.color
 						end
-						if n >= 60 and title ~= "RBC Upgrades" then
+						if n >= 60 then
 							if i < #list then
 								w:Action(sc, "More results", 5, n * step, a - 44, function()
 									start = i + 1
@@ -6003,7 +6003,6 @@ local function form(api, title, read, write, build, validate)
 	end
 	local sc = w:Scroll(p, 17, 59, a - 34, h - 127)
 	local y, width = 0, a - 44
-	local commitRounds
 	local fields = {}
 	function fields.toggle(name, t, k, invert)
 		local function get()
@@ -6077,46 +6076,6 @@ local function form(api, title, read, write, build, validate)
 		end
 		y += 93
 	end
-	function fields.note(text)
-		local h = math.max(54, 18 * math.ceil(#text * 8 / (width-26)) + 18)
-		local tile = w:box(sc,0,y,width,h,12,"Surface",0.35)
-		w:label(tile,text,13,0,width-26,h,"Body").TextWrapped = true
-		y += h+6
-	end
-	function fields.upgrade(v)
-		fields.toggle("Lock if unaffordable",v,2)
-		w:label(sc,"Level cap",0,y,width-148,42,"Body")
-		local level = w:label(sc,tostring(v[3]),width-103,y+4,64,34,"ControlLabel","Accent","Center",true)
-		level.ClearTextOnFocus = false
-		for _,delta in ipairs({-1,1}) do
-			w:Action(sc,delta < 0 and "−" or "+",delta < 0 and width-142 or width-36,y+4,36,function()
-				level.Text = tostring(math.clamp(math.floor(tonumber(level.Text) or v[3])+delta,1,100))
-			end,false,34)
-		end
-		y += 49
-		fields.section("Active rounds")
-		local box = w:box(sc,0,y,width,39,10,"Surface",0.2)
-		local input = w:label(box,E.roundText(v[4]),12,0,width-24,39,"Body","Text","Left",true)
-		input.ClearTextOnFocus = false
-		input.PlaceholderText = "1-5, 10, 15-25"
-		y += 46
-		local cell = math.floor(width/4)
-		for i,range in ipairs({"1-25","1-10","11-20","21-25"}) do
-			w:Action(sc,i == 1 and "All" or range,(i-1)*cell,y,cell-5,function()
-				input.Text = range
-			end,false,32)
-		end
-		y += 37
-		w:label(sc,"Use commas for separate rounds, e.g. 1-5, 10, 15-25.",0,y,width,40,"Description").TextWrapped = true
-		y += 41
-		commitRounds = function()
-			local n = tonumber(level.Text)
-			if not n or n%1 ~= 0 or n<1 or n>100 then return "Enter a level from 1 to 100." end
-			local rounds = E.parseRounds(input.Text)
-			if not rounds then return "Use rounds 1–25, e.g. 1-5, 10." end
-			v[3],v[4] = n,rounds
-		end
-	end
 	function fields.rounds(selected, inverted, unavailable)
 		local cell = math.floor(width / 5)
 		for i = 1,25 do
@@ -6144,10 +6103,6 @@ local function form(api, title, read, write, build, validate)
 		if next(r:Diff({ fragment = read() })) then
 			errorLabel.Text = "Changed elsewhere. Reopen to edit."
 			return
-		end
-		if commitRounds then
-			local problem = commitRounds()
-			if problem then errorLabel.Text = problem return end
 		end
 		if validate then
 			local problem = validate(values)
@@ -6417,7 +6372,6 @@ local namesByKind = {
 	Materials = { "toys", "materials2" },
 	["RBC Drives"] = { "rbc", "driverules" },
 	["RBC Materials"] = { "rbc", "materials" },
-	["RBC Upgrades"] = { "rbc", "upgrades" },
 }
 local mobs = {
 	"Field Cogmowers",
@@ -6529,7 +6483,212 @@ function E.groups(api, names)
 		end, id, true)
 	end, "Material Round Groups", true)
 end
+function E.upgradeRows(api,names)
+	local cfg = api.env.config.rbc
+	local grades = upgradeGrades[cfg.preset] or {}
+	local colors = {S="57D8AE",A="82B9FF",B="E9C974",C="F59470",D="DF829E"}
+	local income = cfg.cogupgrades and api.env.incomeUpgrades and api.env.incomeUpgrades() or {}
+	local rows = {}
+	for i,name in ipairs(names) do
+		local grade = grades[name]
+		rows[i] = {
+			id=name, grade=grade, color=grade and Color3.fromHex(colors[grade]),
+			tip=effects[name] or "No description available.", hint=cfg.preset == "Blue" and blueHints[name] or nil,
+			managed=table.find(income,name) ~= nil,
+		}
+	end
+	table.sort(rows,function(a,b)
+		local x,y = gradeOrder[a.grade] or 6,gradeOrder[b.grade] or 6
+		if x == y then return a.id < b.id end
+		return x < y
+	end)
+	return rows
+end
+
+function E.upgrades(api,names)
+	local w,cfg = api.window,api.env.config.rbc
+	local list = E.upgradeRows(api,names)
+	local a,h = w.W-28,w.H-28
+	local p = w:Overlay(a,h)
+	local narrow = a < 650
+	local left = narrow and a-24 or math.floor((a-36)*0.49)
+	local right = narrow and left or a-left-36
+	local height = h-76
+	local browser = w:box(p,12,62,left,height,16,"Panel",0.18)
+	local editor = w:box(p,narrow and 12 or left+24,62,right,height,16,"Panel",0.18)
+	editor.Visible = not narrow
+	local searchWidth = narrow and a-118 or right
+	local rail = w:box(p,a-searchWidth-12,12,searchWidth,39,12,"Surface",0.14)
+	w:icon(rail,"Search",12,11,17)
+	local search = w:label(rail,"",38,0,searchWidth-77,39,"Body","Text","Left",true)
+	search.PlaceholderText = "Find upgrade"
+	w:label(rail,"×",searchWidth-38,0,36,39,"SectionTitle","Muted","Center")
+	w:button(rail,searchWidth-38,0,36,39,function() search.Text = "" end)
+	w:Action(p,"‹  Back",12,12,84,function()
+		if narrow and editor.Visible then
+			editor.Visible,browser.Visible,rail.Visible = false,true,true
+		else
+			w:Close()
+		end
+	end)
+	if not narrow then
+		w:label(p,"Configure Upgrades",112,11,left-104,40,"SectionTitle")
+	end
+	w:label(browser,(cfg.preset or "RBC").." upgrades",14,3,left-104,42,"SectionTitle")
+	local count = w:label(browser,"",left-95,3,80,42,"Caption","Muted","Right")
+	local sc = w:Scroll(browser,6,46,left-12,height-54)
+	local empty = w:label(sc,"No matching upgrades",0,6,left-16,46,"Body","Muted","Center")
+	local detail = w:Scroll(editor,13,9,right-26,height-18)
+	local width = right-34
+	local selected
+	local function rule(row)
+		local entries = cfg.upgrades
+		local item = entries and (entries[row.id] or row.id == "Refactor" and entries.Refractor)
+		return type(item) == "table" and item or {false,false,100,false}
+	end
+	local function update(row,index,value)
+		if row.managed then return end
+		local old = cfg.upgrades
+		local nextRules = table.clone(old or {})
+		local item = table.clone(rule(row))
+		item[index] = value
+		nextRules[row.id] = item
+		if row.id == "Refactor" and nextRules.Refractor then nextRules.Refractor = item end
+		cfg.upgrades = nextRules
+		if not pcall(api.env.save) then
+			cfg.upgrades = old
+			w:Notify("Save failed. Previous settings restored.")
+		end
+	end
+	local function show(row,open)
+		if selected then
+			selected.tile.BackgroundTransparency = 1
+			selected.sync = nil
+		end
+		selected = row
+		detail:ClearAllChildren()
+		detail.CanvasPosition = Vector2.new(0,0)
+		if not row then
+			w:label(detail,"Select an upgrade",0,0,width,50,"Body","Muted","Center")
+			detail.CanvasSize = UDim2.fromOffset(0,50)
+			return
+		end
+		if narrow and open then editor.Visible,browser.Visible,rail.Visible = true,false,false end
+		row.tile.BackgroundTransparency = 0.79
+		local y = 0
+		local function note(text,accent)
+			local size = 23*math.ceil(#text*9/width)+8
+			w:label(detail,text,0,y,width,size,"Body",accent and "Accent" or "Muted").TextWrapped = true
+			y += size+4
+		end
+		w:label(detail,row.id,0,y,width-48,36,"SectionTitle")
+		if row.grade then
+			local badge = w:label(detail,row.grade,width-44,y,44,36,"SectionTitle","Accent","Center")
+			badge.TextColor3 = row.color
+		end
+		y += 40
+		note(row.tip)
+		if row.hint then note(row.hint,true) end
+		w:box(detail,0,y,width,1,nil,"Muted",0.76)
+		y += 10
+		if row.managed then
+			note("Buy income upgrades is on.",true)
+			note("Bought whenever affordable. Turn off Buy income upgrades to edit the individual rule.")
+			detail.CanvasSize = UDim2.fromOffset(0,y)
+			return
+		end
+		local function toggle(title,index)
+			w:label(detail,title,0,y,width-65,44,"Body")
+			local render = w:Toggle(detail,width-56,y+9,function() return rule(row)[index] == true end,function(value)
+				update(row,index,value)
+				if index == 1 then row.render(rule(row)[1]) end
+			end)
+			y += 44
+			return render
+		end
+		row.sync = toggle("Buy this upgrade",1)
+		toggle("Lock if unaffordable",2)
+		w:label(detail,"Level cap",0,y,width-148,44,"Body")
+		local level = w:label(detail,tostring(rule(row)[3]),width-101,y+4,62,36,"ControlLabel","Accent","Center",true)
+		local function setLevel(n)
+			if n and n%1 == 0 and n>=1 and n<=100 then
+				if n ~= rule(row)[3] then update(row,3,n) end
+			else
+				w:Notify("Enter a level from 1 to 100.")
+			end
+			level.Text = tostring(rule(row)[3])
+		end
+		level.FocusLost:Connect(function() setLevel(tonumber(level.Text)) end)
+		for _,delta in ipairs({-1,1}) do
+			w:Action(detail,delta < 0 and "−" or "+",delta < 0 and width-140 or width-36,y+4,36,function()
+				setLevel(math.clamp(rule(row)[3]+delta,1,100))
+			end,false,36)
+		end
+		y += 54
+		w:label(detail,"Active rounds",0,y,width,32,"ControlLabel","Accent")
+		y += 36
+		local box = w:box(detail,0,y,width,40,11,"Surface",0.16)
+		local input = w:label(box,E.roundText(rule(row)[4]),10,0,width-20,40,"Body","Text","Left",true)
+		local function setRange(text)
+			local rounds = E.parseRounds(text)
+			if not rounds then
+				w:Notify("Use rounds 1–25, e.g. 1-5, 10.")
+			elseif E.roundText(rounds) ~= E.roundText(rule(row)[4]) then
+				update(row,4,rounds)
+			end
+			input.Text = E.roundText(rule(row)[4])
+		end
+		input.FocusLost:Connect(function() setRange(input.Text) end)
+		y += 47
+		local cell = math.floor((width+4)/4)
+		for i,range in ipairs({"1-25","1-10","11-20","21-25"}) do
+			w:Action(detail,i == 1 and "All" or range,(i-1)*cell,y,cell-4,function() setRange(range) end,false,34)
+		end
+		y += 41
+		note("Combine rounds with commas, e.g. 1-5, 10, 15-25.")
+		if not cfg.upgradesenabled then note("Enable Buy configured upgrades to use these rules.",true) end
+		detail.CanvasSize = UDim2.fromOffset(0,y+6)
+	end
+	local span = left-19
+	for _,row in ipairs(list) do
+		local tile = w:box(sc,0,0,span,44,11,"Accent",1)
+		row.tile = tile
+		local grade = w:label(tile,row.grade or "·",0,0,38,44,"SectionTitle","Muted","Center")
+		if row.color then grade.TextColor3 = row.color end
+		w:label(tile,row.id,40,0,span-112,44,"Body")
+		w:button(tile,0,0,span-68,44,function() show(row,true) end,10)
+		if row.managed then
+			w:label(tile,"Income",span-68,0,66,44,"Caption","Accent","Center")
+		else
+			row.render = w:Toggle(tile,span-58,9,function() return rule(row)[1] == true end,function(value)
+				update(row,1,value)
+				if selected == row and row.sync then row.sync(rule(row)[1]) end
+			end)
+		end
+	end
+	local function filter()
+		local q = search.Text:lower():match("^%s*(.-)%s*$")
+		local n,first = 0,nil
+		for _,row in ipairs(list) do
+			row.tile.Visible = row.id:lower():find(q,1,true) ~= nil
+			if row.tile.Visible then
+				row.tile.Position = UDim2.fromOffset(0,n*47)
+				first = first or row
+				n += 1
+			end
+		end
+		count.Text = n.." / "..#list
+		empty.Visible = n == 0
+		sc.CanvasSize = UDim2.fromOffset(0,n*47)
+		sc.CanvasPosition = Vector2.new(0,0)
+		if not selected or not selected.tile.Visible then show(first,false) end
+	end
+	search:GetPropertyChangedSignal("Text"):Connect(filter)
+	filter()
+end
+
 function E.items(api, kind, names, info, groupId)
+	if kind == "RBC Upgrades" then return E.upgrades(api,names) end
 	if kind == "RBC Groups" then return E.groups(api, names) end
 	local path = assert(namesByKind[kind], kind)
 	local base, key = api.env.config[path[1]], path[2]
@@ -6540,9 +6699,6 @@ function E.items(api, kind, names, info, groupId)
 	end
 	local function override(n)
 		return type(cfg[key]) == "table" and cfg[key][n]
-	end
-	local function income(n)
-		return kind == "RBC Upgrades" and base.cogupgrades and table.find(api.env.incomeUpgrades(),n)
 	end
 	local function getItem(n)
 		local entry = override(n)
@@ -6563,33 +6719,8 @@ function E.items(api, kind, names, info, groupId)
 			image = api.env.image("item", n),
 		}
 	end
-	if kind == "RBC Upgrades" then
-		local grades = upgradeGrades[base.preset] or {}
-		local colors = {S="57D8AE",A="82B9FF",B="E9C974",C="F59470",D="DF829E"}
-		for _,row in ipairs(list) do
-			row.grade = grades[row.id]
-			row.color = row.grade and Color3.fromHex(colors[row.grade])
-			row.tip = effects[row.id]
-			if income(row.id) then row.name = "✓  "..row.id.."  ·  Income" end
-			if base.preset == "Blue" and blueHints[row.id] then row.tip ..= " · " .. blueHints[row.id] end
-		end
-		if base.preset ~= "White" then
-			table.sort(list,function(a,b)
-				local x,y = gradeOrder[a.grade] or 6,gradeOrder[b.grade] or 6
-				if x == y then return a.id < b.id end
-				return x < y
-			end)
-		end
-	end
 	api.window:ImageDropdown(list, function(row)
 		local n = row.id
-		if income(n) then
-			local w,p,a,h = panel(api,n,490,260)
-			local sc = w:Scroll(p,18,58,a-36,h-70,176)
-			w:label(sc,row.tip,0,0,a-44,78,"Body").TextWrapped = true
-			w:label(sc,"Enabled by Buy income upgrades. This upgrade is bought whenever affordable. Turn off that switch to edit its individual rule.",0,78,a-44,94,"ControlLabel","Accent").TextWrapped = true
-			return
-		end
 		local stinger = n == "Stinger"
 		local spec = info and info[n]
 		local color = not groupId and kind == "RBC Drives" and n:match("^(%a+) Drive$")
@@ -6621,18 +6752,12 @@ function E.items(api, kind, names, info, groupId)
 				Mutations = { false, spec and spec[2] },
 				Materials = { false, 15, false, false, false, false, if stinger then false else nil },
 				["RBC Materials"] = stinger and { false, 15, {}, {}, false } or { false, n == "Super Smoothie" and 20 or 15, {} },
-				["RBC Upgrades"] = { false, false, 100, false },
 			}
 			t.item = t.item or defaults[kind]
 			local v = t.item
 			if groupId then
 				f.toggle("Use default rule (ignore settings below)", t, "inherit")
 				v[3] = {}
-			end
-			if kind == "RBC Upgrades" then
-				f.note(row.tip)
-				f.toggle("Buy this upgrade",v,1)
-				return f.upgrade(v)
 			end
 			if color then f.toggle("Buy with cogs", t, "buy") end
 			f.toggle(kind == "RBC Drives" and "Use during a round" or "Enabled", v, 1)
