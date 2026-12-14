@@ -9,6 +9,8 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 source = (root / "release").read_text(encoding="utf-8")
 body = source.split("-- BEGIN PROFILE DATA\n", 1)[1].split("-- END PROFILE DATA", 1)[0]
+views = source.split("-- BEGIN PROFILE VIEWS\n", 1)[1].split("-- END PROFILE VIEWS", 1)[0]
+spec_views = "local function renderers(E, panel, Enum)\n" + views + "\nend\n"
 diagnostics = (root / "KartaCore/src/Diagnostics.luau").read_text(encoding="utf-8").strip()
 assert diagnostics in body, "Refresh the embedded KartaCore Diagnostics module"
 settings = (root / "KartaUI/src/Settings.luau").read_text(encoding="utf-8")
@@ -27,6 +29,6 @@ assert len(presets) >= 12
 cases = "\n".join("assert(Profiles.validate(cfg," + literal(json.loads(raw)) + "))" for raw in presets)
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "profiles.luau"
-    path.write_text(body + "\nlocal Settings = (function()\n" + settings + "\nend)()\n" + spec + "\n" + defaults + cases, encoding="utf-8")
+    path.write_text(body + "\nlocal Settings = (function()\n" + settings + "\nend)()\n" + spec_views + spec + "\n" + defaults + cases, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
     print(len(presets), "built-in presets OK")

@@ -111,3 +111,35 @@ end
 assert(not Profiles.remove("B", error))
 assert(not Profiles.remove("B", function() return false end))
 print("Profile copy, verification and delete failures OK")
+
+local E, labels = {}, {}
+local w = {}
+function w:label(_, text)
+    table.insert(labels, text)
+    return {}
+end
+function w:Tooltip(_, value) assert(type(value) == "string") end
+function w:Scroll() return {} end
+function w:EmptyState(_, value) table.insert(labels, value) end
+renderers(E, function() return w, {}, 390, 350 end, {TextTruncate={AtEnd=1}})
+Profiles.defaults = {misc={anonymous=false, dapperslots=5}, webhook={key=""}, toys={route=false}}
+local names, values = Profiles.diff(Settings.Registry,
+    {misc={anonymous=true,dapperslots=2},webhook={key="secret"},toys={route={"private"}}},
+    {webhook={key="another secret"},toys={route={"hidden"}}}, Settings.copy)
+assert(values["misc.anonymous"] == "On → Off" and values["misc.dapperslots"] == "2 → 5")
+E.profileDiff({}, "B", names, values)
+local rendered = table.concat(labels,"|")
+assert(not rendered:find("secret") and not rendered:find("private") and not rendered:find("hidden"))
+assert(#labels == 1 + #names * 2)
+table.clear(labels)
+E.profileDiff({}, "A", {}, {})
+assert(labels[2] == "All known settings match")
+for i=1,12 do Profiles.record("Read",tostring(i),"Invalid JSON") end
+Profiles.record("Save","current")
+table.clear(labels)
+E.profileHistory({}, true)
+assert(#labels == 21 and labels[2]:find("Read · 12") and labels[21]:find("Invalid JSON"))
+table.clear(labels)
+E.profileHistory({}, false)
+assert(#labels == 81 and labels[2]:find("Save · current"))
+print("Profile previews and history OK")
