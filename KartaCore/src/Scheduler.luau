@@ -21,11 +21,66 @@ local function new(capacity, options)
     local metrics = {steps = 0, coalesced = 0, rejected = 0, peak = 0,
         duration = 0, maxWait = 0, timeStops = 0, stepStops = 0}
 
+    -- Keep ready jobs in two indexed heaps. Cancelling removes both references.
+    local function older(a, b) return a.turn < b.turn end
+    local function earlier(a, b)
+        if a.priority ~= b.priority then return a.priority > b.priority end
+        return a.turn < b.turn
+    end
+
+    local function heap(key, before)
+        local list = {}
+        local function place(i, job)
+            list[i], job[key] = job, i
+        end
+        local function insertAt(i, job)
+            while i > 1 do
+                local parent = math.floor(i / 2)
+                if not before(job, list[parent]) then break end
+                place(i, list[parent])
+                i = parent
+            end
+            place(i, job)
+        end
+        local function remove(job)
+            local i = job[key]
+            if not i then return end
+            job[key] = nil
+            local tail = table.remove(list)
+            if job == tail then return end
+            while i * 2 <= #list do
+                local child = i * 2
+                if list[child+1] and before(list[child+1], list[child]) then child += 1 end
+                if not before(list[child], tail) then break end
+                place(i, list[child])
+                i = child
+            end
+            insertAt(i, tail)
+        end
+        return {
+            add = function(job) insertAt(#list + 1, job) end,
+            remove = remove, first = function() return list[1] end,
+        }
+    end
+
+    local timed = {}
+    local priority, age = heap("rank", earlier), heap("age", older)
+    local function admit(job)
+        priority.add(job)
+        age.add(job)
+    end
+    local function detach(job)
+        priority.remove(job)
+        age.remove(job)
+    end
+
     local function report(job, outcome, detail)
         return log.record(job.name, outcome, now, detail, math.max(0, now - job.due), job.duration)
     end
 
     local function finish(job, outcome, detail)
+        timed[job] = nil
+        detach(job)
         size -= 1
         jobs[job.name] = nil
         job.step, job.cancel, job.handle = nil, nil, nil
@@ -80,16 +135,13 @@ local function new(capacity, options)
             deadline = deadline, step = step, cancelled = false, cancel = cancel,
         }
         jobs[name] = job
+        if not running and delay == 0 then admit(job) end
+        if deadline or not job.rank then timed[job] = true end
         job.handle = function(reason)
             if not job.cancel then return false end
             return job.cancel(job, reason)
         end
         return job.handle
-    end
-
-    local function earlier(a, b)
-        if a.priority ~= b.priority then return a.priority > b.priority end
-        return a.turn < b.turn
     end
 
     local function ordered()
@@ -109,6 +161,7 @@ local function new(capacity, options)
     end
 
     local function run(job)
+        detach(job)
         running = job
         local started = clock()
         local ok, status, detail = pcall(job.step, now, function() return job.cancelled end)
@@ -124,6 +177,7 @@ local function new(capacity, options)
             return finish(job, "Cancelled", job.reason)
         elseif status == "Pending" and detail == nil then
             order += 1
+            timed[job] = true
             job.turn, job.due, job.again, job.duration = order, now, nil, nil
             return nil, "Pending"
         elseif (status ~= "Completed" and status ~= "Skipped")
@@ -133,6 +187,7 @@ local function new(capacity, options)
         if not job.cancelled and (job.interval or job.again) then
             local event = report(job, status, detail)
             order += 1
+            timed[job] = true
             job.turn, job.due = order, now + (job.interval or 0)
             job.again, job.duration = nil, nil
             return event
@@ -140,28 +195,28 @@ local function new(capacity, options)
         return finish(job, status, detail)
     end
 
-    -- One snapshot per frame. A callback can cancel a sibling or reuse its name.
+    -- Only promote at the boundary. Pending, recurring and nested jobs wait for the next call.
     local function ready(time)
         assert(finite(time) and time >= now, "expected monotonic time")
         now = time
-        local list, expired = {}, {}
-        for _, job in pairs(jobs) do
+        local expired = {}
+        for job in pairs(timed) do
             if job.deadline and now >= job.deadline then
                 table.insert(expired, job)
-            elseif job.due <= now then
-                table.insert(list, job)
+            elseif not job.rank and job.due <= now then
+                admit(job)
+                if not job.deadline then timed[job] = nil end
             end
         end
         table.sort(expired, earlier)
         for _, job in ipairs(expired) do finish(job, "Timeout") end
-        table.sort(list, earlier)
-        return list
     end
 
     local function tick(time)
         if running then return nil, "Busy" end
         if closed then return nil, "Closed" end
-        local job = ready(time)[1]
+        ready(time)
+        local job = priority.first()
         if not job then return nil, "Idle" end
         return run(job)
     end
@@ -170,29 +225,19 @@ local function new(capacity, options)
         if running then return nil, "Busy" end
         if closed then return nil, "Closed" end
         local start = clock()
-        local list = ready(time)
-        local cutoff = order
-        local count, index = 0, 1
+        ready(time)
+        local count = 0
         while not closed do
-            while list[index] and (not list[index].step or list[index].turn > cutoff) do index += 1 end
-            local job = list[index]
+            local job = if (turns + 1) % fairEvery == 0 then age.first() else priority.first()
             if not job then break end
             if count >= steps then
                 metrics.stepStops += 1
                 return count, "Steps"
             end
-            -- Every Nth dispatch takes the oldest ready turn, regardless of priority.
-            if (turns + 1) % fairEvery == 0 then
-                for i = index + 1, #list do
-                    local other = list[i]
-                    if other.step and other.turn <= cutoff and other.turn < job.turn then job = other end
-                end
-            end
             if clock() - start >= seconds then
                 metrics.timeStops += 1
                 return count, "Time"
             end
-            if job == list[index] then index += 1 end
             turns += 1
             count += 1
             run(job)
