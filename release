@@ -368,7 +368,6 @@ local cfg = {
 	misc = {
 		autorejoin2 = false,
 		anonymous = false,
-		mobiletoggle = false,
 		console = false,
 		custompatterns = false,
 		farmmultiplefields = false,
@@ -542,6 +541,7 @@ local cfg = {
 	rbc = {
 		enabled = false,
 		preset = "Blue",
+		autobuydrives = false,
 		buydrives = false,
 		usedrives = false,
 		driverules = false,
@@ -1689,6 +1689,7 @@ end)()
 local Icons = (function()
 	-- Local vector artwork in a 20-unit viewBox.
 	local shapes = {
+		Map = "1 4 7 1 13 4 19 1 19 16 13 19 7 16 1 19 1 4;7 1 7 16;13 4 13 19",
 		Home = "2 9 10 2 18 9 18 18 12 18 12 12 8 12 8 18 2 18 2 9",
 		Sprout = "10 19 10 10 6 10 3 8 2 5 2 2 6 2 9 4 10 7 10 14 14 14 17 12 18 9 18 7 15 7 12 8 10 11",
 		Combat = "3 18 17 3 11 3;17 3 17 9;2 12 8 18",
@@ -3542,7 +3543,7 @@ local Workspace = (function()
 				return prev
 			end
 			w:Close()
-			if w.minimized then
+			if w.minimized and prev then
 				w:Minimize(false)
 			end
 			local direction = prev and (prev.tab > tab or prev.tab == tab and prev.section > section) and -1 or 1
@@ -3638,7 +3639,7 @@ local Workspace = (function()
 					end
 				end
 				nav.Position = O(direction * 17, 0)
-				w:animate(nav, { Position = O(0, 0), GroupTransparency = 0 }, "Expressive")
+				w:animate(nav, { Position = O(0, 0), GroupTransparency = 0 }, "Entrance")
 			end
 			w.tab = tab
 			for i, item in parts do
@@ -3732,14 +3733,7 @@ local Workspace = (function()
 				prev.frame.ZIndex = 1
 			end
 			if view.frame.GroupTransparency > 0.98 then
-				view.frame.Position = O(direction * 26, w.top + 4)
-			end
-			if not prev or prev.tab ~= tab then
-				local spring = view.host:FindFirstChildOfClass("UIScale") or make("UIScale", view.host)
-				if view.frame.GroupTransparency > 0.9 then
-					spring.Scale = 0.983
-				end
-				w:animate(spring, { Scale = 1 }, "Expressive")
+				view.frame.Position = O(direction * 18, w.top)
 			end
 			w:animate(view.frame, { Position = O(0, w.top), GroupTransparency = 0 }, "Entrance")
 			if view.resume then
@@ -3815,17 +3809,39 @@ local Workspace = (function()
 				x += a
 			end
 		end
-		function w:Minimize(value)
+		-- One themed restore target, outside the Roblox top bar and independent of window scale.
+		local anchor = UDim2.new(0,38,0.5,0)
+		local launcher = w:glass(gui,0,0,52,52,17,"Background","Panel",0.02)
+		launcher.Name = "RestoreKarta"
+		launcher.AnchorPoint = Vector2.new(0.5,0.5)
+		launcher.Position = anchor
+		launcher.ZIndex = 6
+		launcher.Visible = false
+		w:icon(launcher,"Map",10,10,32,"Accent")
+		w:button(launcher,0,0,52,52,function() w:Minimize(false) end,17)
+		local origin, targetScale, ticket = root.Position,1,0
+		function w:Minimize(value,instant)
+			if value == w.minimized and not instant then return end
 			w:Close()
+			ticket += 1
+			local id = ticket
+			if value and not w.minimized then origin = root.Position end
 			w.minimized = value
-			body.Visible = not value
-			dock.Visible = not value
-			contours.Visible = not value
-			w:animate(root, { Size = O(w.W, value and 90 or w.H) }, "Expressive")
-			if not value and w.current then
-				w.current.frame.GroupTransparency = 1
-				w:animate(w.current.frame, { GroupTransparency = 0 }, "Entrance")
+			w.drag = nil
+			local motion = instant and 0 or "Normal"
+			local duration = w:duration(motion)
+			root.Visible = true
+			root.Interactable = false
+			launcher.Visible = false
+			w:animate(root,{Position=value and anchor or origin},motion)
+			w:animate(w.scale,{Scale=value and 50 / w.W or targetScale},motion)
+			local function finish()
+				if w.dead or ticket ~= id then return end
+				root.Visible = not value
+				root.Interactable = not value
+				launcher.Visible = value
 			end
+			if duration == 0 then finish() else task.delay(duration,finish) end
 		end
 		function w:resize()
 			local v = o.Viewport or gui.AbsoluteSize
@@ -3840,10 +3856,15 @@ local Workspace = (function()
 			local fit = math.min((v.X - 16) / W, (v.Y - 32) / H)
 			local base = math.min(1, fit * (mobile and 0.93 or 0.92))
 			local target = math.max(0.15, math.min(fit, base * w.appearance.Scale))
+			targetScale = target
 			if self.drag then
 				self.drag = nil
 			end
-			if w.W and w.W == W and w.H == H then
+			local folded = w.minimized
+			if folded then
+				origin = UDim2.fromScale(0.5,0.5)
+				w:Minimize(true,true)
+			elseif w.W and w.W == W and w.H == H then
 				w:animate(self.scale, { Scale = target }, "Normal")
 			else
 				self.scale.Scale = target
@@ -3922,8 +3943,8 @@ local Workspace = (function()
 			w.body = body
 			buildDock()
 			w:Show(tab)
-			if w.minimized then
-				w:Minimize(true)
+			if folded then
+				w:Minimize(true,true)
 			end
 		end
 		function w:SetDensity(mode)
@@ -3949,6 +3970,7 @@ local Workspace = (function()
 			if handled or input:GetFocusedTextBox() then
 				return
 			end
+			if w.minimized then return end
 			if key.KeyCode == Enum.KeyCode.K and input:IsKeyDown(Enum.KeyCode.LeftControl) then
 				w:CommandPalette()
 			elseif key.KeyCode == Enum.KeyCode.Tab and not w.popup then
@@ -5539,9 +5561,14 @@ return function(UI, env, editors, views)
 			end
 			function f.AddAmuletModal(title, key, fixed)
 				if key == "rbc" then
-					f.Inline(function(sc, y, width)
-						return editors.cogList(api, sc, y, width)
-					end)
+					f.dynamic = true
+					for i,tier in ipairs({"Bronze","Silver","Gold","Diamond","Supreme"}) do
+						add({group=tier,collapsed=true,header=function(bar,width)
+							return editors.cogHeader(api,bar,width,tier,i)
+						end,content=function(sc,width)
+							return editors.cogStats(api,sc,0,width,tier)
+						end})
+					end
 					return
 				end
 				f.AddButton(title, function()
@@ -6040,42 +6067,6 @@ local function form(api, title, read, write, build, validate)
 		w:label(sc, name, 0, y, width, 42, "ControlLabel", "Accent").TextWrapped = true
 		y += 42
 	end
-	function fields.stat(name, t, lo, hi, step, optional)
-		local card = w:box(sc,0,y,width,86,12,"Surface",0.46)
-		local requiredWidth = optional and 80 or 0
-		local title = w:label(card,name,10,0,width-78-requiredWidth,43,"Body")
-		title.TextWrapped = true
-		w:Tooltip(title,name)
-		local value = w:label(card,"",width-79,44,68,32,"Caption","Accent","Right")
-		local function update()
-			value.Text = if name:find("%%") then tostring(math.round(t[3]*10000)/100) .. "%" else tostring(t[3])
-		end
-		update()
-		if hi > lo then
-			w:Slider(card,12,58,width-100,lo,hi,step,function() return t[3] end,function(n)
-				t[3] = math.round(n * 100000) / 100000
-				update()
-			end)
-		else
-			w:label(card,"Fixed value",10,44,width-95,32,"Caption","Muted")
-		end
-		local required
-		local render = w:Toggle(card,width-59,8,function() return t[1] end,function(on)
-			t[1] = on
-			if not on then
-				t[2] = false
-				if required then required.Text = "Optional" end
-			end
-		end)
-		if optional then
-			required = w:Action(card,t[2] and "Must" or "Optional",width-145,6,78,function()
-				t[2] = not t[2]
-				if t[2] then t[1] = true render(true) end
-				required.Text = t[2] and "Must" or "Optional"
-			end,false,31)
-		end
-		y += 93
-	end
 	function fields.rounds(selected, inverted, unavailable)
 		local cell = math.floor(width / 5)
 		for i = 1,25 do
@@ -6129,75 +6120,75 @@ local function form(api, title, read, write, build, validate)
 	end, true)
 end
 local effects = {
-	["Botnet"] = "Bee Gather Pollen +25% · cogs/round +1",
-	["Credit"] = "cogs/round +2",
-	["Defragment"] = "Capacity ×1.5 · Crit Power ×0.9",
-	["Homepage"] = "Sunflower pollen ×1.25 · Dandelion pollen ×1.25 · Mushroom pollen ×1.25 · Blue Flower pollen ×1.25",
-	["Iterate"] = "Pollen ×1.05",
-	["Overfit: Blue"] = "Blue Pollen ×1.25 · Move speed ×0.95 · Bee speed -5%",
-	["Overfit: Red"] = "Red Pollen ×1.25 · Capacity ×0.9",
-	["Overfit: White"] = "White Pollen ×1.25 · Convert Rate ×0.9",
-	["Sharpen"] = "Bee Attack ×1.2 · Capacity ×0.9",
-	["APM"] = "Focus → tool speed and pollen ×1.03 (20s, ten stacks)",
-	["Blue Screen"] = "Blue Boost → attack and blue bee attack ×1.03 (15s, ten stacks)",
-	["Crypto"] = "cogs/round +3 · Pollen ×0.8 · Capacity ×0.8",
-	["Commit"] = "Crit Chance +5% · Instant Conversion -10% · Instant Red Conversion -10% · Instant White Conversion -10%",
-	["Multithread"] = "Combat permits all ability tokens · −1 cog/round",
-	["Nullify"] = "Crit Power ×1.5 · Pollen ×0.8",
-	["Outsource"] = "Bee Gather Pollen ×1.5 · Tool Pollen ×0.85",
-	["RAM"] = "Capacity +75,000 · cogs/round +1",
-	["Router"] = "Strawberry pollen ×1.3 · Spider pollen ×1.3 · Bamboo pollen ×1.3 · Pineapple pollen ×1.3",
-	["Saturate"] = "Blue Bee Attack ×1.25 · Colorless Bee Attack ×1.25 · Red Bee Attack ×0.8",
-	["SSD: Blue"] = "Blue Field Capacity ×2 · Blue Bee Convert Rate ×1.5 · Crit Chance -3%",
-	["SSD: Red"] = "Red Field Capacity ×2 · Red Bee Convert Rate ×1.5 · Bomb Pollen ×0.75",
-	["SSD: White"] = "White Field Capacity ×2 · Colorless Bee Convert Rate ×1.5 · Bee Attack ×0.8",
-	["Subscribe"] = "cogs/round +1 · Event Bee Pollen ×1.1",
-	["Virus"] = "Bee Attack +1 · Crit Chance +1% · Pollen ×0.9",
-	["VPN"] = "Dodge Chance +10%",
-	["beeBay"] = "Bee choices +1 · cogs/round +1",
-	["Bandwidth"] = "Convert Rate At Hive ×1.25 · Mark Ability Pollen ×1.1 · Crimson and Cobalt Ability Pollen ×3",
-	["Base-15"] = "Cactus pollen ×1.25 · Pumpkin pollen ×1.25 · Pine Tree Forest Pollen ×1.25 · Rose pollen ×1.25",
-	["Client-Side"] = "Move speed ×1.25 · Tool Pollen ×1.25 · Convert Rate ×0.75",
-	["Demarcate"] = "Marks → crit power ×1.03 (15s, ten stacks)",
-	["F5"] = "Quest Reroll +1 · cogs/round -3",
-	["Fission"] = "Bomb Pollen ×4 · cogs/round +1 · Bee Attack +1 · Pollen ×0.75",
-	["FOV"] = "Upgrade choices +1 · crit chance −2%",
-	["Furnace"] = "Flame Pollen ×1.5 · Flame Duration ×1.5 · Flame Damage ×1.5 · cogs/round -4",
-	["HDD"] = "Capacity ×3 · Convert Rate at Hive ×4 · Convert Rate ×0.5 · Instant Conversion ×0 · Goo Conversion ×0.5",
-	["Virtual Pet"] = "Bee speed +10% · Scratch Pollen ×1.5 · Fetch Pollen ×3",
-	["RGB"] = "Crit Chance +1% · Flame Pollen ×1.25 · Bubble Pollen ×1.25 · Bee Gather Pollen ×0.8",
-	["Synchronize"] = "Bomb power ×1.2 · permanent matching bomb sync with Crimson / Cobalt",
-	["Torrent"] = "Instant Conversion +10% · Tornado Pollen ×1.5 · Beamstorm Pollen ×1.5",
-	["Trojan"] = "Bee Attack ×1.25 · Bee speed -10%",
-	["Network"] = "Mark Duration ×1.25 · Convert Rate ×1.5 · Bee Attack ×0.75",
-	["White Noise"] = "White Pollen ×1.1 · Buzz Bomb Pollen ×1.5 · cogs/round -1",
-	["Bluetooth"] = "Blue Bee Attack ×2 · Blue Pollen ×1.25",
-	["Bruteforce"] = "Super-Crit Chance +6% · Red Pollen ×1.25",
-	["Codec"] = "Instant Conversion +20% · Attack ×0.8",
-	["Corrupt"] = "Ability Duplication Chance +1% · Duped Ability Pollen ×2",
-	["Fluid Simulation"] = "Goo ×1.25 · White Pollen ×1.25",
-	["Optimize"] = "Pollen ×1.1 · Convert Rate ×1.1 · Capacity ×1.1",
-	["Overclock"] = "Bee speed +10% · Bee Ability Rate +10% · Capacity ×0.75",
-	["Pseudo-RNG"] = "Crit Chance +3% · Super-Crit Power ×1.25 · Clover pollen ×2",
-	["Reboot"] = "Quest Reroll +1",
-	["Stack Overflow"] = "cogs/round +10 · Movespeed ×0.75 · Bee speed -25%",
-	["The Cloud"] = "Capacity ×2.5",
-	["Wifi"] = "Stump pollen ×1.5 · Mountain Top pollen ×1.5 · Coconut pollen ×1.5 · Pepper Patch Pollen ×1.5",
-	["Equalize"] = "Bee Attack +1 · Ungifted Bee Attack ×1.25",
-	["Dynamo"] = "Bomb Pollen ×1.25 · Bee Gather Pollen ×0.9",
-	["Expansion"] = "Capacity ×1.25",
-	["GPU"] = "Pollen ×1.25 · cogs/round -4",
-	["Invert"] = "Red flower bubbles and blue flower flames collect ×4",
-	["NFT"] = "cogs/round +4 · Bee Attack -3",
-	["Inject"] = "Blue Bee Attack +2 · Colorless Bee Attack +1 · Impale Damage ×1.25",
-	["Malware"] = "Bee Attack +3 · Capacity ×0.75 · Convert Rate ×0.75",
-	["Normalize"] = "Pollen ×2 · Bee Attack ×2 · Crit Chance ×0",
-	["Pop-Up"] = "Bubble Pollen ×2 · Bubble Lifespan ×1.5 · Blue Bee Attack +3 · cogs/round -4",
-	["Proxy"] = "Haste → dodge +2% (20s, ten stacks)",
-	["Refractor"] = "Bee Ability Pollen ×1.1 · Convert Rate ×0.9",
-	["Respec: Blue"] = "Blue Pollen ×0.6 · White Pollen ×1.25 · Red Pollen ×1.25",
-	["Respec: Red"] = "Red Pollen ×0.6 · Blue Pollen ×1.25 · White Pollen ×1.25",
-	["Respec: White"] = "White Pollen ×0.6 · Blue Pollen ×1.25 · Red Pollen ×1.25",
+	["Botnet"] = "+25% Bee Gather Pollen\n+1 Cog per round",
+	["Credit"] = "+2 Cogs per round",
+	["Defragment"] = "×1.5 Capacity\n×0.9 Critical Power",
+	["Homepage"] = "×1.25 Pollen from Sunflower Field\n×1.25 Pollen from Dandelion Field\n×1.25 Pollen from Mushroom Field\n×1.25 Pollen from Blue Flower Field",
+	["Iterate"] = "×1.05 Pollen",
+	["Overfit: Blue"] = "×1.25 Blue Pollen\n×0.95 Move speed\n-5% Bee speed",
+	["Overfit: Red"] = "×1.25 Red Pollen\n×0.9 Capacity",
+	["Overfit: White"] = "×1.25 White Pollen\n×0.9 Convert Rate",
+	["Sharpen"] = "×1.2 Bee Attack\n×0.9 Capacity",
+	["APM"] = "Collecting a Focus token multiplies Tool Speed and Tool Pollen by 1.03 for 20 seconds. Stacks up to 10 times.",
+	["Blue Screen"] = "Collecting a Blue Boost token multiplies Attack and Blue Bee Attack by 1.03 for 15 seconds. Stacks up to 10 times.",
+	["Crypto"] = "+3 Cogs per round\n×0.8 Pollen\n×0.8 Capacity",
+	["Commit"] = "+5% Critical Chance\n-10% Instant Conversion\n-10% Instant Red Conversion\n-10% Instant White Conversion",
+	["Multithread"] = "Bees can generate all ability tokens during combat\n−1 Cog per round",
+	["Nullify"] = "×1.5 Critical Power\n×0.8 Pollen",
+	["Outsource"] = "×1.5 Bee Gather Pollen\n×0.85 Tool Pollen",
+	["RAM"] = "+75,000 Capacity\n+1 Cog per round",
+	["Router"] = "×1.3 Strawberry pollen\n×1.3 Spider pollen\n×1.3 Bamboo pollen\n×1.3 Pineapple pollen",
+	["Saturate"] = "×1.25 Blue Bee Attack\n×1.25 Colorless Bee Attack\n×0.8 Red Bee Attack",
+	["SSD: Blue"] = "×2 Blue Field Capacity\n×1.5 Blue Bee Convert Rate\n-3% Critical Chance",
+	["SSD: Red"] = "×2 Red Field Capacity\n×1.5 Red Bee Convert Rate\n×0.75 Bomb Pollen",
+	["SSD: White"] = "×2 White Field Capacity\n×1.5 Colorless Bee Convert Rate\n×0.8 Bee Attack",
+	["Subscribe"] = "+1 Cog per round\n×1.1 Event Bee Pollen",
+	["Virus"] = "+1 Bee Attack\n+1% Critical Chance\n×0.9 Pollen",
+	["VPN"] = "+10% Dodge Chance",
+	["beeBay"] = "+1 Bee choices\n+1 Cog per round",
+	["Bandwidth"] = "×1.25 Convert Rate At Hive\n×1.1 Mark Ability Pollen\n×3 Crimson and Cobalt Ability Pollen",
+	["Base-15"] = "×1.25 Cactus pollen\n×1.25 Pumpkin pollen\n×1.25 Pine Tree Forest Pollen\n×1.25 Rose pollen",
+	["Client-Side"] = "×1.25 Move speed\n×1.25 Tool Pollen\n×0.75 Convert Rate",
+	["Demarcate"] = "Collecting a Mark token multiplies Critical Power by 1.03 for 15 seconds. Stacks up to 10 times.",
+	["F5"] = "+1 Quest Reroll\n-3 Cogs per round",
+	["Fission"] = "×4 Bomb Pollen\n+1 Cog per round\n+1 Bee Attack\n×0.75 Pollen",
+	["FOV"] = "+1 Upgrade choices\n−2% Critical chance",
+	["Furnace"] = "×1.5 Flame Pollen\n×1.5 Flame Duration\n×1.5 Flame Damage\n-4 Cogs per round",
+	["HDD"] = "×3 Capacity\n×4 Convert Rate at Hive\n×0.5 Convert Rate\n×0 Instant Conversion\n×0.5 Goo Conversion",
+	["Virtual Pet"] = "+10% Bee speed\n×1.5 Scratch Pollen\n×3 Fetch Pollen",
+	["RGB"] = "+1% Critical Chance\n×1.25 Flame Pollen\n×1.25 Bubble Pollen\n×0.8 Bee Gather Pollen",
+	["Synchronize"] = "×1.2 Bomb power\npermanent matching bomb sync with Crimson / Cobalt",
+	["Torrent"] = "+10% Instant Conversion\n×1.5 Tornado Pollen\n×1.5 Beamstorm Pollen",
+	["Trojan"] = "×1.25 Bee Attack\n-10% Bee speed",
+	["Network"] = "×1.25 Mark Duration\n×1.5 Convert Rate\n×0.75 Bee Attack",
+	["White Noise"] = "×1.1 White Pollen\n×1.5 Buzz Bomb Pollen\n-1 Cog per round",
+	["Bluetooth"] = "×2 Blue Bee Attack\n×1.25 Blue Pollen",
+	["Bruteforce"] = "+6% Super-Critical Chance\n×1.25 Red Pollen",
+	["Codec"] = "+20% Instant Conversion\n×0.8 Attack",
+	["Corrupt"] = "+1% Ability Duplication Chance\n×2 Duped Ability Pollen",
+	["Fluid Simulation"] = "×1.25 Goo\n×1.25 White Pollen",
+	["Optimize"] = "×1.1 Pollen\n×1.1 Convert Rate\n×1.1 Capacity",
+	["Overclock"] = "+10% Bee speed\n+10% Bee Ability Rate\n×0.75 Capacity",
+	["Pseudo-RNG"] = "+3% Critical Chance\n×1.25 Super-Critical Power\n×2 Clover pollen",
+	["Reboot"] = "+1 Quest Reroll",
+	["Stack Overflow"] = "+10 Cogs per round\n×0.75 Movespeed\n-25% Bee speed",
+	["The Cloud"] = "×2.5 Capacity",
+	["Wifi"] = "×1.5 Stump pollen\n×1.5 Mountain Top pollen\n×1.5 Coconut pollen\n×1.5 Pepper Patch Pollen",
+	["Equalize"] = "+1 Bee Attack\n×1.25 Ungifted Bee Attack",
+	["Dynamo"] = "×1.25 Bomb Pollen\n×0.9 Bee Gather Pollen",
+	["Expansion"] = "×1.25 Capacity",
+	["GPU"] = "×1.25 Pollen\n-4 Cogs per round",
+	["Invert"] = "×4 Pollen from bubbles on red flowers and flames on blue flowers",
+	["NFT"] = "+4 Cogs per round\n-3 Bee Attack",
+	["Inject"] = "+2 Blue Bee Attack\n+1 Colorless Bee Attack\n×1.25 Impale Damage",
+	["Malware"] = "+3 Bee Attack\n×0.75 Capacity\n×0.75 Convert Rate",
+	["Normalize"] = "×2 Pollen\n×2 Bee Attack\n×0 Critical Chance",
+	["Pop-Up"] = "×2 Bubble Pollen\n×1.5 Bubble Lifespan\n+3 Blue Bee Attack\n-4 Cogs per round",
+	["Proxy"] = "Collecting a Haste token grants +2% Dodge Chance for 20 seconds. Stacks up to 10 times.",
+	["Refractor"] = "×1.1 Bee Ability Pollen\n×0.9 Convert Rate",
+	["Respec: Blue"] = "×0.6 Blue Pollen\n×1.25 White Pollen\n×1.25 Red Pollen",
+	["Respec: Red"] = "×0.6 Red Pollen\n×1.25 Blue Pollen\n×1.25 White Pollen",
+	["Respec: White"] = "×0.6 White Pollen\n×1.25 Blue Pollen\n×1.25 Red Pollen",
 }
 effects.Refactor = effects.Refractor
 local function tiers(rows)
@@ -6483,6 +6474,28 @@ function E.groups(api, names)
 		end, id, true)
 	end, "Material Round Groups", true)
 end
+-- Keep the displayed game text intact, including line breaks.
+function E.captureUpgrade(screen,cache)
+	if not screen or not screen.Visible then return end
+	local buttons = screen:FindFirstChild("ButtonFrame")
+	if not buttons then return end
+	for _,card in ipairs(buttons:GetChildren()) do
+		local title = card:FindFirstChild("TextTitle")
+		if not title or not card.Visible or not title.Visible then continue end
+		local name = title.ContentText or title.Text
+		name = name:match("%[([^%]]+)%]") or name:match("^%s*(.-)%s+LVL") or name
+		if name == "Refractor" then name = "Refactor" end
+		if not name or not effects[name] then continue end
+		for _,node in ipairs(card:GetDescendants()) do
+			local key = node.Name:lower()
+			if node:IsA("TextLabel") and node.Visible and (key:find("desc",1,true) or key=="textinfo" or key=="effect" or key=="texteffect") then
+				local text = node.ContentText
+				if text and text:find("%S") and text ~= "Label" then cache[name] = text break end
+			end
+		end
+	end
+end
+
 function E.upgradeRows(api,names)
 	local cfg = api.env.config.rbc
 	local grades = upgradeGrades[cfg.preset] or {}
@@ -6491,9 +6504,10 @@ function E.upgradeRows(api,names)
 	local rows = {}
 	for i,name in ipairs(names) do
 		local grade = grades[name]
+		local live = api.env.upgradeText and api.env.upgradeText[name]
 		rows[i] = {
 			id=name, grade=grade, color=grade and Color3.fromHex(colors[grade]),
-			tip=effects[name] or "No description available.", hint=cfg.preset == "Blue" and blueHints[name] or nil,
+			original=live ~= nil, tip=live or effects[name] or "No description available.", hint=cfg.preset == "Blue" and blueHints[name] or nil,
 			managed=table.find(income,name) ~= nil,
 		}
 	end
@@ -6577,7 +6591,10 @@ function E.upgrades(api,names)
 		row.tile.BackgroundTransparency = 0.79
 		local y = 0
 		local function note(text,accent)
-			local size = 23*math.ceil(#text*9/width)+8
+			local size = 8
+			for line in (text.."\n"):gmatch("(.-)\n") do
+				size += 24*math.max(1,math.ceil(#line*10/width))
+			end
 			w:label(detail,text,0,y,width,size,"Body",accent and "Accent" or "Muted").TextWrapped = true
 			y += size+4
 		end
@@ -6587,6 +6604,8 @@ function E.upgrades(api,names)
 			badge.TextColor3 = row.color
 		end
 		y += 40
+		w:label(detail,row.original and "In-game description" or "Effect summary",0,y,width,24,"Caption","Accent")
+		y += 24
 		note(row.tip)
 		if row.hint then note(row.hint,true) end
 		w:box(detail,0,y,width,1,nil,"Muted",0.76)
@@ -6653,10 +6672,11 @@ function E.upgrades(api,names)
 	for _,row in ipairs(list) do
 		local tile = w:box(sc,0,0,span,44,11,"Accent",1)
 		row.tile = tile
+		w:RowHover(tile)
 		local grade = w:label(tile,row.grade or "·",0,0,38,44,"SectionTitle","Muted","Center")
 		if row.color then grade.TextColor3 = row.color end
 		w:label(tile,row.id,40,0,span-112,44,"Body")
-		w:button(tile,0,0,span-68,44,function() show(row,true) end,10)
+		w:button(tile,0,0,span-68,44,function() show(row,true) end,10,true)
 		if row.managed then
 			w:label(tile,"Income",span-68,0,66,44,"Caption","Accent","Center")
 		else
@@ -6856,34 +6876,135 @@ local function suffix(desc, op)
 	end
 	return op == "Mul" and "x" or "+"
 end
-function E.cogList(api, sc, y, a)
-	local w, cfg = api.window, api.env.config.amulet
+local cogTips = {
+	Red = {"mark ability pollen","mark pollen","pollen","super-crit power","bee attack"},
+	Blue = {"blue pollen","bubble pollen"},
+}
+function E.cogHeader(api,bar,width,tier,i)
+	local w,cfg = api.window,api.env.config.amulet
 	local colors = {"D1936E","B7CAD6","F3C750","65D7FD","B79AF5"}
-	for i,tier in ipairs({"Bronze","Silver","Gold","Diamond","Supreme"}) do
-		local row = w:box(sc,0,y+(i-1)*59,a,53,12,"Surface",0.38)
-		w:RowHover(row)
-		local icon = w:label(row,"⚙",5,0,41,53,"SectionTitle","Accent","Center")
-		icon.TextColor3 = Color3.fromHex(colors[i])
-		icon.TextSize = 28
-		w:label(row,tier,52,0,a-162,53,"Body")
-		w:label(row,"Stats ›",a-133,0,64,53,"Caption","Accent")
-		w:button(row,0,0,a-68,53,function() E.amulet(api,"Cog Amulet","rbc",nil,tier) end,10,true)
-		w:Toggle(row,a-57,13,function()
-			return (cfg.cogtiers or {})[tier] == true
-		end,function(value)
-			local before = cfg.cogtiers
-			cfg.cogtiers = table.clone(before or {})
-			cfg.cogtiers[tier] = value
-			if not pcall(api.env.save) then cfg.cogtiers = before w:Notify("Could not save tier") end
-		end)
-	end
-	return 295
+	local icon = w:label(bar,"⚙",4,0,40,42,"SectionTitle","Accent","Center")
+	icon.TextColor3 = Color3.fromHex(colors[i])
+	icon.TextSize = 26
+	w:label(bar,tier,48,0,width-160,42,"SectionTitle")
+	w:Toggle(bar,width-58,8,function() return (cfg.cogtiers or {})[tier] == true end,function(value)
+		local old = cfg.cogtiers
+		cfg.cogtiers = table.clone(old or {})
+		cfg.cogtiers[tier] = value
+		if not pcall(api.env.save) then cfg.cogtiers = old w:Notify("Could not save tier") end
+	end)
+	return 68
 end
-function E.amulet(api, title, key, fixed, selected)
+
+function E.cogStats(api,sc,y,a,tier)
+	local w,cfg = api.window,api.env.config.amulet
+	local ok,data = pcall(api.env.amulets)
+	local pools = ok and type(data)=="table" and data[tier.." Cog Amulet"]
+	if sc.Parent == nil and sc.IsA then return 0 end
+	if not pools then
+		w:label(sc,"Stats unavailable. Reopen this tab to retry.",6,y,a-12,52,"Description").TextWrapped=true
+		return 56
+	end
+	local start = y
+	local preset = api.env.config.rbc.preset
+	local compact = a < 540
+	for i,pool in ipairs(pools) do
+		local id = "P"..i
+		local choices = {}
+		for _,entry in ipairs(pool.Pool or {pool}) do
+			local title = entry.Desc:match("%s(.+)") or entry.Desc
+			local rank = table.find(cogTips[preset] or {},title:lower())
+			table.insert(choices,{entry=entry,title=title,rank=rank,index=#choices+1})
+		end
+		table.sort(choices,function(x,z)
+			if x.rank == z.rank then return x.index < z.index end
+			return (x.rank or 99) < (z.rank or 99)
+		end)
+		local limit = pool.Select or 1
+		if #choices > 1 then
+			w:label(sc,"Pool "..i.."   ·   Choose "..limit.." of "..#choices,8,y,a-16,32,"Caption","Muted")
+			y += 32
+		end
+		for j,choice in ipairs(choices) do
+			local entry = choice.entry
+			local key = suffix(entry.Desc,entry.Op).." "..choice.title
+			local lo,hi = entry.Value[1],entry.Value[2] or entry.Value[1]
+			local function read()
+				local saved = (cfg.cogpools or {})[tier] or {}
+				return (saved[id] or {})[key] or {false,false,lo}
+			end
+			local function store(index,value)
+				local before = cfg.cogpools
+				local nextPools = table.clone(before or {})
+				local t = table.clone(nextPools[tier] or {})
+				local group = table.clone(t[id] or {})
+				local v = table.clone(read())
+				v[index] = value
+				if index == 1 and not value then v[2] = false end
+				if index == 2 and value then v[1] = true end
+				group[key],t[id],nextPools[tier] = v,group,t
+				cfg.cogpools = nextPools
+				if not pcall(api.env.save) then
+					cfg.cogpools = before
+					w:Notify("Could not save stat")
+				end
+			end
+			local height = compact and 89 or 54
+			local card = w:box(sc,0,y,a,height,11,"Surface",0.5)
+			local optional = #choices>limit or (entry.Chance or pool.Chance or 1) ~= 1
+			local titleWidth = compact and a-76 or math.floor(a*0.34)
+			local title = w:label(card,choice.title,11,0,titleWidth-12,choice.rank and 30 or 48,"Body")
+			title.TextWrapped = not choice.rank
+			w:Tooltip(title,key)
+			if choice.rank then
+				local mark = #choices>1 and "#"..j or "Recommended"
+				w:label(card,preset.." · "..mark,11,26,titleWidth-12,21,"Caption","Accent")
+			end
+			local required
+			local render = w:Toggle(card,a-58,compact and 11 or 14,function() return read()[1] end,function(on)
+				store(1,on)
+				if required then required.Text = read()[2] and "Must" or "Any" end
+			end)
+			local right = compact and a-8 or a-72
+			local line = compact and 66 or 27
+			if optional then
+				right -= 65
+				required = w:Action(card,read()[2] and "Must" or "Any",right,line-16,62,function()
+					store(2,not read()[2])
+					required.Text = read()[2] and "Must" or "Any"
+					render(read()[1])
+				end,false,32)
+				w:Tooltip(required,"Must requires this stat. Any allows another selected stat in this pool.")
+			end
+			local label = w:label(card,"",right-86,line-16,78,32,"Caption","Accent","Right")
+			local function update(n)
+				label.Text = if key:find("%%") then math.round(n*10000)/100 .. "%" else (entry.Op=="Mul" and "×" or "")..tostring(n)
+			end
+			update(read()[3])
+			if hi>lo then
+				local x = compact and 16 or titleWidth+16
+				local pending,redraw
+				redraw = w:Slider(card,x,line-3,right-x-98,lo,hi,entry.Resolution or 0.01,
+					function() return pending or read()[3] end,function(n)
+						pending = math.round(n*100000)/100000
+						update(pending)
+						w.afterDrag = function()
+							store(3,pending)
+							pending = nil
+							update(read()[3])
+							if redraw then redraw(read()[3]) end
+						end
+					end)
+			end
+			y += height+5
+		end
+	end
+	return y-start
+end
+function E.amulet(api, title, key, fixed)
 	local cfg = api.env.config.amulet
 	local tk, pk = key .. "3", key .. "4"
 	local function read()
-		if selected then return {tier=selected, pools=(cfg.cogpools or {})[selected] or {}} end
 		return { tier = cfg[tk] or "Bronze", pools = cfg[pk] or {} }
 	end
 	local w = api.window
@@ -6895,12 +7016,6 @@ function E.amulet(api, title, key, fixed, selected)
 			return
 		end
 		form(api, fixed and title or tier .. " " .. title, read, function(t)
-			if selected then
-				local previous = cfg.cogpools
-				cfg.cogpools = table.clone(previous or {})
-				cfg.cogpools[selected] = t.pools
-				return function() cfg.cogpools = previous end
-			end
 			local tierBefore, poolsBefore = cfg[tk], cfg[pk]
 			cfg[tk] = t.tier
 			cfg[pk] = t.pools
@@ -6909,11 +7024,6 @@ function E.amulet(api, title, key, fixed, selected)
 				cfg[pk] = poolsBefore
 			end
 		end, function(f, t)
-			if selected and api.env.config.rbc.preset == "Red" then
-				f.section("Red · Mark pollen, pollen, super-crit power, bee attack")
-			elseif selected and api.env.config.rbc.preset == "Blue" then
-				f.section("Blue · Blue pollen and bubble pollen")
-			end
 			if tier ~= t.tier then
 				f.section("Apply replaces previous pools")
 				t.tier = tier
@@ -6938,10 +7048,6 @@ function E.amulet(api, title, key, fixed, selected)
 							t.pools[k] = saved
 						end,
 					})
-					if selected and not passive then
-						f.stat(name, proxy, lo, entry.Value[2] or lo, entry.Resolution or 0.01, hasChance or (pool.Select or 1)>1)
-						continue
-					end
 					f.toggle(name, proxy, 1)
 					if hasChance or (pool.Select or 1) > 1 then
 						f.toggle(
@@ -6957,8 +7063,7 @@ function E.amulet(api, title, key, fixed, selected)
 			end
 		end)
 	end
-	if selected then open(selected)
-	elseif fixed then
+	if fixed then
 		open(read().tier)
 	else
 		local tiers = { "Bronze", "Silver", "Gold", "Diamond" }
@@ -7345,6 +7450,14 @@ function V.page(api, w, v, f)
 		end
 		for _,g in ipairs(groups) do
 			local folded = g.row.collapsed
+			if not folded and g.row.content and not g.loaded then
+				g.loaded = true
+				g.height = g.row.content(g.body,a)
+				if not g.body.Parent then return end
+				g.body.Size = O(a,g.height)
+				g.body.Position = O(0,-g.height)
+				folded = g.row.collapsed
+			end
 			local size = folded and 0 or g.height
 			top += 7
 			move(g.bar,{Position=O(0,top)})
@@ -7371,8 +7484,9 @@ function V.page(api, w, v, f)
 			finish()
 			y = 0
 			local bar = w:box(sc,0,0,a,42,11,"Surface",0.22)
-			w:label(bar,row.group,14,0,a-60,42,"SectionTitle","Accent")
-			local arrow = w:box(bar,a-38,11,20,20)
+			local inset = row.header and row.header(bar,a) or 0
+			if not row.header then w:label(bar,row.group,14,0,a-60,42,"SectionTitle","Accent") end
+			local arrow = w:box(bar,a-38-inset,11,20,20)
 			for i,angle in ipairs({45,-45}) do
 				w:box(arrow,5,i == 1 and 6 or 12,11,2,1,"Accent").Rotation = angle
 			end
@@ -7381,10 +7495,11 @@ function V.page(api, w, v, f)
 			parent = w:box(clip,0,0,a,0)
 			group = {row=row,bar=bar,clip=clip,body=parent,arrow=arrow}
 			table.insert(groups,group)
-			w:button(bar,0,0,a,42,function()
+			w:RowHover(bar)
+			w:button(bar,0,0,a-inset,42,function()
 				row.collapsed = not row.collapsed
 				layout(true)
-			end,11)
+			end,11,true)
 		elseif row.inline then
 			y += row.inline(parent, y, a)
 		elseif row.d then
@@ -7435,7 +7550,7 @@ local Host = (function()
 -- App host. All data services come from release, no profile IO in the renderer.
 return function(api, logger)
 	local logs = {}
-	local widget, sc, button
+	local widget, sc
 	function api.PushLog(text, color)
 		table.insert(logs, { text, color })
 		if #logs > 30 then
@@ -7488,29 +7603,30 @@ return function(api, logger)
 		end
 		return Vector2.zero, Vector2.zero
 	end
-	function api.Mobile(on)
-		api.mobile = on
-		local w = api.window
-		if not w or w.dead then
-			return
-		end
-		if on and not button then
-			button = w:glass(w.gui, 10, 10, 80, 44, 15, "Glass", "Panel", 0.06)
-			button.Name = "Button"
-			button.ZIndex = 6
-			w:label(button, "KARTA", 0, 0, 80, 44, "ControlLabel", nil, "Center")
-			w:button(button, 0, 0, 80, 44, function()
-				w.root.Visible = not w.root.Visible
-			end)
-		end
-		if button then
-			button.Visible = on
-		end
-	end
 	local mount = api.Mount
 	function api.Mount()
 		local w = mount()
-		api.Mobile(api.mobile or false)
+		local ok,screen = pcall(api.env.upgradeScreen or function() end)
+		if ok and screen then
+			local queued = false
+			local function refresh()
+				if queued or not screen.Visible then return end
+				queued = true
+				task.defer(function()
+					queued = false
+					if not w.dead then api.editors.captureUpgrade(screen,api.env.upgradeText) end
+				end)
+			end
+			local function watch(node)
+				if node:IsA("TextLabel") then
+					w:listen(node:GetPropertyChangedSignal("ContentText"),refresh)
+				end
+			end
+			w:listen(screen:GetPropertyChangedSignal("Visible"),refresh)
+			w:listen(screen.DescendantAdded,function(node) watch(node) refresh() end)
+			for _,node in ipairs(screen:GetDescendants()) do watch(node) end
+			refresh()
+		end
 		logger.toggle(logger.visible or false)
 		return w
 	end
@@ -7652,6 +7768,7 @@ local function amulets()
     return state.amulets
 end
 ui=Bridge(UI,{screen=ScreenGui,config=cfg,save=saveConfig,image=image,hive=hive,stats=stats,beeColor=function(name) return faceColors[name] end,
+    upgradeText={},upgradeScreen=function() return state.rbc.frame.MainFrame.Box.UpgradeSelectScreen end,
     incomeUpgrades=function() return state.rbc.cogupgrades end,
     manifest=manifest,format=formatNumber,amulets=amulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
 Host(ui,logger)
@@ -63897,7 +64014,7 @@ do
 		frame = localPlayer.PlayerGui.ScreenGui.RoboBearPrompt,
 		challenge = localPlayer.PlayerGui.ScreenGui.ChallengeInfo.RBChallengeInfo,
 		BuyDrives = function()
-			local ready = rbc.CanPrepare
+			local function ready() return cfg.rbc.autobuydrives == true and rbc.CanPrepare() end
 			local shop = Vector3.new(-473, 61, 111)
 			local expectedBalance
 			-- Four stacks of five. Never repeat an unconfirmed purchase.
@@ -69114,6 +69231,7 @@ which bees and get all 3 targets if
 				end
 
 				rbcFolder.Group("Drives")
+				rbcFolder.AddSwitch("Auto Buy Drives", nil, "rbc", "autobuydrives", {Tooltip="Spend Cogs on selected Drive colors before the challenge. Configure Drives also controls their use during rounds."})
 
 				if not cfg.rbc.usedrives then
 					cfg.rbc.usedrives = { Blue = true, Red = true, White = true, Glitched = true }
@@ -69287,7 +69405,6 @@ which bees and get all 3 targets if
 				rbcAmuletFolder.Group("Replacement rules")
 				rbcAmuletFolder.AddSwitch("Auto Cog Amulet", nil, "amulet", "rbc", {Tooltip="Only replace if every old stat is retained and at least one improves. Missing rules keep the old amulet."})
 				rbcAmuletFolder.AddSwitch("Always keep old", nil, "amulet", "rbc2", {Tooltip="Reject all new Cog Amulets. Disable to compare selected tiers."})
-				rbcAmuletFolder.Group("Eligible tiers")
 				rbcAmuletFolder.AddAmuletModal("Cog Amulet", "rbc")
 				rbcAmuletFolder.Toggle(true, true)
 			end
@@ -69802,10 +69919,6 @@ which bees and get all 3 targets if
 						controls.Farming.Refresh()
 					end
 				end, "misc", "farmmultiplefields")
-
-				Debug.AddSwitch("Mobile Toggle Button", function(n)
-					ui.Mobile(n)
-				end, "misc", "mobiletoggle")
 
 				Debug.AddSwitch("Show Atlas Console", function(n)
 					logger.toggle(n)

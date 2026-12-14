@@ -1,7 +1,7 @@
 -- App host. All data services come from release, no profile IO in the renderer.
 return function(api, logger)
 	local logs = {}
-	local widget, sc, button
+	local widget, sc
 	function api.PushLog(text, color)
 		table.insert(logs, { text, color })
 		if #logs > 30 then
@@ -54,29 +54,30 @@ return function(api, logger)
 		end
 		return Vector2.zero, Vector2.zero
 	end
-	function api.Mobile(on)
-		api.mobile = on
-		local w = api.window
-		if not w or w.dead then
-			return
-		end
-		if on and not button then
-			button = w:glass(w.gui, 10, 10, 80, 44, 15, "Glass", "Panel", 0.06)
-			button.Name = "Button"
-			button.ZIndex = 6
-			w:label(button, "KARTA", 0, 0, 80, 44, "ControlLabel", nil, "Center")
-			w:button(button, 0, 0, 80, 44, function()
-				w.root.Visible = not w.root.Visible
-			end)
-		end
-		if button then
-			button.Visible = on
-		end
-	end
 	local mount = api.Mount
 	function api.Mount()
 		local w = mount()
-		api.Mobile(api.mobile or false)
+		local ok,screen = pcall(api.env.upgradeScreen or function() end)
+		if ok and screen then
+			local queued = false
+			local function refresh()
+				if queued or not screen.Visible then return end
+				queued = true
+				task.defer(function()
+					queued = false
+					if not w.dead then api.editors.captureUpgrade(screen,api.env.upgradeText) end
+				end)
+			end
+			local function watch(node)
+				if node:IsA("TextLabel") then
+					w:listen(node:GetPropertyChangedSignal("ContentText"),refresh)
+				end
+			end
+			w:listen(screen:GetPropertyChangedSignal("Visible"),refresh)
+			w:listen(screen.DescendantAdded,function(node) watch(node) refresh() end)
+			for _,node in ipairs(screen:GetDescendants()) do watch(node) end
+			refresh()
+		end
 		logger.toggle(logger.visible or false)
 		return w
 	end

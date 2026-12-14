@@ -462,6 +462,10 @@ gameApi.Event=function(_,_,_,item)
 end
 stock.BlueDrive,stock.RedDrive,stock.Cog=1,0,150
 rbc.BuyDrives()
+eq(#orders,0)
+eq(stock.Cog,150)
+cfg.rbc.autobuydrives=true
+rbc.BuyDrives()
 eq(table.concat(orders,","),"Red,Blue,Red")
 eq(stock.Cog,0)
 stock.Cog=200
@@ -1288,27 +1292,20 @@ do
 		button=function(_,_,_,_,_,_,fn) table.insert(actions,fn) end,
 		Toggle=function(_,_,_,_,get,set) table.insert(toggles,set) end}
 	local api={window=w,env={config={rbc={preset="Blue"},amulet=amulet},save=function() end,amulets=function() return data end}}
-	eq(E.cogList(api,{},0,430),295)
-	eq(#actions,5)
+	for i,tier in ipairs(tiers) do E.cogHeader(api,{},430,tier,i) end
 	eq(#toggles,5)
 	toggles[4](true)
 	eq(amulet.cogtiers.Diamond,true)
 	eq(amulet.cogtiers.Bronze,nil)
-	local backup=form
-	local minimum=0.06
-	form=function(_,title,read,write,build)
-		local t=read()
-		build({section=function() end,stat=function(name,v)
-			eq(name,"+% Pollen")
-			v[1]=true
-			v[3]=minimum
-		end},t)
-		write(t)
+	local slider
+	w.Slider=function(_,_,_,_,size,_,_,_,get,set) assert(size>0) slider=set end
+	w.Tooltip=function() end
+	for _,tier in ipairs({"Diamond","Supreme"}) do
+		E.cogStats(api,{},0,tier=="Diamond" and 288 or 720,tier)
+		toggles[#toggles](true)
+		slider(tier=="Diamond" and 0.06 or 0.09)
+		w.afterDrag()
 	end
-	actions[4]()
-	minimum=0.09
-	actions[5]()
-	form=backup
 	eq(amulet.cogpools.Diamond.P1["+% Pollen"][3],0.06)
 	eq(amulet.cogpools.Supreme.P1["+% Pollen"][3],0.09)
 	eq(cogBetter("+6% Pollen","+8% Pollen",amulet.cogpools.Diamond,data["Diamond Cog Amulet"]),true)
@@ -1320,7 +1317,7 @@ do
 	local view = {width=640,height=330,rows={}}
 	local menu = {rows={{group="A"},{d={id="a"}},{group="B",collapsed=true},{d={id="b"}}}}
 	local w = {
-		scale={Scale=1}, glass=function() return {} end, Scroll=function() return sc end,
+		RowHover=function() end,scale={Scale=1}, glass=function() return {} end, Scroll=function() return sc end,
 		box=function(_,parent) return {Parent=parent} end, label=function() return {} end,
 		button=function(_,parent,x,y,width,height,click) table.insert(callbacks,click) end,
 		Setting=function(_,parent,id,x,y) return {Parent=parent,Position={Y={Offset=y}}} end,
@@ -1343,6 +1340,17 @@ do
 	eq(second.Parent.Parent.Size.y,48)
 	eq(view.rows.b,second)
 	eq(#callbacks,2)
+	local loads=0
+	local group={group="Gold",collapsed=true,content=function() loads+=1 return 219 end}
+	V.page({registry={}},w,{width=640,height=330,rows={}},{rows={group}})
+	eq(loads,0)
+	callbacks[3]()
+	eq(loads,1)
+	eq(sc.CanvasSize.y,275)
+	callbacks[3]()
+	eq(sc.CanvasSize.y,56)
+	callbacks[3]()
+	eq(loads,1)
 end
 do
 	-- Drive the actual overlay callbacks with fake controls at all three window sizes.
@@ -1368,6 +1376,7 @@ do
 			return {Parent=parent}
 		end
 		function w:icon() end
+		function w:RowHover() end
 		function w:label(parent,text,x,y,a,h,role,_,align,edit)
 			assert(a>0 and h>0)
 			if parent.Parent == scrolls[1] and x==40 then rows[text]=parent end
@@ -1437,5 +1446,49 @@ do
 		actions["‹  Back"]()
 		eq(closed,true)
 	end
+end
+do
+	local card={Visible=true,FindFirstChild=function() return {Text="[Homepage] LVL 2",Visible=true} end,
+		GetDescendants=function() return {{Name="TextDesc",ContentText="First line\nSecond line",Visible=true,IsA=function() return true end}} end}
+	local screen={Visible=false,FindFirstChild=function() return {GetChildren=function() return {card} end} end}
+	local cache={}
+	E.captureUpgrade(screen,cache)
+	eq(cache.Homepage,nil)
+	screen.Visible=true
+	E.captureUpgrade(screen,cache)
+	local rows=E.upgradeRows({env={config={rbc={preset="Red"}},upgradeText=cache}},{"Homepage","Demarcate"})
+	eq(cache.Homepage,"First line\nSecond line")
+	for _,row in ipairs(rows) do
+		eq(row.original,row.id=="Homepage")
+		if row.original then eq(row.tip,cache.Homepage) end
+	end
+end
+do
+	local restore,finish
+	local root={Position="moved"}
+	local w={W=864,scale={Scale=1},glass=function() return {} end,icon=function() end,
+		button=function(_,_,_,_,_,_,fn) restore=fn end,Close=function() end,
+		duration=function(_,t) return t==0 and 0 or 0.21 end,
+		animate=function(_,obj,props) for k,v in pairs(props) do obj[k]=v end end}
+	local icon=mountLauncher(w,root,{}, {delay=function(_,fn) finish=fn end})
+	eq(icon.Visible,false)
+	w:Minimize(true)
+	eq(root.Interactable,false)
+	finish()
+	eq(root.Visible,false)
+	eq(icon.Visible,true)
+	restore()
+	finish()
+	eq(root.Visible,true)
+	eq(root.Position,"moved")
+	eq(root.Interactable,true)
+	eq(w.scale.Scale,1)
+	eq(icon.Visible,false)
+	w:Minimize(true)
+	local late=finish
+	w:Minimize(false,true)
+	late()
+	eq(root.Visible,true)
+	eq(icon.Visible,false)
 end
 return count

@@ -317,6 +317,7 @@ end)()
 local Icons = (function()
 	-- Local vector artwork in a 20-unit viewBox.
 	local shapes = {
+		Map = "1 4 7 1 13 4 19 1 19 16 13 19 7 16 1 19 1 4;7 1 7 16;13 4 13 19",
 		Home = "2 9 10 2 18 9 18 18 12 18 12 12 8 12 8 18 2 18 2 9",
 		Sprout = "10 19 10 10 6 10 3 8 2 5 2 2 6 2 9 4 10 7 10 14 14 14 17 12 18 9 18 7 15 7 12 8 10 11",
 		Combat = "3 18 17 3 11 3;17 3 17 9;2 12 8 18",
@@ -2170,7 +2171,7 @@ local Workspace = (function()
 				return prev
 			end
 			w:Close()
-			if w.minimized then
+			if w.minimized and prev then
 				w:Minimize(false)
 			end
 			local direction = prev and (prev.tab > tab or prev.tab == tab and prev.section > section) and -1 or 1
@@ -2266,7 +2267,7 @@ local Workspace = (function()
 					end
 				end
 				nav.Position = O(direction * 17, 0)
-				w:animate(nav, { Position = O(0, 0), GroupTransparency = 0 }, "Expressive")
+				w:animate(nav, { Position = O(0, 0), GroupTransparency = 0 }, "Entrance")
 			end
 			w.tab = tab
 			for i, item in parts do
@@ -2360,14 +2361,7 @@ local Workspace = (function()
 				prev.frame.ZIndex = 1
 			end
 			if view.frame.GroupTransparency > 0.98 then
-				view.frame.Position = O(direction * 26, w.top + 4)
-			end
-			if not prev or prev.tab ~= tab then
-				local spring = view.host:FindFirstChildOfClass("UIScale") or make("UIScale", view.host)
-				if view.frame.GroupTransparency > 0.9 then
-					spring.Scale = 0.983
-				end
-				w:animate(spring, { Scale = 1 }, "Expressive")
+				view.frame.Position = O(direction * 18, w.top)
 			end
 			w:animate(view.frame, { Position = O(0, w.top), GroupTransparency = 0 }, "Entrance")
 			if view.resume then
@@ -2443,17 +2437,39 @@ local Workspace = (function()
 				x += a
 			end
 		end
-		function w:Minimize(value)
+		-- One themed restore target, outside the Roblox top bar and independent of window scale.
+		local anchor = UDim2.new(0,38,0.5,0)
+		local launcher = w:glass(gui,0,0,52,52,17,"Background","Panel",0.02)
+		launcher.Name = "RestoreKarta"
+		launcher.AnchorPoint = Vector2.new(0.5,0.5)
+		launcher.Position = anchor
+		launcher.ZIndex = 6
+		launcher.Visible = false
+		w:icon(launcher,"Map",10,10,32,"Accent")
+		w:button(launcher,0,0,52,52,function() w:Minimize(false) end,17)
+		local origin, targetScale, ticket = root.Position,1,0
+		function w:Minimize(value,instant)
+			if value == w.minimized and not instant then return end
 			w:Close()
+			ticket += 1
+			local id = ticket
+			if value and not w.minimized then origin = root.Position end
 			w.minimized = value
-			body.Visible = not value
-			dock.Visible = not value
-			contours.Visible = not value
-			w:animate(root, { Size = O(w.W, value and 90 or w.H) }, "Expressive")
-			if not value and w.current then
-				w.current.frame.GroupTransparency = 1
-				w:animate(w.current.frame, { GroupTransparency = 0 }, "Entrance")
+			w.drag = nil
+			local motion = instant and 0 or "Normal"
+			local duration = w:duration(motion)
+			root.Visible = true
+			root.Interactable = false
+			launcher.Visible = false
+			w:animate(root,{Position=value and anchor or origin},motion)
+			w:animate(w.scale,{Scale=value and 50 / w.W or targetScale},motion)
+			local function finish()
+				if w.dead or ticket ~= id then return end
+				root.Visible = not value
+				root.Interactable = not value
+				launcher.Visible = value
 			end
+			if duration == 0 then finish() else task.delay(duration,finish) end
 		end
 		function w:resize()
 			local v = o.Viewport or gui.AbsoluteSize
@@ -2468,10 +2484,15 @@ local Workspace = (function()
 			local fit = math.min((v.X - 16) / W, (v.Y - 32) / H)
 			local base = math.min(1, fit * (mobile and 0.93 or 0.92))
 			local target = math.max(0.15, math.min(fit, base * w.appearance.Scale))
+			targetScale = target
 			if self.drag then
 				self.drag = nil
 			end
-			if w.W and w.W == W and w.H == H then
+			local folded = w.minimized
+			if folded then
+				origin = UDim2.fromScale(0.5,0.5)
+				w:Minimize(true,true)
+			elseif w.W and w.W == W and w.H == H then
 				w:animate(self.scale, { Scale = target }, "Normal")
 			else
 				self.scale.Scale = target
@@ -2550,8 +2571,8 @@ local Workspace = (function()
 			w.body = body
 			buildDock()
 			w:Show(tab)
-			if w.minimized then
-				w:Minimize(true)
+			if folded then
+				w:Minimize(true,true)
 			end
 		end
 		function w:SetDensity(mode)
@@ -2577,6 +2598,7 @@ local Workspace = (function()
 			if handled or input:GetFocusedTextBox() then
 				return
 			end
+			if w.minimized then return end
 			if key.KeyCode == Enum.KeyCode.K and input:IsKeyDown(Enum.KeyCode.LeftControl) then
 				w:CommandPalette()
 			elseif key.KeyCode == Enum.KeyCode.Tab and not w.popup then

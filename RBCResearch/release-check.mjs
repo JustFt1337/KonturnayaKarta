@@ -45,6 +45,10 @@ if (!bound.has("preset") || !uiBlock.includes('AddDropdown("Preset", { "Blue", "
     throw new Error("Missing RBC preset selector");
 console.log(keys.size + " RBC settings checked (" + bound.size + " direct bindings)");
 const views = readFileSync(new URL("../KartaUI/integration/Views.luau", import.meta.url), "utf8");
+const workspaceUI = readFileSync(new URL("../KartaUI/src/Workspace.luau", import.meta.url), "utf8");
+const launcher = workspaceUI.slice(workspaceUI.indexOf("local anchor = UDim2.new"),workspaceUI.indexOf("function w:resize()"));
+if (!launcher.includes("function w:Minimize") || workspaceUI.includes("spring.Scale")) throw new Error("Workspace transition regression");
+const launchSpec = "local function mountLauncher(w,root,gui,task) local UDim2={new=function(...) return {...} end}\n"+launcher+"\nreturn launcher end\n";
 const groupPage = "local V = (function()\n" + views + "\nend)()\n";
 for (const color of ["blue","red","white"]) {
     if (!uiBlock.includes("state.rbc." + color + ", nil, nil,")) throw new Error("Incomplete field options: " + color);
@@ -78,7 +82,7 @@ try {
     const run = vm.loadstring(
         "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\n" + toys + "\nrbc = {\n" +
         helpers + "\n" + handlers + "\n}\n" +
-        controller + "\n" + cog + "\n" + stubs + groupPage + itemEditor + "\n" + fixtures,
+        controller + "\n" + cog + "\n" + stubs + launchSpec + groupPage + itemEditor + "\n" + fixtures,
         "ReleaseMenuSynthetic", true);
     const [count] = await run();
     console.log(count + " release menu assertions passed");

@@ -371,6 +371,14 @@ function V.page(api, w, v, f)
 		end
 		for _,g in ipairs(groups) do
 			local folded = g.row.collapsed
+			if not folded and g.row.content and not g.loaded then
+				g.loaded = true
+				g.height = g.row.content(g.body,a)
+				if not g.body.Parent then return end
+				g.body.Size = O(a,g.height)
+				g.body.Position = O(0,-g.height)
+				folded = g.row.collapsed
+			end
 			local size = folded and 0 or g.height
 			top += 7
 			move(g.bar,{Position=O(0,top)})
@@ -397,8 +405,9 @@ function V.page(api, w, v, f)
 			finish()
 			y = 0
 			local bar = w:box(sc,0,0,a,42,11,"Surface",0.22)
-			w:label(bar,row.group,14,0,a-60,42,"SectionTitle","Accent")
-			local arrow = w:box(bar,a-38,11,20,20)
+			local inset = row.header and row.header(bar,a) or 0
+			if not row.header then w:label(bar,row.group,14,0,a-60,42,"SectionTitle","Accent") end
+			local arrow = w:box(bar,a-38-inset,11,20,20)
 			for i,angle in ipairs({45,-45}) do
 				w:box(arrow,5,i == 1 and 6 or 12,11,2,1,"Accent").Rotation = angle
 			end
@@ -407,10 +416,11 @@ function V.page(api, w, v, f)
 			parent = w:box(clip,0,0,a,0)
 			group = {row=row,bar=bar,clip=clip,body=parent,arrow=arrow}
 			table.insert(groups,group)
-			w:button(bar,0,0,a,42,function()
+			w:RowHover(bar)
+			w:button(bar,0,0,a-inset,42,function()
 				row.collapsed = not row.collapsed
 				layout(true)
-			end,11)
+			end,11,true)
 		elseif row.inline then
 			y += row.inline(parent, y, a)
 		elseif row.d then

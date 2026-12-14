@@ -189,9 +189,14 @@ return function(UI, env, editors, views)
 			end
 			function f.AddAmuletModal(title, key, fixed)
 				if key == "rbc" then
-					f.Inline(function(sc, y, width)
-						return editors.cogList(api, sc, y, width)
-					end)
+					f.dynamic = true
+					for i,tier in ipairs({"Bronze","Silver","Gold","Diamond","Supreme"}) do
+						add({group=tier,collapsed=true,header=function(bar,width)
+							return editors.cogHeader(api,bar,width,tier,i)
+						end,content=function(sc,width)
+							return editors.cogStats(api,sc,0,width,tier)
+						end})
+					end
 					return
 				end
 				f.AddButton(title, function()
