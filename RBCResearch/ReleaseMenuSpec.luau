@@ -2066,4 +2066,24 @@ do
 	for _,v in ipairs({"−1 Cog","-5% Speed","×0.8 Pollen","x0 Instant"}) do assert(E.effectText(v):find("#FF8896")) end
 	eq(E.effectText("<tag>"),"&lt;tag&gt;")
 end
+do
+	local session, settings = {}, {enabled=true,autorejoin=true,rejointimer=true,rejoinminutes=30,rejoinrounds={["Round 5"]=true}}
+	local due=rbc.RejoinDue
+	eq(due(session,settings,100,nil,5,true),nil)
+	eq(due(session,settings,1899,nil,5,true),nil)
+	eq(due(session,settings,1900,6,5,false),nil)
+	eq(due(session,settings,1901,nil,6,true),"Timer")
+	settings.rejointimer=false
+	eq(due(session,settings,2000,nil,6,true),nil)
+	eq(due(session,settings,2001,5,4,false),nil)
+	eq(due(session,settings,2002,nil,5,false),nil)
+	eq(due(session,settings,2003,nil,5,true),"Round 5")
+	eq(due({},settings,2004,nil,5,true),nil)
+	settings.autorejoin=false
+	eq(due(session,settings,2005,nil,5,true),nil)
+	eq(session.pending,nil)
+	settings.autorejoin=true
+	settings.enabled=false
+	eq(due(session,settings,2006,nil,5,true),nil)
+end
 return count
