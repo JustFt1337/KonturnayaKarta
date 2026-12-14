@@ -350,7 +350,7 @@ function E.starOrder(api, parent, y, width)
 			ranks[scorch].Text=tostring(i)
 		end
 	end
-	w:label(parent,"Drag to rank · first ready passive wins",6,y,width-12,42,"Description").TextWrapped=true
+	w:label(parent,"Drag to rank · only #1 needs stacks. Both must be off cooldown.",6,y,width-12,42,"Description").TextWrapped=true
 	for _,scorch in ipairs({true,false}) do
 		local card=w:box(parent,0,0,width,45,11,"Surface",0.48)
 		cards[scorch]=card
@@ -1111,6 +1111,7 @@ end
 function E.cogStats(api,sc,y,a,tier)
 	local w,cfg = api.window,api.env.config.amulet
 	local ok,data = pcall(api.env.amulets)
+	if w.dead then return 0 end
 	local pools = ok and type(data)=="table" and data[tier.." Cog Amulet"]
 	if sc.Parent == nil and sc.IsA then return 0 end
 	if not pools then
@@ -1290,6 +1291,7 @@ function E.amulet(api, title, key, fixed)
 	local w = api.window
 	local function open(tier)
 		local ok, pools = pcall(api.env.amulets)
+		if w.dead then return end
 		local data = ok and type(pools) == "table" and pools[fixed and title or tier .. " " .. title]
 		if not data then
 			w:Notify("No data for " .. title)

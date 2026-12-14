@@ -2295,6 +2295,16 @@ serializeTable = function(value, depth)
 end
 
 threads.Add = function(manager, threadId, callback)
+	-- Numbered jobs are one-shot. Named jobs keep their existing contract.
+	if type(threadId) == "number" then
+		local thread = task.spawn(function()
+			local ok, err = pcall(callback)
+			manager.list[threadId] = nil
+			if not ok then error(err, 0) end
+		end)
+		if coroutine.status(thread) ~= "dead" then manager.list[threadId] = thread end
+		return
+	end
 	local thread = task.spawn(callback)
 
 	if thread then
@@ -2329,6 +2339,8 @@ threads.CancelAll = function(manager)
 end
 
 connections.Add = function(manager, connectionId, connection)
+	if manager.closed then connection:Disconnect() return end
+	if manager.list[connectionId] and manager.list[connectionId] ~= connection then manager:Cancel(connectionId) end
 	manager.list[connectionId] = connection
 end
 
@@ -2349,7 +2361,8 @@ connections.Cancel = function(manager, connectionId)
 end
 
 connections.CancelAll = function(manager)
-	for k, connection in pairs(connections.list) do
+	manager.closed = true
+	for k, connection in pairs(manager.list) do
 		pcall(function()
 			connection:Disconnect()
 		end)
@@ -8273,6 +8286,7 @@ end
 function E.cogStats(api,sc,y,a,tier)
 	local w,cfg = api.window,api.env.config.amulet
 	local ok,data = pcall(api.env.amulets)
+	if w.dead then return 0 end
 	local pools = ok and type(data)=="table" and data[tier.." Cog Amulet"]
 	if sc.Parent == nil and sc.IsA then return 0 end
 	if not pools then
@@ -8452,6 +8466,7 @@ function E.amulet(api, title, key, fixed)
 	local w = api.window
 	local function open(tier)
 		local ok, pools = pcall(api.env.amulets)
+		if w.dead then return end
 		local data = ok and type(pools) == "table" and pools[fixed and title or tier .. " " .. title]
 		if not data then
 			w:Notify("No data for " .. title)
@@ -9703,7 +9718,9 @@ local function newRuntime(heartbeat, tasks, clock)
     local workers, timers, COUNT = {}, {}, {}
     local batch, outstanding, compact = nil, 0, false
     local requested, waiting = {}, {}
+    local own
     local life = Lifecycle.new(function(add)
+        own = add
         assert(add("queue", q.close))
         assert(add("work", function()
             closed = true
@@ -9889,7 +9906,7 @@ local function newRuntime(heartbeat, tasks, clock)
             value.Size = 1.4 + 0.35 * (value.T - 1) / 5
         end))
     end
-    return table.freeze({report=report, every=every, background=background, expire=expire, forget=forget,
+    return table.freeze({own=own, report=report, every=every, background=background, expire=expire, forget=forget,
         flame=flame, destroy=life.destroy, snapshot=function()
             local state = q.snapshot()
             state.expirations, state.workers = outstanding, {}
@@ -10209,25 +10226,37 @@ local function guard(options,init)
 
     end
 end
-local fetchingAmulets = false
-local function amulets()
-    if fetchingAmulets then
-        repeat task.wait() until not fetchingAmulets
-        return state.amulets
-    end
-    if not state.amulets then
-        fetchingAmulets = true
-        local ok,data = pcall(function()
-            return HttpService:JSONDecode(game:HttpGet(getUrl("amulets.json")))
+-- BEGIN CATALOG
+local amulets, prepareAmulets, closeCatalog
+do
+    local ready = Instance.new("BindableEvent")
+    local worker, closed
+    function prepareAmulets()
+        if closed or worker or state.amulets then return end
+        worker = task.defer(function()
+            local ok, data = pcall(function()
+                return HttpService:JSONDecode(game:HttpGet(getUrl("amulets.json")))
+            end)
+            if closed then return end
+            if ok and type(data) == "table" and not state.amulets then state.amulets = data end
+            worker = nil
+            ready:Fire()
         end)
-        if ok and type(data)=="table" then state.amulets = data end
-        fetchingAmulets = false
     end
-    return state.amulets
+    function amulets()
+        if closed then return end
+        prepareAmulets()
+        if worker then ready.Event:Wait() end
+        if not closed then return state.amulets end
+    end
+    function closeCatalog()
+        closed = true
+        if worker then pcall(task.cancel, worker) worker = nil end
+        ready:Fire()
+        task.defer(function() ready:Destroy() end)
+    end
 end
-local function prepareAmulets()
-    if not state.amulets and not fetchingAmulets then task.defer(amulets) end
-end
+-- END CATALOG
 ui=Bridge(UI,{store=K,profiles=Profiles,screen=ScreenGui,config=cfg,save=saveConfig,image=image,hive=hive,stats=stats,beeColor=function(name) return faceColors[name] end,
     upgradeText={},upgradeScreen=function() return state.rbc.frame.MainFrame.Box.UpgradeSelectScreen end,
     incomeUpgrades=function() return state.rbc.cogupgrades end,
@@ -10235,6 +10264,7 @@ ui=Bridge(UI,{store=K,profiles=Profiles,screen=ScreenGui,config=cfg,save=saveCon
 Host(ui,logger)
 ui.runtime = newRuntime(RunService.Heartbeat, task)
 ScreenGui.Destroying:Once(ui.runtime.destroy)
+assert(ui.runtime.own("catalog", closeCatalog))
 		local now = os.clock()
 		local pendingLogs = {}
 -- BEGIN REPORT LOGS
@@ -50069,17 +50099,41 @@ do
 
 		farmState = {}
 
-		connections:Add("died", getHumanoid().Died:Connect(function()
-			farmState.field = nil
-		end))
-
-		connections:Add("char", localPlayer.CharacterAdded:Connect(function()
-			threadCount += 1
-
-			connections:Add(threadCount, getHumanoid().Died:Connect(function()
-				farmState.field = nil
+		-- BEGIN CHARACTER LIFETIME
+		do
+			local current, child, died, closed
+			local function clear()
+				current = nil
+				if child then child:Disconnect() child = nil end
+				if died then died:Disconnect() died = nil end
+			end
+			local function bind(character)
+				if closed or character ~= localPlayer.Character or current == character then return end
+				clear()
+				current = character
+				local function attach(humanoid)
+					if current ~= character or died or humanoid.Name ~= "Humanoid" then return end
+					if child then child:Disconnect() child = nil end
+					died = humanoid.Died:Connect(function()
+						if current == character and localPlayer.Character == character then farmState.field = nil end
+					end)
+				end
+				local humanoid = character:FindFirstChild("Humanoid")
+				if humanoid then attach(humanoid) else child = character.ChildAdded:Connect(attach) end
+			end
+			local added = localPlayer.CharacterAdded:Connect(bind)
+			local removing = localPlayer.CharacterRemoving:Connect(function(character)
+				if current == character then clear() end
+			end)
+			assert(ui.runtime.own("character", function()
+				closed = true
+				added:Disconnect()
+				removing:Disconnect()
+				clear()
 			end))
-		end))
+			if localPlayer.Character then bind(localPlayer.Character) end
+		end
+		-- END CHARACTER LIFETIME
 
 		farmState.Place = function(farm, positions, sprinklerName)
 			if sprinklerName then
@@ -69539,23 +69593,21 @@ do
 	end
 end
 
-ScreenGui.Destroying:Connect(function()
+-- BEGIN APPLICATION SHUTDOWN
+ScreenGui.Destroying:Once(function()
 	if ui and ui.services then ui.services.destroy() end
-	stopMovement()
 	connections:CancelAll()
 	threads:CancelAll()
-
-	for k in pairs(tokenFilter.list) do
-		restorefunction(k)
+	-- stopMovement normally waits for both parts. Never wait for a respawn here.
+	local character = localPlayer.Character
+	if character and character:FindFirstChild("Humanoid") and character:FindFirstChild("HumanoidRootPart") then
+		pcall(stopMovement)
 	end
-
-	for _, uiPart in pairs(uiParts) do
-		uiPart:Destroy()
-	end
-
-	if state.platform then
-		state.platform:Destroy()
-	end
+	if state.tweennoclip then pcall(function() state.tweennoclip:Disconnect() end) end
+	if state.gyro then pcall(function() state.gyro:Destroy() end) end
+	for k in pairs(tokenFilter.list) do pcall(restorefunction, k) end
+	for _, uiPart in pairs(uiParts) do pcall(function() uiPart:Destroy() end) end
+	if state.platform then pcall(function() state.platform:Destroy() end) end
 
 	monsterSpawners = nil
 	inventory = nil
@@ -69575,6 +69627,7 @@ ScreenGui.Destroying:Connect(function()
 	mobileToggleButton = nil
 	_G.atlas = nil
 end)
+-- END APPLICATION SHUTDOWN
 
 connections:Add("robloxmenu", getService("GuiService").MenuOpened:Connect(function()
 	ScreenGui.Enabled = false
@@ -69599,7 +69652,7 @@ do
 	if gethui then
 		local hui = gethui()
 		table.insert(guiParents, hui)
-		connections:Add("scripts", hui.ChildAdded:Connect(onMacrowareAdded))
+		connections:Add("scriptsGui", hui.ChildAdded:Connect(onMacrowareAdded))
 	end
 
 	for _, guiParent in ipairs(guiParents) do
@@ -73507,25 +73560,38 @@ Are you sure you want to enable it?]])
 					end
 				end, "antilag", "norender")
 
-				antiLagFolder.AddSwitch("Hide Other Players", function(n)
-					if n and not connections:Get("antilagplayers") then
-						for n, n in game.Players:GetPlayers() do
-							if n ~= localPlayer then
-								n.Character:Destroy()
-							end
-						end
-
-						connections:Add("antilagplayers", game.Players.PlayerAdded:Connect(function(n)
-							if n ~= localPlayer then
-								threadCount += 1
-
-								connections:Add(threadCount, n.CharacterAdded:Connect(function(n)
-									n:Destroy()
-								end))
-							end
-						end))
+				-- BEGIN VISIBILITY LIFETIME
+				local visibility
+				antiLagFolder.AddSwitch("Hide Other Players", function(enabled)
+					if not enabled then
+						if visibility then visibility.cancel() visibility = nil end
+						return
+					end
+					if visibility or not ui then return end
+					local players, listeners = game.Players, {}
+					local added, removing
+					local lease = ui.runtime.own("visibility", function()
+						if added then added:Disconnect() end
+						if removing then removing:Disconnect() end
+						for _, connection in pairs(listeners) do connection:Disconnect() end
+						table.clear(listeners)
+					end)
+					if not lease then return end
+					visibility = lease
+					added = players.PlayerAdded:Connect(function(player)
+						if not lease.active() or player == localPlayer or listeners[player] or player.Parent ~= players then return end
+						listeners[player] = player.CharacterAdded:Connect(function(character)
+							if lease.active() and listeners[player] and player.Character == character then character:Destroy() end
+						end)
+					end)
+					removing = players.PlayerRemoving:Connect(function(player)
+						if listeners[player] then listeners[player]:Disconnect() listeners[player] = nil end
+					end)
+					for _, player in players:GetPlayers() do
+						if player ~= localPlayer and player.Character then player.Character:Destroy() end
 					end
 				end, "antilag", "players")
+				-- END VISIBILITY LIFETIME
 
 				antiLagFolder.AddSwitch("Hide BSS UI", function(n)
 					localPlayer.PlayerGui.ScreenGui.Enabled = not n

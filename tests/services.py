@@ -42,6 +42,12 @@ elif "--soak" not in sys.argv[1:]:
     for name in ("Stats", "PlanterStats", "Field Farming Stats", "Boss Stats"):
         assert f'threads:Add("{name}"' not in source
     spec += "\ndo\n" + runtime + "\nend\n"
+    joint = (root / "tests/JointRuntime.luau").read_text(encoding="utf-8")
+    for section in ("CHARACTER LIFETIME", "VISIBILITY LIFETIME", "CATALOG", "APPLICATION SHUTDOWN"):
+        code = source.split(f"-- BEGIN {section}\n", 1)[1].split(f"-- END {section}", 1)[0]
+        joint = joint.replace(f"-- {section}", code)
+    managers = source[source.index("threads.Add = function"):source.index("local ui = {}")]
+    spec += "\ndo\n" + joint.replace("-- MANAGERS", managers) + "\nend\n"
 if "--soak" in sys.argv[1:]:
     assert body.count("q.frame(time)") == 1
     body = "local sampleIndex, frameTimes\n" + body.replace("q.frame(time)",
