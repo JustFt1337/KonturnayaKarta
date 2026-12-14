@@ -1,9 +1,9 @@
 name: KartaCore
 on:
   push:
-    paths: ['release', 'tests/**', 'KartaUI/**', 'RBCResearch/**', 'KartaCore/**', '.github/workflows/kartacore.yml']
+    paths: ['release', 'tests/**', 'KartaUI/**', 'KartaConfig/**', 'RBCResearch/**', 'KartaCore/**', '.github/workflows/kartacore.yml']
   pull_request:
-    paths: ['release', 'tests/**', 'KartaUI/**', 'RBCResearch/**', 'KartaCore/**', '.github/workflows/kartacore.yml']
+    paths: ['release', 'tests/**', 'KartaUI/**', 'KartaConfig/**', 'RBCResearch/**', 'KartaCore/**', '.github/workflows/kartacore.yml']
   workflow_dispatch:
 
 permissions:
@@ -44,3 +44,21 @@ jobs:
         run: |
           python3 RBCResearch/bundle.py build/research
           ./build/luau build/research/Tests.luau
+
+  interface:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify the checked-in KartaUI bundle
+        run: |
+          python3 KartaUI/build.py
+          git diff --exit-code -- KartaUI/dist/KartaUI.luau
+      - name: Install isolated Luau runtime for Node
+        run: npm install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund luau-web@1.5.1
+      - name: Check KartaConfig and built-in profiles
+        run: node KartaConfig/check.mjs
+      - name: Check embedded UI and extended release menu contracts
+        run: node RBCResearch/release-check.mjs
