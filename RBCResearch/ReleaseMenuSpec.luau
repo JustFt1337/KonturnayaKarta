@@ -1461,7 +1461,8 @@ do
 		eq(rbc.DriveAllowed(profile.driverules[current],9,3,true,{Honey=true}),true)
 		search,rows,scrolls,sliders=nil,{},{},{}
 		profile.customdice,profile.usedice=false,false
-		E.items(api,"RBC Dice",{"Field Dice","Smooth Dice","Loaded Dice"})
+		api.useGlitter={Set=function(v) profile.useglitter=v end}
+	E.items(api,"RBC Dice",{"Field Dice","Smooth Dice","Loaded Dice","Glitter"})
 		switches["Use Dice"](true)
 		switches["Use custom dice rules"](true)
 		eq(profile.customdice,true)
@@ -1473,10 +1474,15 @@ do
 		eq(rbc.DiceChoice(profile,8,{Pollen="Red"}),nil)
 		eq(rbc.DiceChoice(profile,8,{Pollen="Blue"}),"Field Dice")
 		eq(rbc.DiceChoice(profile,7,{Pollen="Blue"}),nil)
-		rows["No Dice"].click()
+		rows.Glitter.click()
+	switches["Use Glitter"](true)
+	switches.Honey(false)
+	eq(profile.useglitter,true)
+	eq(profile.dicerules.Glitter[4].Honey,true)
+	rows["No Dice"].click()
 		actions["No fields"]()
 		switches["Mushroom Field"](true)
-		switches["Block all dice"](true)
+		switches["Block dice and Glitter"](true)
 		inputs[1].Text="25"
 		inputs[1].FocusLost.fire()
 		local deny=profile.dicerules["No Dice"]
@@ -1833,6 +1839,23 @@ do
 		eq(check({goo}),"Smooth Dice")
 		s.dicerules["Loaded Dice"][4]["Multiple fields"]=true
 		eq(check({a,b}),"Smooth Dice")
+	end
+	do
+		local settings={usedice=true,useglitter=true,customdice=true,preset="Red",dicerules={
+			Glitter={true,1,25,{Honey=true,["Rose Field"]=true}},["Field Dice"]={true,2,1,{}}
+		}}
+		local target={Pollen="Red",Kinds={Goo=true}}
+		local function pick(n,field)
+			local dice,glitter,first=rbc.DiceChoice(settings,n,target,field,{})
+			return rbc.BoostItem(field,0,3,dice,glitter,{Glitter=1,["Field Dice"]=2},{},{},3000,900,first)
+		end
+		eq(pick(25,"Mushroom Field"),"Glitter")
+		eq(pick(24,"Mushroom Field"),"Field Dice")
+		eq(pick(25,"Rose Field"),"Field Dice")
+		settings.usedice=false
+		eq(pick(25,"Mushroom Field"),"Glitter")
+		target.Kinds={Honey=true}
+		eq(pick(25,"Mushroom Field"),nil)
 	end
 	local timer={true,35,3,{},false,false,true}
 	local ctx={round=3,mobs={}}
