@@ -11357,50 +11357,60 @@ end
 	end
 
 	watchRbcMobs = function(enable)
-		if not enable and state.rbc and state.rbc.RejoinSession then table.clear(state.rbc.RejoinSession) end
-		if not enable or connections:Get("rbcmobs") then
-			if not enable and not cfg.rbc.enabled and not cfg.beesmas.roboparty then
-				connections:Cancel("rbcmobs")
-				connections:Cancel("rbcmobs2")
+		if not state or not cfg then return end
+		if not enable then
+			if not cfg.rbc.enabled then
+				state.rbcEpoch = (state.rbcEpoch or 0) + 1
+				if state.rbc and state.rbc.RejoinSession then table.clear(state.rbc.RejoinSession) end
 			end
-		else
-			local mobKeys = {
-				["Gold Cogmower"] = "goldcogs",
-				Cogturret = "cogturrets",
-				["Party Mechsquito"] = "partymech",
-				["Party Cogmower"] = "partycog",
-				["Party Cogturret"] = "partycogturret",
-				["Party Mega Mechsquito"] = "partymegamech",
-				["Mega Mechsquito"] = "megamech",
-				Mechsquito = "mech",
-				Cogmower = "cogs",
-			}
+			if cfg.rbc.enabled or cfg.beesmas.roboparty then return end
+		elseif connections:Get("rbcmobs") and connections:Get("rbcmobs2") then
+			return
+		end
 
-			-- A disconnected watcher may have missed removals.
+		local mobKeys = {
+			["Gold Cogmower"] = "goldcogs",
+			Cogturret = "cogturrets",
+			["Party Mechsquito"] = "partymech",
+			["Party Cogmower"] = "partycog",
+			["Party Cogturret"] = "partycogturret",
+			["Party Mega Mechsquito"] = "partymegamech",
+			["Mega Mechsquito"] = "megamech",
+			Mechsquito = "mech",
+			Cogmower = "cogs",
+		}
+		local function releaseWatch()
+			state.rbcWatch = nil
+			connections:Cancel("rbcmobs")
+			connections:Cancel("rbcmobs2")
 			for _, key in pairs(mobKeys) do table.clear(tracked[key]) end
-			connections:Add("rbcmobs", workspace.ChildAdded:Connect(function(n)
-				local l = mobKeys[n.Name]
+		end
+		if not enable or connections:Get("rbcmobs") or connections:Get("rbcmobs2") then
+			releaseWatch()
+			if not enable then return end
+		end
 
-				if l then
-					tracked[l][n] = true
-				end
+		-- Both signals and the initial snapshot belong to one subscription.
+		local owner = {}
+		state.rbcWatch = owner
+		local function update(child, present)
+			if not state or state.rbcWatch ~= owner then return end
+			local key = mobKeys[child.Name]
+			if key then tracked[key][child] = present end
+		end
+		local ok, err = pcall(function()
+			for _, key in pairs(mobKeys) do table.clear(tracked[key]) end
+			connections:Add("rbcmobs", workspace.ChildAdded:Connect(function(child)
+				update(child, true)
 			end))
-
-			connections:Add("rbcmobs2", workspace.ChildRemoved:Connect(function(n)
-				local l = mobKeys[n.Name]
-
-				if l then
-					tracked[l][n] = nil
-				end
+			connections:Add("rbcmobs2", workspace.ChildRemoved:Connect(function(child)
+				update(child, nil)
 			end))
-
-			for _, child in ipairs(workspace:GetChildren()) do
-				local mobKey = mobKeys[child.Name]
-
-				if mobKey then
-					tracked[mobKey][child] = true
-				end
-			end
+			for _, child in ipairs(workspace:GetChildren()) do update(child, true) end
+		end)
+		if not ok then
+			releaseWatch()
+			error(err, 0)
 		end
 	end
 
@@ -67016,6 +67026,7 @@ do
 			end
 		end,
 		FarmCogmowers = function(v131, cogField, cogType, goldcogs, round)
+			local epoch = state.rbcEpoch
 			local now = os.clock()
 			setField(cogField.Name)
 			reportStatus(3)
@@ -67023,7 +67034,7 @@ do
 			while true do
 				if os.clock() - now < (cogType == "goldcogs" and 6 or 1) then
 					if RunService.Heartbeat:Wait() then
-						if not cfg or not cfg.rbc.enabled or not v131.challenge.Visible then break end
+						if not state or state.rbcEpoch ~= epoch or not cfg or not cfg.rbc.enabled or not v131.challenge.Visible then break end
 						if cogType == "goldcogs" and not rbc.GoldAllowed(cfg.rbc, round) then break end
 						local active, data, liveRound = v131.RunningSnapshot(round)
 						if not active or liveRound ~= round then break end
@@ -67031,7 +67042,7 @@ do
 							local groups = v131.ReadTaskGroups(active, data)
 							if not groups or #groups.cogs == 0 then break end
 						end
-						if not cfg or not cfg.rbc.enabled or not v131.challenge.Visible then break end
+						if not state or state.rbcEpoch ~= epoch or not cfg or not cfg.rbc.enabled or not v131.challenge.Visible then break end
 						if rbc.TakeShower() then continue end
 						if goldcogs then
 							now = os.clock()
@@ -67043,7 +67054,7 @@ do
 							local farmOptions = {}
 							goToField(rbc)
 							if rbc.Escape() then continue end
-							if not cfg or not cfg.rbc.enabled or not v131.challenge.Visible then break end
+							if not state or state.rbcEpoch ~= epoch or not cfg or not cfg.rbc.enabled or not v131.challenge.Visible then break end
 
 
 							if not (not cfg.autofarm.autosprinkler or farmState.field == cogField.Name) then
@@ -67184,6 +67195,10 @@ do
 	end
 
 	local function rbcStep()
+		local epoch = state.rbcEpoch
+		local function activeSession()
+			return state and state.rbcEpoch == epoch and cfg and cfg.rbc.enabled
+		end
 		rbc.ValidatePrecision()
 		local rewardsPopUp = localPlayer.PlayerGui.ScreenGui.RewardsPopUp
 
@@ -67237,7 +67252,7 @@ do
 					break
 				end
 
-				if not cfg or not cfg.rbc.enabled then error("return", 0) end
+				if not activeSession() then error("return", 0) end
 				visible = box.EndScreen.Visible
 				local challenge, data, round
 				if not visible then
@@ -67343,7 +67358,7 @@ do
 						end
 					end
 
-					if not cfg or not cfg.rbc.enabled or not rbc.frame.Visible or not startRoundButton.Visible then error("return", 0) end
+					if not activeSession() or not rbc.frame.Visible or not startRoundButton.Visible then error("return", 0) end
 					visible = box.EndScreen.Visible
 					if visible then
 						completedRounds = rbc.CompletedRounds(box.EndScreen.InfoLbl.Text)
@@ -67364,26 +67379,26 @@ do
 						secureCall(gameApi.RoboBearGuiClose)
 					end
 
-					while cfg and cfg.rbc.enabled and rbc.frame.Visible and os.clock() - now < 2 do
+					while activeSession() and rbc.frame.Visible and os.clock() - now < 2 do
 						RunService.Heartbeat:Wait()
 					end
 				end
 			end
 
-			if not cfg or not cfg.rbc.enabled then return end
+			if not activeSession() then return end
 			local now = os.clock()
 
 			if not visible then
-				while cfg and cfg.rbc.enabled and not rbc.frame.Visible and (not rbc.challenge.Visible or rbc.challenge.Position.X.Scale >= 0.9) and os.clock() - now < 2 do
+				while activeSession() and not rbc.frame.Visible and (not rbc.challenge.Visible or rbc.challenge.Position.X.Scale >= 0.9) and os.clock() - now < 2 do
 					RunService.Heartbeat:Wait()
 				end
 			elseif not completedRounds or completedRounds > 4 then
-				while cfg and cfg.rbc.enabled and not rewardsPopUp.Visible and os.clock() - now < 2 do
+				while activeSession() and not rewardsPopUp.Visible and os.clock() - now < 2 do
 					RunService.Heartbeat:Wait()
 				end
 			end
 
-			if not cfg or not cfg.rbc.enabled then return end
+			if not activeSession() then return end
 			if visible then
 				rbc.ResetChallenge()
 				if rbc.RoundAction(cfg.rbc, { FinishedRound = completedRounds }, nil) == "disable" then
@@ -67422,7 +67437,7 @@ do
 					if not RunService.Heartbeat:Wait() then
 						break
 					else
-						if not cfg or not cfg.rbc.enabled then error("return", 0) end
+						if not activeSession() then error("return", 0) end
 						local live, data, liveRound = rbc.RunningSnapshot(currentRound)
 						if not live or liveRound ~= currentRound then error("return", 0) end
 						local groups = rbc.ReadTaskGroups(live, data)
@@ -67430,14 +67445,14 @@ do
 							task.wait(0.15)
 							continue
 						end
-						if not cfg or not cfg.rbc.enabled or not rbc.challenge.Visible then error("return", 0) end
+						if not activeSession() or not rbc.challenge.Visible then error("return", 0) end
 
 						if rbc.TakeShower() then continue end
 						for _, convertTask in ipairs(groups.convert) do
 							local value = localPlayer.CoreStats.Pollen.Value
 							if value >= convertTask.remaining or bagPercent() > (cfg.rbc.preset == "Blue" and 50 or 25) then
 								convertHoney()
-								if not cfg or not cfg.rbc.enabled or not rbc.challenge.Visible then error("return", 0) end
+								if not activeSession() or not rbc.challenge.Visible then error("return", 0) end
 								live, data, liveRound = rbc.RunningSnapshot(currentRound)
 								if not live or liveRound ~= currentRound then error("return", 0) end
 								groups = rbc.ReadTaskGroups(live, data)
@@ -67467,7 +67482,7 @@ do
 						end
 						if rbc.DriveStep(currentRound, live, data, groups) then continue end
 						local cogmowerTask = #groups.cogs > 0
-						if not cfg or not cfg.rbc.enabled or not rbc.challenge.Visible then error("return", 0) end
+						if not activeSession() or not rbc.challenge.Visible then error("return", 0) end
 						if rbc:HandleCogmowers(cogmowerTask, currentRound) then
 							continue
 						elseif cogmowerTask and groups.remaining == #groups.cogs then
@@ -67765,14 +67780,16 @@ do
 			end
 		elseif entry == "buy" and rbc.BuyPass() then
 			return true
-		elseif cfg and cfg.rbc.enabled and rbc.combatMask then
+		elseif activeSession() and rbc.combatMask then
 			rbc.DefaultMask()
 		end
 	end
 
 	-- Re-read each phase without growing the call stack over long sessions.
 	local function rbcAmuletCheck()
-		while cfg and cfg.rbc.enabled and rbcStep() do
+		local epoch = state.rbcEpoch
+		while state and state.rbcEpoch == epoch and cfg and cfg.rbc.enabled and rbcStep() do
+			if not state or state.rbcEpoch ~= epoch then return end
 			RunService.Heartbeat:Wait()
 		end
 	end
