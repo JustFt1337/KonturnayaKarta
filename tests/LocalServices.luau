@@ -170,3 +170,44 @@ end
 assert(sampleCount == 100 and paintCount == 150)
 assert(unstable.snapshot().queue.size == 2 and unstable.destroy())
 print("Local services: irregular frame cadence OK")
+
+local host = {window = {tab = 1, current = {tab = 1, section = 1}}}
+local updates, failures, shows = {}, {}, 0
+local a, b = {tab=1, section=1}, {tab=2, section=1}
+local dirty = bridgeDirty(host, function(reason) table.insert(failures, reason) end)
+host.services = newLocalServices(signal, function() end, nil, function() return 0 end)
+function host.window:Invalidate(tab, section)
+	table.insert(updates, tab .. "/" .. section)
+	if #updates == 1 then dirty(a) dirty(a) end
+end
+function host.window:Show(tab, section, reset)
+	assert(tab == 1 and section == 1 and reset)
+	shows += 1
+end
+assert(host.services.start())
+for _ = 1,1000 do dirty(a) end
+dirty(b)
+assert(#updates == 0 and host.services.snapshot().queue.size == 3)
+signal.fire(0.01)
+assert(table.concat(updates, ",") == "1/1,2/1")
+signal.fire(0.01)
+assert(#updates == 3 and host.services.snapshot().queue.metrics.coalesced == 1001)
+dirty(a)
+a.navDirty = true
+dirty(a)
+signal.fire(0.01)
+assert(shows == 1 and not a.navDirty)
+dirty(b)
+local staleFrame = signal.fire
+assert(host.services.restart())
+staleFrame(1)
+signal.fire(0.01)
+assert(#updates == 3)
+for i = 1,256 do dirty({tab=3, section=i}) end
+local snapshot = host.services.snapshot().queue
+assert(snapshot.size == 256 and snapshot.metrics.rejected == 1 and #failures == 1)
+assert(failures[1]:find("Full"))
+signal.fire(0.01)
+assert(#updates == 11 and host.services.snapshot().queue.metrics.stepStops == 1)
+assert(host.services.destroy() and host.services.snapshot().queue.size == 0)
+print("Bridge.dirty: coalescing, trailing update, restart, overload and budget OK")

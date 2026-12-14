@@ -21,6 +21,8 @@ for module in ("Diagnostics", "Registry", "Lifecycle", "Scheduler"):
 for section in ("BINDING", "DEBUG"):
     code = source.split(f"-- BEGIN SERVICE {section}\n", 1)[1].split(f"-- END SERVICE {section}", 1)[0]
     body += f"\nlocal function bind{section}(api, RunService, localPlayer, ui, Debug)\n{code}\nend\n"
+dirty = source.split("-- BEGIN BRIDGE DIRTY\n", 1)[1].split("-- END BRIDGE DIRTY", 1)[0]
+body += "\nlocal function bridgeDirty(api, warn)\n" + dirty + "\nreturn dirty\nend\n"
 spec = (root / "tests/LocalServices.luau").read_text(encoding="utf-8")
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "services.luau"

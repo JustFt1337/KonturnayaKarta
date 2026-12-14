@@ -5735,17 +5735,13 @@ return function(UI, env, editors, views)
 		serial[key] = (serial[key] or 0) + 1
 		return serial[key] == 1 and key or key .. "#" .. serial[key]
 	end
+	-- BEGIN BRIDGE DIRTY
 	local function dirty(folder)
 		local w = api.window
-		if not w or w.dead or folder.queued then
-			return
-		end
-		folder.queued = true
-		task.defer(function()
-			folder.queued = false
-			if w.dead then
-				return
-			end
+		if not w or w.dead then return end
+		local key = folder.tab .. "/" .. folder.section
+		local handle, reason = api.services.invalidate(key, function()
+			if w.dead or w ~= api.window then return "Skipped", "Window changed" end
 			if folder.navDirty and w.tab == folder.tab then
 				folder.navDirty = nil
 				local old = w.current
@@ -5759,8 +5755,11 @@ return function(UI, env, editors, views)
 			if api.pinned and w.current.section == api.pinned and w.tab == 1 then
 				w:Invalidate(1, api.pinned)
 			end
+			return "Completed"
 		end)
+		if not handle then warn("Bridge.dirty " .. key .. ": " .. reason) end
 	end
+	-- END BRIDGE DIRTY
 	local function notify(title, detail)
 		local message = tostring(title) .. " · " .. tostring(detail)
 		if env.log then
@@ -6289,6 +6288,8 @@ return function(UI, env, editors, views)
 		})
 		api.window = w
 		w.commands = api.commands
+		local started, reason = api.services.start()
+		if not started then w:Notify("Local services: " .. reason) end
 		views.attach(api)
 		if api.pending[1] then
 			w:Notify(api.pending[1])
@@ -8381,6 +8382,10 @@ local function newLocalServices(heartbeat, status, current, clock)
 	end)
 	return table.freeze({
 		start = lifecycle.start, stop = lifecycle.stop, destroy = lifecycle.destroy,
+		invalidate = function(key, step)
+			if not queue then return nil, "NotStarted" end
+			return queue.enqueue("Layout:" .. key, 0, nil, step, {group = "layout", coalesce = true})
+		end,
 		restart = function()
 			if queue and queue.snapshot().running then return false, "Busy" end
 			local ok, reason = lifecycle.stop()
@@ -8489,8 +8494,6 @@ return function(api, logger)
 			refresh()
 		end
 		logger.toggle(logger.visible or false)
-		local started, reason = api.services.start()
-		if not started then w:Notify("Local services: " .. reason) end
 		return w
 	end
 end
