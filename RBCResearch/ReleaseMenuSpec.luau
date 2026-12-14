@@ -1781,6 +1781,26 @@ do
 	eq(rbc.ShowerBlocked(point(30,10),entities),false)
 	entities.cogturrets={[{FindFirstChild=function() return {Position=point(30,10)} end}]=true}
 	eq(rbc.ShowerBlocked(point(30,10),entities),true)
+	do
+		local body={Position=point(-14,0),AssemblyLinearVelocity=point(32,0)}
+		local lanes=rbc.Hazards({cogs={[{FindFirstChild=function() return body end}]=true}})
+		local center,size=point(0,0),point(60,40)
+		eq(rbc.Clearance(center,lanes)<0,true)
+		local original=Vector3
+		Vector3={new=function(x,y,z) return point(x,z) end}
+		function center:Lerp(p,t) return point(p.X*t,p.Z*t) end
+		eq(rbc.SafePoint(center,center,size,{},false),center)
+		local landing=rbc.SafePoint(center,center,size,lanes,false)
+		eq(rbc.Clearance(landing,lanes)>=8,true)
+		eq(math.abs(landing.X)<=30 and math.abs(landing.Z)<=20,true)
+		local escape=rbc.SafePoint(center,center,size,lanes,true)
+		eq(rbc.Clearance(escape,lanes)>0,true)
+		local crowd={}
+		for i=1,25 do table.insert(crowd,{point(i%5*5-10,math.floor((i-1)/5)*5-10),0,0,6}) end
+		local edge=rbc.SafePoint(center,center,size,crowd,false)
+		eq(rbc.Clearance(edge,crowd)>rbc.Clearance(center,crowd),true)
+		Vector3=original
+	end
 	local savedCfg,savedTracked,savedField=cfg,tracked,getFieldAt
 	cfg={detected={fastshowertween=true},autofarm={farmshowers=true}}
 	local field={}
@@ -1794,6 +1814,44 @@ do
 	eq(rbc.FastShower(),nil)
 	tracked.cogsaws={}
 	eq(rbc.FastShower(),star)
+	tracked.showers[safe]=true
+	tracked.showerClock={[safe]=os.clock()-0.21,[star]=os.clock()-0.1}
+	eq(rbc.FastShower(),safe)
+	tracked.showerClock[safe]=os.clock()-2.1
+	eq(rbc.FastShower(),star)
+	do
+		local root=getRootPart()
+		root.Parent=true
+		getRootPart=function() return root end
+		local oldRun,oldFrame,oldChallenge,oldDist=RunService,rbc.frame,rbc.challenge,distanceTo
+		cfg.rbc={enabled=true}
+		rbc.frame={Visible=false}
+		rbc.challenge={Visible=true,Position={X={Scale=0}}}
+		local order={}
+		local disk={Name="WarningDisk",Parent=true,Position=point(20,1)}
+		tracked.showers[disk]=1
+		tracked.showerClock[disk]=os.clock()-0.08
+		eq(rbc.SameDrop(star,disk,tracked.showerClock),true)
+		eq(rbc.SameDrop(safe,disk,tracked.showerClock),false)
+		Enum={EasingStyle={Linear=true}}
+		TweenInfo={new=function() end}
+		CFrame={new=function(p) return p end}
+		distanceTo=function() return 20 end
+		TweenService={Create=function(_,_,_,goal)
+			return {Play=function() table.insert(order,goal.CFrame) end,Cancel=function() end}
+		end}
+		tracked.showerClock[safe]=os.clock()-0.05
+		RunService={Heartbeat={Wait=function()
+			assert(#order<3)
+			tracked.showers[#order==1 and disk or safe]=nil
+			return true
+		end}}
+		eq(rbc.TakeShower(),true)
+		eq(order[1],star.Position)
+		eq(order[2],safe.Position)
+		eq(#order,2)
+		RunService,rbc.frame,rbc.challenge,distanceTo=oldRun,oldFrame,oldChallenge,oldDist
+	end
 	cfg.detected.fastshowertween=false
 	eq(rbc.FastShower(),nil)
 	cfg,tracked,getFieldAt=savedCfg,savedTracked,savedField
@@ -1827,10 +1885,34 @@ do
 	eq(steps,1)
 	rbc.PrepareShower("resume")
 	eq(steps,1)
+	local scorch={FindFirstChild=find,Icon={Image="rbxassetid://5101327864",ImageTransparency=0},Text={Text="24/30"}}
+	grid.GetChildren=function() return {{FindFirstChild=find,BG=bg},{FindFirstChild=find,BG=scorch}} end
+	local s=cfg.rbc
+	s.preparescorch,s.scorchround,s.scorchthreshold=true,4,25
+	eq(rbc.ChoosePassive(s,3,grid),nil)
+	eq(rbc.ChoosePassive(s,4,grid),"shower")
+	s.scorchfirst=true
+	eq(rbc.ChoosePassive(s,4,grid),"scorch")
+	eq(rbc.PrepToken("scorch","2499540966"),false)
+	eq(rbc.PrepToken("shower","2499540966"),true)
+	eq(rbc.PrepToken("scorch","1442863423"),true)
+	scorch.Text.Text="2s"
+	eq(rbc.ChoosePassive(s,4,grid),"shower")
+	bg.Text.Text="12s"
+	eq(rbc.ChoosePassive(s,4,grid),"cooldown")
+	scorch.Text.Text="24"
+	bg.Text.Text="15"
+	farmStep=function(o) eq(o.showerPrep,"scorch") steps+=1 scorch.Text.Text="25" end
+	rbc.PrepareShower("resume")
+	eq(steps,2)
+	rbc.PrepareShower("resume")
+	eq(steps,2)
+	eq(bg.Text.Text,"15")
+	s.preparescorch=false
 	bg.Text.Text="28"
 	goToField=function() cfg.rbc.enabled=false end
 	rbc.PrepareShower("resume")
-	eq(steps,1)
+	eq(steps,2)
 	cfg,state,task,RunService,gameApi.Cache=oldCfg,oldState,oldTask,oldRun,oldCache
 	availableFields,reportStatus,setField,goToField,farmStep=oldFields,oldStatus,oldSet,oldGo,oldFarm
 	rbc.CanPrepare,rbc.EntryStatus=oldPrepare,oldEntry

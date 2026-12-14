@@ -288,6 +288,62 @@ function E.beeOrder(names, cells, ranks)
 	end)
 	return order
 end
+function E.starOrder(api, parent, y, width)
+	local w,settings=api.window,api.env.config.rbc
+	local first=settings.scorchfirst==true
+	local cards, ranks={},{}
+	local function layout()
+		for _,scorch in ipairs({true,false}) do
+			local i=scorch==first and 1 or 2
+			cards[scorch].Position=UDim2.fromOffset(0,y+42+(i-1)*50)
+			ranks[scorch].Text=tostring(i)
+		end
+	end
+	w:label(parent,"Drag to rank · first ready passive wins",6,y,width-12,42,"Description").TextWrapped=true
+	for _,scorch in ipairs({true,false}) do
+		local card=w:box(parent,0,0,width,45,11,"Surface",0.48)
+		cards[scorch]=card
+		w:RowHover(card)
+		ranks[scorch]=w:label(card,"",2,0,31,45,"Body","Accent","Center")
+		w:label(card,"≡",32,0,25,45,"SectionTitle","Muted","Center")
+		w:Thumbnail(card,scorch and "rbxassetid://5101327864" or "rbxassetid://5101364168",60,6,33,"★")
+		w:label(card,scorch and "Scorching Star" or "Star Shower",101,0,width-105,45,"Body")
+		local handle=w:box(card,0,0,width,45)
+		w:dragOn(handle,function(start)
+			local before=first
+			local origin=scorch==first and 0 or 50
+			local sc=parent:FindFirstAncestorWhichIsA("ScrollingFrame")
+			local wasEnabled=sc and sc.ScrollingEnabled
+			if sc then sc.ScrollingEnabled=false end
+			card.ZIndex=5
+			card.BackgroundTransparency=0.1
+			w.afterDrag=function()
+				if sc and sc.Parent then sc.ScrollingEnabled=wasEnabled end
+				if not card.Parent then return end
+				card.ZIndex=1
+				card.BackgroundTransparency=0.48
+				if first~=before then
+					settings.scorchfirst=first
+					if not pcall(api.env.save) then
+						first=before
+						settings.scorchfirst=before
+						w:Notify("Could not save passive priority")
+					end
+				end
+				layout()
+			end
+			return function(pos)
+				local offset=math.clamp(origin+(pos.Y-start.Y)/w.scale.Scale,0,50)
+				first=(offset<25)==scorch
+				layout()
+				card.Position=UDim2.fromOffset(0,y+42+offset)
+			end
+		end)
+	end
+	layout()
+	return 144
+end
+
 function E.beeList(api, sc, y, a, names, ranks)
 	local w, settings = api.window, api.env.config.rbc
 	local cells = api.env.hive()

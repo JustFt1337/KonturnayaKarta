@@ -115,6 +115,10 @@ r.dicerules={["Loaded Dice"]={true,1,{["Round 3"]=true},{White=true}}}
 r.driverules.Red={true,1,4,{},false,false,false}
 r.showerthreshold=32
 r.prepareshower=true
+r.preparescorch=true
+r.scorchfirst=true
+r.scorchthreshold=21
+r.scorchround=6
 r.materials={Stinger={true,15,3,{},true,false,true},Oil={false,1,{["Round 2"]=true},{},false}}
 r.usedrives={}
 c.toys.materials=true

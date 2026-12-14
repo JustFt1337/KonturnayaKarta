@@ -561,6 +561,10 @@ local cfg = {
 		prepareshower = false,
 		showerthreshold = 30,
 		showerround = 1,
+		preparescorch = false,
+		scorchthreshold = 25,
+		scorchround = 1,
+		scorchfirst = false,
 		goldcogmowers = true,
 		goldwindows = {Early=true, Middle=true, Late=true},
 		boosters = false,
@@ -7078,6 +7082,62 @@ function E.beeOrder(names, cells, ranks)
 	end)
 	return order
 end
+function E.starOrder(api, parent, y, width)
+	local w,settings=api.window,api.env.config.rbc
+	local first=settings.scorchfirst==true
+	local cards, ranks={},{}
+	local function layout()
+		for _,scorch in ipairs({true,false}) do
+			local i=scorch==first and 1 or 2
+			cards[scorch].Position=UDim2.fromOffset(0,y+42+(i-1)*50)
+			ranks[scorch].Text=tostring(i)
+		end
+	end
+	w:label(parent,"Drag to rank · first ready passive wins",6,y,width-12,42,"Description").TextWrapped=true
+	for _,scorch in ipairs({true,false}) do
+		local card=w:box(parent,0,0,width,45,11,"Surface",0.48)
+		cards[scorch]=card
+		w:RowHover(card)
+		ranks[scorch]=w:label(card,"",2,0,31,45,"Body","Accent","Center")
+		w:label(card,"≡",32,0,25,45,"SectionTitle","Muted","Center")
+		w:Thumbnail(card,scorch and "rbxassetid://5101327864" or "rbxassetid://5101364168",60,6,33,"★")
+		w:label(card,scorch and "Scorching Star" or "Star Shower",101,0,width-105,45,"Body")
+		local handle=w:box(card,0,0,width,45)
+		w:dragOn(handle,function(start)
+			local before=first
+			local origin=scorch==first and 0 or 50
+			local sc=parent:FindFirstAncestorWhichIsA("ScrollingFrame")
+			local wasEnabled=sc and sc.ScrollingEnabled
+			if sc then sc.ScrollingEnabled=false end
+			card.ZIndex=5
+			card.BackgroundTransparency=0.1
+			w.afterDrag=function()
+				if sc and sc.Parent then sc.ScrollingEnabled=wasEnabled end
+				if not card.Parent then return end
+				card.ZIndex=1
+				card.BackgroundTransparency=0.48
+				if first~=before then
+					settings.scorchfirst=first
+					if not pcall(api.env.save) then
+						first=before
+						settings.scorchfirst=before
+						w:Notify("Could not save passive priority")
+					end
+				end
+				layout()
+			end
+			return function(pos)
+				local offset=math.clamp(origin+(pos.Y-start.Y)/w.scale.Scale,0,50)
+				first=(offset<25)==scorch
+				layout()
+				card.Position=UDim2.fromOffset(0,y+42+offset)
+			end
+		end)
+	end
+	layout()
+	return 144
+end
+
 function E.beeList(api, sc, y, a, names, ranks)
 	local w, settings = api.window, api.env.config.rbc
 	local cells = api.env.hive()
@@ -9285,6 +9345,7 @@ end
 		puffshrooms = {},
 		puppyball = {},
 		showers = {},
+		showerClock = setmetatable({},{__mode="k"}),
 		slots = {},
 		snowbear = {},
 		sprinklers = {},
@@ -9576,12 +9637,14 @@ end
 		local L = n.Name
 
 		if L == "WarningDisk" then
+			local appeared=os.clock()
 			if cfg.autofarm.farmmeteorshowers and RunService.Heartbeat:Wait() and n.BrickColor.Name == "Royal purple" then
 				tracked.meteors[n] = true
 			end
 
 			if n.Size.X < 10 and cfg.autofarm.farmshowers then
 				tracked.showers[n] = os.time()
+				tracked.showerClock[n] = appeared
 			elseif n.Size.X > 38 then
 				tracked.crabcoconuts[n] = os.time()
 
@@ -10848,7 +10911,7 @@ local getAggroMobs, findPlanter, planterRewards, useItems, doAntChallenge, windS
 local convertHoney, nightMemoryMatch
 
 do
-	tweenTo = function(position2, gentle, skipCaveCheck)
+	tweenTo = function(position2, gentle, skipCaveCheck, approach)
 		if getHumanoid().Health == 0 then
 			error("return", 0)
 		end
@@ -10911,7 +10974,13 @@ do
 		local tweennoclip = state.tweennoclip
 		local now = os.clock()
 
+		local nextCheck=0
 		while not (tweennoclip ~= state.tweennoclip or not (os.clock() - now < travelTime + 2) or not (os.clock() - now < 30) or not (not not (getHumanoid().Health > 0) and not not (distanceTo(position2) > 4))) do
+			if approach and os.clock()>=nextCheck and distanceTo(position2)<60 then
+				position2=approach(position2)
+				AlignPosition.Position=position2
+				nextCheck=os.clock()+0.1
+			end
 			RunService.Heartbeat:Wait()
 		end
 
@@ -11045,7 +11114,7 @@ do
 		end
 	end
 
-	goToField = function()
+	goToField = function(roundTools)
 		if getFieldAt(getRootPart().Position) ~= currentField then
 			if not state.fasttween then
 				state.stopface = true
@@ -11058,10 +11127,13 @@ do
 				input.pressKey(Enum.KeyCode.LeftShift)
 			end
 
+			local approach=roundTools and roundTools==state.rbc and roundTools.Landing
+			local landing=position + Vector3.new(0,0,currentFieldName=="Coconut Field" and -10 or 0)
+			if approach then landing=approach(landing) end
 			if cfg.vars.movement ~= "Tween" then
-				travelTo(position + Vector3.new(0, 0, currentFieldName == "Coconut Field" and -10 or 0), currentFieldName)
+				travelTo(landing, currentFieldName)
 			else
-				tweenTo(position + Vector3.new(0, (currentFieldName == "Coconut Field" or currentFieldName == "Stump Field") and 16 or 9, currentFieldName == "Coconut Field" and -10 or 0))
+				tweenTo(landing + Vector3.new(0, (currentFieldName == "Coconut Field" or currentFieldName == "Stump Field") and 16 or 9, 0),nil,nil,approach)
 			end
 
 			if getFieldAt(getRootPart().Position) ~= currentField then
@@ -45639,6 +45711,7 @@ do
 								local showerEntry = { Name = true, Position = effectData.Pos, Start = os.time() }
 								threadCount += 1
 								tracked.showers[showerEntry] = true
+								tracked.showerClock[showerEntry] = os.clock()
 
 								threads.list[threadCount] = task.delay(2, function()
 									if tracked then
@@ -49021,6 +49094,7 @@ do
 			if opts.rbc or opts.showerPrep then
 				local token = state.rbc.PriorityToken(opts)
 				if token then return "Token",token end
+				if opts.showerPrep then return end
 			end
 			local fallbackToken = nil
 			local bestToken = nil
@@ -54546,7 +54620,7 @@ do
 					return
 				end
 
-				if interruptForStar and state.rbc.FastShower() then return true end
+				if interruptForStar and (state.rbc.TakeShower() or state.rbc.Escape()) then return true end
 				if not ((object.Name == true or object.Parent) and (object.Name ~= true or not trackedKey or not (not hasId and not tracked[trackedKey][object] or not (not hasId or tracked[trackedKey][object.ID])))) then
 					break
 				end
@@ -55083,11 +55157,8 @@ do
 			local now = os.clock()
 
 			while true do
-				if options.rbc and state.rbc.FastShower() then return true end
-				if options.showerPrep then
-					local count=state.rbc.ShowerProgress(state.passivesgrid)
-					if not cfg.rbc.prepareshower or type(count)~="number" or count>=cfg.rbc.showerthreshold then return true end
-				end
+				if options.rbc and (state.rbc.TakeShower() or state.rbc.Escape()) then return true end
+				if options.showerPrep and not state.rbc.NeedTokens(options.showerPrep) then return true end
 				if not RunService.Heartbeat:Wait() or not ((token.Name == true or token.Parent) and not (distanceTo(token.Position) > 200)) then
 					return
 				elseif not (not (distanceTo(token.Position, true) < 4) and not (deadline < os.clock()) and not (os.clock() - now > 4)) then
@@ -55101,7 +55172,7 @@ do
 		end
 
 		collectTarget = function(options)
-			if options.rbc and state.rbc.TakeShower() then return true end
+			if options.rbc and (state.rbc.TakeShower() or state.rbc.Escape()) then return true end
 			local targetKind, targetObject = pickTarget(options)
 			if targetKind == "Token" then
 				return collectToken(targetObject,options)
@@ -64620,30 +64691,54 @@ do
 			until os.clock() >= deadline
 			return false
 		end,
-		-- The passive tile alternates between a countdown (e.g. "18s") and a token count.
-		ShowerProgress = function(grid)
+		-- Select once per preparation. A cooling passive must not hold up a ready one.
+		PassiveCount = function(grid,kind)
 			if not grid then return end
+			local id=kind=="scorch" and "5101327864" or "5101364168"
 			for _,tile in ipairs(grid:GetChildren()) do
-				local bg = tile:FindFirstChild("BG")
-				local icon = bg and bg:FindFirstChild("Icon")
-				if icon and icon.Image:match("%d+") == "5101364168" then
-					local label = bg:FindFirstChild("Text")
+				local bg=tile:FindFirstChild("BG")
+				local icon=bg and bg:FindFirstChild("Icon")
+				if icon and icon.Image:match("%d+")==id then
+					local label=bg:FindFirstChild("Text")
 					if not label then return end
-					local text = label.Text
-					if icon.ImageTransparency >= 0.7 or text:match("%d+s") or text:find(":",1,true) then return "cooldown" end
-					if text == "" then return 0 end
-					return tonumber(text:match("^%s*[xX]?(%d+)%s*$") or text:match("^(%d+)%s*/%s*40$"))
+					local text=label.Text
+					if icon.ImageTransparency>=0.7 or text:match("%d+s") or text:find(":",1,true) then return "cooldown" end
+					if text=="" then return 0 end
+					return tonumber(text:match("^%s*[xX]?(%d+)%s*$") or text:match("^(%d+)%s*/%s*%d+$"))
 				end
 			end
 		end,
-		ShowerTokens = {
-			["1442863423"]=true, ["1442859163"]=true, -- Blue / Red Boost
-			["2499540966"]=true, ["2499514197"]=true, ["4528379338"]=true, -- Marks
-		},
+		ShowerProgress = function(grid)
+			return rbc.PassiveCount(grid,"shower")
+		end,
+		ChoosePassive = function(settings,round,grid)
+			local waiting=false
+			local order=settings.scorchfirst and {"scorch","shower"} or {"shower","scorch"}
+			for _,kind in ipairs(order) do
+				if settings["prepare"..kind] and round>=settings[kind.."round"] then
+					local n=rbc.PassiveCount(grid,kind)
+					if type(n)=="number" then return kind,n end
+					if n=="cooldown" then waiting=true end
+				end
+			end
+			if waiting then return "cooldown" end
+		end,
+		NeedTokens = function(kind)
+			local settings=cfg and cfg.rbc
+			if not settings or not settings["prepare"..kind] or not rbc.CanPrepare() then return false end
+			local n=rbc.PassiveCount(state.passivesgrid,kind)
+			return type(n)=="number" and n<settings[kind.."threshold"]
+		end,
+		BoostTokens = {["1442863423"]=true,["1442859163"]=true},
+		MarkTokens = {["2499540966"]=true,["2499514197"]=true,["4528379338"]=true},
+		PrepToken = function(kind,id)
+			return rbc.BoostTokens[id] or kind=="shower" and rbc.MarkTokens[id] or false
+		end,
 		PriorityToken = function(options)
 			local preparing = options.showerPrep
 			if not preparing and not (options.rbc and cfg.detected.fastshowertween and cfg.autofarm.farmshowers) then return end
 			local nearest, distance
+			local lanes
 			for token in pairs(tracked.tokens) do
 				local icon
 				if token.Name == true then icon = token.Icon
@@ -64652,82 +64747,165 @@ do
 					icon = decal and decal.Texture
 				end
 				local id = icon and icon:match("%d+")
-				if not id or not (preparing and rbc.ShowerTokens[id] or not preparing and id=="2000457501") then continue end
+				if not id or not (preparing and rbc.PrepToken(preparing,id) or not preparing and id=="2000457501") then continue end
 				if getFieldAt(token.Position) ~= currentField then continue end
-				if not preparing and rbc.ShowerBlocked(token.Position,tracked) then continue end
+				if not preparing then
+					lanes=lanes or rbc.Hazards(tracked)
+					if rbc.Clearance(token.Position,lanes)<=0 then continue end
+				end
 				local d = distanceTo(token.Position,true)
 				if not distance or d<distance then nearest,distance=token,d end
 			end
 			return nearest
 		end,
 		PrepareShower = function(entry)
-			if not cfg.rbc.prepareshower or not rbc.CanPrepare() then return end
-			local active = gameApi:Cache({"RoboChallenges","ActiveChallenge"})
-			local round = type(active)=="table" and rbc.RoundKey(active.Round) or 1
-			if round < cfg.rbc.showerround then return end
-			local field = cfg.rbc["best"..cfg.rbc.preset:lower().."field"]
-			if not availableFields[field] then field = cfg.autofarm.field1 end
+			local settings=cfg.rbc
+			if not (settings.prepareshower or settings.preparescorch) or not rbc.CanPrepare() then return end
+			local active=gameApi:Cache({"RoboChallenges","ActiveChallenge"})
+			local round=type(active)=="table" and rbc.RoundKey(active.Round) or 1
+			local field=settings["best"..settings.preset:lower().."field"]
+			if not availableFields[field] then field=cfg.autofarm.field1 end
 			if not availableFields[field] then return end
-			local deadline = os.clock()+120
-			local farming, nextCheck = false,0
-			while rbc.CanPrepare() and cfg.rbc.prepareshower and os.clock()<deadline do
-				local progress = rbc.ShowerProgress(state.passivesgrid)
-				if progress == nil then
-					if not rbc.showerNotice then logger.warn("Star Shower counter unavailable. Skipping preparation.") end
-					rbc.showerNotice = true
-					return
+			local deadline=os.clock()+120
+			local kind,farming,nextCheck=nil,false,0
+			while rbc.CanPrepare() and os.clock()<deadline do
+				if not kind then
+					local choice=rbc.ChoosePassive(settings,round,state.passivesgrid)
+					if not choice then return end
+					if choice=="cooldown" then
+						if rbc.EntryStatus()~=entry then return end
+						task.wait(0.25)
+						continue
+					end
+					kind=choice
 				end
-				rbc.showerNotice = nil
-				if progress == "cooldown" then
-					if farming then return end -- Already triggered. Do not spend another cycle.
-					task.wait(0.25)
-				elseif progress >= cfg.rbc.showerthreshold then return
+				if not rbc.NeedTokens(kind) then return end
+				if os.clock()>=nextCheck then
+					if rbc.EntryStatus()~=entry then return end
+					nextCheck=os.clock()+0.5
+				end
+				if not farming then
+					if logger and logger.log then logger.log("Preparing",kind=="scorch" and "Scorching Star" or "Star Shower",settings[kind.."threshold"]) end
+					reportStatus(1,field)
+					setField(field)
+					goToField()
+					farming=true
+					if not rbc.NeedTokens(kind) then return end
+				end
+				if cfg.convert.convertHoney and shouldConvert(true) then
+					convertHoney()
+					farming=false
 				else
-					if os.clock() >= nextCheck then
-						if rbc.EntryStatus() ~= entry then return end
-						nextCheck = os.clock()+0.5
-					end
-					if not farming then
-						reportStatus(1,field)
-						setField(field)
-						goToField()
-						farming = true
-					end
-					if not rbc.CanPrepare() or not cfg.rbc.prepareshower then return end
-					local count = rbc.ShowerProgress(state.passivesgrid)
-					if type(count) ~= "number" or count >= cfg.rbc.showerthreshold then return end
-					if cfg.convert.convertHoney and shouldConvert(true) then
-						convertHoney()
-						farming = false
-					else
-						farmStep({nowait=true,showerPrep=true})
-					end
-					if not RunService.Heartbeat:Wait() then return end
+					farmStep({nowait=true,showerPrep=kind})
 				end
+				if not RunService.Heartbeat:Wait() then return end
 			end
 		end,
-		-- Limit the check to the destination and live Cog Saw segments in the field plane.
-		ShowerBlocked = function(pos,entities)
+		-- Short swept segments in the field plane. Sample replicated motion too,
+		-- since anchored movers can report zero assembly velocity.
+		Motion = setmetatable({},{__mode="k"}),
+		Hazards = function(entities)
+			local lanes,now={},os.clock()
 			for _,kind in ipairs({"cogs","goldcogs","cogturrets"}) do
 				for model in pairs(entities[kind] or {}) do
-					local body = model:FindFirstChild("Body")
-					if body then
-						local dx,dz = pos.X-body.Position.X,pos.Z-body.Position.Z
-						if dx*dx+dz*dz <= 36 then return true end
+					local body=model:FindFirstChild("Body")
+					if not body then continue end
+					local p=body.Position
+					local v=body.AssemblyLinearVelocity
+					local vx,vz=v and v.X or 0,v and v.Z or 0
+					local last=rbc.Motion[body]
+					if last and now-last.time<0.35 and vx*vx+vz*vz<1 then
+						local dt=now-last.time
+						if dt>=0.05 then
+							vx,vz=(p.X-last.x)/dt,(p.Z-last.z)/dt
+						else
+							vx,vz=last.vx,last.vz
+						end
 					end
+					if not last or now-last.time>=0.05 then
+						rbc.Motion[body]={x=p.X,z=p.Z,vx=vx,vz=vz,time=now}
+					end
+					local horizon=math.min(0.38,12/math.max(1,math.sqrt(vx*vx+vz*vz)))
+					table.insert(lanes,{p,vx*horizon,vz*horizon,6})
 				end
 			end
 			for saw in pairs(entities.cogsaws or {}) do
-				local a,b = saw.Start,saw.End
-				if a and b then
-					local dx,dz = b.X-a.X,b.Z-a.Z
-					local px,pz = pos.X-a.X,pos.Z-a.Z
-					local length = dx*dx+dz*dz
-					local t = length>0 and math.clamp((px*dx+pz*dz)/length,0,1) or 0
-					if (px-t*dx)^2+(pz-t*dz)^2 <= 25 then return true end
-				end
+				local a,b=saw.Start,saw.End
+				if a and b then table.insert(lanes,{a,b.X-a.X,b.Z-a.Z,5}) end
 			end
-			return false
+			return lanes
+		end,
+		Clearance = function(pos,lanes)
+			local best=math.huge
+			for _,lane in ipairs(lanes) do
+				local a,dx,dz=lane[1],lane[2],lane[3]
+				local x,z=pos.X-a.X,pos.Z-a.Z
+				local length=dx*dx+dz*dz
+				local t=length>0 and math.clamp((x*dx+z*dz)/length,0,1) or 0
+				best=math.min(best,math.sqrt((x-t*dx)^2+(z-t*dz)^2)-lane[4])
+			end
+			return best
+		end,
+		-- A replicated warning disk and a FallingStar event can describe one impact.
+		SameDrop = function(star,other,clock)
+			if (star.Name==true)==(other.Name==true) then return false end
+			if not clock[star] or not clock[other] or math.abs(clock[star]-clock[other])>0.2 then return false end
+			local a,b=star.Position,other.Position
+			return (a.X-b.X)^2+(a.Z-b.Z)^2<=1
+		end,
+		ShowerBlocked = function(pos,entities)
+			return rbc.Clearance(pos,rbc.Hazards(entities))<=0
+		end,
+		SafePoint = function(origin,center,size,lanes,walking,approaching)
+			local initial=rbc.Clearance(origin,lanes)
+			if not approaching and initial>=(walking and 3 or 8) then return origin end
+			local best,score=origin,initial
+			for _,radius in ipairs({12,24}) do
+				for i=0,11 do
+					local angle=i*math.pi/6
+					local x,z=origin.X+radius*math.cos(angle),origin.Z+radius*math.sin(angle)
+					if math.abs(x-center.X)>size.X/2 or math.abs(z-center.Z)>size.Z/2 then continue end
+					local candidate=Vector3.new(x,origin.Y,z)
+					local gap=rbc.Clearance(candidate,lanes)
+					if walking then
+						local path=math.huge
+						for step=4,radius-1,4 do
+							local crossing=rbc.Clearance(origin:Lerp(candidate,step/radius),lanes)
+							path=math.min(path,crossing)
+							if path<math.min(initial,0) then break end
+						end
+						if path<math.min(initial,0) then continue end
+						gap=math.min(gap,path+4)
+					end
+					if gap>score then best,score=candidate,gap end
+				end
+				if score>=8 then break end
+			end
+			return best
+		end,
+		Landing = function(origin)
+			if not position or not vector then return origin end
+			return rbc.SafePoint(origin,position,vector,rbc.Hazards(tracked),false)
+		end,
+		Escape = function()
+			if not position or not vector or not cfg or not cfg.rbc.enabled then return false end
+			local now=os.clock()
+			if now<(rbc.checkAt or 0) then return now<(rbc.escapeUntil or 0) end
+			rbc.checkAt=now+0.05
+			local root=getRootPart()
+			if not root or getFieldAt(root.Position)~=currentField then return false end
+			local lanes=rbc.Hazards(tracked)
+			local p=root.Position
+			local v=root.AssemblyLinearVelocity
+			local ahead=p+v*math.min(0.14,6/math.max(1,v.Magnitude))
+			local danger=rbc.Clearance(ahead,lanes)<2 and rbc.Clearance(p,lanes)<9
+			local target=rbc.SafePoint(p,position,vector,lanes,true,danger)
+			if target~=root.Position then
+				getHumanoid():MoveTo(target)
+				rbc.escapeUntil=now+0.12
+				return true
+			end
+			return now<(rbc.escapeUntil or 0)
 		end,
 		FastShower = function()
 			if not cfg.detected or not cfg.detected.fastshowertween or not cfg.autofarm.farmshowers
@@ -64736,11 +64914,14 @@ do
 			local field = root and getFieldAt(root.Position)
 			if not field then return end
 			local best,oldest,nearest
+			local lanes,now=rbc.Hazards(tracked),os.clock()
 			for star,start in pairs(tracked.showers) do
 				if star.Name ~= true and not star.Parent then continue end
 				local pos = star.Position
-				if getFieldAt(pos) ~= field or rbc.ShowerBlocked(pos,tracked) then continue end
-				local age = star.Name == true and star.Start or start
+				if getFieldAt(pos) ~= field or rbc.Clearance(pos,lanes)<=0 then continue end
+				local stamp=tracked.showerClock and tracked.showerClock[star]
+				if stamp and now-stamp>=2 then continue end
+				local age=stamp or (star.Name==true and star.Start or start)
 				local distance = (root.Position-pos).Magnitude
 				if not best or age < oldest or age == oldest and distance < nearest then
 					best,oldest,nearest = star,age,distance
@@ -64749,9 +64930,40 @@ do
 			return best
 		end,
 		TakeShower = function()
-			local star = rbc.FastShower()
+			local star=rbc.FastShower()
 			if not star then return false end
-			collectObject(star,"showers",5,true,nil,true)
+			local root=getRootPart()
+			local function active()
+				return tracked and cfg and cfg.rbc.enabled and cfg.detected.fastshowertween and cfg.autofarm.farmshowers
+					and rbc.challenge.Visible and rbc.challenge.Position.X.Scale<0.9 and not rbc.frame.Visible
+					and getRootPart()==root and root.Parent
+			end
+			while star and active() do
+				local pos=star.Position
+				local tween=TweenService:Create(root,TweenInfo.new(distanceTo(pos)/400,Enum.EasingStyle.Linear),{CFrame=CFrame.new(pos)})
+				tween:Play()
+				local check,paired=os.clock()+0.04,nil
+				local clock=tracked.showerClock
+				local born=clock[star] or os.clock()
+				while tracked and tracked.showers[star] and active() do
+					if not paired then
+						for other in pairs(tracked.showers) do
+							if rbc.SameDrop(star,other,clock) then paired=other break end
+						end
+					end
+					if (paired and not tracked.showers[paired]) or os.clock()-born>=2 then break end
+					if not RunService.Heartbeat:Wait() or not active() then tween:Cancel() return true end
+					if os.clock()>=check then
+						if rbc.ShowerBlocked(pos,tracked) then tween:Cancel() return true end
+						check=os.clock()+0.04
+					end
+				end
+				tween:Cancel()
+				if not active() then break end
+				clock[star]=-math.huge
+				if paired then clock[paired]=-math.huge end
+				star=rbc.FastShower()
+			end
 			return true
 		end,
 		NeedsPrecision = function(round)
@@ -65385,7 +65597,8 @@ do
 
 						if cogField.Name ~= "Mountain Top Field" or not tracked.mondo then
 							local farmOptions = {}
-							goToField()
+							goToField(rbc)
+							if rbc.Escape() then continue end
 							if not cfg or not cfg.rbc.enabled or not v131.challenge.Visible then break end
 
 							if cfg.combat.avoidmobs and not cfg.rbc.skipfieldmobs then
@@ -65821,7 +66034,8 @@ do
 								if type(target.Field) ~= "string" or not availableFields[target.Field] then error("return", 0) end
 								reportStatus(1, target.Field)
 								setField(target.Field)
-								goToField()
+								goToField(rbc)
+								if rbc.Escape() then continue end
 
 								if not (target.Field ~= "Mountain Top Field" or not tracked.mondo) then
 									killMondo(true, true)
@@ -70396,6 +70610,10 @@ which bees and get all 3 targets if
 				rbcFolder.AddSwitch("Prepare Star Shower",nil,"rbc", "prepareshower",{Tooltip="Wait out cooldown and collect Boost or Mark tokens before visiting Robo Bear. Skips missing counters. Limit 120 seconds."})
 				rbcFolder.AddSlider("Star Shower threshold",nil,1,39,"rbc", "showerthreshold",{Left=true})
 				rbcFolder.AddSlider("First Star Shower round",nil,1,25,"rbc", "showerround",{Left=true})
+				rbcFolder.AddSwitch("Prepare Scorching Star",nil,"rbc", "preparescorch",{Tooltip="Collect Boost tokens before starting the round."})
+				rbcFolder.AddSlider("Scorching Star threshold",nil,1,29,"rbc", "scorchthreshold",{Left=true})
+				rbcFolder.AddSlider("First Scorching Star round",nil,1,25,"rbc", "scorchround",{Left=true})
+				rbcFolder.Inline(function(parent,y,width) return ui.editors.starOrder(ui,parent,y,width) end)
 				rbcFolder.Group("Bee selection")
 				rbcFolder.AddSwitch("Reroll Bees For Digital", nil, "rbc", "rerollbees")
 				rbcFolder.AddSlider("Maximum Rerolls", nil, 0, 5, "rbc", "rerollbeesmax", { Left = true })
