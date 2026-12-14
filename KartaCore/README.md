@@ -1,13 +1,16 @@
 # KartaCore
 
-Самостоятельное ядро на Luau для синтетических задач. Нужен Luau CLI с относительным require. Из корня репозитория запустите
+Самостоятельное ядро на Luau для синтетических задач. Из корня репозитория запустите Python 3.9+ и Luau CLI с относительным require. Без аргумента раннер ищет luau в PATH.
 
 ```sh
-luau KartaCore/tests/Registry.luau KartaCore/tests/Lifecycle.luau KartaCore/tests/Diagnostics.luau KartaCore/tests/Scheduler.luau KartaCore/tests/Integration.luau
-luau KartaCore/demo/Main.luau
+python3 KartaCore/check.py
+python3 KartaCore/check.py ./build/luau
+luau KartaCore/bench/Profile.luau
 ```
 
-[Контракты и сверка аудита](ARCHITECTURE.md) · [Решения](CHANGELOG.md) · [Исходный аудит](CORE_AUDIT.md)
+Первые две команды взаимозаменяемы. Раннер находит все tests/**/*.luau, запускает каждый файл и demo/Main.luau в отдельных процессах с таймаутом 90 секунд и прекращает работу при первом сбое. Профиль запускается отдельно. [GitHub Actions](../.github/workflows/kartacore.yml) собирает Luau 0.750 из коммита `d87dca357ec377579c12e68651356f7d08fbedfb` на Ubuntu 24.04 и вызывает тот же check.py. Для точного повтора сборки используйте команды CMake из workflow на этом коммите Luau.
+
+[Ревью v0.2 и результаты](REVIEW_V0.2.md) · [Контракты](ARCHITECTURE.md) · [Решения](CHANGELOG.md) · [Исходный аудит](CORE_AUDIT.md)
 
 ### Пример из каталога KartaCore
 
@@ -29,7 +32,11 @@ assert(queue.tick(2).outcome == "Completed")
 assert(app.destroy())
 ```
 
-### Проверка 14 декабря 2026
+### Проверка v0.2
+
+Девять наборов и демо. Добавлены Boundaries, Model, Reentry и Retention. Регистрируйте queue.close напрямую, чтобы Lifecycle мог дождаться завершения шага при вложенном stop. В Stopping повторный запуск отклоняется.
+
+### Исторический прогон foundation, 14 декабря 2026
 
 Локальный Luau CLI на Windows, версия бинарника не установлена. На коде 9b65a1c выполнены все пять файлов тестов и консольный стенд. Каждый файл тестов напечатал OK, процесс завершился с кодом 0. Сценарии используют явные отметки времени без сна и случайности.
 
