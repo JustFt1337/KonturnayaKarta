@@ -54,3 +54,45 @@ assert(service.destroy() and service.destroy() and not service.start())
 signal.fire(1)
 assert(hits == 4 and signal.live == 0 and service.snapshot().live == 0)
 print("Local services: lifecycle, failure isolation, stale callbacks and restart OK")
+
+local renders, samples = 0, 0
+local page = {refreshName = "Overview", refreshPeriod = 0.5, ticket = 1}
+local current = page
+function page.refreshLocal() renders += 1 end
+local pages = newLocalServices(signal, function() samples += 1 end, function() return current end)
+assert(pages.start())
+signal.fire(0.5)
+assert(renders == 1)
+signal.fire(0.5)
+assert(samples == 1 and renders == 1 and pages.snapshot().queue.active[1] == "Overview")
+page.ticket += 2
+signal.fire(0.1)
+assert(renders == 1 and pages.snapshot().queue.log.counts.Cancelled == 1)
+signal.fire(0.4)
+assert(renders == 2)
+signal.fire(0.5)
+signal.fire(0.55)
+assert(renders == 2 and pages.snapshot().queue.log.counts.Timeout == 1)
+current = {refreshName = "FieldStats", refreshPeriod = 1, ticket = 1,
+	refreshLocal = function() error("bad stats") end}
+signal.fire(0.5)
+signal.fire(0.5)
+assert(pages.snapshot().queue.log.counts.Failed == 1)
+current.refreshLocal = function() renders += 1 end
+signal.fire(0.5)
+signal.fire(0.5)
+assert(renders == 3)
+current.disposed = true
+signal.fire(1)
+assert(renders == 3)
+current = page
+signal.fire(1)
+assert(#pages.snapshot().queue.active == 1)
+local old = signal.fire
+assert(pages.stop() and #pages.snapshot().queue.active == 0)
+assert(pages.start())
+old(1)
+assert(renders == 3)
+signal.fire(0.5)
+assert(renders == 4 and pages.destroy() and signal.live == 0)
+print("Local services: priority, expiry, ticket change, disposal and recovery OK")
