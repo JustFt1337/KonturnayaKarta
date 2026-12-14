@@ -60,3 +60,14 @@ if __name__ == "__main__":
         client = bundle(False)
         (args.out / "Workbench.client.luau").write_text(client, encoding="utf-8")
         build_place(client, args.out / "Workbench.rbxlx")
+        with tempfile.TemporaryDirectory() as tmp:
+            check = Path(tmp) / "parse.luau"
+            check.write_text("if not game then return end\n" + client, encoding="utf-8")
+            subprocess.run([args.cli, str(check)], check=True, timeout=60)
+        # Detached Studio smoke module. Never parent its ScreenGui to the place.
+        needle = "local window = UI:CreateApp({"
+        assert client.count(needle) == 1
+        detached = client.replace(needle, "local testGui = Instance.new('ScreenGui')\n" +
+            needle + "ScreenGui=testGui, Viewport=Vector2.new(1280,720),")
+        smoke = (here / "tests/Studio.luau").read_text(encoding="utf-8")
+        (args.out / "StudioSmoke.luau").write_text(detached + "\n" + smoke, encoding="utf-8")
