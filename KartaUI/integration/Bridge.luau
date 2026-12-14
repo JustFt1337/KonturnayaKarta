@@ -437,8 +437,8 @@ return function(UI, env, editors, views)
 						for i, item in items do
 							local mark = kind == "M" and checked(current, item) or kind == "D" and current == item
 							local image = env.image
-								and env.image(o.Field and "field" or o.Planter and "planter" or "option", item)
-							list[i] = { name = (mark and "✓  " or "") .. tostring(item), value = item, image = image }
+								and env.image(o.Field and "field" or o.Planter and "planter" or o.Item and "item" or "option", item)
+							list[i] = { name = (mark and "✓  " or "") .. (o.Labels and o.Labels[item] or tostring(item)), value = item, image = image, slot = o.Item }
 						end
 						return list
 					end
@@ -452,9 +452,10 @@ return function(UI, env, editors, views)
 									return
 								end
 								if kind == "M" then
-									local map = h.Get()
+									local map = table.clone(h.Get())
 									map[choice.value] = not map[choice.value] or nil
 									set(map, true)
+									return choices()
 								else
 									set(choice.value, true)
 								end
@@ -469,7 +470,8 @@ return function(UI, env, editors, views)
 								w.onDismiss = function()
 									refreshList = nil
 								end
-							end
+							end,
+							kind == "M"
 						)
 					end
 					function h.Toggle(on)

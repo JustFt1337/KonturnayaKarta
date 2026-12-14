@@ -341,12 +341,19 @@ local Icons = (function()
 		end
 		function w:icon(parent, name, x, y, size, token)
 			local holder = self:box(parent, x, y, size, size)
+			local fallback = holder
+			if name == "RBC" and self.assets and self.assets.manifest["tab/RBC"] then
+				fallback = self:box(holder,0,0,size,size)
+				local image = self:box(holder,0,0,size,size,nil,nil,nil,"ImageLabel")
+				image.ScaleType = Enum.ScaleType.Fit
+				self.assets:Bind(image,"tab/RBC",fallback,nil,true)
+			end
 			for _, line in string.split(shapes[name] or shapes.Dashboard, ";") do
 				local points = {}
 				for a, b in line:gmatch("(%d+) (%d+)") do
 					table.insert(points, Path2DControlPoint.new(UDim2.fromScale(tonumber(a) / 20, tonumber(b) / 20)))
 				end
-				path(holder, points, token or "Accent", size >= 18 and 1.65 or 1.1)
+				path(fallback, points, token or "Accent", size >= 18 and 1.65 or 1.1)
 			end
 			return holder
 		end
@@ -2744,7 +2751,7 @@ local Widgets = (function()
 				end
 			end)
 		end
-		function w:Choose(list, fn, title, search, command, observe)
+		function w:Choose(list, fn, title, search, command, observe, multiple)
 			local a = math.min(w.W - 36, command and 540 or 410)
 			search = search or #list > 9
 			local top = search and 81 or 58
@@ -2753,9 +2760,13 @@ local Widgets = (function()
 			local p = w:Overlay(a, h)
 			local field
 			if search then
-				local rail = w:box(p, 15, 16, a - 30, 47, 15, "Surface", 0.12)
+				local railWidth = a - (multiple and 110 or 30)
+				if multiple then
+					w:Action(p,"Done",a-88,20,72,function() w:Close() end,true,39)
+				end
+				local rail = w:box(p, 15, 16, railWidth, 47, 15, "Surface", 0.12)
 				w:icon(rail, "Search", 14, 14, 18)
-				field = w:label(rail, "", 43, 0, a - 85, 47, "ControlLabel", "Text", nil, true)
+				field = w:label(rail, "", 43, 0, railWidth - 55, 47, "ControlLabel", "Text", nil, true)
 				field.PlaceholderText = title
 			else
 				w:label(p, title, 19, 10, a - 36, 39, "SectionTitle")
@@ -2777,11 +2788,11 @@ local Widgets = (function()
 					if string.find(d.index or S.fold(d.name), q, 1, true) then
 						local y = n * step
 						n += 1
-						if d.image then
-							w:Thumbnail(sc, d.image, 9, y + 5, 35)
+						if d.image or d.slot then
+							w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1))
 						end
-						local x = d.image and 56 or 12
-						w:label(sc, d.name, x, y, a - x - 88, command and 30 or step, "ControlLabel")
+						local x = (d.image or d.slot) and 56 or 12
+						w:label(sc, d.name, x, y, a - x - (multiple and 34 or 88), command and 30 or step, "ControlLabel")
 						if command then
 							w:label(sc, d.path, x, y + 26, a - x - 88, 25, "Caption")
 							if not d.action then
@@ -2792,8 +2803,18 @@ local Widgets = (function()
 							end
 						end
 						local function pick()
-							w:Close()
-							fn(row, i)
+							if multiple then
+								local position = sc.CanvasPosition
+								local updated = fn(row,i)
+								if updated and w.popup == p.Parent and p.Parent then
+									list = updated
+									draw()
+									sc.CanvasPosition = position
+								end
+							else
+								w:Close()
+								fn(row, i)
+							end
 						end
 						if not first then
 							first = pick

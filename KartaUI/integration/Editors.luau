@@ -398,7 +398,6 @@ local namesByKind = {
 	Mutations = { "hive", "mutas3" },
 	Materials = { "toys", "materials2" },
 	["RBC Drives"] = { "rbc", "driverules" },
-	["RBC Materials"] = { "rbc", "materials" },
 }
 local mobs = {
 	"Field Cogmowers",
@@ -410,106 +409,97 @@ local mobs = {
 	"Quest Mega Mechsquitoes",
 	"Cogturrets",
 }
-function E.groups(api, names)
-	local cfg = api.env.config.rbc
-	local groups = type(cfg.materialgroups) == "table" and cfg.materialgroups or {}
-	local function owner(round, except)
-		for id, group in pairs(groups) do
-			if id ~= except and type(group) == "table" and type(group.rounds) == "table" and group.rounds[round] then
-				return id
-			end
-		end
-	end
-	local rows, free = {}, nil
-	for i = 1, 25 do
-		local id = "Group " .. i
-		local group = groups[id]
-		if type(group) == "table" then
-			local numbers = {}
-			local first
-			for n = 1, 26 do
-				if n <= 25 and group.rounds and group.rounds["Round " .. n] then
-					first = first or n
-				elseif first then
-					table.insert(numbers, first == n - 1 and tostring(first) or first .. "–" .. (n - 1))
-					first = nil
-				end
-			end
-			table.insert(rows, { id = id, name = id .. "  ·  " .. table.concat(numbers, ", ") })
-		elseif not free then
-			free = id
-		end
-	end
-	if free then
-		for n = 1, 25 do
-			if not owner("Round " .. n) then
-				table.insert(rows, { id = free, name = "+ New group" })
-				break
-			end
-		end
-	end
-	api.window:ImageDropdown(rows, function(row)
-		local id = row.id
-		local group = groups[id]
-		local function edit()
-			local function read()
-				return { rounds = group and group.rounds or {}, remove = false }
-			end
-			local function validate(t)
-				if (cfg.materialgroups or groups) ~= groups or groups[id] ~= group then
-					return "Reopen the group list."
-				end
-				if t.remove then return end
-				local selected = false
-				for i = 1, 25 do
-					local k = "Round " .. i
-					if t.rounds[k] then
-						if owner(k, id) then return k .. " is already taken." end
-						selected = true
-					end
-				end
-				if not selected then return "Select at least one round." end
-			end
-			local function write(t)
-				local before = cfg.materialgroups
-				cfg.materialgroups = groups
-				if t.remove then
-					groups[id] = nil
-				else
-					groups[id] = table.clone(group or {})
-					groups[id].rounds = t.rounds
-				end
-				return function()
-					groups[id] = group
-					cfg.materialgroups = before
-				end
-			end
-			form(api, id, read, write, function(f, t)
-				if group then f.toggle("Delete group and its rules", t, "remove") end
-				f.section("Available rounds")
-				if f.rounds then
-					return f.rounds(t.rounds, false, function(k) return owner(k,id) end)
-				end
-				for i = 1, 25 do
-					local k = "Round " .. i
-					if not owner(k, id) then f.toggle(k, t.rounds, k) end
-				end
-			end, validate)
-		end
-		if not group then return edit() end
-		api.window:ImageDropdown({
-			{ id = "rounds", name = "Edit rounds or delete group" },
-			{ id = "materials", name = "Materials" },
-			{ id = "drives", name = "Drives" },
-		}, function(choice)
-			if choice.id == "rounds" then return edit() end
-			if choice.id == "drives" then
-				return E.items(api, "RBC Drives", { "Blue Drive", "Red Drive", "White Drive", "Glitched Drive" }, nil, id)
-			end
-			E.items(api, "RBC Materials", names, nil, id)
-		end, id, true)
-	end, "Material Round Groups", true)
+local function materialDefault(name)
+	if name=="Stinger" then return {false,15,1,{},false,true} end
+	return {false,name=="Super Smoothie" and 20 or 15,1,{},true,false,false,false}
 end
+function E.firstRound(value)
+	if type(value)=="table" then
+		for i=1,25 do if not value["Round "..i] then return i end end
+		return 26
+	end
+	return value or 1
+end
+local function materialPanel(w,detail,width,row,rule,update,cfg)
+	local name,y = row.id,40
+	local function toggle(text,index,filter)
+		local function get()
+			local v=rule(row)[index]
+			if filter then return not (v and v[text]) end
+			if index==5 and name~="Stinger" or index==6 and name=="Stinger" then return v~=false end
+			return v==true
+		end
+		w:label(detail,text,0,y,width-65,44,"Body").TextWrapped=true
+		local render=w:Toggle(detail,width-56,y+9,get,function(on)
+			if filter then
+				local blocked=table.clone(rule(row)[index] or {})
+				blocked[text]=not on or nil
+				update(row,index,blocked)
+			else
+				update(row,index,on)
+			end
+			if index==1 then row.render(get()) end
+		end)
+		y+=44
+		return render
+	end
+	local function slider(text,index,max)
+		w:label(detail,text,0,y,width-58,30,"Body")
+		local function get()
+			local n=rule(row)[index]
+			return index==3 and E.firstRound(n) or n
+		end
+		local function display(n) return index==3 and (n==26 and "Off" or "R"..n.."+") or tostring(n) end
+		local value=w:label(detail,display(get()),width-58,y,58,30,"ControlLabel","Accent","Right")
+		local pending,draw,legacyHint
+		draw=w:Slider(detail,10,y+44,width-20,1,max,1,function() return pending or math.min(get(),max) end,function(n)
+			pending=n
+			value.Text=display(n)
+			w.afterDrag=function()
+				update(row,index,pending)
+				pending=nil
+				value.Text=display(get())
+				if legacyHint and type(rule(row)[3])=="number" then legacyHint.Text="Active from this round onward." end
+				draw(math.min(get(),max))
+			end
+		end)
+		y+=70
+		if index==3 and type(rule(row)[3])=="table" then
+			local old=rule(row)[3]
+			for n=get()+1,25 do
+				if old["Round "..n] then
+					legacyHint=w:label(detail,"Custom rounds: "..E.roundText(old)..". Move the slider to replace.",0,y,width,64,"Caption","Muted")
+					legacyHint.TextWrapped=true
+					y+=64
+					break
+				end
+			end
+		end
+	end
+	row.sync=toggle("Use this material",1)
+	slider("First round",3,25)
+	if name=="Stinger" then
+		toggle("Auto Stinger",6)
+		toggle("Auto Star Saw",5)
+	else
+		slider((name=="Snowflake" or name=="Gumdrops") and "Interval (seconds)" or "Interval (minutes)",2,60)
+		toggle("Use without a Passive",5)
+		w:label(detail,"Otherwise require a selected Passive",0,y,width,44,"Caption","Accent").TextWrapped=true
+		y+=44
+		for i,label in ipairs({"Pop Star","Scorching Star","Gummy Star"}) do toggle(label,i+5) end
+	end
+	w:label(detail,name=="Stinger" and "Mobs" or "Quest types",0,y,width,38,"SectionTitle","Accent")
+	y+=38
+	for _,label in ipairs(name=="Stinger" and mobs or {"Honey","Blue Pollen","Red Pollen","White Pollen","Goo","Convert Pollen"}) do
+		toggle(label,4,true)
+	end
+	if not cfg.materialsenabled then
+		w:label(detail,"Enable Auto Use Materials to use these rules.",0,y,width,55,"Description").TextWrapped=true
+		y+=55
+	end
+	detail.CanvasSize=UDim2.fromOffset(0,y+8)
+end
+
 -- Keep the displayed game text intact, including line breaks.
 function E.captureUpgrade(screen,cache)
 	if not screen or not screen.Visible then return end
@@ -555,9 +545,13 @@ function E.upgradeRows(api,names)
 	return rows
 end
 
-function E.upgrades(api,names)
+local function catalog(api,names,materials)
 	local w,cfg = api.window,api.env.config.rbc
-	local list = E.upgradeRows(api,names)
+	local list = {}
+	local field = materials and "materials" or "upgrades"
+	if materials then
+		for i,n in ipairs(names) do list[i]={id=n,image=api.env.image("item",n)} end
+	else list = E.upgradeRows(api,names) end
 	local a,h = w.W-28,w.H-28
 	local p = w:Overlay(a,h)
 	local narrow = a < 650
@@ -571,7 +565,7 @@ function E.upgrades(api,names)
 	local rail = w:box(p,a-searchWidth-12,12,searchWidth,39,12,"Surface",0.14)
 	w:icon(rail,"Search",12,11,17)
 	local search = w:label(rail,"",38,0,searchWidth-77,39,"Body","Text","Left",true)
-	search.PlaceholderText = "Find upgrade"
+	search.PlaceholderText = materials and "Find material" or "Find upgrade"
 	w:label(rail,"×",searchWidth-38,0,36,39,"SectionTitle","Muted","Center")
 	w:button(rail,searchWidth-38,0,36,39,function() search.Text = "" end)
 	w:Action(p,"‹  Back",12,12,84,function()
@@ -582,31 +576,32 @@ function E.upgrades(api,names)
 		end
 	end)
 	if not narrow then
-		w:label(p,"Configure Upgrades",112,11,left-104,40,"SectionTitle")
+		w:label(p,materials and "Configure Materials" or "Configure Upgrades",112,11,left-104,40,"SectionTitle")
 	end
-	w:label(browser,(cfg.preset or "RBC").." upgrades",14,3,left-104,42,"SectionTitle")
+	w:label(browser,materials and "Materials" or (cfg.preset or "RBC").." upgrades",14,3,left-104,42,"SectionTitle")
 	local count = w:label(browser,"",left-95,3,80,42,"Caption","Muted","Right")
 	local sc = w:Scroll(browser,6,46,left-12,height-54)
-	local empty = w:label(sc,"No matching upgrades",0,6,left-16,46,"Body","Muted","Center")
+	local empty = w:label(sc,materials and "No matching materials" or "No matching upgrades",0,6,left-16,46,"Body","Muted","Center")
 	local detail = w:Scroll(editor,13,9,right-26,height-18)
 	local width = right-34
 	local selected
 	local function rule(row)
-		local entries = cfg.upgrades
+		local entries = cfg[field]
+		if materials then return entries and entries[row.id] or materialDefault(row.id) end
 		local item = entries and (entries[row.id] or row.id == "Refactor" and entries.Refractor)
 		return type(item) == "table" and item or {false,false,100,false}
 	end
 	local function update(row,index,value)
 		if row.managed then return end
-		local old = cfg.upgrades
+		local old = cfg[field]
 		local nextRules = table.clone(old or {})
 		local item = table.clone(rule(row))
 		item[index] = value
 		nextRules[row.id] = item
 		if row.id == "Refactor" and nextRules.Refractor then nextRules.Refractor = item end
-		cfg.upgrades = nextRules
+		cfg[field] = nextRules
 		if not pcall(api.env.save) then
-			cfg.upgrades = old
+			cfg[field] = old
 			w:Notify("Save failed. Previous settings restored.")
 		end
 	end
@@ -619,7 +614,7 @@ function E.upgrades(api,names)
 		detail:ClearAllChildren()
 		detail.CanvasPosition = Vector2.new(0,0)
 		if not row then
-			w:label(detail,"Select an upgrade",0,0,width,50,"Body","Muted","Center")
+			w:label(detail,materials and "Select a material" or "Select an upgrade",0,0,width,50,"Body","Muted","Center")
 			detail.CanvasSize = UDim2.fromOffset(0,50)
 			return
 		end
@@ -639,6 +634,7 @@ function E.upgrades(api,names)
 			local badge = w:label(detail,row.grade,width-44,y,44,36,"SectionTitle","Accent","Center")
 			badge.TextColor3 = row.color
 		end
+		if materials then return materialPanel(w,detail,width,row,rule,update,cfg) end
 		y += 40
 		w:label(detail,row.original and "In-game description" or "Effect summary",0,y,width,24,"Caption","Accent")
 		y += 24
@@ -709,8 +705,12 @@ function E.upgrades(api,names)
 		local tile = w:box(sc,0,0,span,44,11,"Accent",1)
 		row.tile = tile
 		w:RowHover(tile)
-		local grade = w:label(tile,row.grade or "·",0,0,38,44,"SectionTitle","Muted","Center")
-		if row.color then grade.TextColor3 = row.color end
+		if materials then
+			w:Thumbnail(tile,row.image,5,7,30,row.id:sub(1,1))
+		else
+			local grade = w:label(tile,row.grade or "·",0,0,38,44,"SectionTitle","Muted","Center")
+			if row.color then grade.TextColor3 = row.color end
+		end
 		w:label(tile,row.id,40,0,span-112,44,"Body")
 		w:button(tile,0,0,span-68,44,function() show(row,true) end,10,true)
 		if row.managed then
@@ -743,22 +743,16 @@ function E.upgrades(api,names)
 	filter()
 end
 
-function E.items(api, kind, names, info, groupId)
-	if kind == "RBC Upgrades" then return E.upgrades(api,names) end
-	if kind == "RBC Groups" then return E.groups(api, names) end
+function E.items(api, kind, names, info)
+	if kind == "RBC Upgrades" or kind == "RBC Materials" then return catalog(api,names,kind=="RBC Materials") end
 	local path = assert(namesByKind[kind], kind)
 	local base, key = api.env.config[path[1]], path[2]
 	local cfg = base
-	if groupId then
-		cfg = base.materialgroups[groupId]
-		if not cfg then return end
-	end
 	local function override(n)
 		return type(cfg[key]) == "table" and cfg[key][n]
 	end
 	local function getItem(n)
 		local entry = override(n)
-		if groupId and not entry and type(base[key]) == "table" then entry = base[key][n] end
 		if kind == "RBC Drives" and not entry then
 			local color = string.match(n, "^(%a+) Drive$")
 			local enabled = type(base.usedrives) == "table" and base.usedrives[color] == true
@@ -771,17 +765,17 @@ function E.items(api, kind, names, info, groupId)
 		local entry = getItem(n)
 		list[i] = {
 			id = n,
-			name = (entry and entry[1] and "✓  " or "") .. (info and info[n][1] or n) .. (groupId and not override(n) and " (default)" or ""),
-			image = api.env.image("item", n),
+			name = (entry and entry[1] and "✓  " or "") .. (info and info[n][1] or n),
+			image = api.env.image("item", n), slot = kind == "RBC Drives", value = n,
 		}
 	end
 	api.window:ImageDropdown(list, function(row)
 		local n = row.id
 		local stinger = n == "Stinger"
 		local spec = info and info[n]
-		local color = not groupId and kind == "RBC Drives" and n:match("^(%a+) Drive$")
+		local color = kind == "RBC Drives" and n:match("^(%a+) Drive$")
 		local function read()
-			return { item = getItem(n), buy = color and (base.buydrives or {})[color] == true or false, inherit = groupId and not override(n) or false }
+			return { item = getItem(n), buy = color and (base.buydrives or {})[color] == true or false }
 		end
 		local function write(t)
 			local purchases = base.buydrives
@@ -792,7 +786,7 @@ function E.items(api, kind, names, info, groupId)
 			local before = cfg[key]
 			local item = before and before[n]
 			cfg[key] = before or {}
-			cfg[key][n] = if t.inherit then nil else t.item
+			cfg[key][n] = t.item
 			return function()
 				if before then
 					before[n] = item
@@ -801,20 +795,15 @@ function E.items(api, kind, names, info, groupId)
 				if color then base.buydrives = purchases end
 			end
 		end
-		form(api, groupId and (groupId .. " / " .. n) or spec and spec[1] or n, read, write, function(f, t)
+		form(api, spec and spec[1] or n, read, write, function(f, t)
 			local defaults = {
 				["BQs To Buy"] = { false, 0 },
 				["BQs To Delete"] = { false, 1, false },
 				Mutations = { false, spec and spec[2] },
 				Materials = { false, 15, false, false, false, false, if stinger then false else nil },
-				["RBC Materials"] = stinger and { false, 15, {}, {}, false } or { false, n == "Super Smoothie" and 20 or 15, {} },
 			}
 			t.item = t.item or defaults[kind]
 			local v = t.item
-			if groupId then
-				f.toggle("Use default rule (ignore settings below)", t, "inherit")
-				v[3] = {}
-			end
 			if color then f.toggle("Buy with cogs", t, "buy") end
 			f.toggle(kind == "RBC Drives" and "Use during a round" or "Enabled", v, 1)
 			if spec then
@@ -838,18 +827,6 @@ function E.items(api, kind, names, info, groupId)
 					f.toggle("Require Digital Bee", v, 5)
 					f.toggle("Use at 5 with Digital regardless of quest", v, 6)
 					f.toggle("Reset to use multiple with Digital", v, 7)
-				else
-					v[3], v[4] = v[3] or {}, v[4] or {}
-					if not stinger then
-						if v[5] == nil then v[5] = true end
-						f.toggle("Use without a Passive", v, 5)
-						f.section("Otherwise require any selected Passive")
-						for i, label in { "Pop Star", "Scorching Star", "Gummy Star" } do
-							v[i + 5] = v[i + 5] == true
-							f.toggle(label, v, i + 5)
-						end
-						f.slider((n == "Gumdrops" or n == "Snowflake") and "Interval (seconds)" or "Interval (minutes)", v, 2, 1, 60)
-					end
 				end
 				local function allowed(index, choices)
 					local original = v[index]
@@ -869,17 +846,7 @@ function E.items(api, kind, names, info, groupId)
 					f.section("Quest types (any enabled)")
 					allowed(4, { "Honey", "Blue Pollen", "Red Pollen", "White Pollen", "Goo",
 						"Convert Pollen", "Quest Cogmowers", "Quest Mechsquitoes", "Quest Mega Mechsquitoes" })
-				elseif stinger then
-					v[5], v[6] = v[5] == true, v[6] ~= false
-					f.toggle("Auto Stinger", v, 6)
-					f.toggle("Auto Star Saw", v, 5)
-					f.section("Mobs")
-					allowed(4, mobs)
-				else
-					f.section("Quest types (any enabled)")
-					allowed(4, { "Honey", "Blue Pollen", "Red Pollen", "White Pollen", "Goo" })
 				end
-				if groupId then return end
 				if f.rounds then
 					f.section("Active rounds")
 					local idx = 3
@@ -892,10 +859,6 @@ function E.items(api, kind, names, info, groupId)
 				end
 				f.section("Rounds")
 				allowed(3, rounds)
-			end
-		end, function()
-			if groupId and (not base.materialgroups or base.materialgroups[groupId] ~= cfg) then
-				return "Reopen the group list."
 			end
 		end)
 	end, kind, true)
@@ -913,15 +876,27 @@ local function suffix(desc, op)
 	return op == "Mul" and "x" or "+"
 end
 local cogTips = {
-	Red = {"mark ability pollen","mark pollen","pollen","super-crit power","bee attack"},
-	Blue = {"blue pollen","bubble pollen"},
+	Red = {["red pollen"]=1,pollen=2,["super crit power"]=3,["super critical power"]=3,
+		["flame pollen"]=4,["bee gather pollen"]=5,["event bee pollen"]=6,
+		["instant red conversion"]=7,["bee attack"]=8,["red bee attack"]=9},
+	Blue = {["blue pollen"]=1,pollen=2,["bubble pollen"]=3,["ability token lifespan"]=4,
+		["instant blue conversion"]=5,["bee attack"]=6,["blue bee attack"]=7},
 }
+function E.cogRank(preset,name)
+	local title=name:lower():gsub("^[+x%%%-]+%s+",""):gsub("%-"," ")
+	return (cogTips[preset] or {})[title]
+end
 function E.cogHeader(api,bar,width,tier,i)
 	local w,cfg = api.window,api.env.config.amulet
 	local colors = {"D1936E","B7CAD6","F3C750","65D7FD","B79AF5"}
-	local icon = w:label(bar,"⚙",4,0,40,42,"SectionTitle","Accent","Center")
-	icon.TextColor3 = Color3.fromHex(colors[i])
-	icon.TextSize = 26
+	local asset=api.env.image and api.env.image("amulet",tier.." Cog Amulet")
+	if asset then
+		w:Thumbnail(bar,asset,8,5,32,tier:sub(1,1))
+	else
+		local icon = w:label(bar,"⚙",4,0,40,42,"SectionTitle","Accent","Center")
+		icon.TextColor3 = Color3.fromHex(colors[i])
+		icon.TextSize = 26
+	end
 	w:label(bar,tier,48,0,width-160,42,"SectionTitle")
 	w:Toggle(bar,width-58,8,function() return (cfg.cogtiers or {})[tier] == true end,function(value)
 		local old = cfg.cogtiers
@@ -947,23 +922,48 @@ function E.cogStats(api,sc,y,a,tier)
 	for i,pool in ipairs(pools) do
 		local id = "P"..i
 		local choices = {}
+		local saved = ((cfg.cogpools or {})[tier] or {})[id] or {}
 		for _,entry in ipairs(pool.Pool or {pool}) do
 			local title = entry.Desc:match("%s(.+)") or entry.Desc
-			local rank = table.find(cogTips[preset] or {},title:lower())
-			table.insert(choices,{entry=entry,title=title,rank=rank,index=#choices+1})
+			local key = suffix(entry.Desc,entry.Op).." "..title
+			local rank = E.cogRank(preset,key)
+			local manual = saved[key] and tonumber(saved[key][4])
+			table.insert(choices,{entry=entry,title=title,key=key,rank=rank,index=#choices+1,order=manual or 100+(rank or 99)})
 		end
 		table.sort(choices,function(x,z)
-			if x.rank == z.rank then return x.index < z.index end
-			return (x.rank or 99) < (z.rank or 99)
+			if x.order == z.order then return x.index < z.index end
+			return x.order < z.order
 		end)
-		local limit = pool.Select or 1
-		if #choices > 1 then
-			w:label(sc,"Pool "..i.."   ·   Choose "..limit.." of "..#choices,8,y,a-16,32,"Caption","Muted")
+		local multiple = #choices>1
+		if multiple then
+			w:label(sc,"Pool "..i.."   ·   "..(pool.Select or 1).." of "..#choices.."   ·   Drag to rank",8,y,a-16,32,"Caption","Muted")
 			y += 32
 		end
+		local top,height = y,compact and 89 or 54
+		local function layout()
+			for n,c in ipairs(choices) do
+				c.card.Position=UDim2.fromOffset(0,top+(n-1)*(height+5))
+				c.number.Text=tostring(n)
+			end
+		end
+		local function saveOrder()
+			local before=cfg.cogpools
+			local nextPools=table.clone(before or {})
+			local t=table.clone(nextPools[tier] or {})
+			local group=table.clone(t[id] or {})
+			for n,c in ipairs(choices) do
+				local value=table.clone(group[c.key] or {false,false,c.entry.Value[1]})
+				value[2],value[4]=false,n
+				group[c.key]=value
+			end
+			t[id],nextPools[tier],cfg.cogpools=group,t,nextPools
+			if pcall(api.env.save) then return true end
+			cfg.cogpools=before
+			w:Notify("Could not save priorities")
+			return false
+		end
 		for j,choice in ipairs(choices) do
-			local entry = choice.entry
-			local key = suffix(entry.Desc,entry.Op).." "..choice.title
+			local entry,key=choice.entry,choice.key
 			local lo,hi = entry.Value[1],entry.Value[2] or entry.Value[1]
 			local function read()
 				local saved = (cfg.cogpools or {})[tier] or {}
@@ -976,8 +976,7 @@ function E.cogStats(api,sc,y,a,tier)
 				local group = table.clone(t[id] or {})
 				local v = table.clone(read())
 				v[index] = value
-				if index == 1 and not value then v[2] = false end
-				if index == 2 and value then v[1] = true end
+				v[2] = false
 				group[key],t[id],nextPools[tier] = v,group,t
 				cfg.cogpools = nextPools
 				if not pcall(api.env.save) then
@@ -985,33 +984,57 @@ function E.cogStats(api,sc,y,a,tier)
 					w:Notify("Could not save stat")
 				end
 			end
-			local height = compact and 89 or 54
 			local card = w:box(sc,0,y,a,height,11,"Surface",0.5)
-			local optional = #choices>limit or (entry.Chance or pool.Chance or 1) ~= 1
-			local titleWidth = compact and a-76 or math.floor(a*0.34)
-			local title = w:label(card,choice.title,11,0,titleWidth-12,choice.rank and 30 or 48,"Body")
+			w:RowHover(card)
+			choice.card=card
+			local left = multiple and 53 or 11
+			local titleWidth = compact and a-76 or math.floor(a*0.44)
+			local title = w:label(card,choice.title,left,0,titleWidth-left,choice.rank and 30 or 48,"Body")
 			title.TextWrapped = not choice.rank
 			w:Tooltip(title,key)
 			if choice.rank then
-				local mark = #choices>1 and "#"..j or "Recommended"
-				w:label(card,preset.." · "..mark,11,26,titleWidth-12,21,"Caption","Accent")
+				w:label(card,preset.." · Recommended",left,26,titleWidth-left,21,"Caption","Accent")
 			end
-			local required
-			local render = w:Toggle(card,a-58,compact and 11 or 14,function() return read()[1] end,function(on)
+			if multiple then
+				choice.number=w:label(card,tostring(j),1,0,25,48,"Body","Accent","Center")
+				w:label(card,"≡",25,0,24,48,"SectionTitle","Muted","Center")
+				local handle=w:box(card,0,0,50,48)
+				w:dragOn(handle,function(startPos)
+					local original=table.find(choices,choice)
+					local scroll=sc:FindFirstAncestorWhichIsA("ScrollingFrame")
+					local enabled=scroll and scroll.ScrollingEnabled
+					if scroll then scroll.ScrollingEnabled=false end
+					card.ZIndex=5
+					card.BackgroundTransparency=0.08
+					w.afterDrag=function()
+						if scroll and scroll.Parent then scroll.ScrollingEnabled=enabled end
+						if not card.Parent then return end
+						card.ZIndex=1
+						card.BackgroundTransparency=0.5
+						local current=table.find(choices,choice)
+						if original~=current and not saveOrder() then
+							table.insert(choices,original,table.remove(choices,current))
+						end
+						layout()
+					end
+					return function(pos)
+						local dy=(pos.Y-startPos.Y)/w.scale.Scale
+						local stride=height+5
+						local index=math.clamp(original+math.round(dy/stride),1,#choices)
+						local current=table.find(choices,choice)
+						if index~=current then
+							table.insert(choices,index,table.remove(choices,current))
+							layout()
+						end
+						card.Position=UDim2.fromOffset(0,top+math.clamp((original-1)*stride+dy,0,(#choices-1)*stride))
+					end
+				end)
+			end
+			w:Toggle(card,a-58,compact and 11 or 14,function() return read()[1] end,function(on)
 				store(1,on)
-				if required then required.Text = read()[2] and "Must" or "Any" end
 			end)
 			local right = compact and a-8 or a-72
 			local line = compact and 66 or 27
-			if optional then
-				right -= 65
-				required = w:Action(card,read()[2] and "Must" or "Any",right,line-16,62,function()
-					store(2,not read()[2])
-					required.Text = read()[2] and "Must" or "Any"
-					render(read()[1])
-				end,false,32)
-				w:Tooltip(required,"Must requires this stat. Any allows another selected stat in this pool.")
-			end
 			local label = w:label(card,"",right-86,line-16,78,32,"Caption","Accent","Right")
 			local function update(n)
 				label.Text = if key:find("%%") then math.round(n*10000)/100 .. "%" else (entry.Op=="Mul" and "×" or "")..tostring(n)

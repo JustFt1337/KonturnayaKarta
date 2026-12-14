@@ -333,31 +333,27 @@ do
 	ctx.starSaw=true
 	eq(due("Stinger",sawOnly,ctx,989,1000),true)
 
-	local group={rounds={["Round 5"]=true},materials={Oil={false,1},["Blue Extract"]=auraRule},
-		driverules={["White Drive"]={false,0,{},{}}}}
 	local settings=cfg.rbc
-	settings.materialgroups={["Group 1"]=group}
+	settings.materialgroups={legacy={rounds={["Round 5"]=true},materials={Oil={true,1}},driverules={["White Drive"]={false}}}}
 	settings.materials=false
-	eq(rbc.HasMaterials(settings),true)
+	eq(rbc.HasMaterials(settings),false)
 	settings.usedrives={White=true}
-	eq(rbc.DriveRule(settings,"White",5)[1],false)
-	eq(rbc.DriveRule(settings,"White",6)[1],true)
+	eq(rbc.DriveRule(settings,"White",5)[1],true)
+	eq(due("Oil",{true,2,6},ctx,nil,1000),false)
+	eq(due("Oil",{true,2,5},ctx,nil,1000),true)
+	eq(due("Oil",{true,2,26},ctx,nil,1000),false)
+	eq(due("Blue Extract",{true,2,5},ctx,nil,1000),true)
+	active.Materials.SuperSmoothie=true
+	eq(due("Blue Extract",{true,2,5},ctx,nil,1000),false)
+	active.Materials.SuperSmoothie=nil
 	buffs=active
+	settings.materials={["Super Smoothie"]={true,20,5},["Blue Extract"]={true,1,5},["Red Extract"]={true,1,5}}
 	rbc.UseMaterials(5,sunflower)
-	eq(used["Blue Extract"],1)
-	settings.materials={Oil={true,1},Glue={true,1},["Blue Extract"]={true,1}}
-	rbc.UseMaterials(5,sunflower)
-	eq(used.Glue,1)
+	eq(used["Super Smoothie"],1)
+	eq(used["Blue Extract"],nil)
+	eq(used["Red Extract"],nil)
 	eq(used.Oil,1)
-	settings.materialgroups["Group 2"]={rounds={["Round 5"]=true}}
-	eq(rbc.RoundGroup(settings,5),false)
-	eq(rbc.DriveRule(settings,"White",5),nil)
-	testRound.Round=6
-	rbc.UseMaterials(6,sunflower)
-	eq(used.Oil,2)
-	eq(used["Blue Extract"],1)
-	testRound.Round=5
-	settings.materialgroups=false
+	settings.materialgroups=nil
 end
 -- One-dimensional vector stand-in for short and uneven projectile paths.
 local mt = {}
@@ -1098,85 +1094,24 @@ do
 	eq(rbc.rerollbees,1)
 end
 do
-	local profile={materialgroups=false,materials={Oil={true,5,{["Round 1"]=true}}}}
-	local api={env={config={rbc=profile},image=function() end},window={}}
-	local route, fields, values, apply, validate
-	api.window.ImageDropdown=function(_,rows,select)
-		local id=table.remove(route,1)
-		for _,row in rows do
-			if row.id==id then return select(row) end
-		end
-		error("Missing choice "..id)
+	eq(E.firstRound({["Round 1"]=true,["Round 2"]=true}),3)
+	eq(E.firstRound(20),20)
+	local function compare(previous,candidate,preset,x,y)
+		local rules={P1={["+% Blue Pollen"]={true,false,0.01,x},["+% Pollen"]={true,false,0.01,y}}}
+		return cogBetter(previous,candidate,rules,{{Select=1}},preset,E.cogRank)
 	end
-	local function copy(x)
-		if type(x)~="table" then return x end
-		local t={}
-		for k,v in pairs(x) do t[k]=copy(v) end
-		return t
-	end
-	form=function(_,title,read,write,build,guard)
-		fields,values,validate={},copy(read()),guard
-		local function field(name,t,k) fields[name]=function(v) t[k]=v end end
-		build({toggle=field,slider=field,section=function() end},values)
-		apply=function()
-			eq(guard(values),nil)
-			return write(values)
-		end
-	end
-	local function open(...)
-		route={...}
-		E.items(api,"RBC Groups",{"Oil"})
-		eq(#route,0)
-	end
-	open("Group 1")
-	eq(type(validate(values)),"string")
-	fields["Round 1"](true)
-	fields["Round 25"](true)
-	local rollback=apply()
-	eq(rbc.RoundGroup(profile,25),profile.materialgroups["Group 1"])
-	rollback()
-	eq(profile.materialgroups,false)
-	apply()
-	open("Group 2")
-	eq(fields["Round 1"],nil)
-	values.rounds["Round 1"]=true
-	eq(type(validate(values)),"string")
-	open("Group 1","materials","Oil")
-	eq(values.inherit,true)
-	eq(fields["Round 1"],nil)
-	fields["Use default rule (ignore settings below)"](false)
-	fields["Interval (minutes)"](2)
-	fields["Use without a Passive"](false)
-	fields["Pop Star"](true)
-	apply()
-	local group=rbc.RoundGroup(profile,1)
-	eq(group.materials.Oil[2],2)
-	eq(group.materials.Oil[5],false)
-	eq(group.materials.Oil[6],true)
-	eq(#group.materials.Oil,8)
-	eq(next(group.materials.Oil[3]),nil)
-	eq(profile.materials.Oil[2],5)
-	eq(profile.materials.Oil[3]["Round 1"],true)
-	open("Group 1","drives","Blue Drive")
-	fields["Use default rule (ignore settings below)"](false)
-	fields["Use during a round"](true)
-	apply()
-	eq(rbc.DriveRule(profile,"Blue",1)[1],true)
-	open("Group 1","rounds")
-	fields["Round 1"](false)
-	apply()
-	eq(rbc.RoundGroup(profile,1),nil)
-	eq(rbc.RoundGroup(profile,25).materials.Oil[2],2)
-	open("Group 1","materials","Oil")
-	fields["Use default rule (ignore settings below)"](true)
-	apply()
-	eq(rbc.RoundGroup(profile,25).materials.Oil,nil)
-	open("Group 1","rounds")
-	fields["Delete group and its rules"](true)
-	rollback=apply()
-	eq(rbc.RoundGroup(profile,25),nil)
-	rollback()
-	eq(rbc.DriveRule(profile,"Blue",25)[1],true)
+	eq(compare("+10% Pollen","+15% Blue Pollen","Blue"),false)
+	eq(compare("+10% Pollen","+18% Blue Pollen","Blue"),true)
+	eq(compare("+15% Blue Pollen","+10% Pollen","Blue"),true)
+	eq(compare("+15% Blue Pollen","+10% Pollen","Blue",1,2),false)
+	eq(compare("+10% Pollen","+15% Blue Pollen","Blue",1,2),true)
+	eq(compare("+10% Pollen\n+5% Bee Attack","+25% Blue Pollen","Blue"),false)
+	eq(compare("+10% Pollen\n+5% Bee Attack","+25% Blue Pollen\n+4% Bee Attack","Blue"),false)
+	eq(E.cogRank("Red","+% Mark Pollen"),nil)
+	assert(E.cogRank("Red","+% Flame Pollen")<E.cogRank("Red","+% Bee Gather Pollen"))
+	assert(E.cogRank("Red","+% Bee Gather Pollen")<E.cogRank("Red","+% Event Bee Pollen"))
+	assert(E.cogRank("Red","+% Bee Attack")<E.cogRank("Red","+ Red Bee Attack"))
+	assert(E.cogRank("Blue","+% Bee Attack")<E.cogRank("Blue","+ Blue Bee Attack"))
 end
 do
 	local rules={P1={["+% Pollen"]={true,true,0.05}}}
@@ -1380,7 +1315,7 @@ do
 		function w:label(parent,text,x,y,a,h,role,_,align,edit)
 			assert(a>0 and h>0)
 			if parent.Parent == scrolls[1] and x==40 then rows[text]=parent end
-			if parent==scrolls[2] and role=="SectionTitle" and x==0 then current=text end
+			if parent==scrolls[2] and role=="SectionTitle" and x==0 and y==0 then current=text end
 			local l={Text=text,FocusLost=signal(),changed=signal(),GetPropertyChangedSignal=function(self) return self.changed end}
 			if edit then
 				if not search then search=l else table.insert(inputs,l) end
@@ -1445,6 +1380,38 @@ do
 		if narrow then actions["‹  Back"]() end
 		actions["‹  Back"]()
 		eq(closed,true)
+		search,closed,fail=nil,false,false
+		scrolls,rows={},{}
+		local sliders={}
+		function w:Thumbnail() end
+		api.env.image=function() end
+		function w:Slider(_,_,_,_,lo,hi,step,get,set)
+			table.insert(sliders,{get=get,set=set,hi=hi})
+			return function() end
+		end
+		E.items(api,"RBC Materials",{"Blue Extract","Super Smoothie","Stinger"})
+		eq(#scrolls,2)
+		eq(sliders[1].hi,25)
+		sliders[1].set(5)
+		w.afterDrag()
+		toggles[rows["Blue Extract"]].set(true)
+		eq(profile.materials["Blue Extract"][3],5)
+		filter("smooth")
+		eq(rows["Blue Extract"].Visible,false)
+		eq(current,"Super Smoothie")
+		sliders[3].set(20)
+		w.afterDrag()
+		toggles[rows["Super Smoothie"]].set(true)
+		eq(profile.materials["Super Smoothie"][3],20)
+		eq(profile.materials["Super Smoothie"][2],20)
+		eq(profile.materials["Blue Extract"][3],5)
+		filter("Stinger")
+		eq(sliders[5].hi,25)
+		eq(#sliders,5)
+		fail=true
+		sliders[5].set(9)
+		w.afterDrag()
+		eq(profile.materials.Stinger,nil)
 	end
 end
 do
@@ -1490,5 +1457,72 @@ do
 	late()
 	eq(root.Visible,true)
 	eq(icon.Visible,false)
+end
+do
+	local clicks,done,search,scroll={},nil,nil,{}
+	function scroll:ClearAllChildren() clicks={} end
+	local w={W=800,H=440,box=function() return {} end,icon=function() end,
+		Scroll=function() return scroll end,Close=function(self) self.popup=nil end,
+		Action=function(_,_,name,_,_,_,fn) if name=="Done" then done=fn end end,
+		button=function(_,_,_,_,_,_,fn) table.insert(clicks,fn) end}
+	function w:Overlay() self.popup={} return {Parent=self.popup} end
+	function w:label(_,text,_,_,_,_,_,_,_,edit)
+		if not edit then return {} end
+		search={Text=text,FocusLost={Connect=function() end},CaptureFocus=function() end,
+			GetPropertyChangedSignal=function(self) return {Connect=function(_,fn) self.changed=fn end} end}
+		return search
+	end
+	mountPicker(w)
+	local list,selected={},{}
+	for i=1,25 do list[i]={name="Round "..i} end
+	w:Choose(list,function(_,i) selected[i]=true return list end,"Rounds",true,false,nil,true)
+	search.Text="round 2"
+	search.changed()
+	scroll.CanvasPosition=98
+	clicks[1]()
+	clicks[2]()
+	eq(selected[2],true)
+	eq(selected[20],true)
+	eq(scroll.CanvasPosition,98)
+	eq(#clicks,7)
+	assert(w.popup)
+	done()
+	eq(w.popup,nil)
+	w:Choose({"Smooth Dice"},function() selected.dice=true end,"Dice",true)
+	clicks[1]()
+	eq(w.popup,nil)
+	eq(selected.dice,true)
+end
+do
+	local amulet={cogpools={}}
+	local drags,toggles={},{}
+	local fail=false
+	local w={scale={Scale=0.8},label=function() return {} end,box=function(_,parent) return {Parent=parent} end,
+		Tooltip=function() end,Notify=function() end,RowHover=function() end,
+		dragOn=function(_,_,fn) table.insert(drags,fn) end,
+		Toggle=function(_,_,_,_,_,set) table.insert(toggles,set) end}
+	local entries={}
+	for _,name in ipairs({"Event Bee Pollen","Flame Pollen","Bee Gather Pollen"}) do
+		table.insert(entries,{Desc="+10% "..name,Value={0.1,0.1}})
+	end
+	local api={env={config={amulet=amulet,rbc={preset="Red"}},save=function() if fail then error("write") end end,
+		amulets=function() return {["Diamond Cog Amulet"]={{Select=1,Pool=entries}}} end},window=w}
+	local scroll={ScrollingEnabled=true,Parent=true}
+	E.cogStats(api,{FindFirstAncestorWhichIsA=function() return scroll end},0,720,"Diamond")
+	eq(#drags,3)
+	toggles[1](true)
+	toggles[3](true)
+	drags[3]({Y=100})({Y=5})
+	w.afterDrag()
+	local rules=amulet.cogpools.Diamond.P1
+	eq(rules["+% Event Bee Pollen"][4],1)
+	eq(rules["+% Flame Pollen"][4],2)
+	eq(rules["+% Bee Gather Pollen"][4],3)
+	eq(scroll.ScrollingEnabled,true)
+	eq(cogBetter("+15% Flame Pollen","+10% Event Bee Pollen",amulet.cogpools.Diamond,{{Select=1}},"Red",E.cogRank),true)
+	fail=true
+	drags[3]({Y=5})({Y=100})
+	w.afterDrag()
+	eq(amulet.cogpools.Diamond.P1["+% Event Bee Pollen"][4],1)
 end
 return count

@@ -34,7 +34,7 @@ const uiBlock = source.slice(uiStart, uiEnd);
 const keys = new Set([...defaults.matchAll(/^\t\t(\w+) = /gm)].map(m => m[1]));
 const bound = new Set([...uiBlock.matchAll(/"rbc", "(\w+)"/g)].map(m => m[1]));
 for (const key of bound) if (!keys.has(key)) throw new Error("Unknown RBC control: " + key);
-const special = new Set(["beepriorities", "beepriorityrounds", "usedrives", "buydrives", "driverules", "materials", "materialgroups", "upgrades"]);
+const special = new Set(["beepriorities", "beepriorityrounds", "usedrives", "buydrives", "driverules", "materials", "upgrades"]);
 for (const key of keys) {
     if (!bound.has(key) && !special.has(key)) throw new Error("Unbound RBC setting: " + key);
 }
@@ -49,6 +49,9 @@ const workspaceUI = readFileSync(new URL("../KartaUI/src/Workspace.luau", import
 const launcher = workspaceUI.slice(workspaceUI.indexOf("local anchor = UDim2.new"),workspaceUI.indexOf("function w:resize()"));
 if (!launcher.includes("function w:Minimize") || workspaceUI.includes("spring.Scale")) throw new Error("Workspace transition regression");
 const launchSpec = "local function mountLauncher(w,root,gui,task) local UDim2={new=function(...) return {...} end}\n"+launcher+"\nreturn launcher end\n";
+const widgets = readFileSync(new URL("../KartaUI/src/Widgets.luau", import.meta.url), "utf8");
+const picker = "local function mountPicker(w) local S={fold=string.lower} local O=UDim2.fromOffset\n" + widgets.slice(widgets.indexOf("function w:Choose("),widgets.indexOf("function w:Jump(")) + "\nend\n";
+if (uiBlock.includes("Material Round Groups") || helpers.includes("RoundGroup")) throw new Error("Stale group overrides");
 const groupPage = "local V = (function()\n" + views + "\nend)()\n";
 for (const color of ["blue","red","white"]) {
     if (!uiBlock.includes("state.rbc." + color + ", nil, nil,")) throw new Error("Incomplete field options: " + color);
@@ -82,7 +85,7 @@ try {
     const run = vm.loadstring(
         "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\n" + toys + "\nrbc = {\n" +
         helpers + "\n" + handlers + "\n}\n" +
-        controller + "\n" + cog + "\n" + stubs + launchSpec + groupPage + itemEditor + "\n" + fixtures,
+        controller + "\n" + cog + "\n" + stubs + launchSpec + picker + groupPage + itemEditor + "\n" + fixtures,
         "ReleaseMenuSynthetic", true);
     const [count] = await run();
     console.log(count + " release menu assertions passed");

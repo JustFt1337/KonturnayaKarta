@@ -24,12 +24,19 @@ return function(w, make)
 	end
 	function w:icon(parent, name, x, y, size, token)
 		local holder = self:box(parent, x, y, size, size)
+		local fallback = holder
+		if name == "RBC" and self.assets and self.assets.manifest["tab/RBC"] then
+			fallback = self:box(holder,0,0,size,size)
+			local image = self:box(holder,0,0,size,size,nil,nil,nil,"ImageLabel")
+			image.ScaleType = Enum.ScaleType.Fit
+			self.assets:Bind(image,"tab/RBC",fallback,nil,true)
+		end
 		for _, line in string.split(shapes[name] or shapes.Dashboard, ";") do
 			local points = {}
 			for a, b in line:gmatch("(%d+) (%d+)") do
 				table.insert(points, Path2DControlPoint.new(UDim2.fromScale(tonumber(a) / 20, tonumber(b) / 20)))
 			end
-			path(holder, points, token or "Accent", size >= 18 and 1.65 or 1.1)
+			path(fallback, points, token or "Accent", size >= 18 and 1.65 or 1.1)
 		end
 		return holder
 	end

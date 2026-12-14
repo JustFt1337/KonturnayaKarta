@@ -133,7 +133,7 @@ return function(w, make, S)
 			end
 		end)
 	end
-	function w:Choose(list, fn, title, search, command, observe)
+	function w:Choose(list, fn, title, search, command, observe, multiple)
 		local a = math.min(w.W - 36, command and 540 or 410)
 		search = search or #list > 9
 		local top = search and 81 or 58
@@ -142,9 +142,13 @@ return function(w, make, S)
 		local p = w:Overlay(a, h)
 		local field
 		if search then
-			local rail = w:box(p, 15, 16, a - 30, 47, 15, "Surface", 0.12)
+			local railWidth = a - (multiple and 110 or 30)
+			if multiple then
+				w:Action(p,"Done",a-88,20,72,function() w:Close() end,true,39)
+			end
+			local rail = w:box(p, 15, 16, railWidth, 47, 15, "Surface", 0.12)
 			w:icon(rail, "Search", 14, 14, 18)
-			field = w:label(rail, "", 43, 0, a - 85, 47, "ControlLabel", "Text", nil, true)
+			field = w:label(rail, "", 43, 0, railWidth - 55, 47, "ControlLabel", "Text", nil, true)
 			field.PlaceholderText = title
 		else
 			w:label(p, title, 19, 10, a - 36, 39, "SectionTitle")
@@ -166,11 +170,11 @@ return function(w, make, S)
 				if string.find(d.index or S.fold(d.name), q, 1, true) then
 					local y = n * step
 					n += 1
-					if d.image then
-						w:Thumbnail(sc, d.image, 9, y + 5, 35)
+					if d.image or d.slot then
+						w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1))
 					end
-					local x = d.image and 56 or 12
-					w:label(sc, d.name, x, y, a - x - 88, command and 30 or step, "ControlLabel")
+					local x = (d.image or d.slot) and 56 or 12
+					w:label(sc, d.name, x, y, a - x - (multiple and 34 or 88), command and 30 or step, "ControlLabel")
 					if command then
 						w:label(sc, d.path, x, y + 26, a - x - 88, 25, "Caption")
 						if not d.action then
@@ -181,8 +185,18 @@ return function(w, make, S)
 						end
 					end
 					local function pick()
-						w:Close()
-						fn(row, i)
+						if multiple then
+							local position = sc.CanvasPosition
+							local updated = fn(row,i)
+							if updated and w.popup == p.Parent and p.Parent then
+								list = updated
+								draw()
+								sc.CanvasPosition = position
+							end
+						else
+							w:Close()
+							fn(row, i)
+						end
 					end
 					if not first then
 						first = pick
