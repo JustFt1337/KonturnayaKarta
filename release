@@ -8,16 +8,25 @@ if not getthreadidentity or getthreadidentity()<8 then return(cloneref and clone
 
 print("[DEBUG] 03: waiting for game to load")
 while not game:IsLoaded() do
-	task.wait()
+    task.wait()
 end
 
-print("[DEBUG] 04: game loaded; getting services")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CharacterLedger = ReplicatedStorage:FindFirstChild("CharacterLedger")
+
+if CharacterLedger then
+    local Ledger = require(CharacterLedger)
+    Ledger.Tally = function()
+        return "1.0.0.0.0"
+    end
+end
+
+print("[DEBUG] 04: game & spoofer loaded; getting services")
 local function getService(serviceName)
 	return cloneref and cloneref(game:GetService(serviceName)) or game:GetService(serviceName)
 end
 
 local VirtualInputManager = getService("VirtualInputManager")
-local ReplicatedStorage = getService("ReplicatedStorage")
 local UserInputService = getService("UserInputService")
 local TeleportService = getService("TeleportService")
 local localPlayer = getService("Players").LocalPlayer
