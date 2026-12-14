@@ -61,3 +61,5 @@ with tempfile.TemporaryDirectory() as tmp:
 if not any(flag in sys.argv for flag in ("--bench", "--soak")):
     subprocess.run([sys.executable, str(root / "tests/reports.py"),
                     sys.argv[1] if len(sys.argv)>1 else "luau"], check=True)
+    subprocess.run([sys.executable, str(root / "tests/passes.py"),
+                    sys.argv[1] if len(sys.argv)>1 else "luau"], check=True)
