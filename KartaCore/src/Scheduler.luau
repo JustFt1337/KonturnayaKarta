@@ -11,7 +11,11 @@ local function new(capacity)
 
     local function finish(job, outcome, detail)
         jobs[job.name] = nil
-        return log.record(job.name, outcome, now, detail)
+        local event = log.record(job.name, outcome, now, detail)
+        if job.releases then
+            for _, release in ipairs(job.releases) do release() end
+        end
+        return event
     end
 
     local function cancel(job)
@@ -86,7 +90,12 @@ local function new(capacity)
         return finish(job, "Failed", "invalid step result")
     end
 
-    local function close()
+    local function close(_, hold)
+        -- Even a manually closed queue can still be unwinding its last step.
+        if running and hold then
+            running.releases = running.releases or {}
+            table.insert(running.releases, hold())
+        end
         if closed then return false end
         closed = true
         for _, job in ipairs(ordered()) do cancel(job) end

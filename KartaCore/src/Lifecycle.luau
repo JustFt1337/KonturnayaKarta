@@ -3,17 +3,39 @@ local Registry = require("./Registry")
 local function new(init)
     assert(type(init) == "function")
     local state, run, scope = "Idle", 0, nil
+    local depth, target = 0, nil
 
-    local function shutdown(target)
-        if state == "Starting" or state == "Stopping" then return false, "Busy" end
-        if state == "Destroyed" then return target == "Destroyed", "Destroyed" end
-        local errors = {}
-        if scope then
-            state = "Stopping"
-            errors = scope.close()
-            scope = nil
+    -- A closing resource can still have a synchronous call on the stack.
+    local function hold()
+        depth += 1
+        local released = false
+        return function()
+            if released then return end
+            released = true
+            depth -= 1
+            if depth == 0 and target then
+                state, target = target, nil
+            end
         end
-        state = target
+    end
+
+    local function drain(destination)
+        state, target = "Stopping", destination
+        local release = hold()
+        local errors = scope.close()
+        scope = nil
+        release()
+        return errors
+    end
+
+    local function shutdown(destination)
+        if state == "Starting" or state == "Stopping" then return false, "Busy" end
+        if state == "Destroyed" then return destination == "Destroyed", "Destroyed" end
+        if not scope then
+            state = destination
+            return true
+        end
+        local errors = drain(destination)
         if #errors > 0 then return false, "CleanupFailed", errors end
         return true
     end
@@ -23,12 +45,24 @@ local function new(init)
         state = "Starting"
         run += 1
         scope = Registry.new()
-        local ok, err = pcall(init, scope.add, run)
+        local register = scope.add
+        local function add(key, dispose)
+            assert(type(dispose) == "function")
+            return register(key, function(reason)
+                local release = hold()
+                local open = true
+                local ok, err = pcall(dispose, reason, function()
+                    assert(open, "outside cleanup")
+                    return hold()
+                end)
+                open = false
+                release()
+                if not ok then error(err, 0) end
+            end)
+        end
+        local ok, err = pcall(init, add, run)
         if not ok then
-            state = "Stopping"
-            local errors = scope.close()
-            scope = nil
-            state = "Idle"
+            local errors = drain("Idle")
             return false, "InitFailed", errors, err
         end
         state = "Running"
