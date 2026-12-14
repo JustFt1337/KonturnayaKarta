@@ -889,11 +889,11 @@ function E.cogRank(preset,name)
 end
 -- Guide groups stay fixed when the user drags rows to set a personal order.
 local redGuide = {
-	"Red #1 · 1st pick", "Red #1 · 2nd pick",
-	"Red #2",
-	"Red #3 · 1st pick", "Red #3 · 2nd pick", "Red #3 · 3rd pick",
-	"Red #4",
-	"Red #5 · 1st pick", "Red #5 · 2nd pick",
+	"Red · 1st pick", "Red · 2nd pick",
+	"Red · 1st pick",
+	"Red · 1st pick", "Red · 2nd pick", "Red · 3rd pick",
+	"Red · 1st pick",
+	"Red · 1st pick", "Red · 2nd pick",
 }
 function E.cogHeader(api,bar,width,tier,i)
 	local w,cfg = api.window,api.env.config.amulet

@@ -1511,8 +1511,8 @@ do
 	local scroll={ScrollingEnabled=true,Parent=true}
 	E.cogStats(api,{FindFirstAncestorWhichIsA=function() return scroll end},0,720,"Diamond")
 	eq(labels[2],"Flame Pollen")
-	eq(labels[3],"Red #3 · 1st pick")
-	assert(table.find(labels,"Red #3 · 2nd pick") and table.find(labels,"Red #3 · 3rd pick"))
+	eq(labels[3],"Red · 1st pick")
+	assert(table.find(labels,"Red · 2nd pick") and table.find(labels,"Red · 3rd pick"))
 	eq(#drags,3)
 	toggles[1](true)
 	toggles[3](true)
@@ -1525,9 +1525,9 @@ do
 		{Type="BeeAttack",Desc="+1 Bee Attack",RandomizedParams=true,Params={Color={"Blue","Red"}},Value={1,1}}}
 	E.cogStats(api,{},0,288,"Diamond")
 	eq(labels[2],"Bee Attack (%)")
-	eq(labels[3],"Red #5 · 1st pick")
+	eq(labels[3],"Red · 1st pick")
 	eq(labels[7],"Red Bee Attack")
-	eq(labels[8],"Red #5 · 2nd pick")
+	eq(labels[8],"Red · 2nd pick")
 	eq(E.cogRank("Red","+ Bee Attack"),nil)
 	eq(rules["+% Flame Pollen"][4],2)
 	eq(rules["+% Bee Gather Pollen"][4],3)
