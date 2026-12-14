@@ -9992,6 +9992,8 @@ local function guard(options,init)
 						return "You must enable the red cannon"
 					elseif options and options.Group and not localPlayer:IsInGroup(3982592) then
 						return "You must join the bss group"
+					elseif options and options.PreciseBee and (not state.rbc or state.rbc.HasPreciseBee()~=true) then
+						return "Requires a Precise Bee in your hive", true
 					elseif options and not init and options.Bee and not cfg.hive.bee then
 						return "No bee selected"
 
@@ -65944,9 +65946,29 @@ do
 			if best then return {Field=best.Field,Pollen=best.Pollen,Kinds=kinds} end
 			return {Pollen=preset,Kinds=kinds}
 		end,
+		UpcomingRound = function(active)
+			if active == nil then return 1 end
+			if type(active) ~= "table" then return end
+			local round = rbc.RoundKey(active.Round)
+			local finished = rbc.RoundKey(active.FinishedRound)
+			if finished and (not round or finished >= round) then return rbc.RoundKey(finished + 1) end
+			return round
+		end,
 		CanPrepare = function()
-			return cfg and cfg.rbc.enabled and not rbc.frame.Visible
-				and not (rbc.challenge.Visible and rbc.challenge.Position.X.Scale < 0.9)
+			if not cfg or not cfg.rbc.enabled or rbc.frame.Visible
+				or (rbc.challenge.Visible and rbc.challenge.Position.X.Scale < 0.9) then return false end
+			local ok, data = pcall(gameApi.Cache, gameApi)
+			if not ok or type(data) ~= "table" or type(data.RoboChallenges) ~= "table" then return false end
+			local active = data.RoboChallenges.ActiveChallenge
+			if type(active) == "table" then
+				if active.RoundState == "Running" then return false end
+				if rbc.menuRound and active.RoundState == "Menu" then
+					local finished = rbc.RoundKey(active.FinishedRound)
+					if not finished or finished < rbc.menuRound then return false end
+				end
+			end
+			rbc.menuRound = nil
+			return true
 		end,
 		EntryStatus = function()
 			local ok, data = pcall(gameApi.Cache, gameApi)
@@ -65988,7 +66010,7 @@ do
 			until os.clock() >= deadline
 			return false
 		end,
-		-- Select once per preparation. A cooling passive must not hold up a ready one.
+		-- All enabled, round-eligible passives must be off cooldown; only the priority one needs its threshold.
 		PassiveCount = function(grid,kind)
 			if not grid then return end
 			local id=kind=="scorch" and "5101327864" or "5101364168"
@@ -66009,22 +66031,35 @@ do
 			return rbc.PassiveCount(grid,"shower")
 		end,
 		ChoosePassive = function(settings,round,grid)
-			local waiting=false
+			local selected, progress, cooling, missing
 			local order=settings.scorchfirst and {"scorch","shower"} or {"shower","scorch"}
 			for _,kind in ipairs(order) do
-				if settings["prepare"..kind] and round>=settings[kind.."round"] then
+				if settings["prepare"..kind] and round and round>=settings[kind.."round"] then
 					local n=rbc.PassiveCount(grid,kind)
-					if type(n)=="number" then return kind,n end
-					if n=="cooldown" then waiting=true end
+					if n=="cooldown" then cooling=true
+					elseif type(n)~="number" then missing=true
+					elseif not selected then selected,progress=kind,n end
 				end
 			end
-			if waiting then return "cooldown" end
+			if cooling then return "cooldown" end
+			if missing then return "unavailable" end
+			return selected,progress
+		end,
+		PassivesReady = function(settings,round,grid)
+			local kind,n=rbc.ChoosePassive(settings,round,grid)
+			if not kind then return true end
+			return type(n)=="number" and n>=settings[kind.."threshold"]
+		end,
+		PreparationReady = function(round,atStart)
+			return round~=nil and rbc.PassivesReady(cfg.rbc,round,state.passivesgrid)
+				and not rbc.NeedsPrecision(round,atStart)
 		end,
 		NeedTokens = function(kind)
 			local settings=cfg and cfg.rbc
 			if not settings or not settings["prepare"..kind] or not rbc.CanPrepare() then return false end
-			local n=rbc.PassiveCount(state.passivesgrid,kind)
-			return type(n)=="number" and n<settings[kind.."threshold"]
+			local active=gameApi:Cache({"RoboChallenges","ActiveChallenge"})
+			local selected,n=rbc.ChoosePassive(settings,rbc.UpcomingRound(active),state.passivesgrid)
+			return selected==kind and type(n)=="number" and n<settings[kind.."threshold"]
 		end,
 		BoostTokens = {["1442863423"]=true,["1442859163"]=true},
 		MarkTokens = {["2499540966"]=true,["2499514197"]=true,["4528379338"]=true},
@@ -66056,42 +66091,36 @@ do
 		end,
 		PrepareShower = function(entry, maintainPrecision)
 			local settings=cfg.rbc
-			if not (settings.prepareshower or settings.preparescorch) or not rbc.CanPrepare() then return end
+			if not rbc.CanPrepare() then return false end
 			local active=gameApi:Cache({"RoboChallenges","ActiveChallenge"})
-			local round=type(active)=="table" and rbc.RoundKey(active.Round) or 1
+			local round=rbc.UpcomingRound(active)
+			if not round then return false end
 			local field=settings["best"..settings.preset:lower().."field"]
 			if not availableFields[field] then field=cfg.autofarm.field1 end
-			if not availableFields[field] then return end
 			local deadline=os.clock()+120
-			local kind,farming,nextCheck=nil,false,0
+			local farming=false
 			while rbc.CanPrepare() and os.clock()<deadline do
+				if rbc.EntryStatus()~=entry or rbc.UpcomingRound(gameApi:Cache({"RoboChallenges","ActiveChallenge"}))~=round then return false end
+				local kind,n=rbc.ChoosePassive(settings,round,state.passivesgrid)
+				if kind=="cooldown" or kind=="unavailable" then
+					farming=false
+					task.wait(0.25)
+					continue
+				end
 				if maintainPrecision and rbc.NeedsPrecision(round) then
 					if not maintainPrecision() then return false end
 					farming=false
 					continue
 				end
-				if not kind then
-					local choice=rbc.ChoosePassive(settings,round,state.passivesgrid)
-					if not choice then return end
-					if choice=="cooldown" then
-						if rbc.EntryStatus()~=entry then return end
-						task.wait(0.25)
-						continue
-					end
-					kind=choice
-				end
-				if not rbc.NeedTokens(kind) then return end
-				if os.clock()>=nextCheck then
-					if rbc.EntryStatus()~=entry then return end
-					nextCheck=os.clock()+0.5
-				end
+				if not kind or n>=settings[kind.."threshold"] then return true end
+				if not availableFields[field] then return false end
 				if not farming then
 					if logger and logger.log then logger.log("Preparing",kind=="scorch" and "Scorching Star" or "Star Shower",settings[kind.."threshold"]) end
 					reportStatus(1,field)
 					setField(field)
 					goToField(rbc)
 					farming=true
-					if not rbc.NeedTokens(kind) then return end
+					if not rbc.NeedTokens(kind) then continue end
 				end
 				if cfg.convert.convertHoney and shouldConvert(true) then
 					convertHoney()
@@ -66099,8 +66128,9 @@ do
 				else
 					farmStep({nowait=true,showerPrep=kind,rbcPrep=true})
 				end
-				if not RunService.Heartbeat:Wait() then return end
+				if not RunService.Heartbeat:Wait() then return false end
 			end
+			return false
 		end,
 		-- Anchored models may only report position changes. Sample horizontal
 		-- and vertical motion so that an airborne lunge gets a longer corridor.
@@ -66322,18 +66352,35 @@ do
 			end
 			return true
 		end,
-		NeedsPrecision = function(round)
+		HasPreciseBee = function()
+			local ok,data=pcall(gameApi.Cache,gameApi)
+			local hive=ok and type(data)=="table" and data.Honeycomb
+			if type(hive)~="table" then return nil end
+			for _,column in pairs(hive) do
+				if type(column)=="table" then
+					for _,cell in pairs(column) do
+						if type(cell)=="table" and cell.Type=="Precise" then return true end
+					end
+				end
+			end
+			return false
+		end,
+		NeedsPrecision = function(round,atStart)
 			local minimum = cfg.rbc.precisemin
 			if not cfg.rbc.precise or type(minimum) ~= "number" or not rbc.RoundKey(minimum)
 				or minimum > 1 and (not round or round < minimum) then return false end
+			local hasBee=rbc.HasPreciseBee()
+			if hasBee==false then return false end
+			if hasBee~=true then return true end
 			if type(gameApi.BuffInfo) == "function" then
 				local ok, started, stacks = pcall(secureCall, gameApi.BuffInfo, "Precision")
 				if ok and rbc.ValidNumber(started) and rbc.ValidNumber(stacks) then
-					return stacks < 10 or os.time() - started > 30
+					return stacks < 10 or not atStart and os.time() - started > 30
 				end
 			end
 			local buff = buffs.Precision
-			return not buff or not buff.Text or buff.Text.Text ~= "x10" or not buff.Percent or buff.Percent.Size.Y.Scale < 0.5
+			return not buff or not buff.Text or buff.Text.Text ~= "x10" or not buff.Percent
+				or (atStart and buff.Percent.Size.Y.Scale<=0 or not atStart and buff.Percent.Size.Y.Scale<0.5)
 		end,
 		ToyEnabled = function(kind, round)
 			if not cfg or not cfg.rbc.enabled or not cfg.toys.enabled or not cfg.rbc[kind] then return false end
@@ -67132,6 +67179,11 @@ do
 
 	local function rbcStep()
 		local rewardsPopUp = localPlayer.PlayerGui.ScreenGui.RewardsPopUp
+		if cfg.rbc.precise and rbc.HasPreciseBee()==false then
+			if controls["Prepare 10x Precision"] then controls["Prepare 10x Precision"].Set(false)
+			else cfg.rbc.precise=false end
+			if ui and ui.Notify then ui.Notify("Prepare 10x Precision","Requires a Precise Bee in your hive") end
+		end
 
 		if not rbc.frame.Visible and rewardsPopUp.Visible then
 			handleAmuletPopup(rbc.frame)
@@ -67192,6 +67244,7 @@ do
 						task.wait(0.1)
 						continue
 					end
+					rbc.menuRound=round
 					local action = rbc.RoundAction(cfg.rbc, challenge, round)
 					if action == "disable" then disableRBC() return end
 					if action ~= "play" then return end
@@ -67298,10 +67351,11 @@ do
 						if not latest or latestRound ~= round or rbc.RoundAction(cfg.rbc, latest, latestRound) ~= "play" then continue end
 						if questSelectScreen.Visible or beeSelectScreen.Visible then continue end
 						if rbc.CheckRejoin() then return true end
-						if rbc.NeedsPrecision(latestRound) then
-							secureCall(gameApi.RoboBearGuiClose)
-							task.wait(0.25)
-							return rbc.CanPrepare()
+						if not rbc.PreparationReady(latestRound,true) then
+							-- A menu is not a preparation phase. Never close it to refresh buffs.
+							controls["Auto RBC"].Set(false)
+							if ui and ui.Notify then ui.Notify("RBC preparation","Requirements changed in round menu. Auto RBC paused; menu left open.") end
+							return
 						end
 					end
 					local now = os.clock()
@@ -67351,6 +67405,7 @@ do
 		elseif rbc.challenge.Visible and rbc.challenge.Position.X.Scale < 0.9 then
 			local activeChallenge, _, currentRound = rbc.RunningSnapshot()
 			if not activeChallenge then error("return", 0) end
+			rbc.menuRound=nil
 			local action = rbc.RoundAction(cfg.rbc, activeChallenge, currentRound)
 			if action == "disable" then disableRBC() return end
 			if action == "quit" then
@@ -67614,7 +67669,8 @@ do
 				if not rbc.CanPrepare() then return end
 			end
 			local active = gameApi:Cache({ "RoboChallenges", "ActiveChallenge" })
-			local prepRound = type(active) == "table" and rbc.RoundKey(active.Round) or 1
+			local prepRound = rbc.UpcomingRound(active)
+			if not prepRound then return end
 			local function maintainPrecision()
 				if not rbc.CanPrepare() or rbc.EntryStatus() ~= entry then return false end
 				if not rbc.NeedsPrecision(prepRound) then return true end
@@ -67628,8 +67684,8 @@ do
 				local now = os.clock()
 				while rbc.CanPrepare() and rbc.NeedsPrecision(prepRound) do
 					if os.clock() - now >= 90 then
-						logger.log("Still waiting for 10x Precision")
-						now = os.clock()
+						logger.log("Precision preparation timed out; round not started")
+						return false
 					end
 					if not RunService.Heartbeat:Wait() or not rbc.CanPrepare() or rbc.EntryStatus() ~= entry then return false end
 					if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
@@ -67655,11 +67711,10 @@ do
 				return rbc.CanPrepare() and rbc.EntryStatus() == entry and not rbc.NeedsPrecision(prepRound)
 			end
 
-			if not maintainPrecision() then return end
-			if rbc.PrepareShower(entry, maintainPrecision) == false then return end
-			if not rbc.CanPrepare() or rbc.EntryStatus() ~= entry then return end
+			-- Perform potentially slow actions before the final joint preparation.
 			rbc.BuyDrives()
-			if not maintainPrecision() then return end
+			if not rbc.PrepareShower(entry, maintainPrecision) then return end
+			if not rbc.CanPrepare() or rbc.EntryStatus() ~= entry or not rbc.PreparationReady(prepRound,false) then return end
 
 			local dialog = gameGui.Dialog
 			local roboBear = workspace.NPCs["Robo Bear"]
@@ -67670,7 +67725,9 @@ do
 				handleAmuletPopup(rbc.frame)
 			end
 
-			if not rbc.CanPrepare() then return end
+			if not rbc.CanPrepare() or rbc.EntryStatus()~=entry
+				or rbc.UpcomingRound(gameApi:Cache({"RoboChallenges","ActiveChallenge"}))~=prepRound
+				or not rbc.PreparationReady(prepRound,false) then return end
 			input:open(dialog, "Robo Bear", "NPCs", roboBear)
 			if not rbc.CanPrepare() then return end
 			local optionFrame = dialog.OptionFrame
@@ -71970,14 +72027,14 @@ which bees and get all 3 targets if
 				do
 					local prep = controls.rbc.AddFolder("Preparation", true)
 					prep.Group("Precision")
-					prep.AddSwitch("Prepare 10x Precision", nil, "rbc", "precise", {Tooltip="Maintain 10x Precision during passive preparation. Wait for 10x before starting the round."})
+					controls["Prepare 10x Precision"] = prep.AddSwitch("Prepare 10x Precision", nil, "rbc", "precise", {PreciseBee=true,Tooltip="Requires Precise Bee in your hive. Maintain 10x Precision before opening the round menu."})
 					prep.AddSlider("First Precision round", nil, 1, 15, "rbc", "precisemin", { Left = true })
 					prep.Group("Star Shower")
-					prep.AddSwitch("Prepare Star Shower",nil,"rbc", "prepareshower",{Tooltip="Wait out cooldown and collect Boost or Mark tokens before visiting Robo Bear. Skips missing counters. Limit 120 seconds."})
+					prep.AddSwitch("Prepare Star Shower",nil,"rbc", "prepareshower",{Tooltip="Wait until both enabled passives are off cooldown. Prepare only the selected priority passive to its threshold before visiting Robo Bear."})
 					prep.AddSlider("Star Shower threshold",nil,1,39,"rbc", "showerthreshold",{Left=true})
 					prep.AddSlider("First Star Shower round",nil,1,25,"rbc", "showerround",{Left=true})
 					prep.Group("Scorching Star")
-					prep.AddSwitch("Prepare Scorching Star",nil,"rbc", "preparescorch",{Tooltip="Collect Boost tokens before starting the round."})
+					prep.AddSwitch("Prepare Scorching Star",nil,"rbc", "preparescorch",{Tooltip="Wait out cooldown before the round. Collect Boost tokens to the threshold only if this is the priority passive."})
 					prep.AddSlider("Scorching Star threshold",nil,1,29,"rbc", "scorchthreshold",{Left=true})
 					prep.AddSlider("First Scorching Star round",nil,1,25,"rbc", "scorchround",{Left=true})
 					prep.Group("Passive priority")
