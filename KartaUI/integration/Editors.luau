@@ -520,6 +520,7 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 		w:label(detail,text,0,y,width-58,30,"Body")
 		local function get()
 			local n=rule(row)[index]
+			if name=="Gumdrops" and index==2 then return math.max(min,tonumber(n) or min) end
 			return index==3 and E.firstRound(n) or n
 		end
 		local function display(n) return index==3 and (n==26 and "Off" or "R"..n.."+") or tostring(n) end
@@ -633,7 +634,7 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			toggle("Use on timer, even without mobs",7)
 			slider("Interval (seconds)",2,120)
 		else
-			slider((name=="Snowflake" or name=="Gumdrops") and "Interval (seconds)" or "Interval (minutes)",2,60)
+			slider((name=="Snowflake" or name=="Gumdrops") and "Interval (seconds)" or "Interval (minutes)",2,60,name=="Gumdrops" and 2 or 1)
 			toggle("Use without a Passive",5)
 			w:label(detail,"Otherwise require a selected Passive",0,y,width,44,"Caption","Accent").TextWrapped=true
 			y+=44

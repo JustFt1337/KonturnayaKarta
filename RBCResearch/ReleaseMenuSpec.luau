@@ -241,7 +241,15 @@ eq(due("Stinger",rule,context,nil,1000),true)
 rule[4]["Quest Mechsquitoes"]=true
 eq(due("Stinger",rule,context,nil,1000),false)
 context.gumdrops=true
-eq(due("Gumdrops",nil,context,998,1000),false)
+eq(due("Gumdrops",nil,context,998.001,1000),false)
+eq(due("Gumdrops",nil,context,998,1000),true)
+eq(due("Gumdrops",{true,1},context,998,1000),true)
+context.gumdrops=false
+eq(due("Gumdrops",{true,1},context,998.001,1000),false)
+eq(due("Gumdrops",{true,1},context,998,1000),true)
+eq(due("Gumdrops",{true,2},context,998,1000),true)
+eq(due("Gumdrops",{true,4},context,997,1000),false)
+context.gumdrops=true
 eq(due("Gumdrops",nil,context,997,1000),true)
 context.round=26
 eq(due("Gumdrops",nil,context,nil,1000),false)
@@ -617,7 +625,25 @@ gameApi.Event=function(_,event)
 	rbc.frame.Visible=false
 	rbc.challenge.Visible=true
 end
-eq(rbcStep(),true)
+do
+	local oldTask,oldSecure,oldClose,oldBuff=task,secureCall,gameApi.RoboBearGuiClose,gameApi.BuffInfo
+	local oldPrepare=rbc.CanPrepare
+	limits.precise,limits.precisemin=true,15
+	task={wait=function() end}
+	secureCall=function(f,...) return f(...) end
+	gameApi.BuffInfo=function() return os.time(),9 end
+	gameApi.RoboBearGuiClose=function() rbc.frame.Visible=false end
+	rbc.CanPrepare=function() return not rbc.frame.Visible end
+	eq(rbcStep(),true)
+	eq(#sentEvents,1)
+	eq(rbc.frame.Visible,false)
+	rbc.frame.Visible=true
+	gameApi.BuffInfo=function() return os.time(),10 end
+	eq(rbcStep(),true)
+	limits.precise,limits.precisemin=nil,nil
+	task,secureCall,gameApi.RoboBearGuiClose,gameApi.BuffInfo=oldTask,oldSecure,oldClose,oldBuff
+	rbc.CanPrepare=oldPrepare
+end
 eq(sentEvents[2],"RoboBearRoundStart")
 liveRound.RoundState="Complete"
 liveRound.FinishedRound=15
@@ -2009,6 +2035,24 @@ do
 	eq(steps,2)
 	eq(bg.Text.Text,"15")
 	s.preparescorch=false
+	do
+		local original=rbc.NeedsPrecision
+		local refresh,visits,collected=false,0,0
+		bg.Text.Text="28"
+		rbc.NeedsPrecision=function(round) eq(round,4) return refresh end
+		goToField=function() visits+=1 end
+		farmStep=function(o)
+			eq(o.showerPrep,"shower")
+			assert(not refresh and collected<2)
+			collected+=1
+			refresh=collected==1
+			bg.Text.Text=tostring(28+collected)
+		end
+		rbc.PrepareShower("resume",function() refresh=false return true end)
+		eq(visits,2)
+		eq(collected,2)
+		rbc.NeedsPrecision=original
+	end
 	bg.Text.Text="28"
 	goToField=function() cfg.rbc.enabled=false end
 	rbc.PrepareShower("resume")
