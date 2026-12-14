@@ -1477,19 +1477,32 @@ do
 	end
 end
 do
-	local restore,finish
+	local restore,finish,beginDrag
 	local root={Position="moved"}
 	local w={W=864,scale={Scale=1},glass=function() return {} end,icon=function() end,
-		button=function(_,_,_,_,_,_,fn) restore=fn end,Close=function() end,
+		button=function(_,_,_,_,_,_,fn) restore=fn return {} end,Close=function() end,
+		dragOn=function(_,hit,fn) assert(hit) beginDrag=fn end,
 		duration=function(_,t) return t==0 and 0 or 0.21 end,
 		animate=function(_,obj,props) for k,v in pairs(props) do obj[k]=v end end}
-	local icon=mountLauncher(w,root,{}, {delay=function(_,fn) finish=fn end})
+	local icon=mountLauncher(w,root,{AbsoluteSize={X=800,Y=600}}, {delay=function(_,fn) finish=fn end})
 	eq(icon.Visible,false)
 	w:Minimize(true)
 	eq(root.Interactable,false)
 	finish()
 	eq(root.Visible,false)
 	eq(icon.Visible,true)
+	local move=beginDrag({X=38,Y=300})
+	move({X=1000,Y=-100})
+	local placed=icon.Position
+	eq(placed.X.Scale*800+placed.X.Offset,770)
+	eq(placed.Y.Scale*600+placed.Y.Offset,30)
+	eq(placed.X.Scale*360+placed.X.Offset,330)
+	eq(root.Position,placed)
+	restore()
+	eq(w.minimized,true)
+	eq(icon.Visible,true)
+	beginDrag({X=770,Y=30})({X=772,Y=33})
+	eq(icon.Position,placed)
 	restore()
 	finish()
 	eq(root.Visible,true)
@@ -1498,6 +1511,7 @@ do
 	eq(w.scale.Scale,1)
 	eq(icon.Visible,false)
 	w:Minimize(true)
+	eq(root.Position,placed)
 	local late=finish
 	w:Minimize(false,true)
 	late()

@@ -2469,8 +2469,39 @@ local Workspace = (function()
 		launcher.Position = anchor
 		launcher.ZIndex = 6
 		launcher.Visible = false
-		w:icon(launcher,"Map",10,10,32,"Accent")
-		w:button(launcher,0,0,52,52,function() w:Minimize(false) end,17)
+		local fallback = w:icon(launcher,"Map",10,10,32,"Accent")
+		if w.assets and w.assets.manifest["button/Restore"] then
+			local image = w:box(launcher,4,4,44,44,nil,nil,nil,"ImageLabel")
+			image.ScaleType = Enum.ScaleType.Fit
+			w.assets:Bind(image,"button/Restore",fallback,nil,true)
+		end
+		local moved = false
+		local hit = w:button(launcher,0,0,52,52,function()
+			if not moved then w:Minimize(false) end
+		end,17)
+		-- Store the position as a fraction of the available travel, excluding the edges.
+		local function axis(value, size)
+			local margin = math.min(30, size/2)
+			local travel = size - 2*margin
+			local fraction = travel > 0 and math.clamp((value-margin)/travel,0,1) or 0.5
+			return fraction, margin*(1-2*fraction)
+		end
+		w:dragOn(hit,function(start)
+			moved = false
+			local size = gui.AbsoluteSize
+			local x = anchor.X.Scale*size.X + anchor.X.Offset
+			local y = anchor.Y.Scale*size.Y + anchor.Y.Offset
+			return function(pos)
+				local dx,dy = pos.X-start.X,pos.Y-start.Y
+				if not moved and dx*dx+dy*dy < 36 then return end
+				moved = true
+				local sx,ox = axis(x+dx,size.X)
+				local sy,oy = axis(y+dy,size.Y)
+				anchor = UDim2.new(sx,ox,sy,oy)
+				launcher.Position = anchor
+				root.Position = anchor
+			end
+		end)
 		local origin, targetScale, ticket = root.Position,1,0
 		function w:Minimize(value,instant)
 			if value == w.minimized and not instant then return end

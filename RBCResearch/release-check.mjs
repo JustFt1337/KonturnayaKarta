@@ -48,7 +48,7 @@ const views = readFileSync(new URL("../KartaUI/integration/Views.luau", import.m
 const workspaceUI = readFileSync(new URL("../KartaUI/src/Workspace.luau", import.meta.url), "utf8");
 const launcher = workspaceUI.slice(workspaceUI.indexOf("local anchor = UDim2.new"),workspaceUI.indexOf("function w:resize()"));
 if (!launcher.includes("function w:Minimize") || workspaceUI.includes("spring.Scale")) throw new Error("Workspace transition regression");
-const launchSpec = "local function mountLauncher(w,root,gui,task) local UDim2={new=function(...) return {...} end}\n"+launcher+"\nreturn launcher end\n";
+const launchSpec = "local function mountLauncher(w,root,gui,task) local UDim2={new=function(x,ox,y,oy) return {X={Scale=x,Offset=ox},Y={Scale=y,Offset=oy}} end}\n"+launcher+"\nreturn launcher end\n";
 const widgets = readFileSync(new URL("../KartaUI/src/Widgets.luau", import.meta.url), "utf8");
 const overlay = "local function mountOverlay(w,make) local O=UDim2.fromOffset\n" + widgets.slice(widgets.indexOf("function w:Overlay("),widgets.indexOf("function w:Modal(")) + "\nend\n";
 const picker = "local function mountPicker(w) local S={fold=string.lower} local O=UDim2.fromOffset\n" + widgets.slice(widgets.indexOf("function w:Choose("),widgets.indexOf("function w:Jump(")) + "\nend\n";
