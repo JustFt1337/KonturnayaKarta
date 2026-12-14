@@ -11,6 +11,14 @@ lines = r6.splitlines()
 ref = "local " + "\n".join(lines[153:197]).lstrip() + "\n" + "\n".join(lines[46028:46182])
 diag = src.split("Profiles.Diagnostics = (function()\n", 1)[1].split("\nend)()", 1)[0]
 body = src.split("-- BEGIN LOCAL SERVICES\n", 1)[1].split("-- END LOCAL SERVICES", 1)[0]
+# Restore the a0d9c48 experiment only in the isolated comparison chunk.
+assert "newPasses" not in src
+archive = (root / "tests/ArchivedPasses.luau").read_text(encoding="utf8")
+export = "    return table.freeze({own=own,"
+assert body.count(export) == 1
+anchor = "    -- A report has one pending timer"
+assert body.count(anchor) == 1
+body = body.replace(anchor, archive + anchor).replace(export, "    return table.freeze({newPasses=newPasses, own=own,")
 spec = (root / "tests/Passes.luau").read_text(encoding="utf8")
 code = "local Profiles={Diagnostics=(function()\n" + diag + "\nend)()}\n" + body + spec.replace("-- PINNED R6", ref)
 with tempfile.TemporaryDirectory() as tmp:

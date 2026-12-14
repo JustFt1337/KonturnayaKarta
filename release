@@ -2295,21 +2295,17 @@ serializeTable = function(value, depth)
 end
 
 threads.Add = function(manager, threadId, callback)
-	-- Numbered jobs are one-shot. Named jobs keep their existing contract.
-	if type(threadId) == "number" then
-		local thread = task.spawn(function()
-			local ok, err = pcall(callback)
-			manager.list[threadId] = nil
-			if not ok then error(err, 0) end
-		end)
-		if coroutine.status(thread) ~= "dead" then manager.list[threadId] = thread end
-		return
-	end
-	local thread = task.spawn(callback)
-
-	if thread then
-		manager.list[threadId] = thread
-	end
+	if manager.closed then return end
+	-- Replace only after the previous owner has stopped. A running parent
+	-- cannot be cancelled by a nested spawn.
+	if manager.list[threadId] and not manager:Cancel(threadId) then return end
+	task.spawn(function()
+		local owner = coroutine.running()
+		manager.list[threadId] = owner
+		local ok, err = pcall(callback)
+		if manager.list[threadId] == owner then manager.list[threadId] = nil end
+		if not ok then error(err, 0) end
+	end)
 end
 
 threads.Get = function(manager, threadId)
@@ -2318,24 +2314,18 @@ end
 
 threads.Cancel = function(manager, threadId)
 	local thread = manager.list[threadId]
-
-	if thread then
-		pcall(function()
-			task.cancel(thread)
-		end)
-
-		manager.list[threadId] = nil
+	if not thread then return false end
+	if coroutine.status(thread) == "suspended" then
+		pcall(task.cancel, thread)
 	end
+	if coroutine.status(thread) ~= "dead" then return false end
+	if manager.list[threadId] == thread then manager.list[threadId] = nil end
+	return true
 end
 
 threads.CancelAll = function(manager)
-	for k, thread in pairs(manager.list) do
-		pcall(function()
-			task.cancel(thread)
-		end)
-
-		manager.list[k] = nil
-	end
+	manager.closed = true
+	for id in pairs(manager.list) do manager:Cancel(id) end
 end
 
 connections.Add = function(manager, connectionId, connection)
@@ -9795,128 +9785,6 @@ local function newRuntime(heartbeat, tasks, clock)
         end
     end
 
-    -- One KartaCore job per requested pass. Entries are ordered rules, not
-    -- independently scheduled jobs. No driver, timers or active work at rest.
-    local function newPasses(id, options)
-        options = options or {}
-        local key = "Pass:" .. id
-        local log = Diagnostics.new(16)
-        local ctx = {}
-        local s = {queue={}, fallback={}, context=ctx, tasks={}, priority={}, lastpriority=0,
-            diagnostics=log.snapshot}
-        function s:Add(name, fn, auxiliary, gate, skip)
-            local entries = auxiliary and self.fallback or self.queue
-            self.lastpriority += 1
-            self.priority[name] = self.lastpriority
-            table.insert(entries, {name=name, fn=fn, priority=self.lastpriority,
-                taskname=gate, skipconditions=skip})
-            table.sort(entries, function(a,b) return a.priority < b.priority end)
-        end
-        function s:Cancel(name, enabled, current, flag, update)
-            if update then self.tasks[name] = enabled or nil end
-            if not current or ctx[flag] then return end
-            local rank = self.priority[name]
-            if (enabled and rank <= current.priority)
-                or (not enabled and current.name == name and rank == current.priority) then
-                ctx[flag] = true
-            end
-        end
-        local function scan(aux, seed, alive)
-            if not aux then
-                s.status = nil
-                if options.enabled and not options.enabled() then return end
-            end
-            table.clear(ctx)
-            if aux and seed then
-                for k,v in pairs(seed) do ctx[k] = v end
-            end
-            for _,entry in ipairs(aux and s.fallback or s.queue) do
-                if not alive() or (options.available and not options.available()) then return end
-                if entry.taskname and not s.tasks[entry.taskname] then continue end
-                if not aux and options.frozen and options.frozen() and entry.name ~= "menus" then continue end
-                if entry.skipconditions then
-                    local skip = false
-                    for _,flag in ipairs(entry.skipconditions) do
-                        if ctx[flag] then skip = true break end
-                    end
-                    if skip then continue end
-                end
-                ctx.cancelled = nil
-                if aux then
-                    local threshold = s.priority[options.boundary or "combococonut"]
-                    if threshold and threshold <= entry.priority then s.status = "farm" end
-                    ctx.cancelled2, s.task2 = nil, entry
-                else
-                    s.task1, s.task2 = entry, nil
-                end
-                local ok, value = pcall(entry.fn, ctx)
-                if aux then s.task2 = nil else s.status = nil end
-                if not alive() then return end
-                if not ok then
-                    log.record(entry.name, "Failed", now(), type(value)=="string" and value or "Callback failed")
-                elseif value then
-                    if not aux and value == "farm" then scan(true, nil, alive) end
-                    return true
-                end
-            end
-        end
-        -- Explicit nested fallback shares the current worker and context.
-        function s:Fallback(seed)
-            local token = workers[key]
-            if not token or token.pass ~= self or token.thread ~= coroutine.running() or token.cancelled then return end
-            return scan(true, seed, token.active)
-        end
-        function s:Request(done, auxiliary, seed)
-            if closed then return nil, "Closed" end
-            -- Hold the name across yields, including cancellation. The scheduler
-            -- only admits the pass. There is no Pending step while it waits.
-            local lease, reason = own(key, function()
-                ctx.cancelled, ctx.cancelled2 = true, true
-            end)
-            if not lease then return nil, reason end
-            local token = {pass=self}
-            local function active() return lease.active() and not token.cancelled end
-            token.active = active
-            local function run()
-                if active() then
-                    local ok, err = pcall(function()
-                        local result = scan(auxiliary, seed, active)
-                        if active() and done then done(result) end
-                    end)
-                    if not ok then
-                        log.record(key, "Failed", now(), type(err)=="string" and err or "Pass failed")
-                    end
-                end
-                workers[key] = nil
-                lease.finish()
-            end
-            local cancel, rejected = q.enqueue(key, 2, nil, function()
-                workers[key] = token
-                local ok, thread = pcall(tasks.defer, run)
-                if not ok then
-                    workers[key] = nil
-                    lease.finish()
-                    error(thread, 0)
-                end
-                token.thread = thread
-                return "Completed"
-            end, {group="passes"})
-            if not cancel then lease.finish() return nil, rejected end
-            return function()
-                if not active() then return false end
-                token.cancelled = true
-                if token.thread then
-                    ctx.cancelled, ctx.cancelled2 = true, true
-                else
-                    cancel("Stopped")
-                    lease.finish()
-                end
-                return true
-            end
-        end
-        return s
-    end
-
     -- A report has one pending timer OR one owner. Only the worker's final
     -- continuation arms the next timer. A rapid restart replaces the request,
     -- never a suspended owner. No frame polling or immediate POST retries.
@@ -10028,7 +9896,7 @@ local function newRuntime(heartbeat, tasks, clock)
             value.Size = 1.4 + 0.35 * (value.T - 1) / 5
         end))
     end
-    return table.freeze({newPasses=newPasses, own=own, report=report, every=every, background=background, expire=expire, forget=forget,
+    return table.freeze({own=own, report=report, every=every, background=background, expire=expire, forget=forget,
         flame=flame, destroy=life.destroy, snapshot=function()
             local state = q.snapshot()
             state.expirations, state.workers = outstanding, {}
@@ -10392,10 +10260,10 @@ assert(ui.runtime.own("catalog", closeCatalog))
 -- BEGIN REPORT LOGS
 -- Disconnect logs must start immediately, even when there is no next frame.
 reporting.logs = function(entries)
+    if threads.closed then return end
     threadCount += 1
-    local id = threadCount
     local key = cfg.webhook.key
-    local thread = task.spawn(function()
+    threads:Add(threadCount, function()
         local ok, response = pcall(function()
             return http_request({
                 Headers = {["Content-Type"]="application/json", ["X-API-Key"]=key},
@@ -10404,14 +10272,12 @@ reporting.logs = function(entries)
                 Body = HttpService:JSONEncode({roblox_account_id=tostring(localPlayer.UserId), logs=entries}),
             })
         end)
-        threads.list[id] = nil
         -- Do not feed transport failures back into the batch being logged.
         if not ok or type(response) ~= "table" or not response.Success
             or (response.StatusCode ~= 200 and response.StatusCode ~= 204) then
             warn("Failed to send logs to dashboard")
         end
     end)
-    if coroutine.status(thread) ~= "dead" then threads.list[id] = thread end
 end
 -- END REPORT LOGS
 		logger.print = function(level, textColor3, ...)

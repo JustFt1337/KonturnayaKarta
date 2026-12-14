@@ -123,6 +123,38 @@ for i=1,1000 do
 end
 threads:Add(1,function() coroutine.yield() end)
 assert(coroutine.resume(threads:Get(1)) and not threads:Get(1))
+do
+    local lost, missed = 0, 0
+    local previous
+    for i=1,1000 do
+        threads:Add("once",function()
+            if threads:Get("once")~=coroutine.running() then missed=missed+1 end
+        end)
+        assert(not threads:Get("once"))
+        threads:Add("repeat",function() coroutine.yield() end)
+        if previous and coroutine.status(previous)~="dead" then lost=lost+1 end
+        previous=threads:Get("repeat")
+    end
+    assert(lost==0 and missed==0 and threads:Cancel("repeat"))
+    assert(coroutine.status(previous)=="dead" and not threads:Get("repeat"))
+    threads:Add("nested",function()
+        local ran=false
+        threads:Add("nested",function() ran=true end)
+        assert(not ran and threads:Get("nested")==coroutine.running())
+        coroutine.yield()
+        error("injected worker failure")
+    end)
+    local ok,err=coroutine.resume(threads:Get("nested"))
+    assert(not ok and string.find(tostring(err),"injected worker failure") and not threads:Get("nested"))
+    local cancel=task.cancel
+    threads:Add("busy",function() coroutine.yield() end)
+    local owner=threads:Get("busy")
+    task.cancel=function() error("injected cancel failure") end
+    threads:Add("busy",function() error("duplicate") end)
+    assert(threads:Get("busy")==owner)
+    task.cancel=cancel
+    assert(threads:Cancel("busy"))
+end
 local fetches=0
 local state={}
 local function getUrl() return "mock" end
@@ -166,7 +198,12 @@ toggle(true)
 connections:Add("x",beat:Connect(function() end))
 connections:Add("x",beat:Connect(function() end))
 local runtime=ui.runtime
+threads:Add("active",function() coroutine.yield() end)
+local active=threads:Get("active")
 ScreenGui.Destroying:fire()
+assert(coroutine.status(active)=="dead")
+threads:Add("late",function() error("late named start") end)
+threads:Add(2,function() error("late numbered start") end)
 flush()
 connections:Add("late",beat:Connect(function() end))
 assert(live==0 and not state and not ui and delivered==12 and fetches==2)

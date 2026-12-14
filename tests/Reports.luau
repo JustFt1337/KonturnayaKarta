@@ -64,6 +64,13 @@ assert(coroutine.resume(threads.list[1001]) and next(threads.list)==nil)
 mode="throw"
 reporting.logs({})
 assert(next(threads.list)==nil)
+local beforeClose=#calls
+threads:CancelAll()
+local saved=cfg
+cfg=nil
+reporting.logs({})
+cfg=saved
+assert(#calls==beforeClose and not next(threads.list))
 table.clear(calls)
 mode=nil
 reporting.macroPayload=function() return {honey=100} end

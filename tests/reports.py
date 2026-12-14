@@ -9,7 +9,8 @@ def section(start, end):
 code = "local warn=function() end\nlocal Profiles={}\n"
 code += section("Profiles.Diagnostics = (function()", "\nend)()") + "\nend)()\n"
 code += section("-- BEGIN LOCAL SERVICES", "-- END LOCAL SERVICES")
-reports = section("local reporting = {", "local toyUse =")
+reports = section("threads.Add = function", "connections.Add = function")
+reports += section("local reporting = {", "local toyUse =")
 reports += section("-- BEGIN REPORT LOGS", "-- END REPORT LOGS")
 reports += section("-- BEGIN REPORT TRANSPORT", "reporting.macroPayload =")
 reports += section("reporting.inventoryPayload =", "reporting.hivePayload =")
