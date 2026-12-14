@@ -111,7 +111,7 @@ r.beepriorityrounds={Basic=9}
 r.upgrades={Refactor={true,false,23,{["Round 2"]=true}}}
 r.driverules={Blue={true,0,{}, {},false,true,false}}
 r.customdice=true
-r.dicerules={["Loaded Dice"]={true,1,{["Round 3"]=true},{White=true}}}
+r.dicerules={["Loaded Dice"]={true,1,{["Round 3"]=true},{Red=true,Goo=true},true},["No Dice"]={true,1,25,{["Spider Field"]=true,Honey=true},false}}
 r.driverules.Red={true,1,4,{},false,false,false}
 r.showerthreshold=32
 r.prepareshower=true

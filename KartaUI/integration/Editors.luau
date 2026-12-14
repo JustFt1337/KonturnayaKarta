@@ -553,7 +553,7 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			end
 		end
 	end
-	row.sync=toggle(drive and "Use drive" or dice and "Use dice" or "Use this material",1)
+	row.sync=toggle(drive and "Use drive" or name=="No Dice" and "Block all dice" or dice and "Use this dice type" or "Use this material",1)
 	slider("First round",3,25)
 	local function roundsText()
 		local current = rule(row)[3]
@@ -585,8 +585,47 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			toggle(label,4,true)
 		end
 	elseif dice then
-		slider("Priority (1 first)",2,3)
-		for _,label in ipairs({"Blue","Red","White"}) do toggle(label,4,true) end
+		local deny=name=="No Dice"
+		local function heading(title)
+			w:label(detail,title,0,y,width,36,"SectionTitle","Accent")
+			y+=36
+		end
+		local function hint(text)
+			local h=22*math.ceil(#text*9/math.max(width,1))+8
+			w:label(detail,text,0,y,width,h,"Description","Muted").TextWrapped=true
+			y+=h
+		end
+		if deny then
+			hint("Matching targets block every dice type, even priority 1. Glitter is separate.")
+		else
+			slider("Priority (1 first)",2,3)
+			hint("Lowest number wins among matching dice. If none match, no dice roll.")
+		end
+		heading("Quest type")
+		hint("Named field tasks take priority. For a shared target, any enabled type matches.")
+		for _,label in ipairs({"Pollen","Honey","Goo"}) do toggle(label,4,true) end
+		heading("Quest layout")
+		hint("Counts distinct fields in the original quest, even after one is done.")
+		for _,label in ipairs({"No named field","One field","Multiple fields"}) do toggle(label,4,true) end
+		toggle("Require 2+ fields of this color",5)
+		heading("Quest color")
+		hint("For general Honey or Goo, the farming preset supplies the color.")
+		for _,label in ipairs({"Blue","Red","White","Mixed"}) do toggle(label,4,true) end
+		heading("Target fields")
+		hint("Checks the actual farming field, including Best Field for Honey or Goo. All filters above still apply.")
+		local fields={"Bamboo Field","Blue Flower Field","Cactus Field","Clover Field","Coconut Field","Dandelion Field","Mountain Top Field","Mushroom Field","Pepper Patch","Pine Tree Forest","Pineapple Patch","Pumpkin Patch","Rose Field","Spider Field","Strawberry Field","Stump Field","Sunflower Field"}
+		local renders={}
+		local function batch(on)
+			local blocked=table.clone(rule(row)[4])
+			for _,label in ipairs(fields) do blocked[label]=not on or nil end
+			update(row,4,blocked)
+			for label,render in pairs(renders) do render(not rule(row)[4][label]) end
+		end
+		local half=math.floor((width-8)/2)
+		w:Action(detail,"All fields",0,y,half,function() batch(true) end)
+		w:Action(detail,"No fields",half+8,y,half,function() batch(false) end)
+		y+=46
+		for _,label in ipairs(fields) do renders[label]=toggle(label,4,true) end
 	else
 		if name=="Stinger" then
 			toggle("Auto Stinger",6)
@@ -667,6 +706,7 @@ local function catalog(api,names,kind)
 	local noun = ({driverules="drive",dicerules="dice",materials="material",upgrades="upgrade"})[field]
 	if materials then
 		for i,n in ipairs(names) do list[i]={id=n,image=api.env.image("item",n)} end
+		if field=="dicerules" then table.insert(list,{id="No Dice"}) end
 	else list = E.upgradeRows(api,names) end
 	local a,h = w.W-28,w.H-28
 	local p = w:Overlay(a,h)
@@ -697,7 +737,24 @@ local function catalog(api,names,kind)
 	end
 	w:label(browser,materials and title or (cfg.preset or "RBC").." upgrades",14,3,left-104,42,"SectionTitle")
 	local count = w:label(browser,"",left-95,3,80,42,"Caption","Muted","Right")
-	local sc = w:Scroll(browser,6,46,left-12,height-54)
+	local offset=0
+	if field=="dicerules" then
+		local function master(label,key,handle)
+			w:label(browser,label,14,44+offset,left-84,42,"Body").TextWrapped=true
+			w:Toggle(browser,left-66,52+offset,function() return cfg[key]==true end,function(value)
+				if handle then handle.Set(value) return end
+				local previous=cfg[key]
+				cfg[key]=value
+				if not pcall(api.env.save) then cfg[key]=previous w:Notify("Could not save dice settings") end
+			end)
+			offset+=42
+		end
+		master("Use Dice","usedice",api.useDice)
+		master("Use custom dice rules","customdice",api.diceMode)
+		w:label(browser,"Custom off uses Default dice. Auto Boosters required.",14,44+offset,left-28,54,"Description","Muted").TextWrapped=true
+		offset+=56
+	end
+	local sc = w:Scroll(browser,6,46+offset,left-12,height-54-offset)
 	local empty = w:label(sc,"No matching results",0,6,left-16,46,"Body","Muted","Center")
 	local detail = w:Scroll(editor,13,9,right-26,height-18)
 	local width = right-34
@@ -709,7 +766,7 @@ local function catalog(api,names,kind)
 			local color = row.id:match("^(%a+)")
 			return {(cfg.usedrives or {})[color]==true,0,{},{},true,true,false}
 		elseif field=="dicerules" then
-			return {false,table.find(names,row.id),1,{}}
+			return {false,table.find(names,row.id) or 1,1,{}}
 		elseif materials then return materialDefault(row.id) end
 		local item = entries and (entries[row.id] or row.id == "Refactor" and entries.Refractor)
 		return type(item) == "table" and item or {false,false,100,false}
@@ -838,7 +895,8 @@ local function catalog(api,names,kind)
 		row.tile = tile
 		w:RowHover(tile)
 		if materials then
-			w:Thumbnail(tile,row.image,5,7,30,row.id:sub(1,1))
+			if row.id=="No Dice" then w:label(tile,"×",5,7,30,30,"SectionTitle","Accent","Center")
+			else w:Thumbnail(tile,row.image,5,7,30,row.id:sub(1,1)) end
 		else
 			local grade = w:label(tile,row.grade or "·",0,0,38,44,"SectionTitle","Muted","Center")
 			if row.color then grade.TextColor3 = row.color end
