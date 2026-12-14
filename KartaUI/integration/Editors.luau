@@ -27,6 +27,32 @@ function E.hive(api, config, key)
 		w:Close()
 	end)
 end
+-- The stored table contains exclusions. The editor shows the included ranges.
+function E.roundText(excluded)
+	local ranges, start = {}, nil
+	for i=1,26 do
+		if i <= 25 and not (excluded and excluded["Round "..i]) then
+			start = start or i
+		elseif start then
+			table.insert(ranges,start == i-1 and tostring(start) or start.."-"..(i-1))
+			start = nil
+		end
+	end
+	return #ranges == 0 and "None" or table.concat(ranges,", ")
+end
+function E.parseRounds(text)
+	local excluded = {}
+	for i=1,25 do excluded["Round "..i] = true end
+	if text:lower() == "none" then return excluded end
+	for _,part in ipairs(string.split(text,",")) do
+		local a,b = part:match("^%s*(%d+)%s*%-%s*(%d+)%s*$")
+		if not a then a = part:match("^%s*(%d+)%s*$") b = a end
+		a,b = tonumber(a),tonumber(b)
+		if not a or a < 1 or b > 25 or a > b then return nil end
+		for i=a,b do excluded["Round "..i] = nil end
+	end
+	return excluded
+end
 -- A session owns only the relevant fragment. Unrelated profile changes are allowed.
 local function form(api, title, read, write, build, validate)
 	local w, p, a, h = panel(api, title, 640, 620)
@@ -40,6 +66,7 @@ local function form(api, title, read, write, build, validate)
 	end
 	local sc = w:Scroll(p, 17, 59, a - 34, h - 127)
 	local y, width = 0, a - 44
+	local commitRounds
 	local fields = {}
 	function fields.toggle(name, t, k, invert)
 		local function get()
@@ -113,6 +140,46 @@ local function form(api, title, read, write, build, validate)
 		end
 		y += 93
 	end
+	function fields.note(text)
+		local h = math.max(54, 18 * math.ceil(#text * 8 / (width-26)) + 18)
+		local tile = w:box(sc,0,y,width,h,12,"Surface",0.35)
+		w:label(tile,text,13,0,width-26,h,"Body").TextWrapped = true
+		y += h+6
+	end
+	function fields.upgrade(v)
+		fields.toggle("Lock if unaffordable",v,2)
+		w:label(sc,"Level cap",0,y,width-148,42,"Body")
+		local level = w:label(sc,tostring(v[3]),width-103,y+4,64,34,"ControlLabel","Accent","Center",true)
+		level.ClearTextOnFocus = false
+		for _,delta in ipairs({-1,1}) do
+			w:Action(sc,delta < 0 and "−" or "+",delta < 0 and width-142 or width-36,y+4,36,function()
+				level.Text = tostring(math.clamp(math.floor(tonumber(level.Text) or v[3])+delta,1,100))
+			end,false,34)
+		end
+		y += 49
+		fields.section("Active rounds")
+		local box = w:box(sc,0,y,width,39,10,"Surface",0.2)
+		local input = w:label(box,E.roundText(v[4]),12,0,width-24,39,"Body","Text","Left",true)
+		input.ClearTextOnFocus = false
+		input.PlaceholderText = "1-5, 10, 15-25"
+		y += 46
+		local cell = math.floor(width/4)
+		for i,range in ipairs({"1-25","1-10","11-20","21-25"}) do
+			w:Action(sc,i == 1 and "All" or range,(i-1)*cell,y,cell-5,function()
+				input.Text = range
+			end,false,32)
+		end
+		y += 37
+		w:label(sc,"Use commas for separate rounds, e.g. 1-5, 10, 15-25.",0,y,width,40,"Description").TextWrapped = true
+		y += 41
+		commitRounds = function()
+			local n = tonumber(level.Text)
+			if not n or n%1 ~= 0 or n<1 or n>100 then return "Enter a level from 1 to 100." end
+			local rounds = E.parseRounds(input.Text)
+			if not rounds then return "Use rounds 1–25, e.g. 1-5, 10." end
+			v[3],v[4] = n,rounds
+		end
+	end
 	function fields.rounds(selected, inverted, unavailable)
 		local cell = math.floor(width / 5)
 		for i = 1,25 do
@@ -140,6 +207,10 @@ local function form(api, title, read, write, build, validate)
 		if next(r:Diff({ fragment = read() })) then
 			errorLabel.Text = "Changed elsewhere. Reopen to edit."
 			return
+		end
+		if commitRounds then
+			local problem = commitRounds()
+			if problem then errorLabel.Text = problem return end
 		end
 		if validate then
 			local problem = validate(values)
@@ -341,20 +412,35 @@ function E.beeList(api, sc, y, a, names, ranks)
 			tile.BackgroundColor3 = face.color
 		end
 		w:Thumbnail(card,api.env.image("bee",name),66,8,31,name:sub(1,1),tint)
-		w:label(card,name,110,0,a-190,47,"Body")
-		w:label(card,hints[name] or "",a-81,0,73,47,"Caption","Accent","Right")
-		local hit = w:button(card,64,0,a-64,47,function()
-			local function read() return { min = (settings.beepriorityrounds or {})[name] or 1 } end
-			form(api,name .. " Bee",read,function(t)
-				settings.beepriorityrounds = settings.beepriorityrounds or {}
-				local before = settings.beepriorityrounds[name]
-				settings.beepriorityrounds[name] = t.min
-				return function() settings.beepriorityrounds[name] = before end
-			end,function(f,t)
-				f.slider("First priority round", t, "min", 1, 24)
-			end)
-		end, 10, true)
-		w:Tooltip(hit, "Edit first priority round. Drag the left handle to move this bee.")
+		local tight = a < 400
+		local left = a - (tight and 105 or 158)
+		local title = w:label(card,name,110,0,math.max(1,left-114),47,"Body")
+		if not tight then
+			w:label(card,hints[name] or "",left-43,0,34,47,"Caption","Accent","Right")
+			title.Size = O(left-157,47)
+			w:label(card,"From",left,0,49,47,"Description","Muted","Center")
+		end
+		local rounds = settings.beepriorityrounds or {}
+		settings.beepriorityrounds = rounds
+		local function current() return math.clamp(math.floor(tonumber(rounds[name]) or 1),1,25) end
+		local value = w:label(card,"R"..current(),a-72,0,38,47,"ControlLabel","Accent","Center")
+		for _,delta in ipairs({-1,1}) do
+			local x = delta < 0 and a-104 or a-34
+			w:box(card,x,8,31,31,9,"Surface",0.15)
+			w:label(card,delta < 0 and "−" or "+",x,8,31,31,"SectionTitle","Text","Center")
+			local hit = w:button(card,x,8,31,31,function()
+				local before = rounds[name]
+				local n = math.clamp(current()+delta,1,25)
+				if n == current() then return end
+				rounds[name] = n
+				if not pcall(api.env.save) then
+					rounds[name] = before
+					w:Notify("Could not save the first round")
+				end
+				value.Text = "R"..current()
+			end,9)
+			w:Tooltip(hit,"First priority round for " .. name .. ". Earlier picks are a fallback if every offer is deferred.")
+		end
 		local handle = w:box(card,0,0,62,47)
 		w:dragOn(handle, function(start)
 			local original = table.find(order, name)
@@ -518,6 +604,9 @@ function E.items(api, kind, names, info, groupId)
 	local function override(n)
 		return type(cfg[key]) == "table" and cfg[key][n]
 	end
+	local function income(n)
+		return kind == "RBC Upgrades" and base.cogupgrades and table.find(api.env.incomeUpgrades(),n)
+	end
 	local function getItem(n)
 		local entry = override(n)
 		if groupId and not entry and type(base[key]) == "table" then entry = base[key][n] end
@@ -544,6 +633,7 @@ function E.items(api, kind, names, info, groupId)
 			row.grade = grades[row.id]
 			row.color = row.grade and Color3.fromHex(colors[row.grade])
 			row.tip = effects[row.id]
+			if income(row.id) then row.name = "✓  "..row.id.."  ·  Income" end
 			if base.preset == "Blue" and blueHints[row.id] then row.tip ..= " · " .. blueHints[row.id] end
 		end
 		if base.preset ~= "White" then
@@ -556,6 +646,13 @@ function E.items(api, kind, names, info, groupId)
 	end
 	api.window:ImageDropdown(list, function(row)
 		local n = row.id
+		if income(n) then
+			local w,p,a,h = panel(api,n,490,260)
+			local sc = w:Scroll(p,18,58,a-36,h-70,176)
+			w:label(sc,row.tip,0,0,a-44,78,"Body").TextWrapped = true
+			w:label(sc,"Enabled by Buy income upgrades. This upgrade is bought whenever affordable. Turn off that switch to edit its individual rule.",0,78,a-44,94,"ControlLabel","Accent").TextWrapped = true
+			return
+		end
 		local stinger = n == "Stinger"
 		local spec = info and info[n]
 		local color = not groupId and kind == "RBC Drives" and n:match("^(%a+) Drive$")
@@ -595,6 +692,11 @@ function E.items(api, kind, names, info, groupId)
 				f.toggle("Use default rule (ignore settings below)", t, "inherit")
 				v[3] = {}
 			end
+			if kind == "RBC Upgrades" then
+				f.note(row.tip)
+				f.toggle("Buy this upgrade",v,1)
+				return f.upgrade(v)
+			end
 			if color then f.toggle("Buy with cogs", t, "buy") end
 			f.toggle(kind == "RBC Drives" and "Use during a round" or "Enabled", v, 1)
 			if spec then
@@ -613,11 +715,7 @@ function E.items(api, kind, names, info, groupId)
 					f.toggle("Until Star Saw", v, 7)
 				end
 			else
-				local upgrade = kind == "RBC Upgrades"
-				if upgrade then
-					f.toggle("Lock", v, 2)
-					f.slider("Maximum", v, 3, 1, 100)
-				elseif kind == "RBC Drives" then
+				if kind == "RBC Drives" then
 					f.slider("Keep in inventory", v, 2, 0, 4)
 					f.toggle("Require Digital Bee", v, 5)
 					f.toggle("Use at 5 with Digital regardless of quest", v, 6)
@@ -653,20 +751,20 @@ function E.items(api, kind, names, info, groupId)
 					f.section("Quest types (any enabled)")
 					allowed(4, { "Honey", "Blue Pollen", "Red Pollen", "White Pollen", "Goo",
 						"Convert Pollen", "Quest Cogmowers", "Quest Mechsquitoes", "Quest Mega Mechsquitoes" })
-				elseif stinger and not upgrade then
+				elseif stinger then
 					v[5], v[6] = v[5] == true, v[6] ~= false
 					f.toggle("Auto Stinger", v, 6)
 					f.toggle("Auto Star Saw", v, 5)
 					f.section("Mobs")
 					allowed(4, mobs)
-				elseif not upgrade then
+				else
 					f.section("Quest types (any enabled)")
 					allowed(4, { "Honey", "Blue Pollen", "Red Pollen", "White Pollen", "Goo" })
 				end
 				if groupId then return end
 				if f.rounds then
 					f.section("Active rounds")
-					local idx = upgrade and 4 or 3
+					local idx = 3
 					v[idx] = v[idx] or {}
 					return f.rounds(v[idx], true)
 				end
@@ -675,7 +773,7 @@ function E.items(api, kind, names, info, groupId)
 					rounds[i] = "Round " .. i
 				end
 				f.section("Rounds")
-				allowed(upgrade and 4 or 3, rounds)
+				allowed(3, rounds)
 			end
 		end, function()
 			if groupId and (not base.materialgroups or base.materialgroups[groupId] ~= cfg) then

@@ -550,7 +550,8 @@ local cfg = {
 		boosters = false,
 		boostersrbc = false,
 		boostersround = 20,
-		dice = false,
+		usedice = false,
+		dicetype = "Field Dice",
 		useglitter = false,
 		stacker = false,
 		stackerrbc = false,
@@ -578,8 +579,6 @@ local cfg = {
 		bestredfield = false,
 		bestwhitefield = false,
 		goomethod = "Gumdrops",
-		homepage = false,
-		homepagemin = 1,
 		highestcog = false,
 		cogconvert = false,
 		highestcogmax = 9,
@@ -588,16 +587,6 @@ local cfg = {
 		buypass = false,
 		passcooldown = 0,
 		demonrounds = {},
-		mask = false,
-		maskround = 5,
-		bluemask = "Diamond Mask",
-		redmask = "Demon Mask",
-		whitemask = "Gummy Mask",
-		tool = false,
-		toolround = 4,
-		bluetool = "Tide Popper",
-		redtool = "Dark Scythe",
-		whitetool = "Gummyballer",
 	},
 	sprouts = {
 		enabled = false,
@@ -4106,7 +4095,7 @@ local Widgets = (function()
 			end)
 		end
 		function w:Choose(list, fn, title, search, command, observe)
-			local a = math.min(w.W - 36, command and 540 or 410)
+			local a = math.min(w.W - 36, command and 540 or title == "RBC Upgrades" and 510 or 410)
 			search = search or #list > 9
 			local top = search and 81 or 58
 			local step = command and 57 or 47
@@ -4215,7 +4204,7 @@ local Widgets = (function()
 				if w.dead or v ~= w.current then
 					return
 				end
-				if v.reveal and not v.rows[d.id] then
+				if v.reveal then
 					v.reveal(d.id)
 					if v ~= w.current then v = w.current task.defer(focus) return end
 				end
@@ -5975,6 +5964,32 @@ function E.hive(api, config, key)
 		w:Close()
 	end)
 end
+-- The stored table contains exclusions. The editor shows the included ranges.
+function E.roundText(excluded)
+	local ranges, start = {}, nil
+	for i=1,26 do
+		if i <= 25 and not (excluded and excluded["Round "..i]) then
+			start = start or i
+		elseif start then
+			table.insert(ranges,start == i-1 and tostring(start) or start.."-"..(i-1))
+			start = nil
+		end
+	end
+	return #ranges == 0 and "None" or table.concat(ranges,", ")
+end
+function E.parseRounds(text)
+	local excluded = {}
+	for i=1,25 do excluded["Round "..i] = true end
+	if text:lower() == "none" then return excluded end
+	for _,part in ipairs(string.split(text,",")) do
+		local a,b = part:match("^%s*(%d+)%s*%-%s*(%d+)%s*$")
+		if not a then a = part:match("^%s*(%d+)%s*$") b = a end
+		a,b = tonumber(a),tonumber(b)
+		if not a or a < 1 or b > 25 or a > b then return nil end
+		for i=a,b do excluded["Round "..i] = nil end
+	end
+	return excluded
+end
 -- A session owns only the relevant fragment. Unrelated profile changes are allowed.
 local function form(api, title, read, write, build, validate)
 	local w, p, a, h = panel(api, title, 640, 620)
@@ -5988,6 +6003,7 @@ local function form(api, title, read, write, build, validate)
 	end
 	local sc = w:Scroll(p, 17, 59, a - 34, h - 127)
 	local y, width = 0, a - 44
+	local commitRounds
 	local fields = {}
 	function fields.toggle(name, t, k, invert)
 		local function get()
@@ -6061,6 +6077,46 @@ local function form(api, title, read, write, build, validate)
 		end
 		y += 93
 	end
+	function fields.note(text)
+		local h = math.max(54, 18 * math.ceil(#text * 8 / (width-26)) + 18)
+		local tile = w:box(sc,0,y,width,h,12,"Surface",0.35)
+		w:label(tile,text,13,0,width-26,h,"Body").TextWrapped = true
+		y += h+6
+	end
+	function fields.upgrade(v)
+		fields.toggle("Lock if unaffordable",v,2)
+		w:label(sc,"Level cap",0,y,width-148,42,"Body")
+		local level = w:label(sc,tostring(v[3]),width-103,y+4,64,34,"ControlLabel","Accent","Center",true)
+		level.ClearTextOnFocus = false
+		for _,delta in ipairs({-1,1}) do
+			w:Action(sc,delta < 0 and "−" or "+",delta < 0 and width-142 or width-36,y+4,36,function()
+				level.Text = tostring(math.clamp(math.floor(tonumber(level.Text) or v[3])+delta,1,100))
+			end,false,34)
+		end
+		y += 49
+		fields.section("Active rounds")
+		local box = w:box(sc,0,y,width,39,10,"Surface",0.2)
+		local input = w:label(box,E.roundText(v[4]),12,0,width-24,39,"Body","Text","Left",true)
+		input.ClearTextOnFocus = false
+		input.PlaceholderText = "1-5, 10, 15-25"
+		y += 46
+		local cell = math.floor(width/4)
+		for i,range in ipairs({"1-25","1-10","11-20","21-25"}) do
+			w:Action(sc,i == 1 and "All" or range,(i-1)*cell,y,cell-5,function()
+				input.Text = range
+			end,false,32)
+		end
+		y += 37
+		w:label(sc,"Use commas for separate rounds, e.g. 1-5, 10, 15-25.",0,y,width,40,"Description").TextWrapped = true
+		y += 41
+		commitRounds = function()
+			local n = tonumber(level.Text)
+			if not n or n%1 ~= 0 or n<1 or n>100 then return "Enter a level from 1 to 100." end
+			local rounds = E.parseRounds(input.Text)
+			if not rounds then return "Use rounds 1–25, e.g. 1-5, 10." end
+			v[3],v[4] = n,rounds
+		end
+	end
 	function fields.rounds(selected, inverted, unavailable)
 		local cell = math.floor(width / 5)
 		for i = 1,25 do
@@ -6088,6 +6144,10 @@ local function form(api, title, read, write, build, validate)
 		if next(r:Diff({ fragment = read() })) then
 			errorLabel.Text = "Changed elsewhere. Reopen to edit."
 			return
+		end
+		if commitRounds then
+			local problem = commitRounds()
+			if problem then errorLabel.Text = problem return end
 		end
 		if validate then
 			local problem = validate(values)
@@ -6289,20 +6349,35 @@ function E.beeList(api, sc, y, a, names, ranks)
 			tile.BackgroundColor3 = face.color
 		end
 		w:Thumbnail(card,api.env.image("bee",name),66,8,31,name:sub(1,1),tint)
-		w:label(card,name,110,0,a-190,47,"Body")
-		w:label(card,hints[name] or "",a-81,0,73,47,"Caption","Accent","Right")
-		local hit = w:button(card,64,0,a-64,47,function()
-			local function read() return { min = (settings.beepriorityrounds or {})[name] or 1 } end
-			form(api,name .. " Bee",read,function(t)
-				settings.beepriorityrounds = settings.beepriorityrounds or {}
-				local before = settings.beepriorityrounds[name]
-				settings.beepriorityrounds[name] = t.min
-				return function() settings.beepriorityrounds[name] = before end
-			end,function(f,t)
-				f.slider("First priority round", t, "min", 1, 24)
-			end)
-		end, 10, true)
-		w:Tooltip(hit, "Edit first priority round. Drag the left handle to move this bee.")
+		local tight = a < 400
+		local left = a - (tight and 105 or 158)
+		local title = w:label(card,name,110,0,math.max(1,left-114),47,"Body")
+		if not tight then
+			w:label(card,hints[name] or "",left-43,0,34,47,"Caption","Accent","Right")
+			title.Size = O(left-157,47)
+			w:label(card,"From",left,0,49,47,"Description","Muted","Center")
+		end
+		local rounds = settings.beepriorityrounds or {}
+		settings.beepriorityrounds = rounds
+		local function current() return math.clamp(math.floor(tonumber(rounds[name]) or 1),1,25) end
+		local value = w:label(card,"R"..current(),a-72,0,38,47,"ControlLabel","Accent","Center")
+		for _,delta in ipairs({-1,1}) do
+			local x = delta < 0 and a-104 or a-34
+			w:box(card,x,8,31,31,9,"Surface",0.15)
+			w:label(card,delta < 0 and "−" or "+",x,8,31,31,"SectionTitle","Text","Center")
+			local hit = w:button(card,x,8,31,31,function()
+				local before = rounds[name]
+				local n = math.clamp(current()+delta,1,25)
+				if n == current() then return end
+				rounds[name] = n
+				if not pcall(api.env.save) then
+					rounds[name] = before
+					w:Notify("Could not save the first round")
+				end
+				value.Text = "R"..current()
+			end,9)
+			w:Tooltip(hit,"First priority round for " .. name .. ". Earlier picks are a fallback if every offer is deferred.")
+		end
 		local handle = w:box(card,0,0,62,47)
 		w:dragOn(handle, function(start)
 			local original = table.find(order, name)
@@ -6466,6 +6541,9 @@ function E.items(api, kind, names, info, groupId)
 	local function override(n)
 		return type(cfg[key]) == "table" and cfg[key][n]
 	end
+	local function income(n)
+		return kind == "RBC Upgrades" and base.cogupgrades and table.find(api.env.incomeUpgrades(),n)
+	end
 	local function getItem(n)
 		local entry = override(n)
 		if groupId and not entry and type(base[key]) == "table" then entry = base[key][n] end
@@ -6492,6 +6570,7 @@ function E.items(api, kind, names, info, groupId)
 			row.grade = grades[row.id]
 			row.color = row.grade and Color3.fromHex(colors[row.grade])
 			row.tip = effects[row.id]
+			if income(row.id) then row.name = "✓  "..row.id.."  ·  Income" end
 			if base.preset == "Blue" and blueHints[row.id] then row.tip ..= " · " .. blueHints[row.id] end
 		end
 		if base.preset ~= "White" then
@@ -6504,6 +6583,13 @@ function E.items(api, kind, names, info, groupId)
 	end
 	api.window:ImageDropdown(list, function(row)
 		local n = row.id
+		if income(n) then
+			local w,p,a,h = panel(api,n,490,260)
+			local sc = w:Scroll(p,18,58,a-36,h-70,176)
+			w:label(sc,row.tip,0,0,a-44,78,"Body").TextWrapped = true
+			w:label(sc,"Enabled by Buy income upgrades. This upgrade is bought whenever affordable. Turn off that switch to edit its individual rule.",0,78,a-44,94,"ControlLabel","Accent").TextWrapped = true
+			return
+		end
 		local stinger = n == "Stinger"
 		local spec = info and info[n]
 		local color = not groupId and kind == "RBC Drives" and n:match("^(%a+) Drive$")
@@ -6543,6 +6629,11 @@ function E.items(api, kind, names, info, groupId)
 				f.toggle("Use default rule (ignore settings below)", t, "inherit")
 				v[3] = {}
 			end
+			if kind == "RBC Upgrades" then
+				f.note(row.tip)
+				f.toggle("Buy this upgrade",v,1)
+				return f.upgrade(v)
+			end
 			if color then f.toggle("Buy with cogs", t, "buy") end
 			f.toggle(kind == "RBC Drives" and "Use during a round" or "Enabled", v, 1)
 			if spec then
@@ -6561,11 +6652,7 @@ function E.items(api, kind, names, info, groupId)
 					f.toggle("Until Star Saw", v, 7)
 				end
 			else
-				local upgrade = kind == "RBC Upgrades"
-				if upgrade then
-					f.toggle("Lock", v, 2)
-					f.slider("Maximum", v, 3, 1, 100)
-				elseif kind == "RBC Drives" then
+				if kind == "RBC Drives" then
 					f.slider("Keep in inventory", v, 2, 0, 4)
 					f.toggle("Require Digital Bee", v, 5)
 					f.toggle("Use at 5 with Digital regardless of quest", v, 6)
@@ -6601,20 +6688,20 @@ function E.items(api, kind, names, info, groupId)
 					f.section("Quest types (any enabled)")
 					allowed(4, { "Honey", "Blue Pollen", "Red Pollen", "White Pollen", "Goo",
 						"Convert Pollen", "Quest Cogmowers", "Quest Mechsquitoes", "Quest Mega Mechsquitoes" })
-				elseif stinger and not upgrade then
+				elseif stinger then
 					v[5], v[6] = v[5] == true, v[6] ~= false
 					f.toggle("Auto Stinger", v, 6)
 					f.toggle("Auto Star Saw", v, 5)
 					f.section("Mobs")
 					allowed(4, mobs)
-				elseif not upgrade then
+				else
 					f.section("Quest types (any enabled)")
 					allowed(4, { "Honey", "Blue Pollen", "Red Pollen", "White Pollen", "Goo" })
 				end
 				if groupId then return end
 				if f.rounds then
 					f.section("Active rounds")
-					local idx = upgrade and 4 or 3
+					local idx = 3
 					v[idx] = v[idx] or {}
 					return f.rounds(v[idx], true)
 				end
@@ -6623,7 +6710,7 @@ function E.items(api, kind, names, info, groupId)
 					rounds[i] = "Round " .. i
 				end
 				f.section("Rounds")
-				allowed(upgrade and 4 or 3, rounds)
+				allowed(3, rounds)
 			end
 		end, function()
 			if groupId and (not base.materialgroups or base.materialgroups[groupId] ~= cfg) then
@@ -7123,44 +7210,68 @@ function V.page(api, w, v, f)
 	local b = panel(w, v.host, 0, 0, v.width, v.height)
 	local sc = w:Scroll(b, 14, 7, v.width - 28, v.height - 14)
 	local a, y = v.width - 34, 0
-	local folded = false
+	local O = UDim2.fromOffset
+	local groups, owners = {}, {}
+	local parent, group, prefix = sc, nil, 0
+	local function layout(animated)
+		local top = prefix
+		local function move(node, props)
+			w:animate(node,props,animated and "Normal" or 0)
+		end
+		for _,g in ipairs(groups) do
+			local folded = g.row.collapsed
+			local size = folded and 0 or g.height
+			top += 7
+			move(g.bar,{Position=O(0,top)})
+			move(g.arrow,{Rotation=folded and 0 or 90})
+			top += 46
+			move(g.clip,{Position=O(0,top), Size=O(a,size)})
+			move(g.body,{Position=O(0,size-g.height)})
+			g.clip.Interactable = not folded
+			g.top = top
+			top += size
+		end
+		move(sc,{CanvasSize=O(0,top+3)})
+	end
+	local function finish()
+		if group then
+			group.height = y
+			group.body.Size = O(a,y)
+		else
+			prefix = y
+		end
+	end
 	for _, row in rows do
 		if row.group then
-			folded = row.collapsed
-			y += 7
-			local bar = w:box(sc, 0, y, a, 38, 10, "Surface", 0.3)
-			w:label(bar, row.group, 12, 0, a - 54, 38, "Body", "Accent")
-			w:label(bar, folded and "+" or "−", a - 38, 0, 32, 38, "SectionTitle", "Accent", "Center")
-			w:button(bar, 0, 0, a, 38, function()
-				row.collapsed = not row.collapsed
-				f.Refresh()
-			end)
-			y += 42
-		elseif folded then
-			if row.d then
-				v.reveal = v.reveal or function(id)
-					local group
-					for _, candidate in rows do
-						if candidate.group then group = candidate end
-						if candidate.d and candidate.d.id == id and group then
-							group.collapsed = false
-							w:Invalidate(f.tab, f.section)
-							return
-						end
-					end
-				end
+			finish()
+			y = 0
+			local bar = w:box(sc,0,0,a,42,11,"Surface",0.22)
+			w:label(bar,row.group,14,0,a-60,42,"SectionTitle","Accent")
+			local arrow = w:box(bar,a-38,11,20,20)
+			for i,angle in ipairs({45,-45}) do
+				w:box(arrow,5,i == 1 and 6 or 12,11,2,1,"Accent").Rotation = angle
 			end
+			local clip = w:box(sc,0,0,a,0)
+			clip.ClipsDescendants = true
+			parent = w:box(clip,0,0,a,0)
+			group = {row=row,bar=bar,clip=clip,body=parent,arrow=arrow}
+			table.insert(groups,group)
+			w:button(bar,0,0,a,42,function()
+				row.collapsed = not row.collapsed
+				layout(true)
+			end,11)
 		elseif row.inline then
-			y += row.inline(sc, y, a)
+			y += row.inline(parent, y, a)
 		elseif row.d then
 			local id = row.d.id
-			v.rows[id] = w:Setting(sc, id, 0, y, a, function()
+			owners[id] = group
+			v.rows[id] = w:Setting(parent, id, 0, y, a, function()
 				inspect(id)
 			end)
 			y += w.compact and 44 or 48
 		elseif row.label then
 			local h = math.max(row.Size and row.Size.Y.Offset or 0, 38, 22 * math.ceil(#row.text * 8 / a))
-			local l = w:label(sc, row.text, 5, y, a - 10, h, "Body")
+			local l = w:label(parent, row.text, 5, y, a - 10, h, "Body")
 			l.TextWrapped = true
 			row.targets[l] = function()
 				l.Text = row.text
@@ -7169,12 +7280,25 @@ function V.page(api, w, v, f)
 		elseif row.space then
 			y += row.space
 		elseif row.activate then
+			owners[row.command.id] = group
 			local width = math.min(a - 8, 380)
-			v.rows[row.command.id] = w:Action(sc, row.title, (a - width) / 2, y + 10, width, row.activate).Parent
+			v.rows[row.command.id] = w:Action(parent, row.title, (a - width) / 2, y + 10, width, row.activate).Parent
 			y += 56
 		end
 	end
-	sc.CanvasSize = UDim2.fromOffset(0, y + 3)
+	finish()
+	if #groups > 0 then
+		layout(false)
+		v.reveal = function(id)
+			local g = owners[id]
+			if not g then return end
+			g.row.collapsed = false
+			layout(false)
+			sc.CanvasPosition = Vector2.new(0,math.max(0,g.top+v.rows[id].Position.Y.Offset-52)*w.scale.Scale)
+		end
+	else
+		sc.CanvasSize = O(0,y+3)
+	end
 	if #rows == 0 then
 		w:EmptyState(sc, "No entries", 0, 8, a)
 	end
@@ -7403,6 +7527,7 @@ local function amulets()
     return state.amulets
 end
 ui=Bridge(UI,{screen=ScreenGui,config=cfg,save=saveConfig,image=image,hive=hive,stats=stats,beeColor=function(name) return faceColors[name] end,
+    incomeUpgrades=function() return state.rbc.cogupgrades end,
     manifest=manifest,format=formatNumber,amulets=amulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
 Host(ui,logger)
 		local now = os.clock()
@@ -7875,7 +8000,7 @@ end
 				autoquest["best" .. colorName .. "field"] = fieldList[1].name
 			end
 
-			if not (not forceUpdate and not (not rbc["best" .. colorName .. "field"] or not availableFields[rbc["best" .. colorName .. "field"]])) then
+			if not rbc["best" .. colorName .. "field"] then
 				local fieldList = {}
 
 				for k, beeCount in pairs(state[colorName .. "fields"]) do
@@ -62974,7 +63099,7 @@ do
 				local minimum = type(thresholds) == "table" and thresholds[bee.Type] or 1
 				local fallback = rank
 				if not rbc.ValidNumber(rank) or rank < 1 or rank > 46 or rank % 1 ~= 0
-					or not rbc.ValidNumber(minimum) or minimum < 1 or minimum > 24 or minimum % 1 ~= 0
+					or not rbc.ValidNumber(minimum) or minimum < 1 or minimum > 25 or minimum % 1 ~= 0
 					or minimum > 1 and (not round or round < minimum) then
 					rank = custom and rbc.ValidNumber(fallback) and 100 + fallback or 100
 				end
@@ -63138,7 +63263,7 @@ do
 						buy = buy or { index = i, name = name, level = level, kind = "buy" }
 					else
 						canReroll = false
-						if allowed and rule[2] and not entry[3] then
+						if not cog and allowed and rule[2] and not entry[3] then
 							lock = lock or { index = i, name = name, kind = "lock" }
 						end
 					end
@@ -63293,21 +63418,20 @@ do
 			local canGlitter = glitter and have("Glitter") and not budget.glitter
 				and not (last and (type(last) ~= "table" or not last.time or recent(last.time, interval)))
 			if canGlitter and wanted - combo == 1 then return "Glitter" end
-			if type(dice) == "table" then
-				if dice["Loaded Dice"] and have("Loaded Dice") and not recent(history.loaded, 120) then return "Loaded Dice" end
+			if dice == "Loaded Dice" and have(dice) and not recent(history.loaded, 120) then return dice end
+			if (dice == "Field Dice" or dice == "Smooth Dice") and have(dice) then
 				local one, two = history.dice1field, history.dice2field
-				if dice["Field Dice"] and have("Field Dice")
-					and not (one and one.field == field and recent(one.time, 720))
+				if not (one and one.field == field and recent(one.time, 720))
 					and not (two and (two.field1 == field or two.field2 == field) and recent(two.time, 720)) then
-					return "Field Dice"
+					return dice
 				end
 			end
 			if canGlitter then return "Glitter" end
 		end,
 		BoostInventory = function(round, field)
 			local settings, boosters = cfg.rbc, cfg.boosters
-			local dice = settings.dice
-			if not settings.useglitter and (type(dice) ~= "table" or not next(dice)) then return end
+			local dice = settings.usedice and settings.dicetype
+			if not settings.useglitter and not dice then return end
 			if not rbc.ToyEnabled("boosters", round) or not availableFields[field]
 				or type(boosters.fieldsblacklist) == "table" and boosters.fieldsblacklist[field] then return end
 			local budget = rbc.boostBudget
@@ -63418,20 +63542,8 @@ do
 			end
 			return best
 		end,
-		RequiredField = function(target, upgrades, settings)
-			if target.Field then return target.Field end
-			local color = target.Pollen
-			local home = { Red = "Mushroom Field", Blue = "Blue Flower Field", White = "Dandelion Field" }
-			if not home[color] then return end
-			local minimum = settings.homepagemin
-			if settings.homepage and type(upgrades) == "table" and rbc.ValidNumber(minimum) and minimum >= 1 and minimum % 1 == 0 then
-				for _, entry in ipairs(upgrades) do
-					if type(entry) == "table" and entry[1] == "Homepage" and rbc.ValidNumber(entry[2])
-						and entry[2] % 1 == 0 and entry[2] >= minimum then
-						return home[color]
-					end
-				end
-			end
+		RequiredField = function(target)
+			return target.Field
 		end,
 		ResolveField = function(target, upgrades, settings, blocked, boosted)
 			local required = rbc.RequiredField(target, upgrades, settings)
@@ -63440,7 +63552,19 @@ do
 			if color ~= "Red" and color ~= "Blue" and color ~= "White" then return end
 			if boosted then return boosted end
 			local field = settings["best" .. string.lower(color) .. "field"]
-			if field == "Stump Field" and blocked("StumpSnail") then return "Pine Tree Forest" end
+			if availableFields and next(availableFields) and not availableFields[field] then
+				local candidates = rbc[string.lower(color)]
+				for i = #candidates, 1, -1 do
+					local candidate = candidates[i]
+					if availableFields[candidate] then field = candidate break end
+				end
+			end
+			if field == "Stump Field" and blocked("StumpSnail") then
+				if availableFields and next(availableFields) and not availableFields["Pine Tree Forest"] then
+					return availableFields["Bamboo Field"] and "Bamboo Field" or "Blue Flower Field"
+				end
+				return "Pine Tree Forest"
+			end
 			if field == "Coconut Field" and blocked("CoconutCrab") then return "Spider Field" end
 			return field
 		end,
@@ -63544,21 +63668,7 @@ do
 			if settings.preset ~= "Blue" or type(settings.demonrounds) ~= "table"
 				or not settings.demonrounds["Round " .. round] then return end
 			if #groups.cogs + #groups.mech + #groups.mega > 0 then return "Demon Mask" end
-			return settings.bluemask or "Diamond Mask"
-		end,
-		RoundEquipment = function(target, settings, round)
-			if type(round) ~= "number" or not rbc.RoundKey(round) then return end
-			local color = rbc.FieldColor(target, settings.preset)
-			if not color then return end
-			local function selected(kind, itemColor)
-				local minimum = settings[kind .. "round"]
-				if not settings[kind] or type(minimum) ~= "number" or not rbc.RoundKey(minimum) or round < minimum then return end
-				local name = settings[string.lower(itemColor) .. kind]
-				if type(name) == "string" and name ~= "" then return name end
-			end
-			-- R6 forces the red mask on boss rounds, but leaves the tool field-specific.
-			local maskColor = (round == 10 or round == 20) and "Red" or color
-			return selected("mask", maskColor), selected("tool", color)
+			return "Diamond Mask"
 		end,
 		ReadTaskGroups = function(challenge, data)
 			-- Same task-type registry as R6; resolve lazily so unrelated modes do not depend on it.
@@ -63607,7 +63717,7 @@ do
 			"Mountain Top Field",
 		},
 		red = { "Mushroom Field", "Strawberry Field", "Rose Field", "Mountain Top Field", "Pepper Patch" },
-		white = { "Sunflower Field", "Dandelion Field", "Spider Field", "Pineapple Patch", "Coconut Field" },
+		white = { "Sunflower Field", "Dandelion Field", "Spider Field", "Pineapple Patch", "Pumpkin Patch", "Coconut Field" },
 		bluebees = {
 			Digital = 1,
 			Windy = 2,
@@ -63809,12 +63919,6 @@ do
 			end
 
 			if goldcogs then
-				local mask = not rbc.combatMask and rbc.RoundEquipment({ Pollen = "Red" }, cfg.rbc, round)
-				if mask and localPlayer.Character and not localPlayer.Character:FindFirstChild(mask) then
-					equipAccessory(mask)
-					return true
-				end
-
 				if cogType == "goldcogs" then
 					logger.log("RBC: Killing gold cogmowers in", cogField.Name)
 					return rbc.WithGoldPriority(tokenPriority.autofarm, rbc.FarmCogmowers, v131, cogField, cogType, goldcogs, round)
@@ -63957,28 +64061,9 @@ do
 		end,
 		DefaultMask = function()
 			if rbc.combatMask then
-				local mask = cfg.rbc.bluemask or "Diamond Mask"
+				local mask = "Diamond Mask"
 				if localPlayer.Character and not localPlayer.Character:FindFirstChild(mask) then equipAccessory(mask,true) end
 				rbc.combatMask = nil
-			end
-			if not (not cfg.rbc.mask and not cfg.rbc.tool) then
-				if cfg.rbc.mask then
-					if not localPlayer.Character:FindFirstChild(cfg.rbc[string.lower(cfg.rbc.preset) .. "mask"]) then
-						equipAccessory(cfg.rbc[string.lower(cfg.rbc.preset) .. "mask"], true)
-					end
-				end
-
-				if cfg.rbc.tool then
-					if not localPlayer.Character:FindFirstChild(cfg.rbc[string.lower(cfg.rbc.preset) .. "tool"]) then
-						equipCollector(cfg.rbc[string.lower(cfg.rbc.preset) .. "tool"], true)
-					end
-				end
-
-				if distanceTo(locations.GummyBearShop) < 500 then
-					getHumanoid().Health = 0
-					localPlayer.CharacterAdded:Wait()
-					task.wait(1)
-				end
 			end
 		end,
 		Priority = function(v131, targetPollen)
@@ -64021,7 +64106,7 @@ do
 			ui.Notify("Auto Use Materials", "No materials selected")
 		end
 
-		if cfg.rbc.upgradesenabled then
+		if cfg.rbc.upgradesenabled and not cfg.rbc.cogupgrades then
 			local v132 = 0
 
 			if type(cfg.rbc.upgrades) == "table" then
@@ -64034,7 +64119,7 @@ do
 
 			if v132 == 0 then
 				controls["Auto Buy Upgrades"].Set(false)
-				ui.Notify("Auto Buy Upgrades", "No upgrades selected")
+				ui.Notify("Buy configured upgrades", "No upgrades selected")
 			end
 		end
 
@@ -64285,32 +64370,6 @@ do
 									return not mobCooldown(monsterSpawners[name])
 								end, boosted)
 								if type(target.Field) ~= "string" or not availableFields[target.Field] then error("return", 0) end
-								local mask, tool = rbc.RoundEquipment(target, cfg.rbc, currentRound)
-								if rbc.combatMask then mask = nil end
-								if mask or tool then
-									local character = localPlayer.Character
-									if not character then continue end
-									local changeMask = mask and not character:FindFirstChild(mask)
-									local changeTool = tool and not character:FindFirstChild(tool)
-									if changeMask then equipAccessory(mask, true) end
-									if changeTool then
-										if changeMask then
-											local _, _, latestRound = rbc.RunningSnapshot(currentRound)
-											if not cfg or not cfg.rbc.enabled or latestRound ~= currentRound or not rbc.challenge.Visible then error("return", 0) end
-										end
-										if character ~= localPlayer.Character then continue end
-										equipCollector(tool, true)
-									end
-									if changeMask or changeTool then
-										if character == localPlayer.Character and character.Parent and distanceTo(locations.GummyBearShop) < 500 then
-											local humanoid = character:FindFirstChildOfClass("Humanoid")
-											if humanoid then humanoid.Health = 0 end
-										end
-										-- Refresh progress after the trip to the shop, including any respawn.
-										task.wait(1)
-										continue
-									end
-								end
 								reportStatus(1, target.Field)
 								setField(target.Field)
 								goToField()
@@ -64583,7 +64642,7 @@ do
 			end
 		elseif entry == "buy" and rbc.BuyPass() then
 			return true
-		elseif cfg and cfg.rbc.enabled and (cfg.rbc.mask or cfg.rbc.tool) then
+		elseif cfg and cfg.rbc.enabled and rbc.combatMask then
 			rbc.DefaultMask()
 		end
 	end
@@ -68885,9 +68944,10 @@ which bees and get all 3 targets if
 				rbcToys.AddSwitch("Auto Boosters", nil, "rbc", "boosters", { Tooltip = "Enable Toys and global Auto Boosters. Use machines first, then selected items at the target field." })
 				rbcToys.AddSwitch("Reserve boosters for RBC", nil, "rbc", "boostersrbc", {Tooltip="Skip field boosters during regular farming."})
 				rbcToys.AddSlider("First Booster Round", nil, 1, 25, "rbc", "boostersround", { Left = true })
-				rbcToys.AddDropdown("Dice", {"Field Dice", "Loaded Dice"}, nil, nil, "rbc", "dice", {Multiple=true, Tooltip="No roll limit. May spend all selected dice reaching Wanted Field Boost. Leave empty to disable."})
-				rbcToys.AddSlider("Wanted Field Boost", nil, 1, 4, "boosters", "wanted", {Left=true})
+				rbcToys.AddSwitch("Use Dice", nil, "rbc", "usedice", {Tooltip="Roll only the selected type until the target boost is reached. This can use your entire supply."})
+				rbcToys.AddDropdown("Dice type", {"Field Dice", "Smooth Dice", "Loaded Dice"}, nil, nil, "rbc", "dicetype")
 				rbcToys.AddSwitch("Use Glitter", nil, "rbc", "useglitter", { Tooltip = "Once per round, respecting Glitter Interval. Requires Auto Boosters." })
+				rbcToys.AddSlider("Wanted Field Boost", nil, 1, 4, "boosters", "wanted", {Left=true})
 				rbcToys.Group("Sticker Stack")
 				rbcToys.AddSwitch("Prepare Sticker Stack", nil, "rbc", "stacker", { Tooltip = "Before a round, use the selected stack method if the buff is missing. Enable Toys and Auto Sticker Stack." })
 				rbcToys.AddSwitch("Reserve Stack for RBC", nil, "rbc", "stackerrbc", {Tooltip="Skip Sticker Stack during regular farming."})
@@ -68895,7 +68955,6 @@ which bees and get all 3 targets if
 				rbcToys.Toggle(true, true)
 				local rbcQuestFolder = controls.rbc.AddFolder("Quest Settings", true)
 				local rbcUpgradeFolder = controls.rbc.AddFolder("Upgrade Settings", true)
-				local rbcEquipmentFolder = controls.rbc.AddFolder("Equipment Settings", true)
 				local rbcAmuletFolder = controls.rbc.AddFolder("Amulet Settings", true)
 				local beePriorityNames = {
 					"Basic", "Bomber", "Brave", "Bumble", "Cool", "Hasty", "Looker", "Rad", "Rascal", "Stubborn",
@@ -68952,6 +69011,9 @@ which bees and get all 3 targets if
 				rbcFolder.AddSwitch("Reroll Bees For Digital", nil, "rbc", "rerollbees")
 				rbcFolder.AddSlider("Maximum Rerolls", nil, 0, 5, "rbc", "rerollbeesmax", { Left = true })
 				rbcFolder.Group("Combat")
+				local combatRounds = {}
+				for i=1,25 do combatRounds[i] = "Round " .. i end
+				rbcFolder.AddDropdown("Demon Mask rounds", combatRounds, nil, nil, "rbc", "demonrounds", {Multiple=true, Tooltip="Blue preset only. Wear Demon Mask while mob objectives remain. Return to Diamond Mask when done."})
 				rbcFolder.AddSwitch("Kill Gold Cogmowers", nil, "rbc", "goldcogmowers")
 				rbcFolder.AddDropdown("Golden Cogmower windows", {"Early","Middle","Late"}, nil, nil, "rbc", "goldwindows", {Multiple=true, Tooltip="Only pursue a detected spawn. Early 3/4/6, middle 12/13/14/16, late 21–24."})
 
@@ -69007,9 +69069,9 @@ which bees and get all 3 targets if
 
 				rbcFolder.Toggle(true)
 				rbcQuestFolder.Group("Fields")
-				rbcQuestFolder.AddDropdown("Best Blue Field", state.bluefields, true, nil, "rbc", "bestbluefield", { Field = true, Width = 250 })
-				rbcQuestFolder.AddDropdown("Best Red Field", state.redfields, true, nil, "rbc", "bestredfield", { Field = true, Width = 250 })
-				rbcQuestFolder.AddDropdown("Best White Field", state.whitefields, true, nil, "rbc", "bestwhitefield", { Field = true, Width = 250 })
+				rbcQuestFolder.AddDropdown("Best Blue Field", state.rbc.blue, nil, nil, "rbc", "bestbluefield", { Field = true, Width = 250 })
+				rbcQuestFolder.AddDropdown("Best Red Field", state.rbc.red, nil, nil, "rbc", "bestredfield", { Field = true, Width = 250 })
+				rbcQuestFolder.AddDropdown("Best White Field", state.rbc.white, nil, nil, "rbc", "bestwhitefield", { Field = true, Width = 250 })
 				rbcQuestFolder.AddDropdown("Goo Method", { "Passive", "Gumdrops" }, nil, nil, "rbc", "goomethod")
 				rbcQuestFolder.Group("Quest selection")
 				rbcQuestFolder.AddSwitch("Choose Highest Cog Quest", nil, "rbc", "highestcog")
@@ -69018,9 +69080,6 @@ which bees and get all 3 targets if
 				rbcQuestFolder.AddSwitch("Reroll If Hive Color Not Met", nil, "rbc", "rerollquests")
 				rbcQuestFolder.AddSlider("Minimum Round For Reroll", nil, 4, 25, "rbc", "rerollmin", { Left = true })
 				rbcQuestFolder.Toggle(true, true)
-				rbcUpgradeFolder.Group("Homepage")
-				rbcUpgradeFolder.AddSwitch("Use Homepage fields", nil, "rbc", "homepage", {Tooltip="Use the starting field for each color once Homepage reaches this level."})
-				rbcUpgradeFolder.AddSlider("Minimum Level", nil, 1, 10, "rbc", "homepagemin", { Left = true })
 				rbcUpgradeFolder.Group("Shopping")
 				rbcUpgradeFolder.AddSwitch("Buy income upgrades", nil, "rbc", "cogupgrades", {Tooltip="Always buy Botnet, Credit, RAM, Subscribe, beeBay and Stack Overflow when affordable."})
 				controls["Auto Buy Upgrades"] = rbcUpgradeFolder.AddSwitch("Buy configured upgrades", nil, "rbc", "upgradesenabled", {Tooltip="Use the individual rules below. Guide grades do not change purchase decisions."})
@@ -69100,33 +69159,6 @@ which bees and get all 3 targets if
 				}, 135, "RBC Upgrades")
 
 				rbcUpgradeFolder.Toggle(true, true)
-				rbcEquipmentFolder.Group("Blue combat")
-				local combatRounds = {}
-				for i=1,25 do combatRounds[i] = "Round " .. i end
-				rbcEquipmentFolder.AddDropdown("Demon Mask rounds", combatRounds, nil, nil, "rbc", "demonrounds", {Multiple=true, Tooltip="Wear Demon Mask while mob objectives remain. Return to your blue mask when done."})
-				rbcEquipmentFolder.Group("Advanced field equipment", true)
-				controls["Auto RBC Mask"] = rbcEquipmentFolder.AddSwitch("Auto Equip Mask", nil, "rbc", "mask")
-				rbcEquipmentFolder.AddSlider("Minimum Round", nil, 4, 25, "rbc", "maskround", { Left = true })
-
-				local maskNames = {
-					"Diamond Mask",
-					"Bubble Mask",
-					"Demon Mask",
-					"Fire Mask",
-					"Gummy Mask",
-					"Honey Mask",
-				}
-
-				local toolNames = { "Dark Scythe", "Gummyballer", "Tide Popper", "Petal Wand" }
-				rbcEquipmentFolder.AddDropdown("Best Blue Mask", maskNames, nil, nil, "rbc", "bluemask", { Width = 250 })
-				rbcEquipmentFolder.AddDropdown("Best Red Mask", maskNames, nil, nil, "rbc", "redmask", { Width = 250 })
-				rbcEquipmentFolder.AddDropdown("Best White Mask", maskNames, nil, nil, "rbc", "whitemask", { Width = 250 })
-				controls["Auto RBC Tool"] = rbcEquipmentFolder.AddSwitch("Auto Equip Tool", nil, "rbc", "tool", {Tooltip="After the minimum round, equip the tool matching the quest color when entering a field."})
-				rbcEquipmentFolder.AddSlider("Minimum Round", nil, 4, 25, "rbc", "toolround", { Left = true })
-				rbcEquipmentFolder.AddDropdown("Best Blue Tool", toolNames, nil, nil, "rbc", "bluetool", { Width = 250 })
-				rbcEquipmentFolder.AddDropdown("Best Red Tool", toolNames, nil, nil, "rbc", "redtool", { Width = 250 })
-				rbcEquipmentFolder.AddDropdown("Best White Tool", toolNames, nil, nil, "rbc", "whitetool", { Width = 250 })
-				rbcEquipmentFolder.Toggle(true, true)
 				rbcAmuletFolder.Group("Replacement rules")
 				rbcAmuletFolder.AddSwitch("Auto Cog Amulet", nil, "amulet", "rbc", {Tooltip="Only replace if every old stat is retained and at least one improves. Missing rules keep the old amulet."})
 				rbcAmuletFolder.AddSwitch("Always keep old", nil, "amulet", "rbc2", {Tooltip="Reject all new Cog Amulets. Disable to compare selected tiers."})

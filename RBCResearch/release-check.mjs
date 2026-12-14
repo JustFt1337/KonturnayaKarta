@@ -44,12 +44,21 @@ for (const key of special) {
 if (!bound.has("preset") || !uiBlock.includes('AddDropdown("Preset", { "Blue", "Red", "White" }'))
     throw new Error("Missing RBC preset selector");
 console.log(keys.size + " RBC settings checked (" + bound.size + " direct bindings)");
+const views = readFileSync(new URL("../KartaUI/integration/Views.luau", import.meta.url), "utf8");
+const groupPage = "local V = (function()\n" + views + "\nend)()\n";
+for (const color of ["blue","red","white"]) {
+    if (!uiBlock.includes("state.rbc." + color + ", nil, nil,")) throw new Error("Incomplete field options: " + color);
+}
+for (const stale of ["Equipment Settings", "Use Homepage fields", "Advanced field equipment", "First priority round"]) {
+    if (uiBlock.includes(stale)) throw new Error("Obsolete control " + stale);
+}
 const editorStart = editors.indexOf("local effects = {");
+const ranges = editors.slice(editors.indexOf("function E.roundText("), editors.indexOf("local function form("));
 const editorEnd = editors.lastIndexOf("return E");
 if (editorStart < 0 || editorEnd <= editorStart) throw new Error("Missing item editor");
 const priorityEnd = editors.indexOf("function E.hive(");
 if (priorityEnd < 0) throw new Error("Missing priority editor");
-const itemEditor = editors.slice(0, priorityEnd) + "\nlocal form\n" + editors.slice(editorStart, editorEnd);
+const itemEditor = editors.slice(0, priorityEnd) + "\nlocal form\n" + ranges + editors.slice(editorStart, editorEnd);
 const outsideFrom = source.indexOf("\ttoyUse.Outside = function(kind)");
 const outsideTo = source.indexOf("\n\tpickBoostedField = function", outsideFrom);
 const stackFrom = source.indexOf("\t\ttoyUse.CanDonate = function(name)");
@@ -60,7 +69,7 @@ const toys = source.slice(outsideFrom, outsideTo) + "\n" + source.slice(stackFro
 const cog = source.slice(source.indexOf("local function cogStats("),source.indexOf("handleAmuletPopup = function(blockingGui)"));
 const upgradeNames = uiBlock.match(/AddModal\("Configure Upgrades", (\{[\s\S]*?\}), 135, "RBC Upgrades"\)/)?.[1];
 if (!upgradeNames || (upgradeNames.match(/"/g) || []).length < 120) throw new Error("Upgrade list incomplete");
-const stubs = "local UDim2={fromOffset=function(x,y) return {x=x,y=y} end}\nlocal Color3={fromHex=function(x) return x end}\nlocal upgradeNames="+upgradeNames+"\n";
+const stubs = "local Vector2={new=function(x,y) return {X=x,Y=y} end}\nlocal UDim2={fromOffset=function(x,y) return {x=x,y=y} end}\nlocal Color3={fromHex=function(x) return x end}\nlocal upgradeNames="+upgradeNames+"\n";
 const vm = await LuauState.createAsync();
 try {
     vm.loadstring(source, "ReleaseCompileOnly", true);
@@ -69,7 +78,7 @@ try {
     const run = vm.loadstring(
         "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\n" + toys + "\nrbc = {\n" +
         helpers + "\n" + handlers + "\n}\n" +
-        controller + "\n" + cog + "\n" + stubs + itemEditor + "\n" + fixtures,
+        controller + "\n" + cog + "\n" + stubs + groupPage + itemEditor + "\n" + fixtures,
         "ReleaseMenuSynthetic", true);
     const [count] = await run();
     console.log(count + " release menu assertions passed");

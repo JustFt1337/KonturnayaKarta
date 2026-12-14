@@ -361,44 +361,68 @@ function V.page(api, w, v, f)
 	local b = panel(w, v.host, 0, 0, v.width, v.height)
 	local sc = w:Scroll(b, 14, 7, v.width - 28, v.height - 14)
 	local a, y = v.width - 34, 0
-	local folded = false
+	local O = UDim2.fromOffset
+	local groups, owners = {}, {}
+	local parent, group, prefix = sc, nil, 0
+	local function layout(animated)
+		local top = prefix
+		local function move(node, props)
+			w:animate(node,props,animated and "Normal" or 0)
+		end
+		for _,g in ipairs(groups) do
+			local folded = g.row.collapsed
+			local size = folded and 0 or g.height
+			top += 7
+			move(g.bar,{Position=O(0,top)})
+			move(g.arrow,{Rotation=folded and 0 or 90})
+			top += 46
+			move(g.clip,{Position=O(0,top), Size=O(a,size)})
+			move(g.body,{Position=O(0,size-g.height)})
+			g.clip.Interactable = not folded
+			g.top = top
+			top += size
+		end
+		move(sc,{CanvasSize=O(0,top+3)})
+	end
+	local function finish()
+		if group then
+			group.height = y
+			group.body.Size = O(a,y)
+		else
+			prefix = y
+		end
+	end
 	for _, row in rows do
 		if row.group then
-			folded = row.collapsed
-			y += 7
-			local bar = w:box(sc, 0, y, a, 38, 10, "Surface", 0.3)
-			w:label(bar, row.group, 12, 0, a - 54, 38, "Body", "Accent")
-			w:label(bar, folded and "+" or "−", a - 38, 0, 32, 38, "SectionTitle", "Accent", "Center")
-			w:button(bar, 0, 0, a, 38, function()
-				row.collapsed = not row.collapsed
-				f.Refresh()
-			end)
-			y += 42
-		elseif folded then
-			if row.d then
-				v.reveal = v.reveal or function(id)
-					local group
-					for _, candidate in rows do
-						if candidate.group then group = candidate end
-						if candidate.d and candidate.d.id == id and group then
-							group.collapsed = false
-							w:Invalidate(f.tab, f.section)
-							return
-						end
-					end
-				end
+			finish()
+			y = 0
+			local bar = w:box(sc,0,0,a,42,11,"Surface",0.22)
+			w:label(bar,row.group,14,0,a-60,42,"SectionTitle","Accent")
+			local arrow = w:box(bar,a-38,11,20,20)
+			for i,angle in ipairs({45,-45}) do
+				w:box(arrow,5,i == 1 and 6 or 12,11,2,1,"Accent").Rotation = angle
 			end
+			local clip = w:box(sc,0,0,a,0)
+			clip.ClipsDescendants = true
+			parent = w:box(clip,0,0,a,0)
+			group = {row=row,bar=bar,clip=clip,body=parent,arrow=arrow}
+			table.insert(groups,group)
+			w:button(bar,0,0,a,42,function()
+				row.collapsed = not row.collapsed
+				layout(true)
+			end,11)
 		elseif row.inline then
-			y += row.inline(sc, y, a)
+			y += row.inline(parent, y, a)
 		elseif row.d then
 			local id = row.d.id
-			v.rows[id] = w:Setting(sc, id, 0, y, a, function()
+			owners[id] = group
+			v.rows[id] = w:Setting(parent, id, 0, y, a, function()
 				inspect(id)
 			end)
 			y += w.compact and 44 or 48
 		elseif row.label then
 			local h = math.max(row.Size and row.Size.Y.Offset or 0, 38, 22 * math.ceil(#row.text * 8 / a))
-			local l = w:label(sc, row.text, 5, y, a - 10, h, "Body")
+			local l = w:label(parent, row.text, 5, y, a - 10, h, "Body")
 			l.TextWrapped = true
 			row.targets[l] = function()
 				l.Text = row.text
@@ -407,12 +431,25 @@ function V.page(api, w, v, f)
 		elseif row.space then
 			y += row.space
 		elseif row.activate then
+			owners[row.command.id] = group
 			local width = math.min(a - 8, 380)
-			v.rows[row.command.id] = w:Action(sc, row.title, (a - width) / 2, y + 10, width, row.activate).Parent
+			v.rows[row.command.id] = w:Action(parent, row.title, (a - width) / 2, y + 10, width, row.activate).Parent
 			y += 56
 		end
 	end
-	sc.CanvasSize = UDim2.fromOffset(0, y + 3)
+	finish()
+	if #groups > 0 then
+		layout(false)
+		v.reveal = function(id)
+			local g = owners[id]
+			if not g then return end
+			g.row.collapsed = false
+			layout(false)
+			sc.CanvasPosition = Vector2.new(0,math.max(0,g.top+v.rows[id].Position.Y.Offset-52)*w.scale.Scale)
+		end
+	else
+		sc.CanvasSize = O(0,y+3)
+	end
 	if #rows == 0 then
 		w:EmptyState(sc, "No entries", 0, 8, a)
 	end

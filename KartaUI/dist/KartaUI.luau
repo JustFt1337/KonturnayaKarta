@@ -2723,7 +2723,7 @@ local Widgets = (function()
 			end)
 		end
 		function w:Choose(list, fn, title, search, command, observe)
-			local a = math.min(w.W - 36, command and 540 or 410)
+			local a = math.min(w.W - 36, command and 540 or title == "RBC Upgrades" and 510 or 410)
 			search = search or #list > 9
 			local top = search and 81 or 58
 			local step = command and 57 or 47
@@ -2832,7 +2832,7 @@ local Widgets = (function()
 				if w.dead or v ~= w.current then
 					return
 				end
-				if v.reveal and not v.rows[d.id] then
+				if v.reveal then
 					v.reveal(d.id)
 					if v ~= w.current then v = w.current task.defer(focus) return end
 				end

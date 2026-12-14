@@ -163,21 +163,18 @@ local sparse = {[1]=questTask("Make Honey",1,0),[3]=questTask("Collect Pollen",2
 eq(rbc.TaskGroups({ActiveQuest={Tasks=sparse}},values,stat),nil)
 local completed=rbc.TaskGroups({ActiveQuest={Tasks={questTask("Make Honey",1,0)}}},values,stat)
 eq(completed.remaining,0)
--- Homepage may appear anywhere in the active upgrade list.
+-- Legacy Homepage options and owned levels never override the selected field.
 local settings = {
 	homepage=true, homepagemin=2, preset="Blue",
 	bestbluefield="Stump Field", bestwhitefield="Coconut Field", bestredfield="Rose Field",
-	mask=true, tool=true, maskround=5, toolround=4,
-	bluemask="Diamond Mask", bluetool="Tide Popper", redmask="Demon Mask", redtool="Dark Scythe",
-	whitemask="Gummy Mask", whitetool="Gummyballer",
 }
 local upgrades = {{"Other",5},{"Homepage",2}}
 local function blocked(name) return name=="StumpSnail" or name=="CoconutCrab" end
 local blue = {Pollen="Blue"}
 local white = {Pollen="White"}
-eq(rbc.ResolveField(blue,upgrades,settings,blocked),"Blue Flower Field")
-eq(rbc.ResolveField(white,upgrades,settings,blocked),"Dandelion Field")
-eq(rbc.ResolveField({Pollen="Red"},upgrades,settings,blocked),"Mushroom Field")
+eq(rbc.ResolveField(blue,upgrades,settings,blocked),"Pine Tree Forest")
+eq(rbc.ResolveField(white,upgrades,settings,blocked),"Spider Field")
+eq(rbc.ResolveField({Pollen="Red"},upgrades,settings,blocked),"Rose Field")
 eq(rbc.ResolveField({Field="Stump Field",Pollen="Blue"},upgrades,settings,blocked),"Stump Field")
 eq(rbc.ResolveField(blue,{{"Homepage",1}},settings,blocked),"Pine Tree Forest")
 eq(rbc.ResolveField(white,nil,settings,blocked),"Spider Field")
@@ -186,28 +183,18 @@ eq(rbc.ResolveField(white,{{"Homepage",math.huge}},settings,function() return fa
 settings.homepage=false
 eq(rbc.ResolveField({Pollen="Red"},upgrades,settings,blocked),"Rose Field")
 eq(rbc.TaskTarget(groups,"bluebees"),nil)
-local function equipment(target,round,mask,tool)
-	local actualMask,actualTool=rbc.RoundEquipment(target,settings,round)
-	eq(actualMask,mask)
-	eq(actualTool,tool)
+-- All colors have several choices even before the hive finishes loading.
+for _,color in ipairs({"blue","red","white"}) do
+	assert(#rbc[color] >= 5)
+	for _,field in ipairs(rbc[color]) do
+		eq(rbc.ResolveField({Pollen=color:sub(1,1):upper()..color:sub(2)},upgrades,
+			{["best"..color.."field"]=field},function() return false end),field)
+	end
 end
-equipment(blue,3,nil,nil)
-equipment(blue,4,nil,"Tide Popper")
-equipment(blue,5,"Diamond Mask","Tide Popper")
-equipment(blue,10,"Demon Mask","Tide Popper")
-equipment(white,20,"Demon Mask","Gummyballer")
-equipment(white,21,"Gummy Mask","Gummyballer")
-equipment({Field="Mountain Top Field"},6,"Diamond Mask","Tide Popper")
-equipment({Field="Rose Field"},6,"Demon Mask","Dark Scythe")
-equipment({Field="Unknown"},6,nil,nil)
-equipment(blue,nil,nil,nil)
-settings.tool=false
-equipment(blue,6,"Diamond Mask",nil)
-settings.maskround=false
-equipment(blue,6,nil,nil)
-settings.maskround=5
-settings.bluemask=""
-equipment(blue,6,nil,nil)
+availableFields={["Blue Flower Field"]=true}
+eq(rbc.ResolveField(blue,nil,settings,blocked),"Blue Flower Field")
+eq(settings.bestbluefield,"Stump Field")
+availableFields=nil
 -- A saw can be the only hazard on a field.
 local hazard = { saw = 15 }
 eq(rbc.FieldOptions({},nil).avoid,nil)
@@ -804,9 +791,9 @@ do
 	eq(rbc.BoosterStep(forced,20),nil)
 	eq(rbc.BoosterStep(colorTarget,19),nil)
 	cfg.rbc.homepage,cfg.rbc.homepagemin=true,2
-	eq(rbc.BoosterStep(colorTarget,20,{{"Homepage",2}}),nil)
+	eq(rbc.BoosterStep(forced,20,{{"Homepage",2}}),nil)
 	eq(attempts,0)
-	local chosen,travelled=rbc.BoosterStep(colorTarget,20)
+	local chosen,travelled=rbc.BoosterStep(colorTarget,20,{{"Homepage",2}})
 	eq(travelled,true)
 	eq(activations,1)
 	eq(rbc.BoosterStep(colorTarget,20),"Bamboo Field")
@@ -822,7 +809,7 @@ do
 	eq(rbc.BoosterStep(colorTarget,20),"Mountain Top Field")
 	eq(attempts,1)
 	eq(rbc.ResolveField(forced,nil,cfg.rbc,nil,"Bamboo Field"),"Pine Tree Forest")
-	eq(rbc.ResolveField(colorTarget,{{"Homepage",2}},cfg.rbc,nil,"Bamboo Field"),"Blue Flower Field")
+	eq(rbc.ResolveField(colorTarget,{{"Homepage",2}},cfg.rbc,nil,"Bamboo Field"),"Bamboo Field")
 	eq(rbc.ResolveField(colorTarget,nil,cfg.rbc,nil,"Bamboo Field"),"Bamboo Field")
 	eq(rbc.BoosterName("Red",{["Red Field Booster"]=true},state),"Red Field Booster")
 	eq(rbc.BoosterName("White",{["Field Booster"]=true},state),"Field Booster")
@@ -831,7 +818,7 @@ do
 	-- No real client. Check the same inventory path invoked after travelling.
 	local field = "Bamboo Field"
 	local owned = {["Loaded Dice"]=1,["Field Dice"]=2,Glitter=1}
-	local allowed = {["Loaded Dice"]=true,["Field Dice"]=true}
+	local allowed = "Loaded Dice"
 	local history, budget = {}, {dice=0}
 	local function pick(combo)
 		return rbc.BoostItem(field,combo,3,allowed,true,owned,history,budget,2000,900)
@@ -841,6 +828,12 @@ do
 	eq(pick(2),"Glitter")
 	eq(pick(0),"Loaded Dice")
 	history.loaded=1900
+	eq(pick(0),"Glitter")
+	allowed="Smooth Dice"
+	eq(pick(0),"Glitter")
+	owned[allowed]=1
+	eq(pick(0),allowed)
+	allowed="Field Dice"
 	eq(pick(0),"Field Dice")
 	history.dice1field={time=1800,field=field}
 	eq(pick(0),"Glitter")
@@ -857,9 +850,9 @@ do
 	eq(pick(2),nil)
 	history.dice1field=nil
 	eq(pick(2),"Field Dice")
-	allowed["Field Dice"]=nil
+	allowed=nil
 	eq(pick(2),nil)
-	allowed["Field Dice"]=true
+	allowed="Loaded Dice"
 	local originalInventory,originalCache,originalField=inventory,cache,getFieldAt
 	local requests={}
 	inventory={Fetch=function() return owned end,Use=function(_,name) table.insert(requests,name) return true end}
@@ -878,7 +871,7 @@ do
 		return rbc.BoostInventory(20,field)
 	end
 	eq(attempt(),nil)
-	cfg.rbc.dice=allowed
+	cfg.rbc.usedice,cfg.rbc.dicetype=true,allowed
 	cfg.rbc.useglitter=true
 	cfg.boosters.fieldsblacklist[field]=true
 	eq(attempt(),nil)
@@ -915,7 +908,13 @@ do
 	round.Round=21
 	owned["Loaded Dice"]=0
 	cfg.rbc.useglitter=false
-	eq(rbc.BoostInventory(21,field),"Field Dice")
+	eq(rbc.BoostInventory(21,field),nil)
+	cfg.rbc.dicetype="Smooth Dice"
+	cfg.rbc.usedice=false
+	rbc.boostBudget.nextCheck=nil
+	eq(rbc.BoostInventory(21,field),nil)
+	cfg.rbc.usedice=true
+	eq(rbc.BoostInventory(21,field),"Smooth Dice")
 	eq(#requests,4)
 	localPlayer=originalPlayer
 	inventory,cache,getFieldAt=originalInventory,originalCache,originalField
@@ -1228,17 +1227,22 @@ do
 	drags[3]({Y=52})({Y=130})
 	w.afterDrag()
 	eq(config.beepriorities.Digital,1)
-	local backup=form
-	form=function(_,title,read,write)
-		eq(title,"Digital Bee")
-		local item=read()
-		item.min=9
-		write(item)
-	end
-	buttons[3]()
+	buttons[6]()
+	eq(config.beepriorityrounds.Digital,nil)
+	failed=false
+	for _=1,8 do buttons[6]() end
 	eq(config.beepriorityrounds.Digital,9)
 	eq(config.beepriorityrounds.Basic,nil)
-	form=backup
+	for _=1,30 do buttons[6]() end
+	eq(config.beepriorityrounds.Digital,25)
+	buttons[5]()
+	eq(config.beepriorityrounds.Digital,24)
+	for _,text in ipairs({"1-25","1-5, 10, 15-25","None","5, 10, 15, 20"}) do
+		eq(E.roundText(E.parseRounds(text)),text)
+	end
+	for _,text in ipairs({"","1,","0","26","10-4","2.5","1-26","a"}) do
+		eq(E.parseRounds(text),nil)
+	end
 	local list
 	w.ImageDropdown=function(_,rows) list=rows end
 	for _,preset in ipairs({"Red","Blue","White"}) do
@@ -1250,6 +1254,22 @@ do
 			if preset=="White" then eq(row.grade,nil) end
 		end
 		if preset~="White" then eq(list[1].grade,"S") end
+	end
+	api.env.incomeUpgrades=function() return rbc.cogupgrades end
+	config.upgrades={Credit={false,true,2,{}}}
+	for _,enabled in ipairs({true,false}) do
+		config.cogupgrades=enabled
+		E.items(api,"RBC Upgrades",upgradeNames)
+		local count=0
+		for _,row in ipairs(list) do
+			if row.name:find("·  Income") then
+				count+=1
+				eq(row.name:sub(1,#"✓"),"✓")
+				assert(table.find(rbc.cogupgrades,row.id))
+			end
+		end
+		eq(count,enabled and 6 or 0)
+		eq(config.upgrades.Credit[1],false)
 	end
 	local rule={true,1,{}, {},true}
 	local ctx={round=6,quests={Honey=true},buffs={Materials={SuperSmoothie=true}}}
@@ -1294,5 +1314,35 @@ do
 	eq(amulet.cogpools.Supreme.P1["+% Pollen"][3],0.09)
 	eq(cogBetter("+6% Pollen","+8% Pollen",amulet.cogpools.Diamond,data["Diamond Cog Amulet"]),true)
 	eq(cogBetter("+6% Pollen","+8% Pollen",amulet.cogpools.Supreme,data["Supreme Cog Amulet"]),false)
+end
+do
+	-- The section headers and children survive toggles and search navigation.
+	local callbacks, sc = {}, {}
+	local view = {width=640,height=330,rows={}}
+	local menu = {rows={{group="A"},{d={id="a"}},{group="B",collapsed=true},{d={id="b"}}}}
+	local w = {
+		scale={Scale=1}, glass=function() return {} end, Scroll=function() return sc end,
+		box=function(_,parent) return {Parent=parent} end, label=function() return {} end,
+		button=function(_,parent,x,y,width,height,click) table.insert(callbacks,click) end,
+		Setting=function(_,parent,id,x,y) return {Parent=parent,Position={Y={Offset=y}}} end,
+		animate=function(_,node,props,t) for k,v in pairs(props) do node[k]=v end end,
+	}
+	V.page({registry={}},w,view,menu)
+	local first,second=view.rows.a,view.rows.b
+	eq(first.Parent.Parent.Size.y,48)
+	eq(second.Parent.Parent.Size.y,0)
+	eq(second.Parent.Parent.Interactable,false)
+	local height=sc.CanvasSize.y
+	callbacks[1]()
+	eq(first.Parent.Parent.Size.y,0)
+	eq(sc.CanvasSize.y,height-48)
+	callbacks[2]()
+	eq(second.Parent.Parent.Interactable,true)
+	eq(sc.CanvasSize.y,height)
+	callbacks[2]()
+	view.reveal("b")
+	eq(second.Parent.Parent.Size.y,48)
+	eq(view.rows.b,second)
+	eq(#callbacks,2)
 end
 return count
