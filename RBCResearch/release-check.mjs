@@ -39,7 +39,7 @@ const uiBlock = source.slice(uiStart, uiEnd);
 const keys = new Set([...defaults.matchAll(/^\t\t(\w+) = /gm)].map(m => m[1]));
 const bound = new Set([...uiBlock.matchAll(/"rbc", "(\w+)"/g)].map(m => m[1]));
 for (const key of bound) if (!keys.has(key)) throw new Error("Unknown RBC control: " + key);
-const special = new Set(["beepriorities", "beepriorityrounds", "usedrives", "buydrives", "driverules", "materials", "upgrades"]);
+const special = new Set(["beepriorities", "beepriorityrounds", "usedrives", "buydrives", "driverules", "dicerules", "materials", "upgrades"]);
 for (const key of keys) {
     if (!bound.has(key) && !special.has(key)) throw new Error("Unbound RBC setting: " + key);
 }
@@ -89,7 +89,7 @@ try {
     console.log("Release compiled (not executed)");
     const fixtures = readFileSync(new URL("./ReleaseMenuSpec.luau", import.meta.url), "utf8");
     const run = vm.loadstring(
-        "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\nlocal connections, watchRbcMobs, currentField, setField, goToField, farmStep, convertHoney\n" + watcher + "\n" + toys + "\nrbc = {\n" +
+        "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal getRootPart, Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\nlocal connections, watchRbcMobs, currentField, setField, goToField, farmStep, convertHoney\n" + watcher + "\n" + toys + "\nrbc = {\n" +
         helpers + "\n" + handlers + "\n}\n" +
         controller + "\n" + cog + "\n" + stubs + launchSpec + overlay + picker + groupPage + itemEditor + "\n" + fixtures,
         "ReleaseMenuSynthetic", true);
