@@ -19,7 +19,7 @@ local function new(capacity, options)
 
     local size, turns = 0, 0
     local metrics = {steps = 0, coalesced = 0, rejected = 0, peak = 0,
-        duration = 0, maxWait = 0, timeStops = 0, stepStops = 0}
+        duration = 0, maxWait = 0, timeStops = 0, stepStops = 0, overruns = 0}
 
     -- Keep ready jobs in two indexed heaps. Cancelling removes both references.
     local function older(a, b) return a.turn < b.turn end
@@ -160,12 +160,25 @@ local function new(capacity, options)
         return count
     end
 
-    local function run(job)
+    local function run(job, stopAt)
         detach(job)
         running = job
         local started = clock()
-        local ok, status, detail = pcall(job.step, now, function() return job.cancelled end)
-        job.duration = clock() - started
+        local function cancelled() return job.cancelled end
+        local ok, status, detail
+        if stopAt then
+            local open = true
+            local function shouldYield()
+                return not open or job.cancelled or clock() >= stopAt
+            end
+            ok, status, detail = pcall(job.step, now, cancelled, shouldYield)
+            open = false
+        else
+            ok, status, detail = pcall(job.step, now, cancelled)
+        end
+        local ended = clock()
+        job.duration = ended - started
+        if stopAt and ended > stopAt then metrics.overruns += 1 end
         running = nil
         metrics.steps += 1
         metrics.duration += job.duration
@@ -240,7 +253,7 @@ local function new(capacity, options)
             end
             turns += 1
             count += 1
-            run(job)
+            run(job, start + seconds)
         end
         return count, closed and "Closed" or "Idle"
     end

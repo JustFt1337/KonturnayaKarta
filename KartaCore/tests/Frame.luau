@@ -79,3 +79,24 @@ assert(nested.frame(1) == 1 and nested.snapshot().size == 2)
 assert(nested.cancelGroup("absent") == 0)
 nested.close()
 print("Frame: fairness, time, admission, periodic failure, cancellation and 5000 jobs OK")
+
+local cost, units, poll = 0, 0, nil
+local bounded = Scheduler.new(6, {maxSeconds=3, clock=function() return cost end})
+bounded.enqueue("chunk", 1, 10, function(_, _, shouldYield)
+    poll = shouldYield
+    while units < 8 do
+        if shouldYield() then return "Pending" end
+        units += 1
+        cost += 1
+    end
+    return "Completed"
+end)
+assert(bounded.frame(1) == 1 and units == 3 and poll())
+assert(bounded.frame(2) == 1 and units == 6 and poll())
+assert(bounded.frame(3) == 1 and units == 8 and poll())
+assert(bounded.snapshot().metrics.overruns == 0)
+bounded.enqueue("uncooperative", 2, nil, function() cost += 5 return "Completed" end)
+bounded.enqueue("late", 1, 5, error)
+assert(bounded.frame(4) == 1 and bounded.snapshot().metrics.overruns == 1)
+assert(bounded.frame(5) == 0 and bounded.snapshot().log.counts.Timeout == 1)
+print("Frame: cooperative chunks and synchronous overrun OK")
