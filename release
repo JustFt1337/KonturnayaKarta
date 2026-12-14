@@ -6276,6 +6276,7 @@ return function(UI, env, editors, views)
 			Assets = api.assets,
 			Pages = api.pages,
 			Cleanup = function()
+				api.services.destroy()
 				for _, off in connections do
 					off()
 				end
@@ -7951,6 +7952,323 @@ end
 return V
 
 end)()
+-- BEGIN LOCAL SERVICES
+local newLocalServices = (function(Diagnostics)
+local Registry = (function()
+-- One owner per key. A lease identifies a registration, never just a name.
+local function new()
+    local live, count, closed, failures = {}, 0, false, 0
+    local serial = 0
+
+    local function retire(key, id, reason)
+        local entry = live[key]
+        if not entry or entry.id ~= id then return false end
+        live[key] = nil
+        count -= 1
+        entry.token.retire = nil
+        entry.token.open = nil
+        if reason then
+            local ok, err = pcall(entry.dispose, reason)
+            if not ok then
+                failures += 1
+                return true, type(err) == "string" and err or "non-string cleanup error"
+            end
+        end
+        return true
+    end
+
+    local function isOpen() return not closed end
+
+    local function add(key, dispose)
+        if closed then return nil, "Closed" end
+        assert(type(key) == "string" and key ~= "" and type(dispose) == "function")
+        if live[key] then return nil, "Duplicate" end
+        serial += 1
+        local id = serial
+        -- A retired lease must not keep the owner or sibling disposers alive.
+        local token = {retire = retire, open = isOpen}
+        live[key] = {id = id, dispose = dispose, token = token}
+        count += 1
+        local function active()
+            return token.open ~= nil and token.open()
+        end
+        return table.freeze({
+            active = active,
+            finish = function()
+                if not active() then return false end
+                return token.retire(key, id, nil)
+            end,
+            cancel = function()
+                if not active() then return false end
+                return token.retire(key, id, "Cancelled")
+            end,
+        })
+    end
+
+    local function close()
+        local errors = {}
+        if closed then return errors end
+        closed = true
+        local keys = {}
+        for key in pairs(live) do table.insert(keys, key) end
+        table.sort(keys, function(a, b) return live[a].id > live[b].id end)
+        for _, key in ipairs(keys) do
+            local _, err = retire(key, live[key].id, "Closed")
+            if err then table.insert(errors, {key = key, message = err}) end
+        end
+        return errors
+    end
+
+    return table.freeze({
+        add = add, close = close,
+        snapshot = function()
+            return {closed = closed, live = count, failures = failures}
+        end,
+    })
+end
+
+return table.freeze({new = new})
+end)()
+local Lifecycle = (function()
+local function new(init)
+    assert(type(init) == "function")
+    local state, run, scope = "Idle", 0, nil
+    local depth, target = 0, nil
+
+    -- A closing resource can still have a synchronous call on the stack.
+    local function hold()
+        depth += 1
+        local released = false
+        return function()
+            if released then return end
+            released = true
+            depth -= 1
+            if depth == 0 and target then
+                state, target = target, nil
+            end
+        end
+    end
+
+    local function drain(destination)
+        state, target = "Stopping", destination
+        local release = hold()
+        local errors = scope.close()
+        scope = nil
+        release()
+        return errors
+    end
+
+    local function shutdown(destination)
+        if state == "Starting" or state == "Stopping" then return false, "Busy" end
+        if state == "Destroyed" then return destination == "Destroyed", "Destroyed" end
+        if not scope then
+            state = destination
+            return true
+        end
+        local errors = drain(destination)
+        if #errors > 0 then return false, "CleanupFailed", errors end
+        return true
+    end
+
+    local function start()
+        if state ~= "Idle" then return false, state end
+        state = "Starting"
+        run += 1
+        scope = Registry.new()
+        local register = scope.add
+        local function add(key, dispose)
+            assert(type(dispose) == "function")
+            return register(key, function(reason)
+                local release = hold()
+                local open = true
+                local ok, err = pcall(dispose, reason, function()
+                    assert(open, "outside cleanup")
+                    return hold()
+                end)
+                open = false
+                release()
+                if not ok then error(err, 0) end
+            end)
+        end
+        local ok, err = pcall(init, add, run)
+        if not ok then
+            local errors = drain("Idle")
+            return false, "InitFailed", errors, err
+        end
+        state = "Running"
+        return true
+    end
+
+    return table.freeze({
+        start = start,
+        stop = function() return shutdown("Idle") end,
+        destroy = function() return shutdown("Destroyed") end,
+        snapshot = function()
+            return {state = state, run = run, live = scope and scope.snapshot().live or 0}
+        end,
+    })
+end
+
+return table.freeze({new = new})
+end)()
+local Scheduler = (function()
+local function finite(n)
+    return type(n) == "number" and math.abs(n) < math.huge
+end
+
+local function new(capacity)
+    local log = Diagnostics.new(capacity)
+    local jobs, order, now = {}, 0, 0
+    local running, closed = nil, false
+
+    local function finish(job, outcome, detail)
+        jobs[job.name] = nil
+        job.step, job.cancel = nil, nil
+        local event = log.record(job.name, outcome, now, detail)
+        if job.releases then
+            for _, release in ipairs(job.releases) do release() end
+            job.releases = nil
+        end
+        return event
+    end
+
+    local function cancel(job)
+        if job.cancelled then return false end
+        job.cancelled = true
+        if running ~= job then finish(job, "Cancelled") end
+        return true
+    end
+
+    local function enqueue(name, priority, deadline, step)
+        if closed then return nil, "Closed" end
+        assert(type(name) == "string" and name ~= "" and type(step) == "function")
+        assert(finite(priority) and (deadline == nil or finite(deadline)))
+        if jobs[name] then return nil, "Duplicate" end
+        order += 1
+        local job = {
+            name = name, turn = order, priority = priority,
+            deadline = deadline, step = step, cancelled = false, cancel = cancel,
+        }
+        jobs[name] = job
+        return function()
+            if not job.cancel then return false end
+            return job.cancel(job)
+        end
+    end
+
+    local function earlier(a, b)
+        if a.priority ~= b.priority then return a.priority > b.priority end
+        return a.turn < b.turn
+    end
+
+    local function ordered()
+        local queue = {}
+        for _, job in pairs(jobs) do table.insert(queue, job) end
+        table.sort(queue, earlier)
+        return queue
+    end
+
+    local function tick(time)
+        if running then return nil, "Busy" end
+        if closed then return nil, "Closed" end
+        assert(finite(time) and time >= now, "expected monotonic time")
+        now = time
+        local nextJob
+        for _, job in ipairs(ordered()) do
+            if job.deadline and now >= job.deadline then
+                finish(job, "Timeout")
+            elseif not nextJob then
+                nextJob = job
+            end
+        end
+        if not nextJob then return nil, "Idle" end
+
+        local job = nextJob
+        running = job
+        local ok, status, detail = pcall(job.step, now, function() return job.cancelled end)
+        running = nil
+        if not ok then
+            return finish(job, "Failed", type(status) == "string" and status or "non-string exception")
+        end
+        if job.cancelled then return finish(job, "Cancelled") end
+        if status == "Pending" and detail == nil then
+            order += 1
+            job.turn = order
+            return nil, "Pending"
+        end
+        if (status == "Completed" or status == "Skipped")
+            and (detail == nil or type(detail) == "string") then
+            return finish(job, status, detail)
+        end
+        return finish(job, "Failed", "invalid step result")
+    end
+
+    local function close(_, hold)
+        -- Even a manually closed queue can still be unwinding its last step.
+        if running and hold then
+            running.releases = running.releases or {}
+            table.insert(running.releases, hold())
+        end
+        if closed then return false end
+        closed = true
+        for _, job in ipairs(ordered()) do cancel(job) end
+        return true
+    end
+
+    local function snapshot()
+        local names = {}
+        for _, job in ipairs(ordered()) do table.insert(names, job.name) end
+        return {
+            closed = closed, now = now, active = names,
+            running = running and running.name, log = log.snapshot(),
+        }
+    end
+
+    return table.freeze({enqueue = enqueue, tick = tick, close = close, snapshot = snapshot})
+end
+
+return table.freeze({new = new})
+end)()
+local function newLocalServices(heartbeat, status)
+	local queue
+	local lifecycle = Lifecycle.new(function(add)
+		local q = Scheduler.new(32)
+		queue = q
+		assert(add("queue", q.close))
+		local time, elapsed, frames = 0, 0, 0
+		local connection
+		local lease = assert(add("heartbeat", function()
+			if connection then connection:Disconnect() end
+		end))
+		connection = heartbeat:Connect(function(dt)
+			-- A disconnected signal may already have scheduled this invocation.
+			if not lease.active() then return end
+			time += dt
+			elapsed += dt
+			frames += 1
+			if elapsed >= 1 then
+				local fps = math.floor(frames / elapsed + 0.5)
+				frames, elapsed = 0, 0
+				q.enqueue("UIStatus", 2, time + 1, function()
+					status(fps)
+					return "Completed"
+				end)
+			end
+			q.tick(time)
+		end)
+	end)
+	return table.freeze({
+		start = lifecycle.start, stop = lifecycle.stop, destroy = lifecycle.destroy,
+		snapshot = function()
+			local state = lifecycle.snapshot()
+			state.queue = queue and queue.snapshot()
+			return state
+		end,
+	})
+end
+return newLocalServices
+end)(Profiles.Diagnostics)
+-- END LOCAL SERVICES
 local Host = (function()
 -- App host. All data services come from release, no profile IO in the renderer.
 return function(api, logger)
@@ -8008,6 +8326,11 @@ return function(api, logger)
 		end
 		return Vector2.zero, Vector2.zero
 	end
+	api.services = newLocalServices(RunService.Heartbeat, function(fps)
+		local ok, ping = pcall(function() return localPlayer:GetNetworkPing() end)
+		local location = currentFieldName and ("  |  " .. currentFieldName) or ""
+		api.status = string.format("   Konturnaya Karta%s    ·    %d FPS    ·    %s", location, fps, ok and (math.floor(ping * 1000 + 0.5) .. " ms") or "—")
+	end)
 	local mount = api.Mount
 	function api.Mount()
 		local w = mount()
@@ -8033,6 +8356,8 @@ return function(api, logger)
 			refresh()
 		end
 		logger.toggle(logger.visible or false)
+		local started, reason = api.services.start()
+		if not started then w:Notify("Local services: " .. reason) end
 		return w
 	end
 end
@@ -8358,17 +8683,6 @@ end
 	logger.table = function(...)
 		logger.print("Table", Color3.fromRGB(255, 255, 255), ...)
 	end
-	local frameCount, elapsed = 0, 0
-	connections:Add("UIStatus", RunService.Heartbeat:Connect(function(dt)
-		frameCount += 1
-		elapsed += dt
-		if elapsed < 1 then return end
-		local fps = math.floor(frameCount / elapsed + 0.5)
-		local ok, ping = pcall(function() return localPlayer:GetNetworkPing() end)
-		local location = currentFieldName and ("  |  " .. currentFieldName) or ""
-		ui.status = string.format("   Konturnaya Karta%s    ·    %d FPS    ·    %s", location, fps, ok and (math.floor(ping * 1000 + 0.5) .. " ms") or "—")
-		frameCount, elapsed = 0, 0
-	end))
 end
 	controls = {
 		home = ui.AddTab("Home", "rbxassetid://10723415903", nil, true),
@@ -67020,6 +67334,7 @@ do
 end
 
 ScreenGui.Destroying:Connect(function()
+	if ui and ui.services then ui.services.destroy() end
 	stopMovement()
 	connections:CancelAll()
 	threads:CancelAll()
