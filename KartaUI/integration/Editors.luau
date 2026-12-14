@@ -883,9 +883,18 @@ local cogTips = {
 		["instant blue conversion"]=5,["bee attack"]=6,["blue bee attack"]=7},
 }
 function E.cogRank(preset,name)
+	if name=="+ Bee Attack" then return nil end
 	local title=name:lower():gsub("^[+x%%%-]+%s+",""):gsub("%-"," ")
 	return (cogTips[preset] or {})[title]
 end
+-- Guide groups stay fixed when the user drags rows to set a personal order.
+local redGuide = {
+	"Red #1 · 1st pick", "Red #1 · 2nd pick",
+	"Red #2",
+	"Red #3 · 1st pick", "Red #3 · 2nd pick", "Red #3 · 3rd pick",
+	"Red #4",
+	"Red #5 · 1st pick", "Red #5 · 2nd pick",
+}
 function E.cogHeader(api,bar,width,tier,i)
 	local w,cfg = api.window,api.env.config.amulet
 	local colors = {"D1936E","B7CAD6","F3C750","65D7FD","B79AF5"}
@@ -923,12 +932,22 @@ function E.cogStats(api,sc,y,a,tier)
 		local id = "P"..i
 		local choices = {}
 		local saved = ((cfg.cogpools or {})[tier] or {})[id] or {}
-		for _,entry in ipairs(pool.Pool or {pool}) do
-			local title = entry.Desc:match("%s(.+)") or entry.Desc
+		local function addChoice(entry,title)
 			local key = suffix(entry.Desc,entry.Op).." "..title
 			local rank = E.cogRank(preset,key)
 			local manual = saved[key] and tonumber(saved[key][4])
 			table.insert(choices,{entry=entry,title=title,key=key,rank=rank,index=#choices+1,order=manual or 100+(rank or 99)})
+		end
+		for _,entry in ipairs(pool.Pool or {pool}) do
+			local title = entry.Desc:match("%s(.+)") or entry.Desc
+			local colors = entry.RandomizedParams and entry.Params and entry.Params.Color
+			if entry.Type=="BeeAttack" and title=="Bee Attack" and type(colors)=="table" and #colors>0 then
+				for _,color in ipairs(colors) do addChoice(entry,color.." "..title) end
+				-- Keep existing unqualified rules editable without guessing their color.
+				if saved["+ Bee Attack"] then addChoice(entry,title) end
+			else
+				addChoice(entry,title)
+			end
 		end
 		table.sort(choices,function(x,z)
 			if x.order == z.order then return x.index < z.index end
@@ -989,11 +1008,13 @@ function E.cogStats(api,sc,y,a,tier)
 			choice.card=card
 			local left = multiple and 53 or 11
 			local titleWidth = compact and a-76 or math.floor(a*0.44)
-			local title = w:label(card,choice.title,left,0,titleWidth-left,choice.rank and 30 or 48,"Body")
+			local caption = key=="+% Bee Attack" and "Bee Attack (%)" or choice.title
+			local title = w:label(card,caption,left,0,titleWidth-left,choice.rank and 30 or 48,"Body")
 			title.TextWrapped = not choice.rank
-			w:Tooltip(title,key)
+			if choice.rank and titleWidth-left < 180 then title.TextSize = 14 end
 			if choice.rank then
-				w:label(card,preset.." · Recommended",left,26,titleWidth-left,21,"Caption","Accent")
+				local hint = preset=="Red" and redGuide[choice.rank] or preset.." · Recommended"
+				w:label(card,hint,left,26,titleWidth-left,21,"Caption","Accent")
 			end
 			if multiple then
 				choice.number=w:label(card,tostring(j),1,0,25,48,"Body","Accent","Center")

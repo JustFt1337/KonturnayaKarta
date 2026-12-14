@@ -1496,8 +1496,9 @@ end
 do
 	local amulet={cogpools={}}
 	local drags,toggles={},{}
+	local labels={}
 	local fail=false
-	local w={scale={Scale=0.8},label=function() return {} end,box=function(_,parent) return {Parent=parent} end,
+	local w={scale={Scale=0.8},label=function(_,_,text) table.insert(labels,text) return {} end,box=function(_,parent) return {Parent=parent} end,
 		Tooltip=function() end,Notify=function() end,RowHover=function() end,
 		dragOn=function(_,_,fn) table.insert(drags,fn) end,
 		Toggle=function(_,_,_,_,_,set) table.insert(toggles,set) end}
@@ -1509,6 +1510,9 @@ do
 		amulets=function() return {["Diamond Cog Amulet"]={{Select=1,Pool=entries}}} end},window=w}
 	local scroll={ScrollingEnabled=true,Parent=true}
 	E.cogStats(api,{FindFirstAncestorWhichIsA=function() return scroll end},0,720,"Diamond")
+	eq(labels[2],"Flame Pollen")
+	eq(labels[3],"Red #3 · 1st pick")
+	assert(table.find(labels,"Red #3 · 2nd pick") and table.find(labels,"Red #3 · 3rd pick"))
 	eq(#drags,3)
 	toggles[1](true)
 	toggles[3](true)
@@ -1516,6 +1520,15 @@ do
 	w.afterDrag()
 	local rules=amulet.cogpools.Diamond.P1
 	eq(rules["+% Event Bee Pollen"][4],1)
+	table.clear(labels)
+	entries={{Desc="+15% Bee Attack",Value={0.15,0.15}},
+		{Type="BeeAttack",Desc="+1 Bee Attack",RandomizedParams=true,Params={Color={"Blue","Red"}},Value={1,1}}}
+	E.cogStats(api,{},0,288,"Diamond")
+	eq(labels[2],"Bee Attack (%)")
+	eq(labels[3],"Red #5 · 1st pick")
+	eq(labels[7],"Red Bee Attack")
+	eq(labels[8],"Red #5 · 2nd pick")
+	eq(E.cogRank("Red","+ Bee Attack"),nil)
 	eq(rules["+% Flame Pollen"][4],2)
 	eq(rules["+% Bee Gather Pollen"][4],3)
 	eq(scroll.ScrollingEnabled,true)

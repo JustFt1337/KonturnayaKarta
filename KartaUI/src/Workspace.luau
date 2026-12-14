@@ -195,7 +195,7 @@ return function(w, make, o)
 					end
 					w:animate(path, { Color3 = on and w.colors.Accent or w.colors.Muted })
 				end
-				w:animate(s.icon, { Position = O(s.a / 2 - 11, on and 3 or 6) }, on and "Spring" or "Fast")
+				w:animate(s.icon, { Position = O(s.a / 2, on and s.activeY or s.centerY) }, on and "Spring" or "Fast")
 			end
 		end
 		local view = w.cache[key]
@@ -306,12 +306,15 @@ return function(w, make, o)
 			local i, p, weight = unpack(entry)
 			local a = math.min(140, math.floor((w.W - 46) * weight / total))
 			local slot = w:box(dock, x, 5, a, 54)
-			local s = { a = a, x = x }
+			local isRBC = (p.icon or p.name) == "RBC"
+			local s = { a = a, x = x, centerY = isRBC and 15 or 17, activeY = isRBC and 15 or 14 }
 			slots[i] = s
-			s.icon = w:icon(slot, p.icon or p.name, a / 2 - 11, 6, 22, function(t)
+			s.icon = w:icon(slot, p.icon or p.name, 0, 0, 22, function(t)
 				return s.on and t.Accent or t.Muted
 			end)
-			s.name = w:label(slot, p.name, 0, 27, a, 20, "NavigationLabel", function(t)
+			s.icon.AnchorPoint = Vector2.new(0.5, 0.5)
+			s.icon.Position = O(a / 2, s.centerY)
+			s.name = w:label(slot, p.name, 0, isRBC and 32 or 27, a, isRBC and 16 or 20, "NavigationLabel", function(t)
 				return s.on and t.Text or t.Muted
 			end, "Center")
 			local b = w:button(slot, 0, 0, a, 54, function()
@@ -324,11 +327,14 @@ return function(w, make, o)
 				end
 			end, 17)
 			local scale = make("UIScale", s.icon)
-			for signal, target in { MouseEnter = 1.09, MouseLeave = 1, MouseButton1Down = 0.93, MouseButton1Up = 1 } do
-				b[signal]:Connect(function()
-					w:animate(scale, { Scale = target }, "Micro")
-				end)
+			local hovering = false
+			local function zoom(pressed)
+				w:animate(scale, { Scale = pressed and 0.93 or hovering and 1.09 or 1 }, "Micro")
 			end
+			b.MouseEnter:Connect(function() hovering = true zoom(false) end)
+			b.MouseLeave:Connect(function() hovering = false zoom(false) end)
+			b.MouseButton1Down:Connect(function() zoom(true) end)
+			b.MouseButton1Up:Connect(function() zoom(false) end)
 			x += a
 		end
 	end

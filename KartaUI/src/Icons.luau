@@ -23,6 +23,11 @@ return function(w, make)
 		w:color(p, "Color3", token)
 	end
 	function w:icon(parent, name, x, y, size, token)
+		if name == "RBC" then
+			-- Enlarge both the sticker and its vector fallback around the same center.
+			local side = math.round(size * 1.5)
+			x, y, size = x + (size-side)/2, y + (size-side)/2, side
+		end
 		local holder = self:box(parent, x, y, size, size)
 		local fallback = holder
 		if name == "RBC" and self.assets and self.assets.manifest["tab/RBC"] then

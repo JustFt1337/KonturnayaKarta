@@ -340,6 +340,11 @@ local Icons = (function()
 			w:color(p, "Color3", token)
 		end
 		function w:icon(parent, name, x, y, size, token)
+			if name == "RBC" then
+				-- Enlarge both the sticker and its vector fallback around the same center.
+				local side = math.round(size * 1.5)
+				x, y, size = x + (size-side)/2, y + (size-side)/2, side
+			end
 			local holder = self:box(parent, x, y, size, size)
 			local fallback = holder
 			if name == "RBC" and self.assets and self.assets.manifest["tab/RBC"] then
@@ -2313,7 +2318,7 @@ local Workspace = (function()
 						end
 						w:animate(path, { Color3 = on and w.colors.Accent or w.colors.Muted })
 					end
-					w:animate(s.icon, { Position = O(s.a / 2 - 11, on and 3 or 6) }, on and "Spring" or "Fast")
+					w:animate(s.icon, { Position = O(s.a / 2, on and s.activeY or s.centerY) }, on and "Spring" or "Fast")
 				end
 			end
 			local view = w.cache[key]
@@ -2424,12 +2429,15 @@ local Workspace = (function()
 				local i, p, weight = unpack(entry)
 				local a = math.min(140, math.floor((w.W - 46) * weight / total))
 				local slot = w:box(dock, x, 5, a, 54)
-				local s = { a = a, x = x }
+				local isRBC = (p.icon or p.name) == "RBC"
+				local s = { a = a, x = x, centerY = isRBC and 15 or 17, activeY = isRBC and 15 or 14 }
 				slots[i] = s
-				s.icon = w:icon(slot, p.icon or p.name, a / 2 - 11, 6, 22, function(t)
+				s.icon = w:icon(slot, p.icon or p.name, 0, 0, 22, function(t)
 					return s.on and t.Accent or t.Muted
 				end)
-				s.name = w:label(slot, p.name, 0, 27, a, 20, "NavigationLabel", function(t)
+				s.icon.AnchorPoint = Vector2.new(0.5, 0.5)
+				s.icon.Position = O(a / 2, s.centerY)
+				s.name = w:label(slot, p.name, 0, isRBC and 32 or 27, a, isRBC and 16 or 20, "NavigationLabel", function(t)
 					return s.on and t.Text or t.Muted
 				end, "Center")
 				local b = w:button(slot, 0, 0, a, 54, function()
@@ -2442,11 +2450,14 @@ local Workspace = (function()
 					end
 				end, 17)
 				local scale = make("UIScale", s.icon)
-				for signal, target in { MouseEnter = 1.09, MouseLeave = 1, MouseButton1Down = 0.93, MouseButton1Up = 1 } do
-					b[signal]:Connect(function()
-						w:animate(scale, { Scale = target }, "Micro")
-					end)
+				local hovering = false
+				local function zoom(pressed)
+					w:animate(scale, { Scale = pressed and 0.93 or hovering and 1.09 or 1 }, "Micro")
 				end
+				b.MouseEnter:Connect(function() hovering = true zoom(false) end)
+				b.MouseLeave:Connect(function() hovering = false zoom(false) end)
+				b.MouseButton1Down:Connect(function() zoom(true) end)
+				b.MouseButton1Up:Connect(function() zoom(false) end)
 				x += a
 			end
 		end
@@ -2794,10 +2805,13 @@ local Widgets = (function()
 					if string.find(d.index or S.fold(d.name), q, 1, true) then
 						local y = n * step
 						n += 1
-						if d.image or d.slot then
+						local rbc = list == w.pages and (d.icon or d.name) == "RBC"
+						if rbc then
+							w:icon(sc, "RBC", 14, y + 11, 24)
+						elseif d.image or d.slot then
 							w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1))
 						end
-						local x = (d.image or d.slot) and 56 or 12
+						local x = (rbc or d.image or d.slot) and 56 or 12
 						w:label(sc, d.name, x, y, a - x - (multiple and 34 or 88), command and 30 or step, "ControlLabel")
 						if command then
 							w:label(sc, d.path, x, y + 26, a - x - 88, 25, "Caption")
