@@ -1,0 +1,36 @@
+name: KartaCore
+on:
+  push:
+    paths: ['KartaCore/**', '.github/workflows/kartacore.yml']
+  pull_request:
+    paths: ['KartaCore/**', '.github/workflows/kartacore.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kartacore-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch Luau 0.750
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: luau-lang/luau
+          ref: d87dca357ec377579c12e68651356f7d08fbedfb
+          path: luau-src
+          persist-credentials: false
+      - name: Build CLI
+        run: |
+          cmake -S luau-src -B build -DCMAKE_BUILD_TYPE=Release -DLUAU_BUILD_TESTS=OFF
+          cmake --build build --target Luau.Repl.CLI --parallel 2
+      - name: Test and demonstrate
+        run: python3 KartaCore/check.py ./build/luau
