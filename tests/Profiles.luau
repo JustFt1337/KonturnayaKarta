@@ -80,3 +80,34 @@ for _, invalid in {
     assert(not Profiles.validate(controls, invalid))
 end
 print("Profile editor boundaries OK")
+
+for _, failure in {"read", "write", "verify", "activate", "delete", "ok"} do
+    local storage = {A="original"}
+    local active = "A"
+    local function read(name)
+        if failure == "read" then error("read error") end
+        if name == "B" and failure == "verify" then return "truncated" end
+        return storage[name]
+    end
+    local function put(name, raw)
+        if failure == "write" then return false end
+        storage[name] = raw
+    end
+    local function activate(name)
+        if failure == "activate" then error("denied") end
+        active = name
+    end
+    local function remove(name)
+        assert(storage[active] == "original" and active == "B")
+        if failure == "delete" then return false end
+        storage[name] = nil
+    end
+    local changed, removed = Profiles.rename("A", "B", read, put, activate, remove)
+    assert(changed == (failure == "ok" or failure == "delete"))
+    assert((removed == true) == (failure == "ok"))
+    assert((storage.A == nil) == (failure == "ok"))
+    assert(storage[active] == "original")
+end
+assert(not Profiles.remove("B", error))
+assert(not Profiles.remove("B", function() return false end))
+print("Profile copy, verification and delete failures OK")

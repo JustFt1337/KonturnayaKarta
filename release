@@ -1294,6 +1294,42 @@ function Profiles.save(name, values, encode, write)
 	return Profiles.record("Save", name)
 end
 
+-- A rename can fail after copying. Never remove the source until the copy
+-- is verified and the active profile pointer (if any) has been committed.
+function Profiles.rename(old, new, read, write, activate, remove)
+	if not Profiles.renameAllowed(old, new) then
+		return Profiles.record("Rename", old, "Invalid destination")
+	end
+	local ok, bytes = pcall(read, old)
+	if not ok or type(bytes) ~= "string" then
+		return Profiles.record("Rename", old, "Read failed")
+	end
+	local copied, result = pcall(write, new, bytes)
+	if not copied or result == false then
+		return Profiles.record("Rename", old, "Copy failed")
+	end
+	local checked, saved = pcall(read, new)
+	if not checked or saved ~= bytes then
+		return Profiles.record("Rename", old, "Copy verification failed")
+	end
+	if activate then
+		local updated, active = pcall(activate, new)
+		if not updated or active == false then
+			return Profiles.record("Rename", old, "Pointer update failed; original retained")
+		end
+	end
+	return true, Profiles.remove(old, remove, "Rename")
+end
+
+function Profiles.remove(name, remove, action)
+	local ok, result = pcall(remove, name)
+	local message = nil
+	if not ok or result == false then
+		message = action == "Rename" and "Copy ready; original retained" or "Delete failed"
+	end
+	return Profiles.record(action or "Delete", name, message)
+end
+
 function Profiles.status()
 	local stats = Profiles.log.snapshot()
 	return string.format("Profiles · %d OK · %d failed", stats.counts.Completed, stats.counts.Failed)
@@ -70904,19 +70940,22 @@ which bees and get all 3 targets if
 						ui.Notify("Config", "Config not found")
 					else
 						confirmDelete()
-						writefile("atlas/" .. config3 .. ".json", readfile("atlas/" .. config2 .. ".json"))
-						delfile("atlas/" .. config2 .. ".json")
-
-						if state.config == config2 then
-							state.config = config3
-							writefile("atlas-" .. localPlayer.Name .. ".json", config3 .. ".json")
-						end
-
-						configDropdown.Remove(config2)
+						local original = config2
+						local active = state.config:lower() == original:lower()
+						local copied, removed = Profiles.rename(original, config3,
+							function(name) return readfile("atlas/" .. name .. ".json") end,
+							function(name, raw) return writefile("atlas/" .. name .. ".json", raw) end,
+							active and function(name)
+								return writefile("atlas-" .. localPlayer.Name .. ".json", name .. ".json")
+							end,
+							function(name) return delfile("atlas/" .. name .. ".json") end)
+						if not copied then return end
+						if active then state.config = config3 end
+						if removed then configDropdown.Remove(original) end
 						configDropdown.Add(config3)
 						config2 = config3
 						configDropdown.SetValue(config3)
-						ui.Notify("Config", "Renamed config to " .. config3)
+						if removed then ui.Notify("Config", "Renamed config to " .. config3) end
 					end
 				end, nil, nil, { Clear = true, Size = 200 })
 
@@ -70947,12 +70986,14 @@ which bees and get all 3 targets if
 				Settings.AddButton("Delete Config", function()
 					if not isfile("atlas/" .. config2 .. ".json") then
 						ui.Notify("Config", "Config not found")
-					elseif state.config ~= config2 then
+					elseif state.config:lower() ~= config2:lower() then
 						if not confirmDelete(config2, os.clock()) then
 							ui.Notify("Config Warning", "Are you sure you want to delete\nconfig " .. config2 .. "?")
 						else
 							local deleted = config2
-							delfile("atlas/" .. deleted .. ".json")
+							if not Profiles.remove(deleted, function(name)
+								return delfile("atlas/" .. name .. ".json")
+							end) then return end
 							config2 = state.config
 							configDropdown.Remove(deleted)
 							configDropdown.SetValue(config2)
