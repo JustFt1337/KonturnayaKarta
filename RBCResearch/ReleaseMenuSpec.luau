@@ -632,8 +632,33 @@ do
 	secureCall=function(f,...) return f(...) end
 	gameApi.BuffInfo=function() return os.time(),9 end
 	gameApi.RoboBearGuiClose=function() error("must not close selection to farm Precision") end
+	eq(rbcStep(),nil)
+	eq(#sentEvents,1)
+	eq(rbc.frame.Visible,true)
+	eq(limits.enabled,false)
+	limits.enabled=true
+	gameApi.BuffInfo=function() return os.time()-40,10 end
+	eq(rbc.NeedsPrecision(15),true)
+	eq(rbc.NeedsPrecision(15,true),false)
+	local previousGrid=state.passivesgrid
+	local function find(t,k) return t[k] end
+	local shower={FindFirstChild=find,Icon={Image="rbxassetid://5101364168",ImageTransparency=0},Text={Text="2s"}}
+	local scorch={FindFirstChild=find,Icon={Image="rbxassetid://5101327864",ImageTransparency=0},Text={Text="25"}}
+	state.passivesgrid={GetChildren=function() return {{FindFirstChild=find,BG=shower},{FindFirstChild=find,BG=scorch}} end}
+	limits.prepareshower,limits.preparescorch=true,true
+	limits.showerround,limits.scorchround=15,15
+	limits.showerthreshold,limits.scorchthreshold=30,25
+	limits.scorchfirst=true
+	eq(rbcStep(),nil)
+	eq(#sentEvents,1)
+	eq(rbc.frame.Visible,true)
+	eq(limits.enabled,false)
+	limits.enabled=true
+	shower.Text.Text="1"
 	eq(rbcStep(),true)
 	eq(#sentEvents,2)
+	limits.prepareshower,limits.preparescorch=nil,nil
+	state.passivesgrid=previousGrid
 	limits.precise,limits.precisemin=nil,nil
 	task,secureCall,gameApi.RoboBearGuiClose,gameApi.BuffInfo=oldTask,oldSecure,oldClose,oldBuff
 end
@@ -960,6 +985,11 @@ do
 	data.Honeycomb.x2={y3={Type="Precise",Traits={"Gifted"}}}
 	eq(rbc.HasPrecise(),true)
 	eq(rbc.NeedsPrecision(5),false)
+	local savedHive=data.Honeycomb
+	data.Honeycomb=nil
+	eq(rbc.HasPrecise(),nil)
+	eq(rbc.NeedsPrecision(5),true)
+	data.Honeycomb=savedHive
 	local nextRound, selecting=rbc.PreparationRound({Round=4,FinishedRound=4,RoundState="Menu"})
 	eq(nextRound,5)
 	eq(selecting,false)
@@ -2021,7 +2051,8 @@ do
 	local s=cfg.rbc
 	s.preparescorch,s.scorchround,s.scorchthreshold=true,4,25
 	eq(rbc.ChoosePassive(s,3,grid),nil)
-	eq(rbc.ChoosePassive(s,4,grid),"scorch")
+	eq(rbc.ChoosePassive(s,4,grid),nil)
+	eq(rbc.PreparationReady(4),true)
 	s.scorchfirst=true
 	eq(rbc.ChoosePassive(s,4,grid),"scorch")
 	eq(rbc.PrepToken("scorch","2499540966"),false)
@@ -2035,15 +2066,19 @@ do
 	bg.Text.Text="15"
 	farmStep=function(o)
 		steps+=1
-		if steps==2 then eq(o.showerPrep,"scorch") scorch.Text.Text="25"
-		else eq(o.showerPrep,"shower") bg.Text.Text="30" end
+		eq(o.showerPrep,"scorch")
+		scorch.Text.Text="25"
 	end
 	eq(rbc.PrepareShower("resume"),true)
-	eq(steps,3)
+	eq(steps,2)
 	eq(rbc.PrepareShower("resume"),true)
-	eq(steps,3)
-	eq(bg.Text.Text,"30")
+	eq(steps,2)
+	eq(bg.Text.Text,"15")
 	eq(rbc.PreparationReady(4),true)
+	s.scorchfirst=false
+	eq(rbc.ChoosePassive(s,4,grid),"shower")
+	eq(rbc.PreparationReady(4),false)
+	s.scorchfirst=true
 	bg.Text.Text="2s"
 	eq(rbc.PreparationReady(4),false)
 	bg.Text.Text="invalid"
@@ -2071,7 +2106,7 @@ do
 	bg.Text.Text="28"
 	goToField=function() cfg.rbc.enabled=false end
 	eq(rbc.PrepareShower("resume"),false)
-	eq(steps,3)
+	eq(steps,2)
 	cfg,state,task,RunService,gameApi.Cache=oldCfg,oldState,oldTask,oldRun,oldCache
 	availableFields,reportStatus,setField,goToField,farmStep=oldFields,oldStatus,oldSet,oldGo,oldFarm
 	rbc.CanPrepare,rbc.EntryStatus=oldPrepare,oldEntry

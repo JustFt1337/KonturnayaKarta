@@ -66012,7 +66012,7 @@ do
 			local nextRound, committed = rbc.PreparationRound(active)
 			return not committed and nextRound ~= nil and nextRound == round
 		end,
-		-- Re-evaluate every enabled passive; priority chooses which unfinished counter to work on first.
+		-- All round-eligible enabled passives must be off cooldown; only the priority one needs its threshold.
 		PassiveCount = function(grid,kind)
 			if not grid then return end
 			local id=kind=="scorch" and "5101327864" or "5101364168"
@@ -66033,29 +66033,30 @@ do
 			return rbc.PassiveCount(grid,"shower")
 		end,
 		ChoosePassive = function(settings,round,grid)
-			local waiting, unavailable = false, false
+			local selected, progress, waiting, unavailable
 			local order=settings.scorchfirst and {"scorch","shower"} or {"shower","scorch"}
 			for _,kind in ipairs(order) do
-				if settings["prepare"..kind] and round>=settings[kind.."round"] then
+				if settings["prepare"..kind] and round and round>=settings[kind.."round"] then
 					local n=rbc.PassiveCount(grid,kind)
-					if type(n)=="number" then
-						if n<settings[kind.."threshold"] then return kind,n end
-					elseif n=="cooldown" then waiting=true
-					else unavailable=true end
+					if n=="cooldown" then waiting=true
+					elseif type(n)~="number" then unavailable=true
+					elseif not selected then selected,progress=kind,n end
 				end
 			end
 			if waiting then return "cooldown" end
 			if unavailable then return "unavailable" end
+			if selected and progress<settings[selected.."threshold"] then return selected,progress end
 		end,
-		PreparationReady = function(round)
-			return round ~= nil and not rbc.NeedsPrecision(round)
+		PreparationReady = function(round,atStart)
+			return round ~= nil and not rbc.NeedsPrecision(round,atStart)
 				and rbc.ChoosePassive(cfg.rbc,round,state.passivesgrid) == nil
 		end,
 		NeedTokens = function(kind)
 			local settings=cfg and cfg.rbc
 			if not settings or not settings["prepare"..kind] or not rbc.CanPrepare() then return false end
-			local n=rbc.PassiveCount(state.passivesgrid,kind)
-			return type(n)=="number" and n<settings[kind.."threshold"]
+			local active=gameApi:Cache({"RoboChallenges","ActiveChallenge"})
+			local round,committed=rbc.PreparationRound(active)
+			return not committed and round~=nil and rbc.ChoosePassive(settings,round,state.passivesgrid)==kind
 		end,
 		BoostTokens = {["1442863423"]=true,["1442859163"]=true},
 		MarkTokens = {["2499540966"]=true,["2499514197"]=true,["4528379338"]=true},
@@ -66097,13 +66098,7 @@ do
 			local deadline=os.clock()+120
 			local farming, lastKind
 			while rbc.PrepStillValid(entry,round) and os.clock()<deadline do
-				if maintainPrecision and rbc.NeedsPrecision(round) then
-					if not maintainPrecision() then return false end
-					farming=false
-					continue
-				end
 				local kind=rbc.ChoosePassive(settings,round,state.passivesgrid)
-				if not kind then return rbc.PreparationReady(round) end
 				if kind=="cooldown" or kind=="unavailable" then
 					if lastKind~=kind and logger and logger.log then logger.log("RBC preparation: waiting for passive "..kind) end
 					lastKind=kind
@@ -66111,7 +66106,14 @@ do
 					task.wait(0.25)
 					continue
 				end
+				if maintainPrecision and rbc.NeedsPrecision(round) then
+					if not maintainPrecision() then return false end
+					farming=false
+					continue
+				end
+				if not kind then return rbc.PreparationReady(round) end
 				if not field or not availableFields[field] then return false end
+				if not rbc.NeedTokens(kind) then farming=false continue end
 				if not farming or lastKind~=kind then
 					if logger and logger.log then logger.log("Preparing",kind=="scorch" and "Scorching Star" or "Star Shower",settings[kind.."threshold"]) end
 					reportStatus(1,field)
@@ -66355,7 +66357,7 @@ do
 		HasPrecise = function()
 			local ok,data=pcall(gameApi.Cache,gameApi)
 			local hive=ok and type(data)=="table" and data.Honeycomb
-			if type(hive)~="table" then return false end
+			if type(hive)~="table" then return nil end
 			for _,column in pairs(hive) do
 				if type(column)=="table" then
 					for _,cell in pairs(column) do
@@ -66366,7 +66368,7 @@ do
 			return false
 		end,
 		ValidatePrecision = function()
-			if not cfg.rbc.precise or rbc.HasPrecise() then return end
+			if not cfg.rbc.precise or rbc.HasPrecise()~=false then return end
 			local control=controls and controls["Prepare 10x Precision"]
 			if control then control.Set(false)
 			else
@@ -66375,18 +66377,22 @@ do
 			end
 			if logger and logger.log then logger.log("RBC Precision disabled: Precise Bee is required in your hive") end
 		end,
-		NeedsPrecision = function(round)
+		NeedsPrecision = function(round,atStart)
 			local minimum = cfg.rbc.precisemin
-			if not cfg.rbc.precise or not rbc.HasPrecise() or type(minimum) ~= "number" or not rbc.RoundKey(minimum)
+			if not cfg.rbc.precise or type(minimum) ~= "number" or not rbc.RoundKey(minimum)
 				or minimum > 1 and (not round or round < minimum) then return false end
+			local hasBee=rbc.HasPrecise()
+			if hasBee==false then return false end
+			if hasBee~=true then return true end
 			if type(gameApi.BuffInfo) == "function" then
 				local ok, started, stacks = pcall(secureCall, gameApi.BuffInfo, "Precision")
 				if ok and rbc.ValidNumber(started) and rbc.ValidNumber(stacks) then
-					return stacks < 10 or os.time() - started > 30
+					return stacks < 10 or not atStart and os.time() - started > 30
 				end
 			end
 			local buff = buffs.Precision
-			return not buff or not buff.Text or buff.Text.Text ~= "x10" or not buff.Percent or buff.Percent.Size.Y.Scale < 0.5
+			return not buff or not buff.Text or buff.Text.Text ~= "x10" or not buff.Percent
+				or (atStart and buff.Percent.Size.Y.Scale<=0 or not atStart and buff.Percent.Size.Y.Scale<0.5)
 		end,
 		ToyEnabled = function(kind, round)
 			if not cfg or not cfg.rbc.enabled or not cfg.toys.enabled or not cfg.rbc[kind] then return false end
@@ -67353,6 +67359,12 @@ do
 						if questSelectScreen.Visible or beeSelectScreen.Visible then continue end
 						if rbc.CheckRejoin() then return true end
 						-- Selection is committed: never close this prompt to farm buffs.
+						-- Freshness is required before entry; actual x10 and passive readiness are required at start.
+						if not rbc.PreparationReady(latestRound,true) then
+							controls["Auto RBC"].Set(false)
+							if ui and ui.Notify then ui.Notify("RBC preparation","Requirements changed in round menu. Auto RBC paused; menu left open.") end
+							return
+						end
 					end
 					local now = os.clock()
 					rbc.starttime = now
@@ -72021,11 +72033,11 @@ which bees and get all 3 targets if
 					controls["Prepare 10x Precision"] = prep.AddSwitch("Prepare 10x Precision", function(on) watchStations(on) end, "rbc", "precise", {PreciseHive=true,Tooltip="Requires Precise Bee in your hive. Maintain fresh 10x Precision with all enabled passives before opening Robo Bear."})
 					prep.AddSlider("First Precision round", nil, 1, 15, "rbc", "precisemin", { Left = true })
 					prep.Group("Star Shower")
-					prep.AddSwitch("Prepare Star Shower",nil,"rbc", "prepareshower",{Tooltip="Wait for cooldown and the configured Boost/Mark threshold before opening Robo Bear. Missing counters or a timeout block preparation until retry."})
+					prep.AddSwitch("Prepare Star Shower",nil,"rbc", "prepareshower",{Tooltip="Wait until all enabled round-eligible passives are off cooldown. Only prepare the priority passive to its threshold. Missing counters or timeout block the round."})
 					prep.AddSlider("Star Shower threshold",nil,1,39,"rbc", "showerthreshold",{Left=true})
 					prep.AddSlider("First Star Shower round",nil,1,25,"rbc", "showerround",{Left=true})
 					prep.Group("Scorching Star")
-					prep.AddSwitch("Prepare Scorching Star",nil,"rbc", "preparescorch",{Tooltip="Wait for cooldown and the configured Boost threshold before opening Robo Bear."})
+					prep.AddSwitch("Prepare Scorching Star",nil,"rbc", "preparescorch",{Tooltip="Wait out cooldown before the round. Collect Boost tokens to the threshold only if this is the priority passive."})
 					prep.AddSlider("Scorching Star threshold",nil,1,29,"rbc", "scorchthreshold",{Left=true})
 					prep.AddSlider("First Scorching Star round",nil,1,25,"rbc", "scorchround",{Left=true})
 					prep.Group("Passive priority")
