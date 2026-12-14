@@ -7347,7 +7347,7 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			end
 		end
 	end
-	row.sync=toggle(drive and "Use drive" or name=="No Dice" and "Block all dice" or dice and "Use this dice type" or "Use this material",1)
+	row.sync=toggle(drive and "Use drive" or name=="No Dice" and "Block dice and Glitter" or name=="Glitter" and "Use Glitter" or dice and "Use this dice type" or "Use this material",1)
 	slider("First round",3,25)
 	local function roundsText()
 		local current = rule(row)[3]
@@ -7390,10 +7390,10 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			y+=h
 		end
 		if deny then
-			hint("Matching targets block every dice type, even priority 1. Glitter is separate.")
+			hint("Blocks all dice and Glitter on matching targets, even priority 1.")
 		else
-			slider("Priority (1 first)",2,3)
-			hint("Lowest number wins among matching dice. If none match, no dice roll.")
+			slider("Priority (1 first)",2,4)
+			hint(name=="Glitter" and "Shares priority with dice. Once per round, subject to Glitter Interval." or "Lowest number wins among matching dice and Glitter.")
 		end
 		heading("Quest type")
 		hint("Named field tasks take priority. For a shared target, any enabled type matches.")
@@ -7545,7 +7545,7 @@ local function catalog(api,names,kind)
 		end
 		master("Use Dice","usedice",api.useDice)
 		master("Use custom dice rules","customdice",api.diceMode)
-		w:label(browser,"Custom off uses Default dice. Auto Boosters required.",14,44+offset,left-28,54,"Description","Muted").TextWrapped=true
+		w:label(browser,"Custom rules cover dice and Glitter. Auto Boosters required.",14,44+offset,left-28,54,"Description","Muted").TextWrapped=true
 		offset+=56
 	end
 	local sc = w:Scroll(browser,6,46+offset,left-12,height-54-offset)
@@ -7555,6 +7555,11 @@ local function catalog(api,names,kind)
 	local selected
 	local function rule(row)
 		local entries = cfg[field]
+		if field=="dicerules" and row.id=="Glitter" then
+			local item=table.clone(entries and entries.Glitter or {false,4,1,{}})
+			item[1]=cfg.useglitter==true
+			return item
+		end
 		if entries and entries[row.id] then return entries[row.id] end
 		if field=="driverules" then
 			local color = row.id:match("^(%a+)")
@@ -7567,6 +7572,10 @@ local function catalog(api,names,kind)
 	end
 	local function update(row,index,value)
 		if row.managed then return end
+		if field=="dicerules" and row.id=="Glitter" and index==1 then
+			api.useGlitter.Set(value)
+			return
+		end
 		if index=="buy" then
 			local old = cfg.buydrives
 			cfg.buydrives = table.clone(old or {})
@@ -65167,15 +65176,15 @@ do
 			return total==0 and "No named field" or total==1 and "One field" or "Multiple fields",counts
 		end,
 		DiceChoice = function(settings,round,target,field,tasks)
-			if not settings.usedice then return end
-			if not settings.customdice then return settings.dicetype end
-			if type(settings.dicerules)~="table" then return end
+			if not settings.customdice then return settings.usedice and settings.dicetype or nil,settings.useglitter==true end
+			local rules=settings.dicerules or {}
+			if type(rules)~="table" then return end
 			field=field or target.Field
 			local color=rbc.FieldColor(target,settings.preset) or (field and "Mixed")
 			if not color then return end
 			local layout,counts=rbc.DiceLayout(tasks,settings.preset)
-			local function matches(rule)
-				if type(rule)~="table" or rule[1]~=true or not rbc.RoundEnabled(rule[3],round) then return false end
+			local function matches(rule,enabled)
+				if not enabled or type(rule)~="table" or not rbc.RoundEnabled(rule[3],round) then return false end
 				local blocked=rule[4]
 				if type(blocked)~="table" or blocked[color] or blocked[layout] or (field and blocked[field]) then return false end
 				if rule[5] and (counts[color] or 0)<2 then return false end
@@ -65185,15 +65194,18 @@ do
 				end
 				return false
 			end
-			if matches(settings.dicerules["No Dice"]) then return end
+			local deny=rules["No Dice"]
+			if matches(deny,type(deny)=="table" and deny[1]==true) then return end
 			local selected,priority
 			for _,name in ipairs({"Field Dice","Smooth Dice","Loaded Dice"}) do
-				local rule=settings.dicerules[name]
-				if matches(rule) and rbc.ValidNumber(rule[2]) and (not priority or rule[2]<priority) then
+				local rule=rules[name]
+				if matches(rule,settings.usedice and type(rule)=="table" and rule[1]==true) and rbc.ValidNumber(rule[2]) and (not priority or rule[2]<priority) then
 					selected,priority=name,rule[2]
 				end
 			end
-			return selected
+			local glitter=rules.Glitter or {false,4,1,{}}
+			local allowed=matches(glitter,settings.useglitter) and rbc.ValidNumber(glitter[2])
+			return selected,allowed,allowed and (not priority or glitter[2]<priority)
 		end,
 		-- A boost on another unfinished field can save dice, never change the active destination.
 		AnyQuestBoost = function(groups,field,fields,budget)
@@ -65211,7 +65223,7 @@ do
 			end
 			return (other or budget ~= nil and budget.savedField == field) and (rbc.FieldCombo(fields,field) or 0)>0
 		end,
-		BoostItem = function(field, combo, wanted, dice, glitter, owned, history, budget, now, interval)
+		BoostItem = function(field, combo, wanted, dice, glitter, owned, history, budget, now, interval, glitterFirst)
 			if not rbc.ValidNumber(combo) or not rbc.ValidNumber(wanted) or wanted % 1 ~= 0 or wanted > 4 or combo >= wanted then return end
 			local function recent(time, seconds)
 				return time ~= nil and (not rbc.ValidNumber(time) or now - time < seconds)
@@ -65223,7 +65235,7 @@ do
 			local last = history.glitter
 			local canGlitter = glitter and have("Glitter") and not budget.glitter
 				and not (last and (type(last) ~= "table" or not last.time or recent(last.time, interval)))
-			if canGlitter and wanted - combo == 1 then return "Glitter" end
+			if canGlitter and (glitterFirst or (glitterFirst==nil and wanted-combo==1)) then return "Glitter" end
 			if dice == "Loaded Dice" and have(dice) and not recent(history.loaded, 120) then return dice end
 			if (dice == "Field Dice" or dice == "Smooth Dice") and have(dice) then
 				local one, two = history.dice1field, history.dice2field
@@ -65260,9 +65272,13 @@ do
 			if not groups or groups.remaining == 0 or #groups.pollen + #groups.goo == 0 then return end
 			local target = rbc.TaskTarget(groups, settings.preset)
 			if not target then return end
-			dice = rbc.DiceChoice(settings,round,target,field,live.ActiveQuest.Tasks)
-			if target.Field and settings.stopanyfield ~= false and rbc.AnyQuestBoost(groups,field,buffs.Fields,budget) then dice = nil end
-			if not dice and not settings.useglitter then return end
+			local glitter,glitterFirst
+			dice,glitter,glitterFirst = rbc.DiceChoice(settings,round,target,field,live.ActiveQuest.Tasks)
+			if target.Field and settings.stopanyfield ~= false and rbc.AnyQuestBoost(groups,field,buffs.Fields,budget) then
+				dice=nil
+				if settings.customdice then glitter=false end
+			end
+			if not dice and not glitter then return end
 			local forced = rbc.RequiredField(target, live.ActiveUpgrades, settings)
 			if forced then
 				if forced ~= field then return end
@@ -65275,8 +65291,8 @@ do
 			end
 			local interval = math.clamp(tonumber(cfg.autoGlitter and cfg.autoGlitter.interval) or 15, 15, 120) * 60
 			local history = cache.Materials
-			local item = rbc.BoostItem(field, combo, boosters.wanted, dice, settings.useglitter == true,
-				inventory:Fetch(), history, budget, now, interval)
+			local item = rbc.BoostItem(field, combo, boosters.wanted, dice, glitter,
+				inventory:Fetch(), history, budget, now, interval,glitterFirst)
 			if not item or not rbc.ToyReady("boosters", round) or character ~= localPlayer.Character then return end
 			if not inventory:Use(item) then return end
 			budget.last = now
@@ -70746,10 +70762,10 @@ which bees and get all 3 targets if
 				ui.useDice = rbcToys.AddSwitch("Use Dice", nil, "rbc", "usedice", {Tooltip="Roll for the current field objective. Requires Auto Boosters."})
 				rbcToys.AddDropdown("Default dice", {"Field Dice", "Smooth Dice", "Loaded Dice"}, nil, nil, "rbc", "dicetype", {Item=true})
 				ui.diceMode = rbcToys.AddSwitch("Use custom dice rules",nil,"rbc", "customdice",{Tooltip="Replaces Default dice. Only matching enabled dice can roll. Lowest priority number wins."})
-				rbcToys.AddModal("Configure Dice", {"Field Dice","Smooth Dice","Loaded Dice"},135,"RBC Dice")
+				rbcToys.AddModal("Configure Dice & Glitter", {"Field Dice","Smooth Dice","Loaded Dice","Glitter"},135,"RBC Dice")
 				rbcToys.AddSwitch("Stop on any quest field",nil,"rbc", "stopanyfield",{Tooltip="When multiple field objectives remain, stop rolling at the first matching boost. Finish the current field first."})
 				rbcToys.Group("Boost target")
-				rbcToys.AddSwitch("Use Glitter", nil, "rbc", "useglitter", { Tooltip = "Once per round, respecting Glitter Interval. Requires Auto Boosters." })
+				ui.useGlitter = rbcToys.AddSwitch("Use Glitter", nil, "rbc", "useglitter", { Tooltip = "Configure Dice & Glitter sets rounds and quest filters in custom mode. Once per round, respecting Glitter Interval." })
 				rbcToys.AddSlider("Wanted Field Boost", nil, 1, 4, "boosters", "wanted", {Left=true})
 				rbcToys.Group("Sticker Stack")
 				rbcToys.AddSwitch("Prepare Sticker Stack", nil, "rbc", "stacker", { Tooltip = "Before a round, use the selected stack method if the buff is missing. Enable Toys and Auto Sticker Stack." })

@@ -553,7 +553,7 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			end
 		end
 	end
-	row.sync=toggle(drive and "Use drive" or name=="No Dice" and "Block all dice" or dice and "Use this dice type" or "Use this material",1)
+	row.sync=toggle(drive and "Use drive" or name=="No Dice" and "Block dice and Glitter" or name=="Glitter" and "Use Glitter" or dice and "Use this dice type" or "Use this material",1)
 	slider("First round",3,25)
 	local function roundsText()
 		local current = rule(row)[3]
@@ -596,10 +596,10 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			y+=h
 		end
 		if deny then
-			hint("Matching targets block every dice type, even priority 1. Glitter is separate.")
+			hint("Blocks all dice and Glitter on matching targets, even priority 1.")
 		else
-			slider("Priority (1 first)",2,3)
-			hint("Lowest number wins among matching dice. If none match, no dice roll.")
+			slider("Priority (1 first)",2,4)
+			hint(name=="Glitter" and "Shares priority with dice. Once per round, subject to Glitter Interval." or "Lowest number wins among matching dice and Glitter.")
 		end
 		heading("Quest type")
 		hint("Named field tasks take priority. For a shared target, any enabled type matches.")
@@ -751,7 +751,7 @@ local function catalog(api,names,kind)
 		end
 		master("Use Dice","usedice",api.useDice)
 		master("Use custom dice rules","customdice",api.diceMode)
-		w:label(browser,"Custom off uses Default dice. Auto Boosters required.",14,44+offset,left-28,54,"Description","Muted").TextWrapped=true
+		w:label(browser,"Custom rules cover dice and Glitter. Auto Boosters required.",14,44+offset,left-28,54,"Description","Muted").TextWrapped=true
 		offset+=56
 	end
 	local sc = w:Scroll(browser,6,46+offset,left-12,height-54-offset)
@@ -761,6 +761,11 @@ local function catalog(api,names,kind)
 	local selected
 	local function rule(row)
 		local entries = cfg[field]
+		if field=="dicerules" and row.id=="Glitter" then
+			local item=table.clone(entries and entries.Glitter or {false,4,1,{}})
+			item[1]=cfg.useglitter==true
+			return item
+		end
 		if entries and entries[row.id] then return entries[row.id] end
 		if field=="driverules" then
 			local color = row.id:match("^(%a+)")
@@ -773,6 +778,10 @@ local function catalog(api,names,kind)
 	end
 	local function update(row,index,value)
 		if row.managed then return end
+		if field=="dicerules" and row.id=="Glitter" and index==1 then
+			api.useGlitter.Set(value)
+			return
+		end
 		if index=="buy" then
 			local old = cfg.buydrives
 			cfg.buydrives = table.clone(old or {})
