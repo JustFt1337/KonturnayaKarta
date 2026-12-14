@@ -1,4 +1,5 @@
 -- Executed only with synthetic local tables, never in the game.
+local readGroups = rbc.ReadTaskGroups
 local count = 0
 local function eq(actual, expected)
 	assert(actual == expected, tostring(actual) .. " != " .. tostring(expected))
@@ -1619,5 +1620,114 @@ do
 	drags[3]({Y=5})({Y=100})
 	w.afterDrag()
 	eq(amulet.cogpools.Diamond.P1["+% Event Bee Pollen"][4],1)
+end
+
+-- Exercise the actual watcher, dispatcher and combat loop without a live client.
+local function combatScenario(round, mode)
+	local pollen = questTask("Collect Pollen",100,20,"Blue")
+	local cog = questTask("Defeat Monsters",3,5,nil,nil,"Cogmower")
+	local live = {Round=round,RoundState="Running",ActiveQuest={Tasks={pollen,cog}}}
+	local data = {RoboChallenges={ActiveChallenge=live},["Collect Pollen"]=119,["Defeat Monsters"]=6}
+	local before = rbc.TaskGroups(live,data,stat)
+	eq(before.remaining,2)
+	eq(before.pollen[1].remaining,1)
+	eq(before.cogs[1].remaining,2)
+	cfg = {rbc={enabled=true,preset="Blue"},beesmas={roboparty=false},toys={},convert={},combat={},autofarm={},face={}}
+	rbc.frame={Visible=false}
+	rbc.challenge={Visible=true,Position={X={Scale=0}}}
+	localPlayer={PlayerGui={ScreenGui={RewardsPopUp={Visible=false}}}}
+	gameApi.Cache=function() return data end
+	secureCall=function(fn,...) return fn(...) end
+	rbc.taskTypes={["Collect Pollen"]={GetStat=stat},["Defeat Monsters"]={GetStat=stat}}
+	rbc.ReadTaskGroups=readGroups
+	local warnings,conversions,fields=0,0,0
+	logger={log=function() end,warn=function() warnings+=1 end}
+	if mode=="convert" then
+		localPlayer.CoreStats={Pollen={Value=100}}
+		table.insert(live.ActiveQuest.Tasks,questTask("Convert Pollen",100,0))
+		data["Convert Pollen"]=0
+		rbc.taskTypes["Convert Pollen"]={GetStat=stat}
+		convertHoney=function()
+			conversions+=1
+			data=table.clone(data)
+			data["Convert Pollen"]=100
+			data["Defeat Monsters"]=8
+		end
+	end
+	pollen.Zone="Spider Field"
+	tracked={cogs={},goldcogs={},cogsaws={},cogturrets={},mech={},megamech={},partycog={},partymech={},partycogturret={},partymegamech={}}
+	local field={Name="Spider Field"}
+	local body={Position={}}
+	local mob={Name="Cogmower",FindFirstChild=function(_,key) if key=="Body" then return body end end}
+	availableFields={[field.Name]=true}
+	getFieldAt=function() return field end
+	distanceTo=function() return 1 end
+	connections={Get=function(self,k) return self[k] end,Add=function(self,k,c) self[k]=c end}
+	local function connect(_,fn) return fn end
+	workspace={ChildAdded={Connect=connect},ChildRemoved={Connect=connect},
+		GetChildren=function() return if mode=="late" or mode=="mixed" then {} else {mob} end}
+	local steps,targets,tick=0,0,0
+	setField=function(name) eq(name,field.Name) currentField=field end
+	reportStatus=function() end
+	goToField=function()
+		if mode=="travel" then cfg.rbc.enabled=false end
+	end
+	farmStep=function(options)
+		if not options.origin then
+			fields+=1
+			data["Collect Pollen"]=120
+			return
+		end
+		eq(options.origin,body.Position)
+		steps+=1
+		data["Defeat Monsters"]=8
+	end
+	local target=rbc.TaskTarget
+	rbc.TaskTarget=function(...) targets+=1 return target(...) end
+	task={wait=function() end}
+	RunService={Heartbeat={Wait=function()
+		tick+=1
+		assert(tick<9,"stalled combat loop")
+		if tick==1 then
+			-- Replace the initial snapshot before dispatch, keeping the round number.
+			data=table.clone(data)
+			if mode~="mixed" then data["Collect Pollen"]=120 end
+			if mode=="done" then data["Defeat Monsters"]=8 end
+			if mode=="missing" then data["Defeat Monsters"]=nil end
+			if mode=="invalid" then data["Defeat Monsters"]=0/0 end
+		elseif tick==2 then
+			if mode=="mixed" then connections.rbcmobs(mob) end
+			if mode=="missing" or mode=="invalid" then data["Defeat Monsters"]=6 end
+			if mode=="change" then live.Round+=1 end
+			if mode=="disable" then cfg.rbc.enabled=false end
+			if mode=="stale" then data["Defeat Monsters"]=8 end
+		end
+		if tick==3 and mode=="late" then connections.rbcmobs(mob) end
+		if tick==6 then return false end
+		return true
+	end}}
+	local ok,result=pcall(rbcStep)
+	rbc.TaskTarget=target
+	eq(targets,if mode=="mixed" then 1 else 0)
+	eq(fields,targets)
+	eq(conversions,if mode=="convert" then 1 else 0)
+	eq(warnings,if mode=="late" then 1 else 0)
+	if mode=="change" or mode=="disable" or mode=="travel" then
+		eq(ok,false)
+		eq(result,"return")
+	else
+		assert(ok,tostring(result))
+		eq(result,true)
+	end
+	local fight=mode=="mixed" or mode=="active" or mode=="late" or mode=="missing" or mode=="invalid"
+	eq(steps,if fight then 1 else 0)
+	eq(tracked.cogs[mob],true)
+	connections.rbcmobs2(mob)
+	eq(tracked.cogs[mob],nil)
+end
+for _,round in ipairs({7,10,20}) do
+	for _,mode in ipairs({"active","done","missing","invalid","stale","change","disable","late","mixed","convert","travel"}) do
+		combatScenario(round,mode)
+	end
 end
 return count
