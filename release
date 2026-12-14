@@ -1018,8 +1018,8 @@ gameApi.SetupSecureCall = function()
 			local Z, p
 			local q
 			threadCount += 1
-
-			threads.list[threadCount] = task.spawn(function(...)
+			local callId = threadCount
+			threads.list[callId] = task.spawn(function(...)
 				setthreadidentity(5)
 
 				Z, p = pcall(function(...)
@@ -1032,7 +1032,7 @@ gameApi.SetupSecureCall = function()
 			while not q do
 				task.wait()
 			end
-
+			threads.list[callId] = nil
 			if not Z then
 				error(p)
 			end
@@ -1673,6 +1673,39 @@ local K = (function()
 		decode(raw)
 		return raw
 	end
+	-- Unversioned Atlas profiles only. Keep native fields authoritative, including false and zero.
+	local function importR6RBC(r)
+		if type(r) ~= "table" then return end
+		if r.buydrives == false then r.buydrives = {} end
+		if r.rerollmin == nil then r.rerollmin = r.rerollquestsmin end
+		if r.rerollupgmax == nil then r.rerollupgmax = r.rerollupgradesmax end
+		if r.maxround == nil and r.minround ~= nil then
+			local n = r.minround
+			assert(finite(n) and n%1 == 0 and n>=4 and n<=25, "Invalid rbc.minround")
+			-- R6 stops on reaching N. Karta finishes N before stopping.
+			assert(n>4 or not (r.quitround or r.disableround), "RBC cannot stop before round 4")
+			if n>4 then r.maxround = n-1 end
+		end
+		if r.minround ~= nil then
+			if r.stoproundend == nil then r.stoproundend = r.quitround end
+			if r.disableroundend == nil then r.disableroundend = r.disableround end
+		end
+		if type(r.upgrades) == "boolean" and r.upgrades2 ~= nil then
+			if r.upgradesenabled == nil then r.upgradesenabled = r.upgrades end
+			r.upgrades = r.upgrades2
+		end
+		if type(r.beepriority) == "table" and r.beepriorities == nil then
+			local ranks, rounds = {}, {}
+			for name, pair in pairs(r.beepriority) do
+				if type(pair) == "table" then ranks[name], rounds[name] = pair[1], pair[2] end
+			end
+			r.beepriorities = ranks
+			if r.beepriorityrounds == nil then r.beepriorityrounds = rounds end
+			if r.beeprioritiesenabled == nil then r.beeprioritiesenabled = next(ranks) ~= nil end
+		end
+		-- Round-indexed materials2 cannot be used as item-indexed Karta rules.
+		if type(r.materials) == "boolean" and r.materials2 ~= nil then r.materials = false end
+	end
 	local function unpackProfile(data)
 		local src = data
 		if data.version ~= nil then
@@ -1680,6 +1713,7 @@ local K = (function()
 			src = data.settings
 		end
 		assert(type(src) == "table","Missing settings")
+		if data.version == nil then importR6RBC(src.rbc) end
 		-- Reject invalid scalar edits before switching, including partial imports.
 		local validProfile, reason = Profiles.validate(defaults, src)
 		assert(validProfile, reason)
@@ -2295,11 +2329,17 @@ serializeTable = function(value, depth)
 end
 
 threads.Add = function(manager, threadId, callback)
-	local thread = task.spawn(callback)
-
-	if thread then
-		manager.list[threadId] = thread
-	end
+	if manager.closed then return end
+	-- Replace only after the previous owner has stopped. A running parent
+	-- cannot be cancelled by a nested spawn.
+	if manager.list[threadId] and not manager:Cancel(threadId) then return end
+	task.spawn(function()
+		local owner = coroutine.running()
+		manager.list[threadId] = owner
+		local ok, err = pcall(callback)
+		if manager.list[threadId] == owner then manager.list[threadId] = nil end
+		if not ok then error(err, 0) end
+	end)
 end
 
 threads.Get = function(manager, threadId)
@@ -2308,27 +2348,23 @@ end
 
 threads.Cancel = function(manager, threadId)
 	local thread = manager.list[threadId]
-
-	if thread then
-		pcall(function()
-			task.cancel(thread)
-		end)
-
-		manager.list[threadId] = nil
+	if not thread then return false end
+	if coroutine.status(thread) == "suspended" then
+		pcall(task.cancel, thread)
 	end
+	if coroutine.status(thread) ~= "dead" then return false end
+	if manager.list[threadId] == thread then manager.list[threadId] = nil end
+	return true
 end
 
 threads.CancelAll = function(manager)
-	for k, thread in pairs(manager.list) do
-		pcall(function()
-			task.cancel(thread)
-		end)
-
-		manager.list[k] = nil
-	end
+	manager.closed = true
+	for id in pairs(manager.list) do manager:Cancel(id) end
 end
 
 connections.Add = function(manager, connectionId, connection)
+	if manager.closed then connection:Disconnect() return end
+	if manager.list[connectionId] and manager.list[connectionId] ~= connection then manager:Cancel(connectionId) end
 	manager.list[connectionId] = connection
 end
 
@@ -2349,7 +2385,8 @@ connections.Cancel = function(manager, connectionId)
 end
 
 connections.CancelAll = function(manager)
-	for k, connection in pairs(connections.list) do
+	manager.closed = true
+	for k, connection in pairs(manager.list) do
 		pcall(function()
 			connection:Disconnect()
 		end)
@@ -8273,6 +8310,7 @@ end
 function E.cogStats(api,sc,y,a,tier)
 	local w,cfg = api.window,api.env.config.amulet
 	local ok,data = pcall(api.env.amulets)
+	if w.dead then return 0 end
 	local pools = ok and type(data)=="table" and data[tier.." Cog Amulet"]
 	if sc.Parent == nil and sc.IsA then return 0 end
 	if not pools then
@@ -8452,6 +8490,7 @@ function E.amulet(api, title, key, fixed)
 	local w = api.window
 	local function open(tier)
 		local ok, pools = pcall(api.env.amulets)
+		if w.dead then return end
 		local data = ok and type(pools) == "table" and pools[fixed and title or tier .. " " .. title]
 		if not data then
 			w:Notify("No data for " .. title)
@@ -8972,7 +9011,7 @@ return V
 
 end)()
 -- BEGIN LOCAL SERVICES
-local newLocalServices = (function(Diagnostics)
+local newLocalServices, newRuntime = (function(Diagnostics)
 local Registry = (function()
 -- One owner per key. A lease identifies a registration, never just a name.
 local function new()
@@ -9690,7 +9729,219 @@ local function newLocalServices(heartbeat, status, current, clock, recover)
 		end,
 	})
 end
-return newLocalServices
+-- Application lifetime. Restarting a page or the UI driver must not reset live data.
+local function newRuntime(heartbeat, tasks, clock)
+    local q = Scheduler.new(64, {maxSteps=64, maxTimers=128, maxSeconds=0.002})
+    local serial, elapsed, closed = 0, 0, false
+    local now = clock or os.clock
+    local epoch = now()
+    -- Callers may run between Heartbeats. A relative delay starts at registration.
+    local function after(seconds)
+        return now() - epoch - elapsed + math.max(0, seconds)
+    end
+    local workers, timers, COUNT = {}, {}, {}
+    local batch, outstanding, compact = nil, 0, false
+    local requested, waiting = {}, {}
+    local own
+    local life = Lifecycle.new(function(add)
+        own = add
+        assert(add("queue", q.close))
+        assert(add("work", function()
+            closed = true
+            for _, run in pairs(workers) do
+                run.cancelled = true
+                if run.thread and coroutine.status(run.thread) == "suspended" then
+                    pcall(tasks.cancel, run.thread)
+                end
+            end
+            table.clear(workers)
+            table.clear(timers)
+            batch, outstanding = nil, 0
+            table.clear(requested)
+            table.clear(waiting)
+        end))
+        local connection = heartbeat:Connect(function()
+            if closed then return end
+            elapsed = now() - epoch
+            local _, reason = q.frame(elapsed)
+            if reason == "Steps" and outstanding > 32 then compact = true end
+        end)
+        assert(add("driver", function() connection:Disconnect() end))
+    end)
+    assert(life.start())
+
+    local function every(name, period, fn)
+        return q.enqueue(name, 2, nil, function()
+            fn()
+            return "Completed"
+        end, {group="samples", delay=after(period), interval=period, maxRetries=3})
+    end
+
+    -- Only this step owns the resource. Cancellation invalidates publication
+    -- immediately but a suspended worker keeps ownership until it exits.
+    local function background(name, resource, delay, period, timeout, work, publish)
+        local run, stop, handle
+        local function step()
+            if not run then
+                local token = {untilTime=now() + timeout}
+                local function alive()
+                    return not closed and not token.cancelled and now() < token.untilTime
+                end
+                token.thread = tasks.defer(function()
+                    if alive() then token.ok, token.value = pcall(work, alive) end
+                end)
+                run, workers[name] = token, token
+                return "Pending"
+            end
+            if coroutine.status(run.thread) ~= "dead" then return "Pending" end
+            local result = run
+            workers[name], run = nil, nil
+            if stop then
+                handle("Stopped")
+                return "Skipped"
+            end
+            if now() >= result.untilTime then error("Worker timeout") end
+            if not result.ok then error(result.value or "Worker stopped") end
+            publish(result.value)
+            return "Completed"
+        end
+        local reason
+        handle, reason = q.enqueue(name, 2, nil, step, {
+            delay=after(delay), interval=period, resources={resource}, group="background", maxRetries=3,
+        })
+        if not handle then return nil, reason end
+        return function()
+            if stop or closed then return false end
+            stop = true
+            if not run then return handle("Stopped") end
+            run.cancelled = true
+            return true
+        end
+    end
+
+    -- A report has one pending timer OR one owner. Only the worker's final
+    -- continuation arms the next timer. A rapid restart replaces the request,
+    -- never a suspended owner. No frame polling or immediate POST retries.
+    local function report(name, enabled, period, work)
+        if closed then return false end
+        if enabled and requested[name] then return false end
+        requested[name] = nil
+        if waiting[name] then waiting[name]("Disabled") waiting[name] = nil end
+        local owner = workers[name]
+        if owner then owner.cancelled = true end
+        if not enabled then return true end
+        local function arm(delay)
+            waiting[name] = assert(q.enqueue(name, 2, nil, function()
+                waiting[name] = nil
+                local token = {}
+                workers[name] = token
+                local function alive()
+                    return not closed and not token.cancelled
+                end
+                token.thread = tasks.defer(function()
+                    local ok, result = pcall(function()
+                        if alive() then return work(alive) end
+                    end)
+                    if closed then return end
+                    workers[name] = nil
+                    local nextArm = requested[name]
+                    if nextArm then nextArm(nextArm == arm and period or 0) end
+                    if alive() and (not ok or result == false) then
+                        warn(name .. " failed. Next attempt at the regular interval.")
+                    end
+                end)
+                return "Completed"
+            end, {delay=after(delay), group="reports"}))
+        end
+        requested[name] = arm
+        if not owner then arm(0) end
+        return true
+    end
+    -- Above the high-water mark share short, rounded-up deadlines. Only
+    -- local removals can join a batch. No user callbacks, waits or early expiry.
+    local function removal(delay, clear)
+        serial += 1
+        local name = "Expire:" .. serial
+        if outstanding > 4096 then compact = true end
+        if not compact or outstanding <= 32 then
+            compact = false
+            return assert(q.enqueue(name, 1, nil, clear, {delay=delay, group="expiry"}))
+        end
+        local due = math.ceil((elapsed + delay) * 120) / 120
+        if not batch or batch.due ~= due or batch.count == 16 then
+            local page = {due=due, count=0, live=0}
+            page.cancel = assert(q.enqueue(name, 1, nil, function()
+                if batch == page then batch = nil end
+                for i=1,page.count do
+                    if page[i] then page[i]() end
+                end
+                return "Completed"
+            end, {delay=due-elapsed, group="expiry"}))
+            batch = page
+        end
+        local page = batch
+        local index = page.count + 1
+        page.count, page.live, page[index] = index, page.live + 1, clear
+        return function(reason)
+            page[index] = nil
+            page.live -= 1
+            if page.live == 0 then
+                if batch == page then batch = nil end
+                page.cancel(reason)
+            end
+        end
+    end
+    -- The table and key identify the slot. Values can be reused (flame renewal).
+    local function forget(bucket, key)
+        local slots = timers[bucket]
+        if slots and slots[key] then
+            slots[key]("Replaced")
+            slots[key] = nil
+            slots[COUNT] -= 1
+            outstanding -= 1
+            if slots[COUNT] == 0 then timers[bucket] = nil end
+        end
+    end
+    local function expire(bucket, key, seconds, paired, keepDark)
+        if closed then return end
+        forget(bucket, key)
+        local slots = timers[bucket] or {[COUNT]=0}
+        timers[bucket] = slots
+        slots[COUNT] += 1
+        local value = bucket[key]
+        outstanding += 1
+        slots[key] = removal(after(seconds), function()
+            outstanding -= 1
+            slots[key] = nil
+            slots[COUNT] -= 1
+            if slots[COUNT] == 0 then timers[bucket] = nil end
+            if bucket[key] ~= value or (keepDark and value.Dark) then return "Skipped" end
+            bucket[key] = nil
+            if paired then paired[key] = nil end
+            return "Completed"
+        end)
+    end
+    local function flame(bucket, key, value)
+        serial += 1
+        local cancel
+        cancel = assert(every("Flame:" .. serial, 1, function()
+            if bucket[key] ~= value then cancel("Removed") return end
+            value.T -= 1
+            value.Size = 1.4 + 0.35 * (value.T - 1) / 5
+        end))
+    end
+    return table.freeze({own=own, report=report, every=every, background=background, expire=expire, forget=forget,
+        flame=flame, destroy=life.destroy, snapshot=function()
+            local state = q.snapshot()
+            state.expirations, state.workers = outstanding, {}
+            for name, token in pairs(workers) do
+                state.workers[name] = token.cancelled and "Stopping" or "Running"
+            end
+            return state
+        end})
+
+end
+return newLocalServices, newRuntime
 end)(Profiles.Diagnostics)
 -- END LOCAL SERVICES
 local Host = (function()
@@ -9999,32 +10250,70 @@ local function guard(options,init)
 
     end
 end
-local fetchingAmulets = false
-local function amulets()
-    if fetchingAmulets then
-        repeat task.wait() until not fetchingAmulets
-        return state.amulets
-    end
-    if not state.amulets then
-        fetchingAmulets = true
-        local ok,data = pcall(function()
-            return HttpService:JSONDecode(game:HttpGet(getUrl("amulets.json")))
+-- BEGIN CATALOG
+local amulets, prepareAmulets, closeCatalog
+do
+    local ready = Instance.new("BindableEvent")
+    local worker, closed
+    function prepareAmulets()
+        if closed or worker or state.amulets then return end
+        worker = task.defer(function()
+            local ok, data = pcall(function()
+                return HttpService:JSONDecode(game:HttpGet(getUrl("amulets.json")))
+            end)
+            if closed then return end
+            if ok and type(data) == "table" and not state.amulets then state.amulets = data end
+            worker = nil
+            ready:Fire()
         end)
-        if ok and type(data)=="table" then state.amulets = data end
-        fetchingAmulets = false
     end
-    return state.amulets
+    function amulets()
+        if closed then return end
+        prepareAmulets()
+        if worker then ready.Event:Wait() end
+        if not closed then return state.amulets end
+    end
+    function closeCatalog()
+        closed = true
+        if worker then pcall(task.cancel, worker) worker = nil end
+        ready:Fire()
+        task.defer(function() ready:Destroy() end)
+    end
 end
-local function prepareAmulets()
-    if not state.amulets and not fetchingAmulets then task.defer(amulets) end
-end
+-- END CATALOG
 ui=Bridge(UI,{store=K,profiles=Profiles,screen=ScreenGui,config=cfg,save=saveConfig,image=image,hive=hive,stats=stats,beeColor=function(name) return faceColors[name] end,
     upgradeText={},upgradeScreen=function() return state.rbc.frame.MainFrame.Box.UpgradeSelectScreen end,
     incomeUpgrades=function() return state.rbc.cogupgrades end,
     manifest=manifest,tabStickers=tabStickers,format=formatNumber,amulets=amulets,prepareAmulets=prepareAmulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
 Host(ui,logger)
+ui.runtime = newRuntime(RunService.Heartbeat, task)
+ScreenGui.Destroying:Once(ui.runtime.destroy)
+assert(ui.runtime.own("catalog", closeCatalog))
 		local now = os.clock()
 		local pendingLogs = {}
+-- BEGIN REPORT LOGS
+-- Disconnect logs must start immediately, even when there is no next frame.
+reporting.logs = function(entries)
+    if threads.closed then return end
+    threadCount += 1
+    local key = cfg.webhook.key
+    threads:Add(threadCount, function()
+        local ok, response = pcall(function()
+            return http_request({
+                Headers = {["Content-Type"]="application/json", ["X-API-Key"]=key},
+                Method = "POST",
+                Url = "https://api.gumtune.net/logs/batch_new",
+                Body = HttpService:JSONEncode({roblox_account_id=tostring(localPlayer.UserId), logs=entries}),
+            })
+        end)
+        -- Do not feed transport failures back into the batch being logged.
+        if not ok or type(response) ~= "table" or not response.Success
+            or (response.StatusCode ~= 200 and response.StatusCode ~= 204) then
+            warn("Failed to send logs to dashboard")
+        end
+    end)
+end
+-- END REPORT LOGS
 		logger.print = function(level, textColor3, ...)
 			local args = { ... }
 			local message
@@ -10083,16 +10372,7 @@ ui.PushLog(text,textColor3)
 							})
 						end
 
-						threadCount += 1
-
-						threads:Add(threadCount, function()
-							httprequest({
-								Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-								Method = "POST",
-								Url = "https://api.gumtune.net/logs/batch_new",
-								Body = HttpService:JSONEncode({ roblox_account_id = tostring(localPlayer.UserId), logs = payloadLogs }),
-							}, "Failed to send logs to dashboard:")
-						end)
+						reporting.logs(payloadLogs)
 					end
 				end
 end
@@ -10793,15 +11073,7 @@ end
 	connections:Add("disconnect", getService("GuiService").ErrorMessageChanged:Connect(function(kickMessage)
 		if not state.disconnect and cfg.webhook.dashboard and cfg.webhook.key ~= "" then
 			local entries = {{log_level = "error", content = "Kick message: " .. kickMessage}}
-			threadCount += 1
-			threads:Add(threadCount, function()
-				httprequest({
-					Headers = {["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key},
-					Method = "POST",
-					Url = "https://api.gumtune.net/logs/batch_new",
-					Body = HttpService:JSONEncode({roblox_account_id = tostring(localPlayer.UserId), logs = entries}),
-				}, "Failed to send logs to dashboard:")
-			end)
+			reporting.logs(entries)
 		end
 
 		local stats = reporting.stats
@@ -11686,7 +11958,7 @@ end
 
 local mobCooldown
 
-mobCooldown = function(spawner, asText)
+mobCooldown = function(spawner, asText, alive)
 	if not getTimer(spawner.Name) then
 		local respawnDelay = 20
 
@@ -11703,10 +11975,12 @@ mobCooldown = function(spawner, asText)
 		end
 
 		local v67 = gameApi:Cache({ "MonsterTimes", spawner.Name })
+		if alive and not alive() then return end
 		local v68 = secureCall(gameApi.ClientMonsterTools, spawner.Name)
+		if alive and not alive() then return end
 		if not (not v67 or not v68 or not (workspace:GetServerTimeNow() - v67 <= v68 + respawnDelay)) then
 			setTimer(spawner.Name, os.time() + (v68 + respawnDelay - (workspace:GetServerTimeNow() - v67)))
-			return mobCooldown(spawner, asText)
+			return mobCooldown(spawner, asText, alive)
 		end
 	else
 		local now = os.time()
@@ -46874,14 +47148,9 @@ do
 
 					if effectName == "CogSawProjectile" then
 						local sawEntry = { Start = effectData.Pos1, End = effectData.Pos2 }
-						threadCount += 1
 						tracked.cogsaws[sawEntry] = true
 
-						threads.list[threadCount] = task.delay(effectData.EndTime - workspace.ServerTime.Value, function()
-							if tracked then
-								tracked.cogsaws[sawEntry] = nil
-							end
-						end)
+						ui.runtime.expire(tracked.cogsaws, sawEntry, effectData.EndTime - workspace.ServerTime.Value)
 
 						return true
 					end
@@ -46893,28 +47162,19 @@ do
 
 						if not (effectName ~= "Bubble" or effectData.Action ~= "Spawn") then
 							local bubbleEntry = { Name = true, ID = effectData.ID, Position = effectData.Pos, Gold = effectData.Gold }
-							threadCount += 1
 							tracked.bubbles[effectData.ID] = bubbleEntry
 
-							threads.list[threadCount] = task.delay(effectData.Dur, function()
-								if tracked then
-									tracked.bubbles[effectData.ID] = nil
-								end
-							end)
+							ui.runtime.expire(tracked.bubbles, effectData.ID, effectData.Dur)
 						elseif not (effectName ~= "Bubble" or effectData.Action ~= "Pop") then
+							ui.runtime.forget(tracked.bubbles, effectData.ID)
 							tracked.bubbles[effectData.ID] = nil
 						elseif effectName ~= "FallingCoconut" or effectData.Target ~= localPlayer and not effectData.Combo then
 							if (effectName == "FallingStar" or effectName == "BeesmasLightsFallingStar") and effectData.Target == localPlayer then
 								local showerEntry = { Name = true, Position = effectData.Pos, Start = os.time() }
-								threadCount += 1
 								tracked.showers[showerEntry] = true
 								tracked.showerClock[showerEntry] = os.clock()
 
-								threads.list[threadCount] = task.delay(2, function()
-									if tracked then
-										tracked.showers[showerEntry] = nil
-									end
-								end)
+								ui.runtime.expire(tracked.showers, showerEntry, 2)
 							elseif not (effectName ~= "LocalFlames" or effectData.A ~= "N" or effectData.PID ~= localPlayer.UserId) then
 								local flameEntry = tracked.flames[effectData.P]
 
@@ -46928,46 +47188,19 @@ do
 									}
 
 									tracked.flames[effectData.P] = flameData
-									threadCount += 1
-
-									threads.list[threadCount] = task.delay(flameData.T, function()
-										if not (not tracked or flameData.Dark) then
-											tracked.flames[effectData.P] = nil
-										end
-									end)
-
-									threadCount += 1
-
-									threads:Add(threadCount, function()
-										while not (not task.wait(1) or not tracked) do
-											if not tracked.flames[effectData.P] then
-												break
-											end
-											flameData.T = flameData.T - 1
-											flameData.Size = 1.4 + 0.35 * (flameData.T - 1) / 5
-										end
-									end)
+									ui.runtime.expire(tracked.flames, effectData.P, flameData.T, nil, true)
+									ui.runtime.flame(tracked.flames, effectData.P, flameData)
 								else
-									threadCount += 1
 									flameEntry.Dark = effectData.D
 									flameEntry.T = math.min(effectData.T, 6)
 
-									threads.list[threadCount] = task.delay(flameEntry.T, function()
-										if tracked then
-											tracked.flames[effectData.P] = nil
-										end
-									end)
+									ui.runtime.expire(tracked.flames, effectData.P, flameEntry.T)
 								end
 							elseif effectName == "MythicMeteor" then
 								local meteorEntry = { Name = true, Position = effectData.Pos, Size = Vector2.new(effectData.Radius, 0) }
-								threadCount += 1
 								tracked.meteors[meteorEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.FallDuration, function()
-									if tracked then
-										tracked.meteors[meteorEntry] = nil
-									end
-								end)
+								ui.runtime.expire(tracked.meteors, meteorEntry, effectData.FallDuration)
 							elseif not (effectName ~= "FieldStar" or not ((effectData.Action == "Make" or effectData.Action == "Destroy") and effectData.Type == "Guiding Star")) then
 								tracked.guiding[effectData.Zone] = effectData.Action == "Make" and 1 or nil
 							elseif effectName ~= "PluckedPetal" then
@@ -46976,14 +47209,9 @@ do
 								end
 							else
 								local petalEntry = { Name = true, ZoneName = effectData.ZoneName, Position = effectData.GoalPos }
-								threadCount += 1
 								tracked.petals[petalEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.Duration, function()
-									if tracked then
-										tracked.petals[petalEntry] = nil
-									end
-								end)
+								ui.runtime.expire(tracked.petals, petalEntry, effectData.Duration)
 							end
 						elseif effectData.Radius == 20 then
 							local trackedEntry = { Name = true, Position = effectData.Pos }
@@ -46992,36 +47220,21 @@ do
 								state.coconuts = state.coconuts + 1
 							end
 
-							threadCount += 1
 							tracked.crabcoconuts[trackedEntry] = os.time()
 
-							threads.list[threadCount] = task.delay(2.6, function()
-								if tracked then
-									tracked.crabcoconuts[trackedEntry] = nil
-								end
-							end)
+							ui.runtime.expire(tracked.crabcoconuts, trackedEntry, 2.6)
 						elseif effectData.Radius ~= 13 or not effectData.Friendly or not effectData.Combo or not cfg.autofarm.farmcombococonuts then
 							if not (effectData.Radius ~= 13 or not effectData.Friendly) then
 								local coconutEntry = { Name = true, Position = effectData.Pos, Start = os.clock(), End = os.clock() + effectData.Dur }
-								threadCount += 1
 								tracked.coconuts[coconutEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.Dur, function()
-									if tracked then
-										tracked.coconuts[coconutEntry] = nil
-									end
-								end)
+								ui.runtime.expire(tracked.coconuts, coconutEntry, effectData.Dur)
 							end
 						else
 							local comboCoconutEntry = { Name = true, Position = effectData.Pos, Points = effectData.Points }
-							threadCount += 1
 							tracked.combococonuts[comboCoconutEntry] = true
 
-							threads.list[threadCount] = task.delay(effectData.Dur, function()
-								if tracked then
-									tracked.combococonuts[comboCoconutEntry] = nil
-								end
-							end)
+							ui.runtime.expire(tracked.combococonuts, comboCoconutEntry, effectData.Dur)
 						end
 					end
 				else
@@ -47038,14 +47251,8 @@ do
 			else
 				tracked.precise2[effectData.ID] = { Name = true, ID = effectData.ID, Position = effectData.Pos, Mark = effectData.Mark }
 				tracked.precisegroup[effectData.ID] = effectData.FEID
-				threadCount += 1
 
-				threads.list[threadCount] = task.delay(2.5, function()
-					if tracked then
-						tracked.precise2[effectData.ID] = nil
-						tracked.precisegroup[effectData.ID] = nil
-					end
-				end)
+				ui.runtime.expire(tracked.precise2, effectData.ID, 2.5, tracked.precisegroup)
 
 				if not cfg.antilag.precise then
 					return true
@@ -47076,24 +47283,14 @@ do
 			if not cfg.detected.fastraretween or not (not state.stop and not state.fasttween and not state.stopfasttween and not (not state.rares[string.match(tokenData.Icon, "%d+")] and (not state.rares.Sticker or not tokenData.Rainbow))) then
 				if tokenData.Icon ~= "rbxassetid://1629547638" then
 					local tokenEntry = { Name = true, Position = tokenData.Pos, Rainbow = tokenData.Rainbow, Icon = tokenData.Icon }
-					threadCount += 1
 					tracked.tokens[tokenEntry] = true
 
-					threads.list[threadCount] = task.delay(tokenData.Dur, function()
-						if tracked then
-							tracked.tokens[tokenEntry] = nil
-						end
-					end)
+					ui.runtime.expire(tracked.tokens, tokenEntry, tokenData.Dur)
 				else
 					local tokenEntry = { Name = true, Position = tokenData.Pos, Rainbow = tokenData.Rainbow, Icon = tokenData.Icon }
-					threadCount += 1
 					tracked.tokenlink[tokenEntry] = true
 
-					threads.list[threadCount] = task.delay(tokenData.Dur, function()
-						if tracked then
-							tracked.tokenlink[tokenEntry] = nil
-						end
-					end)
+					ui.runtime.expire(tracked.tokenlink, tokenEntry, tokenData.Dur)
 				end
 			else
 				local distance = distanceTo(tokenData.Pos)
@@ -47114,17 +47311,15 @@ do
 			local tokenEntry = { Name = true, ID = tokenData.ID, Position = tokenData.Pos, Icon = tokenData.Icon, Start = os.clock() }
 			local listName = owner.dupedmap[tokenData.Icon] or "dupedtokens"
 			tracked[listName][tokenData.ID] = tokenEntry
-			threadCount += 1
 
-			threads.list[threadCount] = task.delay(tokenData.EndTime - workspace.ServerTime.Value, function()
-				if tracked then
-					tracked[listName][tokenData.ID] = nil
-				end
-			end)
+			ui.runtime.expire(tracked[listName], tokenData.ID, tokenData.EndTime - workspace.ServerTime.Value)
 		end,
 		DupedTokenDestroy = function(tokenId)
+			ui.runtime.forget(tracked.dupedbear, tokenId)
 			tracked.dupedbear[tokenId] = nil
+			ui.runtime.forget(tracked.dupedsmiley, tokenId)
 			tracked.dupedsmiley[tokenId] = nil
+			ui.runtime.forget(tracked.dupedtokens, tokenId)
 			tracked.dupedtokens[tokenId] = nil
 		end,
 		DupedTokenCharge = function(tokenId)
@@ -48415,7 +48610,53 @@ do
 		end
 	end
 
-	reporting.SendGraph = function(v121, isTest)
+	-- BEGIN REPORT TRANSPORT
+	-- Capture credentials for one cycle. Never forward a prepared payload
+	-- after disable, disconnect, or a switch to another account key.
+	reporting.transport = function(alive, request, encode)
+		local key = cfg.webhook.key
+		local function current()
+			return alive() and not state.disconnect and key ~= "" and cfg.webhook.key == key
+		end
+		return function(path, data)
+			if not current() then return false end
+			local headers = {["X-API-Key"] = key}
+			local options = {Url="https://api.gumtune.net/" .. path, Headers=headers, Method="GET"}
+			if data then
+				headers["Content-Type"] = "application/json"
+				options.Method, options.Body = "POST", encode(data)
+			end
+			if not current() then return false end
+			local ok, response = pcall(request, options)
+			if not current() or not ok or type(response) ~= "table" then return false end
+			local code = response.StatusCode
+			return response.Success and (code == 200 or code == 204), code
+		end, current
+	end
+
+	reporting.deliver = function(send, current, account, builders)
+		if not current() then return end
+		local found, code = send("accounts/" .. account.roblox_account_id)
+		if not found then
+			if code ~= 404 or not current() or not send("accounts", account) then return false end
+		end
+		local success = true
+		for _, stage in ipairs(builders) do
+			if not current() then return end
+			local data = stage[2](current)
+			if not data or not current() then return false end
+			if not send(stage[1], data) then success = false end
+		end
+		return success
+	end
+	-- END REPORT TRANSPORT
+
+	reporting.channel = function(alive)
+		return reporting.transport(alive, http_request, function(data) return HttpService:JSONEncode(data) end)
+	end
+
+	reporting.SendGraph = function(v121, isTest, alive)
+		local sent = true
 		if state.disconnect or not cfg.webhook.dashboard or cfg.webhook.key == "" then
 			return
 		end
@@ -48468,7 +48709,7 @@ do
 			honey_values = graph.honey_values,
 			backpack_values = graph.backpack_values,
 			static_buff_values = graph.static_buff_values,
-			buff_values = graph.buff_values,
+			buff_values = table.clone(graph.buff_values),
 			gatherTime = graph.gatherTime,
 			convertTime = graph.convertTime,
 			otherTime = graph.otherTime,
@@ -48549,7 +48790,7 @@ do
 		end
 
 		if not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
-			local ok, result = pcall(function()
+			local send = reporting.channel(alive)
 				local copy = deepCopy(payload)
 				copy.roblox_account_id = tostring(localPlayer.UserId)
 				copy.hidebranding = nil
@@ -48570,7 +48811,7 @@ do
 				end
 
 				for _, buffName in ipairs({ "balloonpollen", "fieldcorruption", "flameheat", "precision", "precisemark" }) do
-					copy.buff_values[buffName] = graph.buff_values2[buffName]
+					copy.buff_values[buffName] = graph.buff_values2[buffName] and table.clone(graph.buff_values2[buffName])
 				end
 
 				for k, buffValue in pairs(copy.buff_values) do
@@ -48589,18 +48830,7 @@ do
 					end
 				end
 
-				httprequest({
-					Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-					Method = "POST",
-					Url = "https://api.gumtune.net/graph",
-					Body = HttpService:JSONEncode(copy),
-				}, "Failed to send graph to dashboard:")
-			end)
-
-			if not ok then
-				task.wait()
-				logger.warn(result)
-			end
+			sent = send("graph", copy)
 		end
 
 		if isTest then
@@ -48619,22 +48849,12 @@ do
 			state.honey_earned = nil
 			state.honey_average = nil
 		end
+		return sent
 	end
 
 	reporting.GraphStart = function(v121, enabled)
-		if not enabled or threads:Get("webhookgraph") then
-			if not enabled then
-				threads:Cancel("webhookgraph")
-			end
-		else
-			v121.graph = deepCopy(v121.default_graph)
-
-			threads:Add("webhookgraph", function()
-				v121.hourstart = os.time()
-				v121.start = os.time()
-				local lastBucket = -1
-
-				while true do
+		local lastBucket = -1
+		local changed = ui.runtime.report("webhookgraph", enabled, 1, function(alive)
 					local hourstart = v121.hourstart
 					local elapsedSeconds = os.time() - hourstart
 					local elapsedMinutes = math.floor(elapsedSeconds / 60)
@@ -48686,6 +48906,7 @@ do
 
 					pcall(function()
 						local n = secureCall(gameApi.BuffTile, "Field Corruption")
+					if not alive() then return end
 						graph.buff_values2.fieldcorruption[bucketKey] = n and math.floor((n.Mods[1].MinValue + n.Mods[1].ValuePerStack * (n.Combo - 1)) * 1000) / 10 or nil
 
 						for n, n in ipairs(workspace.Balloons.HiveBalloons:GetChildren()) do
@@ -48694,7 +48915,7 @@ do
 							end
 						end
 					end)
-
+				if not alive() then return end
 					for _, buffName in ipairs({ "clock", "blessing", "bloat", "tideblessing", "mondo" }) do
 						local buffTile = buffs.Graph[buffName]
 						local staticBuffValues = graph.static_buff_values
@@ -48714,11 +48935,9 @@ do
 						graph.static_buff_values[string.lower(nectarName)] = nectarBuff and math.floor(nectarBuff.Size.Y.Scale * 100) or 0
 					end
 
-					if not (elapsedMinutes > 59) then
-						task.wait(1)
-						continue
-					end
-					v121:SendGraph()
+				if elapsedMinutes <= 59 then return end
+				local sent = v121:SendGraph(false, alive)
+				if not alive() then return end
 					v121.hourstart = os.time()
 					v121.statsold = {}
 					lastBucket = -1
@@ -48733,49 +48952,16 @@ do
 					copy.convertTime = graph.convertTime
 					copy.otherTime = graph.otherTime
 					v121.graph = copy
-				end
-			end)
+				return sent
+		end)
+		if enabled and changed then
+			v121.graph = deepCopy(v121.default_graph)
+			v121.hourstart = os.time()
+			v121.start = v121.hourstart
 		end
 	end
 
-	reporting.SendDashboard = function()
-		if cfg.webhook.key == "" or state.disconnect then
-			return
-		end
-
-		local ok, result = pcall(function()
-			local response = http_request({
-				Method = "GET",
-				Url = "https://api.gumtune.net/accounts/" .. tostring(localPlayer.UserId),
-				Headers = { ["X-API-Key"] = cfg.webhook.key },
-			})
-
-			if not (not response.Success or not (response.StatusCode == 200 or response.StatusCode == 204)) then
-				return true
-			end
-
-			if not httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-				Method = "POST",
-				Url = "https://api.gumtune.net/accounts",
-				Body = HttpService:JSONEncode({ roblox_account_id = tostring(localPlayer.UserId), roblox_account_name = localPlayer.Name }),
-			}, "Failed to create account in dashboard:") then
-				return
-			end
-
-			return true
-		end)
-
-		if not ok then
-			task.wait()
-			logger.warn(result)
-		end
-
-		if not result then
-			return
-		end
-
-		local ok2, result2 = pcall(function()
+	reporting.macroPayload = function(current)
 			local start = state.start
 			local elapsed = os.clock() - start
 			local sessionHoney = localPlayer.CoreStats.Honey.Value - state.honeyatstart
@@ -48861,6 +49047,7 @@ do
 				end
 			end
 
+			if not current() then return end
 			local playerCache = gameApi:Cache()
 			local amulets = {}
 			local hasAmulets = nil
@@ -48916,6 +49103,7 @@ do
 				payload.amulets = amulets
 			end
 
+			if not current() then return end
 			local badgeSets = secureCall(gameApi.Badges.GetSets)
 
 			if badgeSets then
@@ -49055,6 +49243,7 @@ do
 				payload.blender_data = blenderData
 			end
 
+			if not current() then return end
 			for k, shopTool in pairs(secureCall(gameApi.CyclingShopTools.GetCache)) do
 				table.insert(payload.dapper_bear_shop.items, {
 					index = tonumber(string.match(k, "%d")),
@@ -49113,6 +49302,7 @@ do
 			local questList = {}
 
 			for _, activeQuest in ipairs(playerCache.Quests.Active) do
+				if not current() then return end
 				local questDef = secureCall(gameApi.Quests.Get, nil, activeQuest.Name)
 
 				if not (not questDef or not (not questDef.Hidden and (not questDef.Expiration or serverTimeNow < questDef.Expiration))) then
@@ -49360,20 +49550,19 @@ do
 				auto_progression_route = routeList,
 			}
 
-			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-				Method = "POST",
-				Url = "https://api.gumtune.net/macro-stats",
-				Body = HttpService:JSONEncode(payload),
-			}, "Failed to send macro stats to dashboard:")
+			return payload
+	end
 
+	reporting.inventoryPayload = function(current)
 			local currentInventory = inventory:Fetch()
-			if not currentInventory then
+			if not current() or not currentInventory then
 				return
 			end
 
 			if not inventory.start then
-				inventory.start = inventory:Fetch()
+				local baseline = inventory:Fetch()
+				if not current() then return end
+				inventory.start = baseline
 			end
 
 			local changes = {}
@@ -49404,14 +49593,12 @@ do
 				inventoryPayload.changes = changes
 			end
 
-			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-				Method = "POST",
-				Url = "https://api.gumtune.net/inventory",
-				Body = HttpService:JSONEncode(inventoryPayload),
-			}, "Failed to send inventory to dashboard:")
+			return inventoryPayload
+	end
 
+	reporting.hivePayload = function(current)
 			local hivePayload = { roblox_account_id = tostring(localPlayer.UserId), slots = {} }
+			if not current() then return end
 			local Honeycomb = gameApi:Cache("Honeycomb")
 			local driveCounts = gameApi:Cache({ "MiscInfo", "DBDrives", "Counts" })
 
@@ -49423,6 +49610,7 @@ do
 					local driveInfo = nil
 
 					if hiveBee.Equips then
+						if not current() then return end
 						for _, equip in ipairs(hiveBee.Equips) do
 							local typeDef = secureCall(equip.GetTypeDef, equip)
 							local modifiers, hiveModifiers, abilities = secureCall(equip.GenerateModifiers, equip)
@@ -49584,14 +49772,12 @@ do
 				end
 			end
 
-			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-				Method = "POST",
-				Url = "https://api.gumtune.net/hive-state",
-				Body = HttpService:JSONEncode(hivePayload),
-			}, "Failed to send hive state to dashboard:")
+			return hivePayload
+	end
 
+	reporting.stickerPayload = function(current)
 			local stickerPayload = { roblox_account_id = tostring(localPlayer.UserId), stickers = {} }
+			if not current() then return end
 			local stickerCache = gameApi:Cache()
 			local stickerMap = secureCall(gameApi.StickerStack.GetStickerStackMap, stickerCache)
 			local stickerTypes = secureCall(require(ReplicatedStorage.Stickers.StickerTypes).GetTypes)
@@ -49604,19 +49790,27 @@ do
 				})
 			end
 
-			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-				Method = "POST",
-				Url = "https://api.gumtune.net/sticker-index",
-				Body = HttpService:JSONEncode(stickerPayload),
-			}, "Failed to send sticker index to dashboard:")
-		end)
-
-		if not ok2 then
-			task.wait()
-			logger.warn(result2)
-		end
+			return stickerPayload
 	end
+
+	-- BEGIN DASHBOARD CYCLE
+	reporting.SendDashboard = function(alive)
+		if not inventory.start then
+			local baseline = inventory:Fetch()
+			if not alive() then return end
+			inventory.start = baseline
+		end
+		local send, current = reporting.channel(alive)
+		return reporting.deliver(send, current, {
+			roblox_account_id=tostring(localPlayer.UserId), roblox_account_name=localPlayer.Name,
+		}, {
+			{"macro-stats", reporting.macroPayload},
+			{"inventory", reporting.inventoryPayload},
+			{"hive-state", reporting.hivePayload},
+			{"sticker-index", reporting.stickerPayload},
+		})
+	end
+	-- END DASHBOARD CYCLE
 
 	reporting.Items = function(reportChanges)
 		if not inventory.start then
@@ -49927,17 +50121,41 @@ do
 
 		farmState = {}
 
-		connections:Add("died", getHumanoid().Died:Connect(function()
-			farmState.field = nil
-		end))
-
-		connections:Add("char", localPlayer.CharacterAdded:Connect(function()
-			threadCount += 1
-
-			connections:Add(threadCount, getHumanoid().Died:Connect(function()
-				farmState.field = nil
+		-- BEGIN CHARACTER LIFETIME
+		do
+			local current, child, died, closed
+			local function clear()
+				current = nil
+				if child then child:Disconnect() child = nil end
+				if died then died:Disconnect() died = nil end
+			end
+			local function bind(character)
+				if closed or character ~= localPlayer.Character or current == character then return end
+				clear()
+				current = character
+				local function attach(humanoid)
+					if current ~= character or died or humanoid.Name ~= "Humanoid" then return end
+					if child then child:Disconnect() child = nil end
+					died = humanoid.Died:Connect(function()
+						if current == character and localPlayer.Character == character then farmState.field = nil end
+					end)
+				end
+				local humanoid = character:FindFirstChild("Humanoid")
+				if humanoid then attach(humanoid) else child = character.ChildAdded:Connect(attach) end
+			end
+			local added = localPlayer.CharacterAdded:Connect(bind)
+			local removing = localPlayer.CharacterRemoving:Connect(function(character)
+				if current == character then clear() end
+			end)
+			assert(ui.runtime.own("character", function()
+				closed = true
+				added:Disconnect()
+				removing:Disconnect()
+				clear()
 			end))
-		end))
+			if localPlayer.Character then bind(localPlayer.Character) end
+		end
+		-- END CHARACTER LIFETIME
 
 		farmState.Place = function(farm, positions, sprinklerName)
 			if sprinklerName then
@@ -69397,23 +69615,21 @@ do
 	end
 end
 
-ScreenGui.Destroying:Connect(function()
+-- BEGIN APPLICATION SHUTDOWN
+ScreenGui.Destroying:Once(function()
 	if ui and ui.services then ui.services.destroy() end
-	stopMovement()
 	connections:CancelAll()
 	threads:CancelAll()
-
-	for k in pairs(tokenFilter.list) do
-		restorefunction(k)
+	-- stopMovement normally waits for both parts. Never wait for a respawn here.
+	local character = localPlayer.Character
+	if character and character:FindFirstChild("Humanoid") and character:FindFirstChild("HumanoidRootPart") then
+		pcall(stopMovement)
 	end
-
-	for _, uiPart in pairs(uiParts) do
-		uiPart:Destroy()
-	end
-
-	if state.platform then
-		state.platform:Destroy()
-	end
+	if state.tweennoclip then pcall(function() state.tweennoclip:Disconnect() end) end
+	if state.gyro then pcall(function() state.gyro:Destroy() end) end
+	for k in pairs(tokenFilter.list) do pcall(restorefunction, k) end
+	for _, uiPart in pairs(uiParts) do pcall(function() uiPart:Destroy() end) end
+	if state.platform then pcall(function() state.platform:Destroy() end) end
 
 	monsterSpawners = nil
 	inventory = nil
@@ -69433,6 +69649,7 @@ ScreenGui.Destroying:Connect(function()
 	mobileToggleButton = nil
 	_G.atlas = nil
 end)
+-- END APPLICATION SHUTDOWN
 
 connections:Add("robloxmenu", getService("GuiService").MenuOpened:Connect(function()
 	ScreenGui.Enabled = false
@@ -69457,7 +69674,7 @@ do
 	if gethui then
 		local hui = gethui()
 		table.insert(guiParents, hui)
-		connections:Add("scripts", hui.ChildAdded:Connect(onMacrowareAdded))
+		connections:Add("scriptsGui", hui.ChildAdded:Connect(onMacrowareAdded))
 	end
 
 	for _, guiParent in ipairs(guiParents) do
@@ -69648,20 +69865,32 @@ do
 end)
 
 
-threads:Add("Field Farming Stats", function()
-	local core = localPlayer:WaitForChild("CoreStats")
-	local pollenValue, honeyValue = core:WaitForChild("Pollen"), core:WaitForChild("Honey")
-	local lastPollen, lastHoney = pollenValue.Value, honeyValue.Value
+-- BEGIN FIELD SAMPLER
+do
+	local function read()
+		local core = localPlayer:FindFirstChild("CoreStats")
+		local pollen = core and core:FindFirstChild("Pollen")
+		local honey = core and core:FindFirstChild("Honey")
+		if pollen and honey then return pollen.Value, honey.Value end
+	end
+	local lastPollen, lastHoney = read()
 	local pendingByField = {}
 	local pendingConversion = false
 	state.fieldFarmStats = state.fieldFarmStats or {}
 	state.honeySourceStats = state.honeySourceStats or { Conversion = 0, HoneyTokens = 0, OtherDirect = 0 }
-	while task.wait(0.20) do
-		local pollenNow, honeyNow = pollenValue.Value, honeyValue.Value
+	assert(ui.runtime.every("Field Farming Stats", 0.20, function()
+		local pollenNow, honeyNow = read()
+		if not pollenNow then return end
+		if not lastPollen then
+			lastPollen, lastHoney = pollenNow, honeyNow
+			return
+		end
+		local character = localPlayer.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if pollenNow > lastPollen and not root then return end
 		local pollenDelta, honeyDelta = pollenNow - lastPollen, honeyNow - lastHoney
 		lastPollen, lastHoney = pollenNow, honeyNow
 		if pollenDelta > 0 then
-			local root = getRootPart()
 			local field = root and getFieldAt(root.Position)
 			if field then
 				local name = field.Name
@@ -69704,8 +69933,9 @@ threads:Add("Field Farming Stats", function()
 				state.honeySourceStats.OtherDirect = (state.honeySourceStats.OtherDirect or 0) + honeyDelta
 			end
 		end
-	end
-end)
+	end))
+end
+-- END FIELD SAMPLER
 
 local Home = controls.home.AddFolder("Overview")
 	-- Original visible credit: Created by Quater & Uze271 & MrLadn0.
@@ -69727,8 +69957,7 @@ local Home = controls.home.AddFolder("Overview")
 		["Tacky Planter"] = "rbxassetid://8284648621", ["Ticket Planter"] = "rbxassetid://8346910600",
 	}
 	local overviewPlanters, overviewNectars = Home.AddOverviewCards()
-	threads:Add("Stats", function()
-		while task.wait(1) do
+	assert(ui.runtime.every("Stats", 1, function()
 			local n = os.clock() - state.start
 			local P = localPlayer.CoreStats.Honey.Value - state.honeyatstart
 			local H = P / n * 3600
@@ -69768,8 +69997,7 @@ card.nectarName.Text = name
 				local bar = buffs and buffs.Nectar and buffs.Nectar[name]
 				label.Text = bar and formatTime(math.max(0, bar.Size.Y.Scale * 86400)) or "—"
 			end
-		end
-	end)
+	end))
 
 	controls["Stop Everything"] = Home.AddSwitch("Stop Everything", function(stop)
 		if not stop or not threads:Get("Autofarm") then
@@ -70576,17 +70804,22 @@ which bees and get all 3 targets if
 				local snailLabel = bossTimersFolder.AddLabel("Stump Snail: 0?")
 				bossTimersFolder.Toggle(true, true)
 
-				threads:Add("Boss Stats", function()
-					task.wait(5)
-
-					while task.wait(1) do
-						commandoLabel.Text = "Commando Chick: " .. (mobCooldown(monsterSpawners["Commando Chick"], true) or "✅")
-						crabLabel.Text = "Coconut Crab: " .. (mobCooldown(monsterSpawners.CoconutCrab, true) or "✅")
-						tunnelBearLabel.Text = "Tunnel Bear: " .. (mobCooldown(monsterSpawners.TunnelBear, true) or "✅")
-						kingBeetleLabel.Text = "King Beetle: " .. (mobCooldown(monsterSpawners["King Beetle Cave"], true) or "✅")
-						snailLabel.Text = "Stump Snail: " .. (mobCooldown(monsterSpawners.StumpSnail, true) or "✅")
+				-- BEGIN BOSS SAMPLER
+				assert(ui.runtime.background("Boss Stats", "BossTimerRead", 6, 1, 15, function(alive)
+					local values = {}
+					for i, name in ipairs({"Commando Chick", "CoconutCrab", "TunnelBear", "King Beetle Cave", "StumpSnail"}) do
+						if not alive() then return end
+						values[i] = mobCooldown(monsterSpawners[name], true, alive) or "✅"
 					end
-				end)
+					return values
+				end, function(values)
+					commandoLabel.Text = "Commando Chick: " .. values[1]
+					crabLabel.Text = "Coconut Crab: " .. values[2]
+					tunnelBearLabel.Text = "Tunnel Bear: " .. values[3]
+					kingBeetleLabel.Text = "King Beetle: " .. values[4]
+					snailLabel.Text = "Stump Snail: " .. values[5]
+				end))
+				-- END BOSS SAMPLER
 
 				Bosses.AddSwitch("Wait For Baby Love", nil, "combat", "babylove")
 				Bosses.AddSwitch("Auto Kill Tunnel Bear", nil, "combat", "killtunnelbear")
@@ -70869,8 +71102,7 @@ which bees and get all 3 targets if
 				local planter3Label = planterTimersFolder.AddLabel("Planter 3: 0?")
 				planterTimersFolder.Toggle(true, true)
 
-				threads:Add("PlanterStats", function()
-					while task.wait(3) do
+				assert(ui.runtime.every("PlanterStats", 3, function()
 						for i = 1, 3 do
 							local text = planterTimeLeft(tracked.planters[i], true) or "Planter " .. i .. ": 0?"
 
@@ -70884,8 +71116,7 @@ which bees and get all 3 targets if
 								planter2Label.Text = text
 							end
 						end
-					end
-				end)
+				end))
 
 				local planterNames = {
 					"Paper Planter",
@@ -72259,22 +72490,7 @@ which bees and get all 3 targets if
 					reporting:GraphStart(enabled)
 					watchAlerts(enabled)
 
-					if not (not enabled or inventory.start) then
-						pcall(reporting.Items)
-					end
-
-					if not enabled or threads:Get("dashboard") then
-						if not enabled then
-							threads:Cancel("dashboard")
-						end
-					else
-						threads:Add("dashboard", function()
-							while true do
-								reporting:SendDashboard()
-								task.wait(240)
-							end
-						end)
-					end
+			ui.runtime.report("dashboard", enabled, 240, reporting.SendDashboard)
 				end, "webhook", "dashboard")
 
 				dashboardFolder.AddTextBox("API Key", function(n)
@@ -73366,25 +73582,38 @@ Are you sure you want to enable it?]])
 					end
 				end, "antilag", "norender")
 
-				antiLagFolder.AddSwitch("Hide Other Players", function(n)
-					if n and not connections:Get("antilagplayers") then
-						for n, n in game.Players:GetPlayers() do
-							if n ~= localPlayer then
-								n.Character:Destroy()
-							end
-						end
-
-						connections:Add("antilagplayers", game.Players.PlayerAdded:Connect(function(n)
-							if n ~= localPlayer then
-								threadCount += 1
-
-								connections:Add(threadCount, n.CharacterAdded:Connect(function(n)
-									n:Destroy()
-								end))
-							end
-						end))
+				-- BEGIN VISIBILITY LIFETIME
+				local visibility
+				antiLagFolder.AddSwitch("Hide Other Players", function(enabled)
+					if not enabled then
+						if visibility then visibility.cancel() visibility = nil end
+						return
+					end
+					if visibility or not ui then return end
+					local players, listeners = game.Players, {}
+					local added, removing
+					local lease = ui.runtime.own("visibility", function()
+						if added then added:Disconnect() end
+						if removing then removing:Disconnect() end
+						for _, connection in pairs(listeners) do connection:Disconnect() end
+						table.clear(listeners)
+					end)
+					if not lease then return end
+					visibility = lease
+					added = players.PlayerAdded:Connect(function(player)
+						if not lease.active() or player == localPlayer or listeners[player] or player.Parent ~= players then return end
+						listeners[player] = player.CharacterAdded:Connect(function(character)
+							if lease.active() and listeners[player] and player.Character == character then character:Destroy() end
+						end)
+					end)
+					removing = players.PlayerRemoving:Connect(function(player)
+						if listeners[player] then listeners[player]:Disconnect() listeners[player] = nil end
+					end)
+					for _, player in players:GetPlayers() do
+						if player ~= localPlayer and player.Character then player.Character:Destroy() end
 					end
 				end, "antilag", "players")
+				-- END VISIBILITY LIFETIME
 
 				antiLagFolder.AddSwitch("Hide BSS UI", function(n)
 					localPlayer.PlayerGui.ScreenGui.Enabled = not n
