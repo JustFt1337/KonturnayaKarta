@@ -23,7 +23,24 @@ return function(UI, Lifecycle, Scheduler)
         register(1, name, name, "T", true)
         register(2, name .. "Weight", name .. " priority", "S", 4-i, {min=0,max=10})
     end
-    register(3, "size", "Sample size", "S", 12, {min=1,max=40})
+    local function parseScores(text)
+        if #text > 512 then return nil end
+        local list = {}
+        for token in string.gmatch(text, "[^%s,;]+") do
+            local value = tonumber(token)
+            if not value or not (value >= 0 and value <= 100) or #list == 40 then return nil end
+            table.insert(list, value)
+        end
+        if #list == 0 and text ~= "" then return nil end
+        return list
+    end
+    register(3, "scores", "Scores (0–100)", "X", "", {
+        description="Enter up to 40 scores separated by spaces or commas. Leave blank for demo data.",
+        validate=function(text)
+            return parseScores(text) ~= nil, "Enter 1–40 scores between 0 and 100"
+        end,
+    })
+    register(3, "size", "Demo size", "S", 12, {min=1,max=40,depends={scores=""}})
     register(3, "rule", "Keep scores", "D", "Between", {
         items={"Between","Outside","All"}, allowed={"Between","Outside","All"},
     })
@@ -71,10 +88,11 @@ return function(UI, Lifecycle, Scheduler)
         end
         queue = Scheduler.new(16)
         assert(add("queue", queue.close))
-        revision, size = version, values.size
+        local input = assert(parseScores(values.scores))
+        revision, size = version, #input > 0 and #input or values.size
         local rows = {}
         for i = 1, size do
-            local score = (i * 37) % 101
+            local score = input[i] or (i * 37) % 101
             local inside = score >= values.low and score <= values.high
             if values.rule == "All" or inside == (values.rule == "Between") then
                 table.insert(rows, {id=i, score=score})

@@ -27,10 +27,10 @@ local function home(w, v)
         pending.Text = tostring(q and #q.active or 0)
         summary.Text = string.format("Run %d    ·    Tick %d    ·    Resources %d    ·    Settings v%d",
             s.app.run, q and q.now or 0, s.app.live, s.current)
-        nextJobs.Text = if not q then "Local sample   /   0–100 scores"
+        nextJobs.Text = if not q then "Local data   /   0–100 scores"
             elseif #q.active == 0 then "Queue empty"
             else table.concat(q.active, "   →   ")
-        hint.Text = if s.app.state == "Idle" then "Review Setup or start a new sample. Previous results stay in History until Start."
+        hint.Text = if s.app.state == "Idle" then "Use Setup → Rules to enter scores, or start with demo data. Start resets history."
             elseif s.revision ~= s.current then "Settings changed. Stop and start to use the new values."
             elseif #q.active == 0 then "Open History to inspect results. Stop before starting a new sample."
             else "Step runs one task. Finish processes the queue. Stop cancels pending work."
