@@ -22,26 +22,32 @@ return function(w, make)
 		p:SetControlPoints(points)
 		w:color(p, "Color3", token)
 	end
+	function w:isTabSticker(name)
+		return name == "RBC" or (self.assets and self.assets.tabStickers and self.assets.tabStickers[name])
+	end
 	function w:icon(parent, name, x, y, size, token)
-		if name == "RBC" then
-			-- Enlarge both the sticker and its vector fallback around the same center.
+		local key = "tab/" .. tostring(name)
+		local sticker = self.assets and self.assets.manifest[key]
+		if self:isTabSticker(name) then
 			local side = math.round(size * 1.5)
 			x, y, size = x + (size-side)/2, y + (size-side)/2, side
 		end
 		local holder = self:box(parent, x, y, size, size)
-		local fallback = holder
-		if name == "RBC" and self.assets and self.assets.manifest["tab/RBC"] then
-			fallback = self:box(holder,0,0,size,size)
-			local image = self:box(holder,0,0,size,size,nil,nil,nil,"ImageLabel")
-			image.ScaleType = Enum.ScaleType.Fit
-			self.assets:Bind(image,"tab/RBC",fallback,nil,true)
+		if self:isTabSticker(name) then
+			if sticker then
+				local image = self:box(holder,0,0,size,size,nil,nil,nil,"ImageLabel")
+				image.ScaleType = Enum.ScaleType.Fit
+				self.assets:Bind(image,key,nil,nil,true)
+			end
+			return holder
 		end
+		if name == "All" then name = "Dashboard" end
 		for _, line in string.split(shapes[name] or shapes.Dashboard, ";") do
 			local points = {}
 			for a, b in line:gmatch("(%d+) (%d+)") do
 				table.insert(points, Path2DControlPoint.new(UDim2.fromScale(tonumber(a) / 20, tonumber(b) / 20)))
 			end
-			path(fallback, points, token or "Accent", size >= 18 and 1.65 or 1.1)
+			path(holder, points, token or "Accent", size >= 18 and 1.65 or 1.1)
 		end
 		return holder
 	end

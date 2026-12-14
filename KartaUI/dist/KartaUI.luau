@@ -339,26 +339,32 @@ local Icons = (function()
 			p:SetControlPoints(points)
 			w:color(p, "Color3", token)
 		end
+		function w:isTabSticker(name)
+			return name == "RBC" or (self.assets and self.assets.tabStickers and self.assets.tabStickers[name])
+		end
 		function w:icon(parent, name, x, y, size, token)
-			if name == "RBC" then
-				-- Enlarge both the sticker and its vector fallback around the same center.
+			local key = "tab/" .. tostring(name)
+			local sticker = self.assets and self.assets.manifest[key]
+			if self:isTabSticker(name) then
 				local side = math.round(size * 1.5)
 				x, y, size = x + (size-side)/2, y + (size-side)/2, side
 			end
 			local holder = self:box(parent, x, y, size, size)
-			local fallback = holder
-			if name == "RBC" and self.assets and self.assets.manifest["tab/RBC"] then
-				fallback = self:box(holder,0,0,size,size)
-				local image = self:box(holder,0,0,size,size,nil,nil,nil,"ImageLabel")
-				image.ScaleType = Enum.ScaleType.Fit
-				self.assets:Bind(image,"tab/RBC",fallback,nil,true)
+			if self:isTabSticker(name) then
+				if sticker then
+					local image = self:box(holder,0,0,size,size,nil,nil,nil,"ImageLabel")
+					image.ScaleType = Enum.ScaleType.Fit
+					self.assets:Bind(image,key,nil,nil,true)
+				end
+				return holder
 			end
+			if name == "All" then name = "Dashboard" end
 			for _, line in string.split(shapes[name] or shapes.Dashboard, ";") do
 				local points = {}
 				for a, b in line:gmatch("(%d+) (%d+)") do
 					table.insert(points, Path2DControlPoint.new(UDim2.fromScale(tonumber(a) / 20, tonumber(b) / 20)))
 				end
-				path(fallback, points, token or "Accent", size >= 18 and 1.65 or 1.1)
+				path(holder, points, token or "Accent", size >= 18 and 1.65 or 1.1)
 			end
 			return holder
 		end
@@ -2456,7 +2462,7 @@ local Workspace = (function()
 				table.insert(items, { i, p, weight })
 			end
 			if #items < #w.pages then
-				table.insert(items, { 0, { name = "All", icon = "Dashboard" }, 76 })
+				table.insert(items, { 0, { name = "All", icon = "All" }, 76 })
 				total += 76
 			end
 			local x = math.max(7, (w.W - 32 - math.min(w.W - 46, #items * 140)) / 2)
@@ -2464,15 +2470,15 @@ local Workspace = (function()
 				local i, p, weight = unpack(entry)
 				local a = math.min(140, math.floor((w.W - 46) * weight / total))
 				local slot = w:box(dock, x, 5, a, 54)
-				local isRBC = (p.icon or p.name) == "RBC"
-				local s = { a = a, x = x, centerY = isRBC and 15 or 17, activeY = isRBC and 15 or 14 }
+				local isSticker = i ~= 0 and w:isTabSticker(p.icon or p.name)
+				local s = { a = a, x = x, centerY = isSticker and 15 or 17, activeY = isSticker and 15 or 14 }
 				slots[i] = s
 				s.icon = w:icon(slot, p.icon or p.name, 0, 0, 22, function(t)
 					return s.on and t.Accent or t.Muted
 				end)
 				s.icon.AnchorPoint = Vector2.new(0.5, 0.5)
 				s.icon.Position = O(a / 2, s.centerY)
-				s.name = w:label(slot, p.name, 0, isRBC and 32 or 27, a, isRBC and 16 or 20, "NavigationLabel", function(t)
+				s.name = w:label(slot, p.name, 0, isSticker and 32 or 27, a, isSticker and 16 or 20, "NavigationLabel", function(t)
 					return s.on and t.Text or t.Muted
 				end, "Center")
 				local b = w:button(slot, 0, 0, a, 54, function()
@@ -2899,13 +2905,13 @@ local Widgets = (function()
 					if string.find(d.index or S.fold(d.name), q, 1, true) then
 						local y = n * step
 						n += 1
-						local rbc = list == w.pages and (d.icon or d.name) == "RBC"
-						if rbc then
-							w:icon(sc, "RBC", 14, y + 11, 24)
+						local sticker = list == w.pages and w:isTabSticker(d.icon or d.name)
+						if sticker then
+							w:icon(sc, d.icon or d.name, 14, y + 11, 24)
 						elseif d.image or d.slot then
 							w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1))
 						end
-						local x = (rbc or d.image or d.slot) and 56 or 12
+						local x = (sticker or d.image or d.slot) and 56 or 12
 						w:label(sc, d.name, x, y, a - x - (multiple and 34 or 88), command and 30 or step, "ControlLabel")
 						if command then
 							w:label(sc, d.path, x, y + 26, a - x - 88, 25, "Caption")

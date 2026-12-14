@@ -12,6 +12,7 @@ return function(UI, env, editors, views)
 		UI = UI,
 		editors = editors,
 	}
+	api.assets.tabStickers = env.tabStickers
 	function api.Import(target, source)
 		if env.store then return env.store.import(target, source) end
 		for k, v in pairs(source) do
@@ -83,7 +84,7 @@ return function(UI, env, editors, views)
 	end
 	api.Notify = notify
 	function api.AddTab(name)
-		local tab = { name = name, icon = name == "Farming" and "Sprout" or name, sections = {}, idx = #api.pages + 1 }
+		local tab = { name = name, icon = name, sections = {}, idx = #api.pages + 1 }
 		table.insert(api.pages, tab)
 		function tab.AddFolder(label)
 			local f =
