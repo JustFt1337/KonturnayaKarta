@@ -350,7 +350,7 @@ function E.starOrder(api, parent, y, width)
 			ranks[scorch].Text=tostring(i)
 		end
 	end
-	w:label(parent,"Drag to rank · first ready passive wins",6,y,width-12,42,"Description").TextWrapped=true
+	w:label(parent,"Drag to rank · only #1 needs stacks. Both must be off cooldown.",6,y,width-12,42,"Description").TextWrapped=true
 	for _,scorch in ipairs({true,false}) do
 		local card=w:box(parent,0,0,width,45,11,"Surface",0.48)
 		cards[scorch]=card
