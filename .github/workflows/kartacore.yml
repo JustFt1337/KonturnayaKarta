@@ -1,9 +1,9 @@
 name: KartaCore
 on:
   push:
-    paths: ['KartaCore/**', '.github/workflows/kartacore.yml']
+    paths: ['release', 'tests/**', 'KartaUI/**', 'RBCResearch/**', 'KartaCore/**', '.github/workflows/kartacore.yml']
   pull_request:
-    paths: ['KartaCore/**', '.github/workflows/kartacore.yml']
+    paths: ['release', 'tests/**', 'KartaUI/**', 'RBCResearch/**', 'KartaCore/**', '.github/workflows/kartacore.yml']
   workflow_dispatch:
 
 permissions:
@@ -34,3 +34,13 @@ jobs:
           cmake --build build --target Luau.Repl.CLI --parallel 2
       - name: Test and demonstrate
         run: python3 KartaCore/check.py ./build/luau
+      - name: Check profile data, views and built-in presets
+        run: python3 tests/profiles.py ./build/luau
+      - name: Check settings transactions and local service bindings
+        run: |
+          ./build/luau KartaUI/tests/Transactions.luau
+          python3 tests/services.py ./build/luau
+      - name: Check the isolated RBC model
+        run: |
+          python3 RBCResearch/bundle.py build/research
+          ./build/luau build/research/Tests.luau
