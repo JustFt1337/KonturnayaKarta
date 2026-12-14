@@ -8258,7 +8258,12 @@ local function newLocalServices(heartbeat, status, current)
 				end)
 				if cancel then cancelRefresh = cancel end
 			end
-			q.tick(time)
+			local event = q.tick(time)
+			-- At <= 1 FPS every frame has a status job. Give the visible page
+			-- one bounded turn as well, unless the first step stopped this run.
+			if dt >= 1 and view and event and event.name == "UIStatus" and lease.active() then
+				q.tick(time)
+			end
 		end)
 	end)
 	return table.freeze({

@@ -86,15 +86,16 @@ current.disposed = true
 signal.fire(1)
 assert(renders == 3)
 current = page
-signal.fire(1)
+signal.fire(0.5)
+signal.fire(0.5)
 assert(#pages.snapshot().queue.active == 1)
 local old = signal.fire
 assert(pages.stop() and #pages.snapshot().queue.active == 0)
 assert(pages.start())
 old(1)
-assert(renders == 3)
+assert(renders == 4)
 signal.fire(0.5)
-assert(renders == 4 and pages.destroy() and signal.live == 0)
+assert(renders == 5 and pages.destroy() and signal.live == 0)
 print("Local services: priority, expiry, ticket change, disposal and recovery OK")
 
 -- Exercise the release binding and actual Debug actions with synthetic signals.
@@ -125,3 +126,36 @@ assert(ui.services.snapshot().queue.log.total == 0)
 assert(ui.services.destroy())
 assert(not ui.services.restart() and signal.live == 0)
 print("Local services: release binding, status, issue and restart actions OK")
+
+-- Two owners competing for one synthetic signal. The loser must only unwind its own scope.
+local owners = Registry.new()
+local exclusive = {}
+function exclusive:Connect(fn)
+	local lease = assert(owners.add("Heartbeat", function() end))
+	self.fire = fn
+	return {Disconnect = function() assert(lease.cancel()) end}
+end
+local first = newLocalServices(exclusive, function() end)
+local second = newLocalServices(exclusive, function() end)
+assert(first.start())
+local acquired, failure, _, message = second.start()
+assert(not acquired and failure == "InitFailed" and string.find(message, "Duplicate"))
+assert(owners.snapshot().live == 1 and second.snapshot().live == 0)
+exclusive.fire(1)
+assert(first.snapshot().queue.log.total == 1 and second.snapshot().queue.closed)
+local oldDriver = exclusive.fire
+assert(first.destroy() and second.start())
+oldDriver(1)
+assert(second.snapshot().queue.log.total == 0)
+assert(second.destroy() and owners.snapshot().live == 0)
+print("Local services: exclusive heartbeat conflict and handoff OK")
+
+local slowFrames, slowDraws = 0, 0
+local slowView = {ticket = 1, refreshPeriod = 0.5, refreshName = "Overview",
+	refreshLocal = function() slowDraws += 1 end}
+local slow = newLocalServices(signal, function() slowFrames += 1 end, function() return slowView end)
+assert(slow.start())
+for _ = 1, 5 do signal.fire(1) end
+assert(slowFrames == 5 and slowDraws == 5, "status starved visible page")
+assert(slow.destroy() and signal.live == 0)
+print("Local services: no starvation at one frame per second OK")
