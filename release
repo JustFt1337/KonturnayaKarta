@@ -8161,7 +8161,17 @@ local function new(capacity, options)
         }
     end
 
-    local timed = {}
+    local maxTimers = opts.maxTimers or 64
+    assert(finite(maxTimers) and maxTimers >= 2 and maxTimers % 1 == 0)
+    local timers = heap("timerIndex", function(a, b)
+        if a.due ~= b.due then return a.due < b.due end
+        return older(a, b)
+    end)
+    local deadlines = heap("expiryIndex", function(a, b)
+        if a.deadline ~= b.deadline then return a.deadline < b.deadline end
+        return earlier(a, b)
+    end)
+    metrics.timerStops, metrics.serviced = 0, 0
     local priority, age = heap("rank", earlier), heap("age", older)
     local function admit(job)
         priority.add(job)
@@ -8177,7 +8187,8 @@ local function new(capacity, options)
     end
 
     local function finish(job, outcome, detail)
-        timed[job] = nil
+        if job.timerIndex then timers.remove(job) end
+        if job.deadline then deadlines.remove(job) end
         detach(job)
         size -= 1
         jobs[job.name] = nil
@@ -8233,8 +8244,8 @@ local function new(capacity, options)
             deadline = deadline, step = step, cancelled = false, cancel = cancel,
         }
         jobs[name] = job
-        if not running and delay == 0 then admit(job) end
-        if deadline or not job.rank then timed[job] = true end
+        if not running and delay == 0 then admit(job) else timers.add(job) end
+        if deadline then deadlines.add(job) end
         job.handle = function(reason)
             if not job.cancel then return false end
             return job.cancel(job, reason)
@@ -8288,8 +8299,8 @@ local function new(capacity, options)
             return finish(job, "Cancelled", job.reason)
         elseif status == "Pending" and detail == nil then
             order += 1
-            timed[job] = true
             job.turn, job.due, job.again, job.duration = order, now, nil, nil
+            timers.add(job)
             return nil, "Pending"
         elseif (status ~= "Completed" and status ~= "Skipped")
             or (detail ~= nil and type(detail) ~= "string") then
@@ -8298,28 +8309,44 @@ local function new(capacity, options)
         if not job.cancelled and (job.interval or job.again) then
             local event = report(job, status, detail)
             order += 1
-            timed[job] = true
             job.turn, job.due = order, now + (job.interval or 0)
             job.again, job.duration = nil, nil
+            timers.add(job)
             return event
         end
         return finish(job, status, detail)
     end
 
     -- Only promote at the boundary. Pending, recurring and nested jobs wait for the next call.
-    local function ready(time)
+    local function ready(time, start)
         assert(finite(time) and time >= now, "expected monotonic time")
         now = time
         local expired = {}
-        for job in pairs(timed) do
-            if job.deadline and now >= job.deadline then
-                table.insert(expired, job)
-            elseif not job.rank and job.due <= now then
-                admit(job)
-                if not job.deadline then timed[job] = nil end
+        local count = 0
+        -- Alternate expiry and promotion. Legacy tick still settles all timeouts first.
+        while true do
+            local d, t = deadlines.first(), timers.first()
+            if (not d or d.deadline > now) and (not t or t.due > now) then break end
+            if start and (count + 2 > maxTimers or (count > 0 and clock() - start >= seconds / 4)) then
+                metrics.timerStops += 1
+                break
+            end
+            if d and d.deadline <= now then
+                deadlines.remove(d)
+                if d.timerIndex then timers.remove(d) end
+                detach(d)
+                table.insert(expired, d)
+                count += 1
+            end
+            t = timers.first()
+            if t and t.due <= now then
+                timers.remove(t)
+                if not t.deadline or t.deadline > now then admit(t) end
+                count += 1
             end
         end
-        table.sort(expired, earlier)
+        metrics.serviced += count
+        if not start then table.sort(expired, earlier) end
         for _, job in ipairs(expired) do finish(job, "Timeout") end
     end
 
@@ -8336,11 +8363,12 @@ local function new(capacity, options)
         if running then return nil, "Busy" end
         if closed then return nil, "Closed" end
         local start = clock()
-        ready(time)
+        ready(time, start)
         local count = 0
         while not closed do
             local job = if (turns + 1) % fairEvery == 0 then age.first() else priority.first()
             if not job then break end
+            if job.deadline and job.deadline <= now then return count, "Timers" end
             if count >= steps then
                 metrics.stepStops += 1
                 return count, "Steps"
