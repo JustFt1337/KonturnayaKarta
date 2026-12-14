@@ -110,7 +110,16 @@ r.beepriorities.Basic,r.beepriorities.Bomber=2,1
 r.beepriorityrounds={Basic=9}
 r.upgrades={Refactor={true,false,23,{["Round 2"]=true}}}
 r.driverules={Blue={true,0,{}, {},false,true,false}}
-r.materials={Stinger={true,15,3,{},true,false},Oil={false,1,{["Round 2"]=true},{},false}}
+r.customdice=true
+r.dicerules={["Loaded Dice"]={true,1,{["Round 3"]=true},{White=true}}}
+r.driverules.Red={true,1,4,{},false,false,false}
+r.showerthreshold=32
+r.prepareshower=true
+r.preparescorch=true
+r.scorchfirst=true
+r.scorchthreshold=21
+r.scorchround=6
+r.materials={Stinger={true,15,3,{},true,false,true},Oil={false,1,{["Round 2"]=true},{},false}}
 r.usedrives={}
 c.toys.materials=true
 c.toys.route={{Type="Bees",Data=3},{Type="Bees",Data=1}}

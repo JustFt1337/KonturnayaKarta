@@ -523,44 +523,7 @@ buff=true
 step()
 eq(hp.Health,100)
 eq(used["Blue Drive"],3)
--- The actual editor must save the exact rule consumed by DriveStep.
-local profile={usedrives={White=true},driverules=false}
-local fakeApi={env={config={rbc=profile},image=function() end},window={}}
-fakeApi.window.ImageDropdown=function(_,rows,select)
-	eq(rows[1].id,"White Drive")
-	select(rows[1])
-end
-local undo
-form=function(_,title,read,write,build)
-	eq(title,"White Drive")
-	local values=read()
-	eq(values.item[1],true)
-	eq(values.item[7],false)
-	build({
-		section=function() end,
-		slider=function(label,t,k,min,max)
-			eq(label,"Keep in inventory")
-			eq(min,0)
-			eq(max,4)
-			t[k]=2
-		end,
-		toggle=function(label,t,k,inverted)
-			if label=="Goo" or label=="Round 8" then
-				eq(inverted,true)
-				t[k]=true
-			end
-		end,
-	},values)
-	undo=write(values)
-end
-E.items(fakeApi,"RBC Drives",{"White Drive"})
-local whiteRule=rbc.DriveRule(profile,"White")
-eq(eligible(whiteRule,7,2,true,{Honey=true}),false)
-eq(eligible(whiteRule,7,3,true,{Honey=true}),true)
-eq(eligible(whiteRule,7,3,true,{Goo=true}),false)
-eq(eligible(whiteRule,8,3,true,{Honey=true}),false)
-undo()
-eq(profile.driverules,false)
+-- Drive editor coverage lives in the shared catalog tests below.
 -- End-of-round limits and controller transitions.
 local limits={enabled=true,disableroundend=true,stoproundend=true,maxround=15}
 local liveRound={Round=15,RoundState="Running",FinishedRound=14}
@@ -1343,7 +1306,9 @@ do
 		local function signal()
 			return {Connect=function(self,callback) self.fire=callback end}
 		end
+		local switches,lastLabel={},nil
 		local w={W=size[1],H=size[2]}
+		function w:DragWindow(handle) assert(handle.Parent) end
 		function w:Overlay() return {} end
 		function w:Close() closed=true end
 		function w:Notify(text) notice=text end
@@ -1359,6 +1324,7 @@ do
 		function w:icon() end
 		function w:RowHover() end
 		function w:label(parent,text,x,y,a,h,role,_,align,edit)
+			lastLabel=text
 			assert(a>0 and h>0)
 			if parent.Parent == scrolls[1] and x==40 then rows[text]=parent end
 			if parent==scrolls[2] and role=="SectionTitle" and x==0 and y==0 then current=text end
@@ -1371,6 +1337,7 @@ do
 		function w:Action(parent,title,x,y,a,fn) actions[title]=fn end
 		function w:button(parent,x,y,a,h,fn) parent.click=fn end
 		function w:Toggle(parent,x,y,get,set)
+			switches[lastLabel]=set
 			local t={value=get(),set=set}
 			toggles[parent]=t
 			return function(value) t.value=value end
@@ -1454,11 +1421,47 @@ do
 		eq(profile.materials["Blue Extract"][3],5)
 		filter("Stinger")
 		eq(sliders[5].hi,25)
-		eq(#sliders,5)
+		eq(#sliders,6)
+		eq(sliders[6].hi,120)
 		fail=true
 		sliders[5].set(9)
 		w.afterDrag()
 		eq(profile.materials.Stinger,nil)
+		fail=false
+		search,rows,scrolls,sliders=nil,{},{},{}
+		profile.usedrives={White=true}
+		E.items(api,"RBC Drives",{"White Drive"})
+		eq(current,"White Drive")
+		eq(toggles[rows[current]].value,true)
+		eq(sliders[2].hi,4)
+		sliders[2].set(2)
+		w.afterDrag()
+		inputs[1].Text="1-7, 9-25"
+		inputs[1].FocusLost.fire()
+		switches.Goo(false)
+		switches["Buy with cogs"](true)
+		eq(profile.buydrives.White,true)
+		local whiteRule=rbc.DriveRule(profile,"White")
+		eq(whiteRule[7],false)
+		eq(rbc.DriveAllowed(whiteRule,7,2,true,{Honey=true}),false)
+		eq(rbc.DriveAllowed(whiteRule,7,3,true,{Honey=true}),true)
+		eq(rbc.DriveAllowed(whiteRule,7,3,true,{Goo=true}),false)
+		eq(rbc.DriveAllowed(whiteRule,8,3,true,{Honey=true}),false)
+		sliders[1].set(9)
+		w.afterDrag()
+		eq(profile.driverules[current][3],9)
+		eq(rbc.DriveAllowed(profile.driverules[current],8,3,true,{Honey=true}),false)
+		eq(rbc.DriveAllowed(profile.driverules[current],9,3,true,{Honey=true}),true)
+		search,rows,scrolls,sliders=nil,{},{},{}
+		profile.customdice,profile.usedice=true,true
+		E.items(api,"RBC Dice",{"Field Dice","Smooth Dice","Loaded Dice"})
+		toggles[rows["Field Dice"]].set(true)
+		switches.Red(false)
+		inputs[1].Text="4, 8-10"
+		inputs[1].FocusLost.fire()
+		eq(rbc.DiceChoice(profile,8,{Pollen="Red"}),nil)
+		eq(rbc.DiceChoice(profile,8,{Pollen="Blue"}),"Field Dice")
+		eq(rbc.DiceChoice(profile,7,{Pollen="Blue"}),nil)
 	end
 end
 do
@@ -1540,6 +1543,17 @@ do
 	latePosition()
 	eq(root.Visible,true)
 	eq(icon.Visible,false)
+	local size=setmetatable({},{__sub=function() return setmetatable({},{__div=function() return {X=80,Y=40} end}) end})
+	local panel={Position={X={Offset=10},Y={Offset=5}}}
+	mountLauncher(w,root,{AbsoluteSize=size},panel)
+	w:DragWindow({})
+	local drag=beginDrag({X=5,Y=8})
+	drag({X=25,Y=15})
+	eq(panel.Position.X.Offset,30)
+	eq(panel.Position.Y.Offset,12)
+	drag({X=-500,Y=500})
+	eq(panel.Position.X.Offset,-80)
+	eq(panel.Position.Y.Offset,40)
 end
 do
 	local clicks,done,search,scroll={},nil,nil,{}
@@ -1729,5 +1743,183 @@ for _,round in ipairs({7,10,20}) do
 	for _,mode in ipairs({"active","done","missing","invalid","stale","change","disable","late","mixed","convert","travel"}) do
 		combatScenario(round,mode)
 	end
+end
+do
+	local tasks={pollen={{Pollen="Blue"},{Field="Rose Field"},{Field="Spider Field"}},goo={{Pollen="Blue"}}}
+	local target=rbc.TaskTarget(tasks,"Blue")
+	eq(target.Field,"Spider Field")
+	local boosts={["Rose Field"]={Text={Text="x1"}}}
+	local budget={}
+	eq(rbc.AnyQuestBoost(tasks,target.Field,boosts,budget),true)
+	eq(budget.savedField,"Rose Field")
+	eq(rbc.TaskTarget(tasks,"Blue").Field,target.Field)
+	table.remove(tasks.pollen,3)
+	eq(rbc.TaskTarget(tasks,"Blue").Field,"Rose Field")
+	eq(rbc.AnyQuestBoost(tasks,"Rose Field",boosts),false)
+	eq(rbc.AnyQuestBoost(tasks,"Rose Field",boosts,budget),true)
+	local rules={usedice=true,customdice=true,preset="Blue",dicerules={
+		["Loaded Dice"]={true,1,7,{Red=true}},
+		["Field Dice"]={true,2,E.parseRounds("2-4, 8"),{White=true}},
+	}}
+	eq(rbc.DiceChoice(rules,3,{Pollen="Blue"}),"Field Dice")
+	eq(rbc.DiceChoice(rules,8,{Field="Rose Field"}),"Field Dice")
+	eq(rbc.DiceChoice(rules,8,{Pollen="White"}),"Loaded Dice")
+	eq(rbc.DiceChoice(rules,8,{Pollen="Blue"}),"Loaded Dice")
+	eq(rbc.DiceChoice(rules,5,{Pollen="Blue"}),nil)
+	eq(rbc.DiceChoice(rules,8,{Pollen="Red"}),"Field Dice")
+	local timer={true,35,3,{},false,false,true}
+	local ctx={round=3,mobs={}}
+	eq(rbc.MaterialDue("Stinger",timer,ctx,10,44),false)
+	eq(rbc.MaterialDue("Stinger",timer,ctx,10,45),true)
+	ctx.round=2
+	eq(rbc.MaterialDue("Stinger",timer,ctx,nil,45),false)
+	local function point(x,z) return {X=x,Z=z} end
+	local saw={Start=point(0,0),End=point(40,0)}
+	local entities={cogsaws={[saw]=true}}
+	eq(rbc.ShowerBlocked(point(20,1),entities),true)
+	eq(rbc.ShowerBlocked(point(50,0),entities),false)
+	eq(rbc.ShowerBlocked(point(30,10),entities),false)
+	entities.cogturrets={[{FindFirstChild=function() return {Position=point(30,10)} end}]=true}
+	eq(rbc.ShowerBlocked(point(30,10),entities),true)
+	do
+		local body={Position=point(-14,0),AssemblyLinearVelocity=point(32,0)}
+		local lanes=rbc.Hazards({cogs={[{FindFirstChild=function() return body end}]=true}})
+		local center,size=point(0,0),point(60,40)
+		eq(rbc.Clearance(center,lanes)<0,true)
+		local original=Vector3
+		Vector3={new=function(x,y,z) return point(x,z) end}
+		function center:Lerp(p,t) return point(p.X*t,p.Z*t) end
+		eq(rbc.SafePoint(center,center,size,{},false),center)
+		local landing=rbc.SafePoint(center,center,size,lanes,false)
+		eq(rbc.Clearance(landing,lanes)>=8,true)
+		eq(math.abs(landing.X)<=30 and math.abs(landing.Z)<=20,true)
+		local escape=rbc.SafePoint(center,center,size,lanes,true)
+		eq(rbc.Clearance(escape,lanes)>0,true)
+		local crowd={}
+		for i=1,25 do table.insert(crowd,{point(i%5*5-10,math.floor((i-1)/5)*5-10),0,0,6}) end
+		local edge=rbc.SafePoint(center,center,size,crowd,false)
+		eq(rbc.Clearance(edge,crowd)>rbc.Clearance(center,crowd),true)
+		Vector3=original
+	end
+	local savedCfg,savedTracked,savedField=cfg,tracked,getFieldAt
+	cfg={detected={fastshowertween=true},autofarm={farmshowers=true}}
+	local field={}
+	getFieldAt=function() return field end
+	getRootPart=function() return {Position=setmetatable({},{__sub=function() return {Magnitude=3} end})} end
+	local star={Position=point(20,1),Name=true,Start=1}
+	local safe={Position=point(40,20),Name=true,Start=2}
+	tracked={showers={[star]=true,[safe]=true},cogsaws=entities.cogsaws}
+	eq(rbc.FastShower(),safe)
+	tracked.showers[safe]=nil
+	eq(rbc.FastShower(),nil)
+	tracked.cogsaws={}
+	eq(rbc.FastShower(),star)
+	tracked.showers[safe]=true
+	tracked.showerClock={[safe]=os.clock()-0.21,[star]=os.clock()-0.1}
+	eq(rbc.FastShower(),safe)
+	tracked.showerClock[safe]=os.clock()-2.1
+	eq(rbc.FastShower(),star)
+	do
+		local root=getRootPart()
+		root.Parent=true
+		getRootPart=function() return root end
+		local oldRun,oldFrame,oldChallenge,oldDist=RunService,rbc.frame,rbc.challenge,distanceTo
+		cfg.rbc={enabled=true}
+		rbc.frame={Visible=false}
+		rbc.challenge={Visible=true,Position={X={Scale=0}}}
+		local order={}
+		local disk={Name="WarningDisk",Parent=true,Position=point(20,1)}
+		tracked.showers[disk]=1
+		tracked.showerClock[disk]=os.clock()-0.08
+		eq(rbc.SameDrop(star,disk,tracked.showerClock),true)
+		eq(rbc.SameDrop(safe,disk,tracked.showerClock),false)
+		Enum={EasingStyle={Linear=true}}
+		TweenInfo={new=function() end}
+		CFrame={new=function(p) return p end}
+		distanceTo=function() return 20 end
+		TweenService={Create=function(_,_,_,goal)
+			return {Play=function() table.insert(order,goal.CFrame) end,Cancel=function() end}
+		end}
+		tracked.showerClock[safe]=os.clock()-0.05
+		RunService={Heartbeat={Wait=function()
+			assert(#order<3)
+			tracked.showers[#order==1 and disk or safe]=nil
+			return true
+		end}}
+		eq(rbc.TakeShower(),true)
+		eq(order[1],star.Position)
+		eq(order[2],safe.Position)
+		eq(#order,2)
+		RunService,rbc.frame,rbc.challenge,distanceTo=oldRun,oldFrame,oldChallenge,oldDist
+	end
+	cfg.detected.fastshowertween=false
+	eq(rbc.FastShower(),nil)
+	cfg,tracked,getFieldAt=savedCfg,savedTracked,savedField
+	local function find(t,k) return t[k] end
+	local bg={FindFirstChild=find,Icon={Image="rbxassetid://5101364168",ImageTransparency=0.75},Text={Text="18s"}}
+	local grid={GetChildren=function() return {{FindFirstChild=find,BG=bg}} end}
+	eq(rbc.ShowerProgress(grid),"cooldown")
+	bg.Icon.ImageTransparency=0
+	bg.Text.Text="30"
+	eq(rbc.ShowerProgress(grid),30)
+	bg.Text.Text="invalid"
+	eq(rbc.ShowerProgress(grid),nil)
+	local oldCfg,oldState,oldTask,oldRun,oldCache = cfg,state,task,RunService,gameApi.Cache
+	local oldFields,oldStatus,oldSet,oldGo,oldFarm = availableFields,reportStatus,setField,goToField,farmStep
+	local oldPrepare,oldEntry = rbc.CanPrepare,rbc.EntryStatus
+	cfg={rbc={enabled=true,prepareshower=true,showerthreshold=30,showerround=4,preset="Blue",bestbluefield="Bamboo Field"},convert={}}
+	state={passivesgrid=grid}
+	gameApi.Cache=function() return {Round=4} end
+	rbc.EntryStatus=function() return "resume" end
+	rbc.CanPrepare=function() return cfg.rbc.enabled end
+	availableFields={["Bamboo Field"]=true}
+	local waits,steps=0,0
+	bg.Text.Text="18s"
+	task={wait=function() waits+=1 bg.Text.Text="29" end}
+	setField=function(name) eq(name,"Bamboo Field") end
+	reportStatus,goToField=function() end,function() end
+	RunService={Heartbeat={Wait=function() return true end}}
+	farmStep=function(o) assert(o.showerPrep) steps+=1 bg.Text.Text="30" end
+	rbc.PrepareShower("resume")
+	eq(waits,1)
+	eq(steps,1)
+	rbc.PrepareShower("resume")
+	eq(steps,1)
+	local scorch={FindFirstChild=find,Icon={Image="rbxassetid://5101327864",ImageTransparency=0},Text={Text="24/30"}}
+	grid.GetChildren=function() return {{FindFirstChild=find,BG=bg},{FindFirstChild=find,BG=scorch}} end
+	local s=cfg.rbc
+	s.preparescorch,s.scorchround,s.scorchthreshold=true,4,25
+	eq(rbc.ChoosePassive(s,3,grid),nil)
+	eq(rbc.ChoosePassive(s,4,grid),"shower")
+	s.scorchfirst=true
+	eq(rbc.ChoosePassive(s,4,grid),"scorch")
+	eq(rbc.PrepToken("scorch","2499540966"),false)
+	eq(rbc.PrepToken("shower","2499540966"),true)
+	eq(rbc.PrepToken("scorch","1442863423"),true)
+	scorch.Text.Text="2s"
+	eq(rbc.ChoosePassive(s,4,grid),"shower")
+	bg.Text.Text="12s"
+	eq(rbc.ChoosePassive(s,4,grid),"cooldown")
+	scorch.Text.Text="24"
+	bg.Text.Text="15"
+	farmStep=function(o) eq(o.showerPrep,"scorch") steps+=1 scorch.Text.Text="25" end
+	rbc.PrepareShower("resume")
+	eq(steps,2)
+	rbc.PrepareShower("resume")
+	eq(steps,2)
+	eq(bg.Text.Text,"15")
+	s.preparescorch=false
+	bg.Text.Text="28"
+	goToField=function() cfg.rbc.enabled=false end
+	rbc.PrepareShower("resume")
+	eq(steps,2)
+	cfg,state,task,RunService,gameApi.Cache=oldCfg,oldState,oldTask,oldRun,oldCache
+	availableFields,reportStatus,setField,goToField,farmStep=oldFields,oldStatus,oldSet,oldGo,oldFarm
+	rbc.CanPrepare,rbc.EntryStatus=oldPrepare,oldEntry
+	bg.Icon.Image="rbxassetid://2594637519"
+	eq(rbc.ShowerProgress(grid),nil)
+	for _,v in ipairs({"+1 Cog","×1.4 Attack","x2 Pollen"}) do assert(E.effectText(v):find("#72DFAF")) end
+	for _,v in ipairs({"−1 Cog","-5% Speed","×0.8 Pollen","x0 Instant"}) do assert(E.effectText(v):find("#FF8896")) end
+	eq(E.effectText("<tag>"),"&lt;tag&gt;")
 end
 return count
