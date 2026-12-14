@@ -1,11 +1,14 @@
 # KartaCore
 
-Самостоятельное ядро на Luau для синтетических задач. Из корня репозитория запустите Python 3.9+ и Luau CLI с относительным require. Без аргумента раннер ищет luau в PATH.
+V0.4 — кооперативный планировщик на Luau. Встроен в локальные службы `release`. Из корня репозитория запустите Python 3.9+ и Luau CLI с относительным require. Без аргумента раннер ищет luau в PATH.
 
 ```sh
 python3 KartaCore/check.py
 python3 KartaCore/check.py ./build/luau
-luau KartaCore/bench/Profile.luau
+python3 tests/services.py ./build/luau
+python3 tests/services.py ./build/luau --soak
+luau KartaCore/bench/Frame.luau
+luau KartaCore/bench/Timers.luau
 ```
 
 Первые две команды взаимозаменяемы. Раннер находит все tests/**/*.luau, запускает каждый файл и demo/Main.luau в отдельных процессах с таймаутом 90 секунд и прекращает работу при первом сбое. Профиль запускается отдельно. [GitHub Actions](../.github/workflows/kartacore.yml) собирает Luau 0.750 из коммита `d87dca357ec377579c12e68651356f7d08fbedfb` на Ubuntu 24.04 и вызывает тот же check.py. Для точного повтора сборки используйте команды CMake из workflow на этом коммите Luau.
@@ -32,7 +35,11 @@ assert(queue.tick(2).outcome == "Completed")
 assert(app.destroy())
 ```
 
-### Проверка v0.2
+### Стабилизация V0.4
+
+`tests/services.py` сверяет встроенные модули с исходниками и испытывает адаптер на подменных сигналах без запуска приложения. `--soak` выполняет 1 000 циклов, затем 280 000 кадров с замером времени и памяти. Полный обработчик включает работу вне бюджета `frame`, в том числе выбор страницы и восстановление секций. Таблицы измерений входят в размер кучи.
+
+### Историческая проверка v0.2
 
 Девять наборов и демо. Добавлены Boundaries, Model, Reentry и Retention. Регистрируйте queue.close напрямую, чтобы Lifecycle мог дождаться завершения шага при вложенном stop. В Stopping повторный запуск отклоняется.
 

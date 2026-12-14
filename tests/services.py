@@ -12,10 +12,10 @@ for module in ("Diagnostics", "Registry", "Lifecycle", "Scheduler"):
     code = (root / f"KartaCore/src/{module}.luau").read_text(encoding="utf-8").strip()
     code = re.sub(r'^local \w+ = require\("\./\w+"\)\n\n', '', code)
     if module == "Diagnostics":
-        assert code in source
+        assert source.count(f"Profiles.Diagnostics = (function()\n{code}\nend)()") == 1, module
         prefix = "local Profiles = {Diagnostics = (function()\n" + code + "\nend)()}\n"
     else:
-        assert f"local {module} = (function()\n{code}\nend)()" in body, module
+        assert body.count(f"local {module} = (function()\n{code}\nend)()") == 1, module
     if module == "Registry":
         prefix += "local Registry = (function()\n" + code + "\nend)()\n"
 for section in ("BINDING", "DEBUG"):
