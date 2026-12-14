@@ -3156,10 +3156,13 @@ local S = (function()
 		end
 		return true
 	end
-	function R:Validate(patch, origin)
+	local function validate(self, patch, origin)
 		local view = table.clone(self.values)
 		for id, v in patch do
 			local d = self.defs[id]
+			if type(id) ~= "string" then
+				return false, "Invalid setting ID"
+			end
 			if not d or typeof(v) ~= d.type then
 				return false, "Invalid type: " .. id
 			end
@@ -3183,21 +3186,47 @@ local S = (function()
 			if check then
 				local ok, valid, err = pcall(check, copy(view[key]), copy(view))
 				if not ok or not valid then
-					return false, err or "Invalid: " .. key
+					return false, if ok and type(err) == "string" then err else "Invalid: " .. key
 				end
 			end
 		end
 		return true
 	end
-	function R:Batch(patch, origin, expected)
-		if self.dead or self.busy or expected and expected ~= self.revision then
-			return false, "Revision conflict"
+	local function prepare(self, patch, origin)
+		if type(patch) ~= "table" then
+			return false, "Invalid patch"
 		end
-		local ok, err = self:Validate(patch, origin)
+		local snapshot = copy(patch)
+		local ok, err = validate(self, snapshot, origin)
 		if not ok then
 			return false, err
 		end
-		local delta = self:Diff(patch)
+		return true, nil, self:Diff(snapshot)
+	end
+	local function check(self, patch, origin, expected)
+		if self.dead or self.busy or expected and expected ~= self.revision then
+			return false, "Revision conflict"
+		end
+		self.busy = true
+		local ran, ok, err, delta = pcall(prepare, self, patch, origin)
+		self.busy = false
+		if not ran then
+			return false, "Invalid patch"
+		end
+		if self.dead then
+			return false, "Revision conflict"
+		end
+		return ok, err, delta
+	end
+	function R:Validate(patch, origin)
+		local ok, err = check(self, patch, origin)
+		return ok, err
+	end
+	function R:Batch(patch, origin, expected)
+		local ok, err, delta = check(self, patch, origin, expected)
+		if not ok then
+			return false, err
+		end
 		if not next(delta) then
 			return true
 		end
