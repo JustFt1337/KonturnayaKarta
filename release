@@ -7314,6 +7314,7 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 		w:label(detail,text,0,y,width-58,30,"Body")
 		local function get()
 			local n=rule(row)[index]
+			if name=="Gumdrops" and index==2 then return math.max(min,tonumber(n) or min) end
 			return index==3 and E.firstRound(n) or n
 		end
 		local function display(n) return index==3 and (n==26 and "Off" or "R"..n.."+") or tostring(n) end
@@ -7427,7 +7428,7 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			toggle("Use on timer, even without mobs",7)
 			slider("Interval (seconds)",2,120)
 		else
-			slider((name=="Snowflake" or name=="Gumdrops") and "Interval (seconds)" or "Interval (minutes)",2,60)
+			slider((name=="Snowflake" or name=="Gumdrops") and "Interval (seconds)" or "Interval (minutes)",2,60,name=="Gumdrops" and 2 or 1)
 			toggle("Use without a Passive",5)
 			w:label(detail,"Otherwise require a selected Passive",0,y,width,44,"Caption","Accent").TextWrapped=true
 			y+=44
@@ -64848,7 +64849,7 @@ do
 			end
 			return nearest
 		end,
-		PrepareShower = function(entry)
+		PrepareShower = function(entry, maintainPrecision)
 			local settings=cfg.rbc
 			if not (settings.prepareshower or settings.preparescorch) or not rbc.CanPrepare() then return end
 			local active=gameApi:Cache({"RoboChallenges","ActiveChallenge"})
@@ -64859,6 +64860,11 @@ do
 			local deadline=os.clock()+120
 			local kind,farming,nextCheck=nil,false,0
 			while rbc.CanPrepare() and os.clock()<deadline do
+				if maintainPrecision and rbc.NeedsPrecision(round) then
+					if not maintainPrecision() then return false end
+					farming=false
+					continue
+				end
 				if not kind then
 					local choice=rbc.ChoosePassive(settings,round,state.passivesgrid)
 					if not choice then return end
@@ -65417,14 +65423,14 @@ do
 			if type(context.round) ~= "number" or not rbc.RoundKey(context.round) or not rbc.ValidNumber(now) then return false end
 			if lastUsed ~= nil and not rbc.ValidNumber(lastUsed) then return false end
 			local elapsed = lastUsed and now - lastUsed or math.huge
-			if name == "Gumdrops" and context.gumdrops and not (type(rule)=="table" and rule[1]) then return elapsed > 2.5 end
+			if name == "Gumdrops" and context.gumdrops and not (type(rule)=="table" and rule[1]) then return elapsed >= 2 end
 			if type(rule) ~= "table" or rule[1] ~= true then return false end
 			local rounds, blocked = rule[3], rule[4]
 			if type(rounds)=="number" then
 				if not rbc.RoundKey(rounds) or context.round < rounds then return false end
 			elseif rounds and (type(rounds)~="table" or rounds["Round "..context.round]) then return false end
 			if blocked and type(blocked) ~= "table" then return false end
-			if name=="Gumdrops" and context.gumdrops then return elapsed > 2.5 end
+			if name=="Gumdrops" and context.gumdrops then return elapsed >= 2 end
 			if name=="Blue Extract" or name=="Red Extract" then
 				local active=context.buffs and context.buffs.Materials
 				if context.smoothie or active and active.SuperSmoothie then return false end
@@ -65446,7 +65452,9 @@ do
 					local interval = rule[2]
 					if not rbc.ValidNumber(interval) or interval < 1 or interval > 60 then return false end
 					local seconds = name == "Gumdrops" or name == "Snowflake"
-					if elapsed <= interval * (seconds and 1 or 60) then return false end
+					if name == "Gumdrops" then
+						if elapsed < math.max(2, interval) then return false end
+					elseif elapsed <= interval * (seconds and 1 or 60) then return false end
 					if rule[5] ~= false then
 						if context.buffs and context.buffs.Materials and context.buffs.Materials[string.gsub(name, " ", "")] then return false end
 						if type(gameApi.BuffInfo) == "function" and name ~= "Gumdrops" and name ~= "Snowflake" then
@@ -65712,8 +65720,13 @@ do
 				"Red Extract", "Jelly Beans", "Cloud Vial", "Tropical Drink", "Purple Potion"}) do
 				local last = cache.Materials[name]
 				if rbc.ValidNumber(times[name]) and (not last or rbc.ValidNumber(last) and times[name] > last) then last = times[name] end
-				if rbc.MaterialDue(name, rules and rules[name], context, last, os.time()) and inventory:Use(name, true) then
-					cache.Materials[name] = os.time()
+				-- Preserve fractional seconds across attempts even when the game reports whole seconds.
+				local function timestamp()
+					if name == "Gumdrops" and DateTime then return DateTime.now().UnixTimestampMillis / 1000 end
+					return os.time()
+				end
+				if rbc.MaterialDue(name, rules and rules[name], context, last, timestamp()) and inventory:Use(name, true) then
+					cache.Materials[name] = timestamp()
 					if name == "Super Smoothie" then context.smoothie=true end
 					logger.log("Using material:", name)
 					saveConfig(true)
@@ -66074,6 +66087,11 @@ do
 						local latest, _, latestRound = rbc.MenuSnapshot(box)
 						if not latest or latestRound ~= round or rbc.RoundAction(cfg.rbc, latest, latestRound) ~= "play" then continue end
 						if questSelectScreen.Visible or beeSelectScreen.Visible then continue end
+						if rbc.NeedsPrecision(latestRound) then
+							secureCall(gameApi.RoboBearGuiClose)
+							task.wait(0.25)
+							return rbc.CanPrepare()
+						end
 					end
 					local now = os.clock()
 					rbc.starttime = now
@@ -66378,42 +66396,53 @@ do
 				rbc.StackerStep(upcoming)
 				if not rbc.CanPrepare() then return end
 			end
-			if cfg.rbc.precise and availableFields["Rose Field"] then
-				local active = gameApi:Cache({ "RoboChallenges", "ActiveChallenge" })
-				local prepRound = type(active) == "table" and rbc.RoundKey(active.Round)
-				if rbc.NeedsPrecision(prepRound) then
-					logger.log("Maintaining 10x Precision")
-					setField("Rose Field")
-					local now = os.clock()
-					while rbc.CanPrepare() and os.clock() - now < 90 and rbc.NeedsPrecision(prepRound) do
-						if not RunService.Heartbeat:Wait() or not rbc.CanPrepare() then return end
-						if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
-							reportStatus(1, "Rose Field")
-							goToField(rbc)
-							if not rbc.CanPrepare() then return end
+			local active = gameApi:Cache({ "RoboChallenges", "ActiveChallenge" })
+			local prepRound = type(active) == "table" and rbc.RoundKey(active.Round) or 1
+			local function maintainPrecision()
+				if not rbc.CanPrepare() or rbc.EntryStatus() ~= entry then return false end
+				if not rbc.NeedsPrecision(prepRound) then return true end
+				if not availableFields["Rose Field"] then
+					logger.log("Waiting for Precision: Rose Field unavailable")
+					task.wait(1)
+					return false
+				end
+				logger.log("Maintaining 10x Precision")
+				setField("Rose Field")
+				local now = os.clock()
+				while rbc.CanPrepare() and rbc.NeedsPrecision(prepRound) do
+					if os.clock() - now >= 90 then
+						logger.log("Still waiting for 10x Precision")
+						now = os.clock()
+					end
+					if not RunService.Heartbeat:Wait() or not rbc.CanPrepare() or rbc.EntryStatus() ~= entry then return false end
+					if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
+						reportStatus(1, "Rose Field")
+						goToField(rbc)
+						if not rbc.CanPrepare() then return end
 
-							if rbc.Escape() then continue end
+						if rbc.Escape() then continue end
 
-							if not (not cfg.autofarm.autosprinkler or farmState.field == currentField.Name) then
-								farmState:Handle()
-							end
-
-							if cfg.face.shiftlock then
-								input:handleShiftLock(true)
-							end
-
-							farmStep({nowait=true,rbcPrep=true})
-						elseif shouldConvert() then
-							convertHoney()
+						if not (not cfg.autofarm.autosprinkler or farmState.field == currentField.Name) then
+							farmState:Handle()
 						end
+
+						if cfg.face.shiftlock then
+							input:handleShiftLock(true)
+						end
+
+						farmStep({nowait=true,rbcPrep=true})
+					elseif shouldConvert() then
+						convertHoney()
 					end
 				end
+				return rbc.CanPrepare() and rbc.EntryStatus() == entry and not rbc.NeedsPrecision(prepRound)
 			end
 
-			rbc.PrepareShower(entry)
+			if not maintainPrecision() then return end
+			if rbc.PrepareShower(entry, maintainPrecision) == false then return end
 			if not rbc.CanPrepare() or rbc.EntryStatus() ~= entry then return end
 			rbc.BuyDrives()
-			if not rbc.CanPrepare() or rbc.EntryStatus() ~= entry then return end
+			if not maintainPrecision() then return end
 
 			local dialog = gameGui.Dialog
 			local roboBear = workspace.NPCs["Robo Bear"]
@@ -70721,7 +70750,7 @@ which bees and get all 3 targets if
 				do
 					local prep = controls.rbc.AddFolder("Preparation", true)
 					prep.Group("Precision")
-					prep.AddSwitch("Prepare 10x Precision", nil, "rbc", "precise", {Tooltip="Build Precision in Rose Field before talking to Robo Bear. Stop after 90 seconds."})
+					prep.AddSwitch("Prepare 10x Precision", nil, "rbc", "precise", {Tooltip="Maintain 10x Precision during passive preparation. Wait for 10x before starting the round."})
 					prep.AddSlider("First Precision round", nil, 1, 15, "rbc", "precisemin", { Left = true })
 					prep.Group("Star Shower")
 					prep.AddSwitch("Prepare Star Shower",nil,"rbc", "prepareshower",{Tooltip="Wait out cooldown and collect Boost or Mark tokens before visiting Robo Bear. Skips missing counters. Limit 120 seconds."})
