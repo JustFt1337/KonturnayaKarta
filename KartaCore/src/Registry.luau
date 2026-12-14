@@ -8,6 +8,8 @@ local function new()
         if not entry or entry.id ~= id then return false end
         live[key] = nil
         count -= 1
+        entry.token.retire = nil
+        entry.token.open = nil
         if reason then
             local ok, err = pcall(entry.dispose, reason)
             if not ok then
@@ -18,26 +20,30 @@ local function new()
         return true
     end
 
+    local function isOpen() return not closed end
+
     local function add(key, dispose)
         if closed then return nil, "Closed" end
         assert(type(key) == "string" and key ~= "" and type(dispose) == "function")
         if live[key] then return nil, "Duplicate" end
         serial += 1
         local id = serial
-        live[key] = {id = id, dispose = dispose}
+        -- A retired lease must not keep the owner or sibling disposers alive.
+        local token = {retire = retire, open = isOpen}
+        live[key] = {id = id, dispose = dispose, token = token}
         count += 1
         local function active()
-            return not closed and live[key] ~= nil and live[key].id == id
+            return token.open ~= nil and token.open()
         end
         return table.freeze({
             active = active,
             finish = function()
                 if not active() then return false end
-                return retire(key, id, nil)
+                return token.retire(key, id, nil)
             end,
             cancel = function()
                 if not active() then return false end
-                return retire(key, id, "Cancelled")
+                return token.retire(key, id, "Cancelled")
             end,
         })
     end

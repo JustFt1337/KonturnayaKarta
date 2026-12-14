@@ -11,9 +11,11 @@ local function new(capacity)
 
     local function finish(job, outcome, detail)
         jobs[job.name] = nil
+        job.step, job.cancel = nil, nil
         local event = log.record(job.name, outcome, now, detail)
         if job.releases then
             for _, release in ipairs(job.releases) do release() end
+            job.releases = nil
         end
         return event
     end
@@ -31,15 +33,14 @@ local function new(capacity)
         assert(finite(priority) and (deadline == nil or finite(deadline)))
         if jobs[name] then return nil, "Duplicate" end
         order += 1
-        local id = order
-        jobs[name] = {
-            name = name, id = id, turn = id, priority = priority,
-            deadline = deadline, step = step, cancelled = false,
+        local job = {
+            name = name, turn = order, priority = priority,
+            deadline = deadline, step = step, cancelled = false, cancel = cancel,
         }
+        jobs[name] = job
         return function()
-            local current = jobs[name]
-            if not current or current.id ~= id then return false end
-            return cancel(current)
+            if not job.cancel then return false end
+            return job.cancel(job)
         end
     end
 
