@@ -1217,11 +1217,77 @@ function Profiles.read(schema, read, decode, name)
 	if not ok then return nil, "Cannot read file" end
 	return Profiles.decode(schema, decode, raw)
 end
+-- Embedded from KartaCore/src/Diagnostics.luau for the single-file distribution.
+Profiles.Diagnostics = (function()
+local function new(capacity)
+    assert(type(capacity) == "number" and capacity >= 1 and capacity % 1 == 0)
+    local counts = {Completed = 0, Skipped = 0, Cancelled = 0, Timeout = 0, Failed = 0}
+    local ring, sequence = {}, 0
+
+    local function record(name, outcome, at, detail)
+        assert(type(name) == "string" and counts[outcome] ~= nil)
+        assert(type(at) == "number" and math.abs(at) < math.huge)
+        assert(detail == nil or type(detail) == "string")
+        local slot = sequence % capacity + 1
+        sequence += 1
+        counts[outcome] += 1
+        ring[slot] = table.freeze({
+            id = sequence, name = name, outcome = outcome, at = at, detail = detail,
+        })
+        return ring[slot]
+    end
+
+    local function snapshot()
+        local events = {}
+        for i = math.max(0, sequence - capacity), sequence - 1 do
+            table.insert(events, ring[i % capacity + 1])
+        end
+        return {total = sequence, counts = table.clone(counts), events = events}
+    end
+
+    return table.freeze({record = record, snapshot = snapshot})
+end
+
+return table.freeze({new = new})
+end)()
+
+Profiles.log = Profiles.Diagnostics.new(40)
+Profiles.errors = Profiles.Diagnostics.new(10)
+function Profiles.record(action, name, err)
+	local source = action .. " · " .. tostring(name)
+	local at = os.clock()
+	Profiles.log.record(source, err and "Failed" or "Completed", at, err)
+	if err then
+		Profiles.errors.record(source, "Failed", at, err)
+		if Profiles.notify then Profiles.notify("Config Error", source .. " · " .. err) end
+	end
+	return err == nil
+end
+
+function Profiles.save(name, values, encode, write)
+	if not Profiles.defaults or not name then return Profiles.record("Save", name, "Profile not ready") end
+	local valid, reason = Profiles.validate(Profiles.defaults, values)
+	if not valid then return Profiles.record("Save", name, reason) end
+	local ok, raw = pcall(encode, values)
+	if not ok or type(raw) ~= "string" then return Profiles.record("Save", name, "Encoding failed") end
+	local written, result = pcall(write, "atlas/" .. name .. ".json", raw)
+	if not written or result == false then return Profiles.record("Save", name, "Write failed") end
+	return Profiles.record("Save", name)
+end
+
+function Profiles.status()
+	local stats = Profiles.log.snapshot()
+	return string.format("Profiles · %d OK · %d failed", stats.counts.Completed, stats.counts.Failed)
+end
 -- END PROFILE DATA
+
+function Profiles.encode(values)
+	return HttpService:JSONEncode(values)
+end
 
 local function saveConfig(cacheOnly)
 	if not cacheOnly then
-		writefile("atlas/" .. state.config .. ".json", HttpService:JSONEncode(cfg))
+		return Profiles.save(state.config, cfg, Profiles.encode, writefile)
 	else
 		writefile("atlascache-" .. localPlayer.Name .. ".json", HttpService:JSONEncode(cache))
 	end
@@ -67310,17 +67376,15 @@ if not isfolder("atlas") then
 	makefolder("atlas")
 end
 
-writefile("atlas/default.json", HttpService:JSONEncode(cfg))
-
 Profiles.defaults = deepCopy(cfg)
+Profiles.notify = ui.Notify
+Profiles.save("default", cfg, Profiles.encode, writefile)
 function Profiles.json(raw)
 	return HttpService:JSONDecode(raw)
 end
 function Profiles.load(name)
 	local values, err = Profiles.read(Profiles.defaults, readfile, Profiles.json, name)
-	if not values then
-		ui.Notify("Config Error", name .. " · " .. err)
-	end
+	Profiles.record("Read", name, err)
 	return values
 end
 
@@ -67330,14 +67394,14 @@ do
 	if isfile(pointer) then
 		local ok, file = pcall(readfile, pointer)
 		if ok and type(file) == "string" then name = Profiles.name("atlas/" .. file) end
-		if not name then ui.Notify("Config Error", "Invalid autoload file") end
+		if not name then Profiles.record("Autoload", "pointer", "Invalid autoload file") end
 	end
 	name = name or "Preset 1"
 	local values
 	if isfile("atlas/" .. name .. ".json") then
 		values = Profiles.load(name)
 	elseif name ~= "Preset 1" then
-		ui.Notify("Config Error", name .. " not found")
+		Profiles.record("Autoload", name, "File not found")
 		name = "Preset 1"
 		if isfile("atlas/Preset 1.json") then values = Profiles.load(name) end
 	end
@@ -70114,29 +70178,30 @@ which bees and get all 3 targets if
 				Settings.AddDropdown("Create Config", { "Default", "Blue", "Red" }, nil, function(presetType)
 					local fileName = Profiles.nextFile(isfile)
 
-					if presetType == "Default" then
-						writefile("atlas/" .. fileName, readfile("atlas/default.json"))
-					elseif presetType ~= "Blue" then
-						if presetType == "Red" then
-							writefile("atlas/" .. fileName, game:HttpGet(getUrl("configred.json")))
-						end
-					else
-						writefile("atlas/" .. fileName, game:HttpGet(getUrl("configblue.json")))
+					local name = Profiles.name("atlas/" .. fileName)
+					local values = Profiles.defaults
+					if presetType ~= "Default" then
+						local ok, raw = pcall(function()
+							return game:HttpGet(getUrl(presetType == "Red" and "configred.json" or "configblue.json"))
+						end)
+						if not ok then Profiles.record("Create", name, "Preset unavailable") return end
+						local err
+						values, err = Profiles.decode(Profiles.defaults, Profiles.json, raw)
+						if not values then Profiles.record("Create", name, err) return end
 					end
+					if not Profiles.save(name, values, Profiles.encode, writefile) then return end
 
-					ui.Notify("Config", "Created config " .. string.gsub(fileName, "%.json$", ""))
-					local add = configDropdown.Add
-					local baseName = string.gsub(fileName, "%.json$", "")
-					add(baseName)
+					ui.Notify("Config", "Created config " .. name)
+					configDropdown.Add(name)
 				end)
 
 				Settings.AddTextBox("Import Config", function(configJson)
 					if configJson == "" or not string.find(configJson, "{") or not string.find(configJson, "}") then
-						ui.Notify("Config", "Invalid config data")
+						Profiles.record("Import", "JSON", "Invalid config data")
 					else
 						local result, err = Profiles.decode(Profiles.defaults, Profiles.json, configJson)
 						if not result then
-							ui.Notify("Config Error", err)
+							Profiles.record("Import", "JSON", err)
 							return
 						end
 
@@ -70150,9 +70215,7 @@ which bees and get all 3 targets if
 							result.toys.discardselect = nil
 						end
 
-						local valid, reason = Profiles.validate(Profiles.defaults, result)
-						if not valid then ui.Notify("Config Error", reason) return end
-						writefile("atlas/" .. fileName, HttpService:JSONEncode(result))
+						if not Profiles.save(Profiles.name("atlas/" .. fileName), result, Profiles.encode, writefile) then return end
 						local baseName = Profiles.name("atlas/" .. fileName)
 						configDropdown.Add(baseName)
 						ui.Notify("Config", "Imported config as " .. baseName)
@@ -70174,11 +70237,11 @@ which bees and get all 3 targets if
 
 					local result, err = Profiles.decode(Profiles.defaults, Profiles.json, configJson)
 					if not result then
-						ui.Notify("Config Error", configName .. " · " .. err)
+						Profiles.record("Built-in", configName, err)
 						return
 					end
 
-					writefile("atlas/" .. configName .. ".json", HttpService:JSONEncode(result))
+					if not Profiles.save(configName, result, Profiles.encode, writefile) then return end
 					writefile("atlas-" .. localPlayer.Name .. ".json", configName .. ".json")
 					ui.Notify("Config", "Loading " .. configName)
 					task.wait(0.1)
@@ -70223,6 +70286,22 @@ which bees and get all 3 targets if
 			do
 				local debug_ = controls.debug
 				local Debug = debug_.AddFolder("Debug")
+				local cursor = 0
+				Debug.AddButton("Profile Status", function()
+					local events = Profiles.log.snapshot().events
+					local last = events[#events]
+					ui.Notify(Profiles.status(), last and last.name .. " · " .. last.outcome or "No events")
+				end)
+				Debug.AddButton("Profile Error History", function()
+					local errors = Profiles.errors.snapshot().events
+					if #errors == 0 then ui.Notify("Profiles", "No errors") return end
+					local entry = errors[#errors]
+					for i = #errors, 1, -1 do
+						if errors[i].id < cursor then entry = errors[i] break end
+					end
+					cursor = entry.id
+					ui.Notify("Error #" .. cursor, entry.name .. " · " .. entry.detail)
+				end)
 				local antiLagFolder = debug_.AddFolder("Anti Lag", true)
 				local antiLagSwitches = {}
 				local originalAntiLagAddSwitch = antiLagFolder.AddSwitch

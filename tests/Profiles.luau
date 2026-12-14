@@ -32,3 +32,23 @@ assert(not Profiles.decode(schema, function() return schema end, "[]"))
 assert(decode({misc = {anonymous = false}, toys = {route = {"a"}}}))
 assert(not schema.misc.anonymous and schema.toys.route == false)
 print("Profile validation OK")
+
+Profiles.defaults = schema
+local writes = 0
+local function write(path, raw)
+	assert(path == "atlas/Test.json" and raw == "{}")
+	writes += 1
+end
+local function encode() return "{}" end
+assert(not Profiles.save("Test", {misc = 1}, encode, write))
+assert(not Profiles.save("Test", schema, error, write))
+assert(not Profiles.save("Test", schema, encode, error))
+assert(not Profiles.save("Test", schema, encode, function() return false end))
+assert(writes == 0)
+for i = 1, 45 do assert(Profiles.save("Test", schema, encode, write)) end
+local stats = Profiles.log.snapshot()
+assert(writes == 45 and stats.total == 49 and #stats.events == 40)
+assert(stats.counts.Failed == 4 and stats.counts.Completed == 45)
+assert(Profiles.errors.snapshot().events[4].detail == "Write failed")
+assert(Profiles.status() == "Profiles · 45 OK · 4 failed")
+print("Profile persistence and diagnostics OK")

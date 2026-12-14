@@ -9,6 +9,8 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 source = (root / "release").read_text(encoding="utf-8")
 body = source.split("-- BEGIN PROFILE DATA\n", 1)[1].split("-- END PROFILE DATA", 1)[0]
+diagnostics = (root / "KartaCore/src/Diagnostics.luau").read_text(encoding="utf-8").strip()
+assert diagnostics in body, "Refresh the embedded KartaCore Diagnostics module"
 spec = (root / "tests/Profiles.luau").read_text(encoding="utf-8")
 # Data literals only. Never execute the source of a preset.
 def literal(value):
