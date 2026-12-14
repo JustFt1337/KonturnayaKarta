@@ -84,6 +84,86 @@ local function new(capacity, options)
         age.remove(job)
     end
 
+    -- Per-queue FIFO reservations. No handler can extend its set while holding it.
+    local tails, events = {}, {}
+    metrics.conflicts, metrics.maxBlocked = 0, 0
+    local function woke(job)
+        if job.blockedAt then
+            metrics.maxBlocked = math.max(metrics.maxBlocked, now - job.blockedAt)
+            job.blockedAt = nil
+        end
+    end
+
+    local function activate(job)
+        if job.event then return end
+        if job.keys and not job.links then
+            job.links, job.blockers = {}, 0
+            for _, key in ipairs(job.keys) do
+                local prev = tails[key]
+                local link = {job=job, prev=prev}
+                job.links[key], tails[key] = link, link
+                if prev then
+                    prev.next = link
+                    job.blockers += 1
+                end
+            end
+            if job.blockers > 0 then
+                metrics.conflicts += 1
+                job.blockedAt = now
+                return
+            end
+        end
+        admit(job)
+    end
+
+    local function release(job)
+        woke(job)
+        if job.event then
+            local set = events[job.event]
+            set[job] = nil
+            if not next(set) then events[job.event] = nil end
+            job.event = nil
+        end
+        if not job.links then return end
+        for key, link in pairs(job.links) do
+            local prev, after = link.prev, link.next
+            if prev then prev.next = after end
+            if not after then
+                tails[key] = prev
+            else
+                after.prev = prev
+                if not prev then
+                    local waiter = after.job
+                    waiter.blockers -= 1
+                    if waiter.blockers == 0 and not closed and (not waiter.deadline or waiter.deadline > now) then
+                        woke(waiter)
+                        admit(waiter)
+                    end
+                end
+            end
+        end
+        job.links, job.blockers = nil, nil
+    end
+
+    -- One-shot broadcast to existing registrations only. No polling and no buffered signals.
+    local function signal(name)
+        assert(type(name) == "string" and name ~= "")
+        local set = events[name]
+        if closed or not set then return 0 end
+        events[name] = nil
+        local list = {}
+        for job in pairs(set) do table.insert(list, job) end
+        table.sort(list, older)
+        for _, job in ipairs(list) do
+            job.event = nil
+            woke(job)
+            if not job.timerIndex then
+                if running then timers.add(job) else activate(job) end
+            end
+        end
+        return #list
+    end
+
     local function report(job, outcome, detail)
         return log.record(job.name, outcome, now, detail, math.max(0, now - job.due), job.duration)
     end
@@ -92,6 +172,8 @@ local function new(capacity, options)
         if job.timerIndex then timers.remove(job) end
         if job.deadline then deadlines.remove(job) end
         detach(job)
+        if job.keys or job.event then release(job) end
+        job.registration, job.execution, job.keys = nil, nil, nil
         size -= 1
         jobs[job.name] = nil
         job.step, job.cancel, job.handle = nil, nil, nil
@@ -127,6 +209,22 @@ local function new(capacity, options)
         assert(finite(delay) and delay >= 0 and finite(now + delay))
         assert(interval == nil or (finite(interval) and interval > 0))
         assert(p.group == nil or type(p.group) == "string")
+        assert(p.waitFor == nil or (type(p.waitFor) == "string" and p.waitFor ~= ""))
+        assert(p.context == nil or type(p.context) == "boolean")
+        local keys
+        if p.resources then
+            assert(type(p.resources) == "table")
+            local seen = {}
+            keys = {}
+            for i, key in pairs(p.resources) do
+                assert(type(i) == "number" and i >= 1 and i % 1 == 0)
+                assert(type(key) == "string" and key ~= "" and not seen[key])
+                seen[key] = true
+                table.insert(keys, key)
+            end
+            for i=1,#keys do assert(p.resources[i] ~= nil) end
+            assert(#keys > 0)
+        end
         local old = jobs[name]
         if old then
             if p.coalesce and old.merge and old.group == p.group and not old.cancelled then
@@ -146,7 +244,14 @@ local function new(capacity, options)
             deadline = deadline, step = step, cancelled = false, cancel = cancel,
         }
         jobs[name] = job
-        if not running and delay == 0 then admit(job) else timers.add(job) end
+        if p.context then job.registration = {} end
+        if keys then job.keys = keys end
+        if p.waitFor then
+            local set = events[p.waitFor] or {}
+            events[p.waitFor], set[job] = set, true
+            job.event, job.blockedAt = p.waitFor, now
+        end
+        if not running and delay == 0 then activate(job) else timers.add(job) end
         if deadline then deadlines.add(job) end
         job.handle = function(reason)
             if not job.cancel then return false end
@@ -177,13 +282,24 @@ local function new(capacity, options)
         local started = clock()
         local function cancelled() return job.cancelled end
         local ok, status, detail
+        local context
+        if job.registration then
+            job.execution = job.execution or {}
+            context = table.freeze({registration=job.registration, execution=job.execution, step={}})
+        end
         if stopAt then
             local open = true
             local function shouldYield()
                 return not open or job.cancelled or clock() >= stopAt
             end
-            ok, status, detail = pcall(job.step, now, cancelled, shouldYield)
+            if context then
+                ok, status, detail = pcall(job.step, now, cancelled, shouldYield, context)
+            else
+                ok, status, detail = pcall(job.step, now, cancelled, shouldYield)
+            end
             open = false
+        elseif context then
+            ok, status, detail = pcall(job.step, now, cancelled, nil, context)
         else
             ok, status, detail = pcall(job.step, now, cancelled)
         end
@@ -209,6 +325,8 @@ local function new(capacity, options)
             status, detail = "Failed", "invalid step result"
         end
         if not job.cancelled and (job.interval or job.again) then
+            if job.keys then release(job) end
+            if job.registration then job.execution = nil end
             local event = report(job, status, detail)
             order += 1
             job.turn, job.due = order, now + (job.interval or 0)
@@ -243,7 +361,7 @@ local function new(capacity, options)
             t = timers.first()
             if t and t.due <= now then
                 timers.remove(t)
-                if not t.deadline or t.deadline > now then admit(t) end
+                if not t.deadline or t.deadline > now then activate(t) end
                 count += 1
             end
         end
@@ -299,15 +417,28 @@ local function new(capacity, options)
     end
 
     local function snapshot()
-        local names = {}
-        for _, job in ipairs(ordered()) do table.insert(names, job.name) end
+        local names, owners, waiting = {}, {}, {}
+        for _, job in ipairs(ordered()) do
+            table.insert(names, job.name)
+            if job.links and job.blockers == 0 then
+                for key in pairs(job.links) do owners[key] = job.name end
+            end
+            if job.blockedAt then
+                local behind = {}
+                for key, link in pairs(job.links or {}) do
+                    if link.prev then behind[key] = link.prev.job.name end
+                end
+                waiting[job.name] = {seconds=now-job.blockedAt, event=job.event, behind=behind}
+            end
+        end
         return {
+            owners = owners, waiting = waiting,
             closed = closed, now = now, active = names, size = size, metrics = table.clone(metrics),
             running = running and running.name, log = log.snapshot(),
         }
     end
 
-    return table.freeze({enqueue = enqueue, tick = tick, frame = frame, cancelGroup = cancelGroup,
+    return table.freeze({enqueue = enqueue, tick = tick, frame = frame, signal = signal, cancelGroup = cancelGroup,
         close = close, snapshot = snapshot})
 end
 
