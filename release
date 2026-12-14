@@ -1119,19 +1119,38 @@ gameApi.CanBuy = function(api, item, costs, v29)
 	return true
 end
 
-local mergeTable
+-- BEGIN PROFILE DATA
+local Profiles = {}
 
-mergeTable = function(target, source)
-	for k, value in pairs(target) do
-		if type(value) ~= "table" or type(source[k]) ~= "table" then
-			if source[k] ~= nil then
-				target[k] = source[k]
-			end
-		elseif next(source[k]) ~= nil then
-			mergeTable(value, source[k])
+function Profiles.name(path)
+	local name = string.match(path, "^atlas/(.+)%.json$")
+	if name and not name:find("[/\\]") and name:lower() ~= "default" then return name end
+end
+
+function Profiles.renameAllowed(old, name)
+	return #name > 0 and #name <= 50 and not name:find('[%c/\\:*?"<>|]')
+		and not name:match("^%s") and not name:match("[%.%s]$")
+		and name:lower() ~= "default" and name:lower() ~= old:lower()
+end
+
+function Profiles.nextFile(exists)
+	local i = 1
+	while exists("atlas/Preset " .. i .. ".json") do i += 1 end
+	return "Preset " .. i .. ".json"
+end
+
+function Profiles.confirmation()
+	local pending, untilTime
+	return function(name, time)
+		if name and name == pending and time < untilTime then
+			pending = nil
+			return true
 		end
+		pending, untilTime = name, time and time + 5
+		return false
 	end
 end
+-- END PROFILE DATA
 
 local function saveConfig(cacheOnly)
 	if not cacheOnly then
@@ -69883,9 +69902,10 @@ which bees and get all 3 targets if
 
 				Movement.Toggle(true)
 				local config2 = state.config
-				local now = nil
+				local confirmDelete = Profiles.confirmation()
 
 				local configDropdown = Settings.AddDropdown("Selected Config", nil, nil, function(n)
+					confirmDelete()
 					config2 = n
 				end)
 
@@ -69894,11 +69914,8 @@ which bees and get all 3 targets if
 				for _, configPath in ipairs(listfiles("atlas")) do
 					local normalizedPath = string.gsub(configPath, "\\", "/")
 
-					if not (normalizedPath == "atlas/default.json" or normalizedPath == "atlas/default.json" or not string.find(normalizedPath, ".json")) then
-						local add = configDropdown.Add
-						local configName = string.gsub(string.gsub(normalizedPath, "atlas/", ""), ".json", "")
-						add(configName)
-					end
+					local name = Profiles.name(normalizedPath)
+					if name then configDropdown.Add(name) end
 				end
 
 				Settings.AddTextBox("Autoload For Username", function(username)
@@ -69911,15 +69928,14 @@ which bees and get all 3 targets if
 				end, nil, nil, { Clear = true, Size = 200 })
 
 				Settings.AddTextBox("Rename Config", function(config3)
-					if config3 == "" or string.lower(config3) == "default" then
-						ui.Notify("Config", "Invalid config name")
-					elseif string.len(config3) > 50 then
-						ui.Notify("Config", "Config name too long")
+					if not Profiles.renameAllowed(config2, config3) then
+						ui.Notify("Config", "Choose a different valid name (1-50 characters)")
+					elseif isfile("atlas/" .. config3 .. ".json") then
+						ui.Notify("Config", "Name already in use")
 					elseif not isfile("atlas/" .. config2 .. ".json") then
 						ui.Notify("Config", "Config not found")
 					else
-						configDropdown.Remove(config2)
-						configDropdown.Add(config3)
+						confirmDelete()
 						writefile("atlas/" .. config3 .. ".json", readfile("atlas/" .. config2 .. ".json"))
 						delfile("atlas/" .. config2 .. ".json")
 
@@ -69928,6 +69944,8 @@ which bees and get all 3 targets if
 							writefile("atlas-" .. localPlayer.Name .. ".json", config3 .. ".json")
 						end
 
+						configDropdown.Remove(config2)
+						configDropdown.Add(config3)
 						config2 = config3
 						configDropdown.SetValue(config3)
 						ui.Notify("Config", "Renamed config to " .. config3)
@@ -69958,14 +69976,15 @@ which bees and get all 3 targets if
 					if not isfile("atlas/" .. config2 .. ".json") then
 						ui.Notify("Config", "Config not found")
 					elseif state.config ~= config2 then
-						if not now or os.clock() - now > 5 then
-							now = os.clock()
+						if not confirmDelete(config2, os.clock()) then
 							ui.Notify("Config Warning", "Are you sure you want to delete\nconfig " .. config2 .. "?")
 						else
-							configDropdown.Remove(config2)
-							configDropdown.SetValue(state.config)
-							delfile("atlas/" .. config2 .. ".json")
-							ui.Notify("Config", "Deleted config " .. config2)
+							local deleted = config2
+							delfile("atlas/" .. deleted .. ".json")
+							config2 = state.config
+							configDropdown.Remove(deleted)
+							configDropdown.SetValue(config2)
+							ui.Notify("Config", "Deleted config " .. deleted)
 						end
 					else
 						ui.Notify("Config", "Cannot delete currently loaded config")
@@ -69985,13 +70004,7 @@ which bees and get all 3 targets if
 				Settings.AddHorizontalAlignment(10)
 
 				Settings.AddDropdown("Create Config", { "Default", "Blue", "Red" }, nil, function(presetType)
-					local fileName = "Preset 1.json"
-
-					while isfile("atlas/" .. fileName) do
-						fileName = string.gsub(fileName, "%d", function(n)
-							return tonumber(n) + 1
-						end)
-					end
+					local fileName = Profiles.nextFile(isfile)
 
 					if presetType == "Default" then
 						writefile("atlas/" .. fileName, readfile("atlas/default.json"))
@@ -70003,9 +70016,9 @@ which bees and get all 3 targets if
 						writefile("atlas/" .. fileName, game:HttpGet(getUrl("configblue.json")))
 					end
 
-					ui.Notify("Config", "Created config " .. string.gsub(fileName, ".json", ""))
+					ui.Notify("Config", "Created config " .. string.gsub(fileName, "%.json$", ""))
 					local add = configDropdown.Add
-					local baseName = string.gsub(fileName, ".json", "")
+					local baseName = string.gsub(fileName, "%.json$", "")
 					add(baseName)
 				end)
 
@@ -70021,13 +70034,7 @@ which bees and get all 3 targets if
 							return
 						end
 
-						local fileName = "Preset 1.json"
-
-						while isfile("atlas/" .. fileName) do
-							fileName = string.gsub(fileName, "%d", function(n)
-								return tonumber(n) + 1
-							end)
-						end
+						local fileName = Profiles.nextFile(isfile)
 
 						result.webhook = nil
 						result.detected = nil
@@ -70040,11 +70047,10 @@ which bees and get all 3 targets if
 							result.toys.discardselect = nil
 						end
 
-						local add = configDropdown.Add
-						local baseName = string.gsub(fileName, ".json", "")
-						add(baseName)
 						writefile("atlas/" .. fileName, HttpService:JSONEncode(result))
-						ui.Notify("Config", "Imported config as " .. string.gsub(fileName, ".json", ""))
+						local baseName = Profiles.name("atlas/" .. fileName)
+						configDropdown.Add(baseName)
+						ui.Notify("Config", "Imported config as " .. baseName)
 					end
 				end, nil, nil, { Clear = true, Size = 200 })
 
