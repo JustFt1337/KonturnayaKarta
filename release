@@ -8324,64 +8324,65 @@ end
 
 return table.freeze({new = new})
 end)()
-local function newLocalServices(heartbeat, status, current)
+local function newLocalServices(heartbeat, status, current, clock)
 	local queue
 	local lifecycle = Lifecycle.new(function(add)
-		local q = Scheduler.new(32)
+		local q = Scheduler.new(32, {
+			maxJobs = 256, maxSteps = 8, maxSeconds = 0.002, fairEvery = 4, clock = clock,
+		})
 		queue = q
 		assert(add("queue", q.close))
-		local time, elapsed, frames = 0, 0, 0
-		local view, ticket, due, cancelRefresh
-		local connection
+		local time, sampled, frames = 0, 0, 0
+		assert(q.enqueue("UIStatus", 2, nil, function(now)
+			local fps = math.floor(frames / (now - sampled) + 0.5)
+			frames, sampled = 0, now
+			status(fps)
+			return "Completed"
+		end, {delay = 1, interval = 1, group = "host"}))
+
+		local connection, pageLease, view, ticket
 		local lease = assert(add("heartbeat", function()
 			if connection then connection:Disconnect() end
 		end))
+		local function bindPage(active)
+			if pageLease then
+				pageLease.cancel()
+				pageLease = nil
+			end
+			view, ticket = nil, nil
+			if not active then return end
+			local stamp = active.ticket
+			local cancel, reason = q.enqueue(active.refreshName, 1, nil, function()
+				if current() ~= active or active.disposed or active.ticket ~= stamp then
+					return "Skipped", "View changed"
+				end
+				active.refreshLocal()
+				return "Completed"
+			end, {delay = active.refreshPeriod, interval = active.refreshPeriod, group = "view"})
+			if not cancel then
+				-- Retry on the next heartbeat after the queue has drained.
+				if reason ~= "Full" then warn("Page registration: " .. reason) end
+				return
+			end
+			pageLease = assert(add("page", function(reason)
+				q.cancelGroup("view", reason == "Closed" and "Shutdown" or "View changed")
+			end))
+			view, ticket = active, stamp
+		end
 		connection = heartbeat:Connect(function(dt)
-			-- A disconnected signal may already have scheduled this invocation.
 			if not lease.active() then return end
 			time += dt
-			elapsed += dt
 			frames += 1
-			if elapsed >= 1 then
-				local fps = math.floor(frames / elapsed + 0.5)
-				frames, elapsed = 0, 0
-				q.enqueue("UIStatus", 2, time + 1, function()
-					status(fps)
-					return "Completed"
-				end)
-			end
-			-- A cached page gets a new ticket even when reopened between frames.
 			local active = current and current()
 			if active and (active.disposed or not active.refreshLocal) then active = nil end
-			if active ~= view or (active and active.ticket ~= ticket) then
-				if cancelRefresh then cancelRefresh() end
-				cancelRefresh = nil
-				view, ticket = active, active and active.ticket
-				due = active and time - dt + active.refreshPeriod
-			end
-			if view and time >= due then
-				local target, stamp = view, ticket
-				due = time + target.refreshPeriod
-				local cancel = q.enqueue(target.refreshName, 1, due, function()
-					if current() ~= target or target.disposed or target.ticket ~= stamp then
-						return "Skipped", "View changed"
-					end
-					target.refreshLocal()
-					return "Completed"
-				end)
-				if cancel then cancelRefresh = cancel end
-			end
-			local event = q.tick(time)
-			-- At <= 1 FPS every frame has a status job. Give the visible page
-			-- one bounded turn as well, unless the first step stopped this run.
-			if dt >= 1 and view and event and event.name == "UIStatus" and lease.active() then
-				q.tick(time)
-			end
+			if active ~= view or (active and active.ticket ~= ticket) then bindPage(active) end
+			q.frame(time)
 		end)
 	end)
 	return table.freeze({
 		start = lifecycle.start, stop = lifecycle.stop, destroy = lifecycle.destroy,
 		restart = function()
+			if queue and queue.snapshot().running then return false, "Busy" end
 			local ok, reason = lifecycle.stop()
 			if not ok then return false, reason end
 			return lifecycle.start()
@@ -70798,9 +70799,18 @@ which bees and get all 3 targets if
 					local q = state.queue
 					if not q then ui.Notify("Scheduler", state.state) return end
 					local counts = q.log.counts
-					ui.Notify(string.format("%s #%d · %d resources · %d queued", state.state, state.run, state.live, #q.active),
+					ui.Notify(string.format("%s #%d · %d resources · %d registered", state.state, state.run, state.live, #q.active),
 						string.format("%d OK · %d failed · %d timeout · %d cancelled · %d skipped",
 							counts.Completed, counts.Failed, counts.Timeout, counts.Cancelled, counts.Skipped))
+				end)
+				Debug.AddButton("Scheduler Budget", function()
+					local q = services.snapshot().queue
+					if not q then return end
+					local m = q.metrics
+					ui.Notify(string.format("Peak %d · %d merged · %d rejected (%s)", m.peak, m.coalesced,
+						m.rejected, m.lastRejection or "none"),
+						string.format("%.2f ms total · %.1f ms max wait · %d time / %d step stops",
+							m.duration * 1000, m.maxWait * 1000, m.timeStops, m.stepStops))
 				end)
 				Debug.AddButton("Last Scheduler Issue", function()
 					local q = services.snapshot().queue

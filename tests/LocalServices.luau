@@ -10,11 +10,13 @@ function signal:Connect(fn)
 	end}
 end
 
-local hits = 0
+local hits, restartReason = 0, nil
 local service
 service = newLocalServices(signal, function(fps)
 	hits += 1
 	if hits == 1 then
+		local restarted, reason = service.restart()
+		restartReason = not restarted and reason
 		assert(fps == 4)
 		error("sample failed")
 	elseif hits == 3 then
@@ -31,7 +33,7 @@ signal.fail = false
 assert(service.start() and not service.start())
 assert(service.snapshot().live == 2 and signal.live == 1)
 for _ = 1,4 do signal.fire(0.25) end
-assert(service.snapshot().queue.log.counts.Failed == 1)
+assert(restartReason == "Busy" and service.snapshot().queue.log.counts.Failed == 1)
 signal.fire(1)
 assert(service.snapshot().queue.log.counts.Completed == 1)
 local stale = signal.fire
@@ -59,44 +61,39 @@ local renders, samples = 0, 0
 local page = {refreshName = "Overview", refreshPeriod = 0.5, ticket = 1}
 local current = page
 function page.refreshLocal() renders += 1 end
-local pages = newLocalServices(signal, function() samples += 1 end, function() return current end)
+local pages = newLocalServices(signal, function() samples += 1 end, function() return current end, function() return 0 end)
 assert(pages.start())
 signal.fire(0.5)
-assert(renders == 1)
 signal.fire(0.5)
-assert(samples == 1 and renders == 1 and pages.snapshot().queue.active[1] == "Overview")
+assert(renders == 2 and samples == 1 and pages.snapshot().live == 3)
 page.ticket += 2
 signal.fire(0.1)
-assert(renders == 1 and pages.snapshot().queue.log.counts.Cancelled == 1)
+local changed = pages.snapshot().queue.log
+assert(renders == 2 and changed.events[#changed.events].detail == "View changed")
 signal.fire(0.4)
-assert(renders == 2)
-signal.fire(0.5)
-signal.fire(0.55)
-assert(renders == 2 and pages.snapshot().queue.log.counts.Timeout == 1)
+assert(renders == 3)
 current = {refreshName = "FieldStats", refreshPeriod = 1, ticket = 1,
 	refreshLocal = function() error("bad stats") end}
 signal.fire(0.5)
 signal.fire(0.5)
 assert(pages.snapshot().queue.log.counts.Failed == 1)
 current.refreshLocal = function() renders += 1 end
-signal.fire(0.5)
-signal.fire(0.5)
-assert(renders == 3)
+signal.fire(4)
+assert(renders == 4) -- no catch-up burst
 current.disposed = true
 signal.fire(1)
-assert(renders == 3)
+assert(renders == 4 and pages.snapshot().live == 2 and pages.snapshot().queue.size == 1)
 current = page
 signal.fire(0.5)
-signal.fire(0.5)
-assert(#pages.snapshot().queue.active == 1)
+assert(pages.snapshot().queue.size == 2)
 local old = signal.fire
 assert(pages.stop() and #pages.snapshot().queue.active == 0)
 assert(pages.start())
 old(1)
-assert(renders == 4)
+assert(renders == 5)
 signal.fire(0.5)
-assert(renders == 5 and pages.destroy() and signal.live == 0)
-print("Local services: priority, expiry, ticket change, disposal and recovery OK")
+assert(renders == 6 and pages.destroy() and signal.live == 0)
+print("Local services: periodic cadence, ticket change, disposal and recovery OK")
 
 -- Exercise the release binding and actual Debug actions with synthetic signals.
 local ui = {window = {current = nil}}
@@ -113,6 +110,8 @@ ui.window.current = {refreshName = "Overview", refreshPeriod = 0.5, ticket = 2,
 signal.fire(0.5)
 actions["Scheduler Status"]()
 assert(title:find("Running #1") and detail:find("1 failed"))
+actions["Scheduler Budget"]()
+assert(title:find("Peak 2") and detail:find("max wait"))
 actions["Last Scheduler Issue"]()
 assert(title:find("Overview") and detail:find("synthetic"))
 local late = signal.fire
@@ -159,3 +158,15 @@ for _ = 1, 5 do signal.fire(1) end
 assert(slowFrames == 5 and slowDraws == 5, "status starved visible page")
 assert(slow.destroy() and signal.live == 0)
 print("Local services: no starvation at one frame per second OK")
+
+local sampleCount, paintCount = 0, 0
+local varied = {ticket = 1, refreshPeriod = 0.5, refreshName = "Overview",
+	refreshLocal = function() paintCount += 1 end}
+local unstable = newLocalServices(signal, function() sampleCount += 1 end, function() return varied end, function() return 0 end)
+assert(unstable.start())
+for _ = 1, 50 do
+	for _, dt in {0.125, 0.125, 0.25, 0.5, 2.5} do signal.fire(dt) end
+end
+assert(sampleCount == 100 and paintCount == 150)
+assert(unstable.snapshot().queue.size == 2 and unstable.destroy())
+print("Local services: irregular frame cadence OK")
