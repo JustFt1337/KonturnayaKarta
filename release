@@ -8263,6 +8263,11 @@ local function newLocalServices(heartbeat, status, current)
 	end)
 	return table.freeze({
 		start = lifecycle.start, stop = lifecycle.stop, destroy = lifecycle.destroy,
+		restart = function()
+			local ok, reason = lifecycle.stop()
+			if not ok then return false, reason end
+			return lifecycle.start()
+		end,
 		snapshot = function()
 			local state = lifecycle.snapshot()
 			state.queue = queue and queue.snapshot()
@@ -8330,6 +8335,7 @@ return function(api, logger)
 		end
 		return Vector2.zero, Vector2.zero
 	end
+	-- BEGIN SERVICE BINDING
 	api.services = newLocalServices(RunService.Heartbeat, function(fps)
 		local ok, ping = pcall(function() return localPlayer:GetNetworkPing() end)
 		local location = currentFieldName and ("  |  " .. currentFieldName) or ""
@@ -8338,6 +8344,7 @@ return function(api, logger)
 		local w = api.window
 		return w and not w.dead and w.current or nil
 	end)
+	-- END SERVICE BINDING
 	local mount = api.Mount
 	function api.Mount()
 		local w = mount()
@@ -70666,6 +70673,35 @@ which bees and get all 3 targets if
 			do
 				local debug_ = controls.debug
 				local Debug = debug_.AddFolder("Debug")
+				-- BEGIN SERVICE DEBUG
+				local services = ui.services
+				Debug.AddButton("Scheduler Status", function()
+					local state = services.snapshot()
+					local q = state.queue
+					if not q then ui.Notify("Scheduler", state.state) return end
+					local counts = q.log.counts
+					ui.Notify(string.format("%s #%d · %d resources · %d queued", state.state, state.run, state.live, #q.active),
+						string.format("%d OK · %d failed · %d timeout · %d cancelled · %d skipped",
+							counts.Completed, counts.Failed, counts.Timeout, counts.Cancelled, counts.Skipped))
+				end)
+				Debug.AddButton("Last Scheduler Issue", function()
+					local q = services.snapshot().queue
+					local events = q and q.log.events or {}
+					for i = #events, 1, -1 do
+						local event = events[i]
+						if event.outcome == "Failed" or event.outcome == "Timeout" then
+							ui.Notify(event.name .. " · " .. event.outcome,
+								string.format("%.1fs · %s", event.at, string.sub(event.detail or "Deadline reached", 1, 84)))
+							return
+						end
+					end
+					ui.Notify("Scheduler", "No errors or timeouts in recent events")
+				end)
+				Debug.AddButton("Restart Local Services", function()
+					local ok, reason = services.restart()
+					ui.Notify("Scheduler", ok and "Local services restarted" or reason)
+				end)
+				-- END SERVICE DEBUG
 				local cursor = 0
 				Debug.AddButton("Profile Status", function()
 					local events = Profiles.log.snapshot().events

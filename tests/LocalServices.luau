@@ -96,3 +96,32 @@ assert(renders == 3)
 signal.fire(0.5)
 assert(renders == 4 and pages.destroy() and signal.live == 0)
 print("Local services: priority, expiry, ticket change, disposal and recovery OK")
+
+-- Exercise the release binding and actual Debug actions with synthetic signals.
+local ui = {window = {current = nil}}
+local actions, title, detail = {}
+function ui.Notify(a, b) title, detail = a, b end
+local debugFolder = {AddButton = function(label, fn) actions[label] = fn end}
+bindBINDING(ui, {Heartbeat = signal}, {GetNetworkPing = function() return 0.042 end})
+bindDEBUG(ui, nil, nil, ui, debugFolder)
+assert(ui.services.start())
+signal.fire(1)
+assert(ui.status:find("42 ms", 1, true))
+ui.window.current = {refreshName = "Overview", refreshPeriod = 0.5, ticket = 2,
+	refreshLocal = function() error("synthetic", 0) end}
+signal.fire(0.5)
+actions["Scheduler Status"]()
+assert(title:find("Running #1") and detail:find("1 failed"))
+actions["Last Scheduler Issue"]()
+assert(title:find("Overview") and detail:find("synthetic"))
+local late = signal.fire
+actions["Restart Local Services"]()
+assert(signal.live == 1 and ui.services.snapshot().run == 2)
+late(1)
+assert(ui.services.snapshot().queue.log.total == 0)
+ui.window.dead = true
+signal.fire(0.5)
+assert(ui.services.snapshot().queue.log.total == 0)
+assert(ui.services.destroy())
+assert(not ui.services.restart() and signal.live == 0)
+print("Local services: release binding, status, issue and restart actions OK")

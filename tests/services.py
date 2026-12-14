@@ -16,6 +16,9 @@ for module in ("Diagnostics", "Registry", "Lifecycle", "Scheduler"):
         prefix = "local Profiles = {Diagnostics = (function()\n" + code + "\nend)()}\n"
     else:
         assert f"local {module} = (function()\n{code}\nend)()" in body, module
+for section in ("BINDING", "DEBUG"):
+    code = source.split(f"-- BEGIN SERVICE {section}\n", 1)[1].split(f"-- END SERVICE {section}", 1)[0]
+    body += f"\nlocal function bind{section}(api, RunService, localPlayer, ui, Debug)\n{code}\nend\n"
 spec = (root / "tests/LocalServices.luau").read_text(encoding="utf-8")
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "services.luau"
