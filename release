@@ -4093,17 +4093,22 @@ local Widgets = (function()
 					child.Interactable = false
 				end
 			end
-			local close = make(
-				"TextButton",
-				layer,
-				{ Text = "", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, AutoButtonColor = false }
-			)
-			close.Activated:Connect(function()
-				if w.popup == layer then
-					w:Close()
-				end
-			end)
 			local x, y = (w.W - width) / 2, (w.H - height) / 2
+			-- Never put a dismiss button under sliders or other controls inside the panel.
+			local function outside(left, top, a, h)
+				if a <= 0 or h <= 0 then return end
+				local close = make("TextButton", layer, {
+					Text = "", Position = O(left, top), Size = O(a, h),
+					BackgroundTransparency = 1, AutoButtonColor = false, Selectable = false,
+				})
+				close.Activated:Connect(function()
+					if w.popup == layer and not w.drag then w:Close() end
+				end)
+			end
+			outside(0, 0, w.W, y)
+			outside(0, y + height, w.W, y)
+			outside(0, y, x, height)
+			outside(x + width, y, x, height)
 			local p = w:glass(layer, x, y + 12, width, height, 22, "Glass", "Panel", 0)
 			p.Active = true
 			w:animate(layer, { GroupTransparency = 0 }, "Fast")
@@ -6913,6 +6918,7 @@ local redGuide = {
 function E.cogHeader(api,bar,width,tier,i)
 	local w,cfg = api.window,api.env.config.amulet
 	local colors = {"D1936E","B7CAD6","F3C750","65D7FD","B79AF5"}
+	if i==1 and api.env.prepareAmulets then api.env.prepareAmulets() end
 	local asset=api.env.image and api.env.image("amulet",tier.." Cog Amulet")
 	if asset then
 		w:Thumbnail(bar,asset,8,5,32,tier:sub(1,1))
@@ -6943,6 +6949,8 @@ function E.cogStats(api,sc,y,a,tier)
 	local start = y
 	local preset = api.env.config.rbc.preset
 	local compact = a < 540
+	-- Limit how many rows (labels, toggles, sliders and listeners) mount per frame.
+	local built,started = 0,os.clock()
 	for i,pool in ipairs(pools) do
 		local id = "P"..i
 		local choices = {}
@@ -6997,6 +7005,12 @@ function E.cogStats(api,sc,y,a,tier)
 			return false
 		end
 		for j,choice in ipairs(choices) do
+			if built >= 3 or (built > 0 and os.clock()-started >= 0.002) then
+				task.wait()
+				if w.dead or (sc.IsA and not sc.Parent) then return 0 end
+				built,started = 0,os.clock()
+			end
+			built += 1
 			local entry,key=choice.entry,choice.key
 			local lo,hi = entry.Value[1],entry.Value[2] or entry.Value[1]
 			local function read()
@@ -7929,17 +7943,29 @@ local function guard(options,init)
 
     end
 end
+local fetchingAmulets = false
 local function amulets()
-		if not state.amulets then
-			state.amulets = HttpService:JSONDecode(game:HttpGet(getUrl("amulets.json")))
-		end
-
+    if fetchingAmulets then
+        repeat task.wait() until not fetchingAmulets
+        return state.amulets
+    end
+    if not state.amulets then
+        fetchingAmulets = true
+        local ok,data = pcall(function()
+            return HttpService:JSONDecode(game:HttpGet(getUrl("amulets.json")))
+        end)
+        if ok and type(data)=="table" then state.amulets = data end
+        fetchingAmulets = false
+    end
     return state.amulets
+end
+local function prepareAmulets()
+    if not state.amulets and not fetchingAmulets then task.defer(amulets) end
 end
 ui=Bridge(UI,{screen=ScreenGui,config=cfg,save=saveConfig,image=image,hive=hive,stats=stats,beeColor=function(name) return faceColors[name] end,
     upgradeText={},upgradeScreen=function() return state.rbc.frame.MainFrame.Box.UpgradeSelectScreen end,
     incomeUpgrades=function() return state.rbc.cogupgrades end,
-    manifest=manifest,format=formatNumber,amulets=amulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
+    manifest=manifest,format=formatNumber,amulets=amulets,prepareAmulets=prepareAmulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
 Host(ui,logger)
 		local now = os.clock()
 		local pendingLogs = {}

@@ -1241,6 +1241,22 @@ do
 		slider(tier=="Diamond" and 0.06 or 0.09)
 		w.afterDrag()
 	end
+	-- A cold mount yields between batches and stops if navigation destroys the host.
+	local pools=data["Supreme Cog Amulet"]
+	for n=2,10 do pools[n]=pools[1] end
+	local previousTask=task
+	local batches,largest,last=0,0,#toggles
+	task={wait=function()
+		batches+=1
+		largest=math.max(largest,#toggles-last)
+		last=#toggles
+	end}
+	local host={Parent=true,IsA=true}
+	eq(E.cogStats(api,host,0,720,"Supreme"),590)
+	assert(batches>=3 and largest<=3 and #toggles-last<=3)
+	task.wait=function() host.Parent=nil end
+	eq(E.cogStats(api,host,0,720,"Supreme"),0)
+	task=previousTask
 	eq(amulet.cogpools.Diamond.P1["+% Pollen"][3],0.06)
 	eq(amulet.cogpools.Supreme.P1["+% Pollen"][3],0.09)
 	eq(cogBetter("+6% Pollen","+8% Pollen",amulet.cogpools.Diamond,data["Diamond Cog Amulet"]),true)
@@ -1286,6 +1302,35 @@ do
 	eq(sc.CanvasSize.y,56)
 	callbacks[3]()
 	eq(loads,1)
+end
+do
+	-- Only the margins can dismiss a catalog. A drag ending outside must not dismiss it.
+	for _,size in ipairs({{864,584},{804,444},{346,590}}) do
+		local buttons={}
+		local w={W=size[1],H=size[2],root={GetChildren=function() return {} end},
+			box=function() return {} end,glass=function() return {} end,animate=function() end,
+			Close=function(self) self.popup=nil end}
+		mountOverlay(w,function(_,_,props)
+			table.insert(buttons,props)
+			props.Activated={Connect=function(_,fn) props.click=fn end}
+			return props
+		end)
+		w:Overlay(w.W-28,w.H-28)
+		eq(#buttons,4)
+		local area=0
+		for _,b in buttons do
+			local x,y,a,h=b.Position.x,b.Position.y,b.Size.x,b.Size.y
+			assert(x+a<=14 or y+h<=14 or x>=w.W-14 or y>=w.H-14)
+			area+=a*h
+		end
+		eq(area,w.W*w.H-(w.W-28)*(w.H-28))
+		w.drag={}
+		buttons[1].click()
+		assert(w.popup)
+		w.drag=nil
+		buttons[1].click()
+		eq(w.popup,nil)
+	end
 end
 do
 	-- Drive the actual overlay callbacks with fake controls at all three window sizes.
@@ -1394,6 +1439,7 @@ do
 		eq(sliders[1].hi,25)
 		sliders[1].set(5)
 		w.afterDrag()
+		eq(closed,false)
 		toggles[rows["Blue Extract"]].set(true)
 		eq(profile.materials["Blue Extract"][3],5)
 		filter("smooth")

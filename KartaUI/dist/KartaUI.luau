@@ -2713,17 +2713,22 @@ local Widgets = (function()
 					child.Interactable = false
 				end
 			end
-			local close = make(
-				"TextButton",
-				layer,
-				{ Text = "", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, AutoButtonColor = false }
-			)
-			close.Activated:Connect(function()
-				if w.popup == layer then
-					w:Close()
-				end
-			end)
 			local x, y = (w.W - width) / 2, (w.H - height) / 2
+			-- Never put a dismiss button under sliders or other controls inside the panel.
+			local function outside(left, top, a, h)
+				if a <= 0 or h <= 0 then return end
+				local close = make("TextButton", layer, {
+					Text = "", Position = O(left, top), Size = O(a, h),
+					BackgroundTransparency = 1, AutoButtonColor = false, Selectable = false,
+				})
+				close.Activated:Connect(function()
+					if w.popup == layer and not w.drag then w:Close() end
+				end)
+			end
+			outside(0, 0, w.W, y)
+			outside(0, y + height, w.W, y)
+			outside(0, y, x, height)
+			outside(x + width, y, x, height)
 			local p = w:glass(layer, x, y + 12, width, height, 22, "Glass", "Panel", 0)
 			p.Active = true
 			w:animate(layer, { GroupTransparency = 0 }, "Fast")

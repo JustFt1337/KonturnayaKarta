@@ -898,6 +898,7 @@ local redGuide = {
 function E.cogHeader(api,bar,width,tier,i)
 	local w,cfg = api.window,api.env.config.amulet
 	local colors = {"D1936E","B7CAD6","F3C750","65D7FD","B79AF5"}
+	if i==1 and api.env.prepareAmulets then api.env.prepareAmulets() end
 	local asset=api.env.image and api.env.image("amulet",tier.." Cog Amulet")
 	if asset then
 		w:Thumbnail(bar,asset,8,5,32,tier:sub(1,1))
@@ -928,6 +929,8 @@ function E.cogStats(api,sc,y,a,tier)
 	local start = y
 	local preset = api.env.config.rbc.preset
 	local compact = a < 540
+	-- Limit how many rows (labels, toggles, sliders and listeners) mount per frame.
+	local built,started = 0,os.clock()
 	for i,pool in ipairs(pools) do
 		local id = "P"..i
 		local choices = {}
@@ -982,6 +985,12 @@ function E.cogStats(api,sc,y,a,tier)
 			return false
 		end
 		for j,choice in ipairs(choices) do
+			if built >= 3 or (built > 0 and os.clock()-started >= 0.002) then
+				task.wait()
+				if w.dead or (sc.IsA and not sc.Parent) then return 0 end
+				built,started = 0,os.clock()
+			end
+			built += 1
 			local entry,key=choice.entry,choice.key
 			local lo,hi = entry.Value[1],entry.Value[2] or entry.Value[1]
 			local function read()

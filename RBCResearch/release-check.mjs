@@ -50,6 +50,7 @@ const launcher = workspaceUI.slice(workspaceUI.indexOf("local anchor = UDim2.new
 if (!launcher.includes("function w:Minimize") || workspaceUI.includes("spring.Scale")) throw new Error("Workspace transition regression");
 const launchSpec = "local function mountLauncher(w,root,gui,task) local UDim2={new=function(...) return {...} end}\n"+launcher+"\nreturn launcher end\n";
 const widgets = readFileSync(new URL("../KartaUI/src/Widgets.luau", import.meta.url), "utf8");
+const overlay = "local function mountOverlay(w,make) local O=UDim2.fromOffset\n" + widgets.slice(widgets.indexOf("function w:Overlay("),widgets.indexOf("function w:Modal(")) + "\nend\n";
 const picker = "local function mountPicker(w) local S={fold=string.lower} local O=UDim2.fromOffset\n" + widgets.slice(widgets.indexOf("function w:Choose("),widgets.indexOf("function w:Jump(")) + "\nend\n";
 if (uiBlock.includes("Material Round Groups") || helpers.includes("RoundGroup")) throw new Error("Stale group overrides");
 const groupPage = "local V = (function()\n" + views + "\nend)()\n";
@@ -85,7 +86,7 @@ try {
     const run = vm.loadstring(
         "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\n" + toys + "\nrbc = {\n" +
         helpers + "\n" + handlers + "\n}\n" +
-        controller + "\n" + cog + "\n" + stubs + launchSpec + picker + groupPage + itemEditor + "\n" + fixtures,
+        controller + "\n" + cog + "\n" + stubs + launchSpec + overlay + picker + groupPage + itemEditor + "\n" + fixtures,
         "ReleaseMenuSynthetic", true);
     const [count] = await run();
     console.log(count + " release menu assertions passed");
