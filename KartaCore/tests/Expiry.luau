@@ -1,0 +1,22 @@
+local Scheduler = require("../src/Scheduler")
+local function done() return "Completed" end
+local q = Scheduler.new(8, {maxTimers=2})
+for i=1,10 do q.enqueue("old"..i, 0, 1, error, {waitFor="never"}) end
+q.enqueue("late", 9, 2, error, {waitFor="open", resources={"file"}})
+q.frame(3)
+assert(q.signal("open")==0, "expired subscription consumed a signal")
+assert(not q.snapshot().owners.file)
+q.enqueue("live", 0, nil, done, {resources={"file"}})
+assert(q.frame(4)==1)
+q.tick(5)
+assert(q.snapshot().log.counts.Timeout==11)
+
+local other = Scheduler.new(4)
+other.tick(2)
+other.enqueue("past",1,1,error,{resources={"file"},coalesce=true})
+local handle, reason = other.enqueue("past",1,nil,done,{coalesce=true})
+assert(not handle and reason=="Duplicate")
+assert(not other.snapshot().owners.file, "already expired registration claimed a resource")
+other.tick(3)
+assert(other.snapshot().log.counts.Timeout==1)
+print("Expired registrations cannot claim resources or signals")

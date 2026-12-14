@@ -96,7 +96,7 @@ local function new(capacity, options)
     end
 
     local function activate(job)
-        if job.event then return end
+        if job.event or (job.deadline and job.deadline <= now) then return end
         if job.keys and not job.links then
             job.links, job.blockers = {}, 0
             for _, key in ipairs(job.keys) do
@@ -151,9 +151,15 @@ local function new(capacity, options)
         assert(type(name) == "string" and name ~= "")
         local set = events[name]
         if closed or not set then return 0 end
-        events[name] = nil
         local list = {}
-        for job in pairs(set) do table.insert(list, job) end
+        for job in pairs(set) do
+            -- A bounded frame can leave expired subscriptions awaiting cleanup.
+            if not job.deadline or job.deadline > now then
+                set[job] = nil
+                table.insert(list, job)
+            end
+        end
+        if not next(set) then events[name] = nil end
         table.sort(list, older)
         for _, job in ipairs(list) do
             job.event = nil
@@ -232,7 +238,8 @@ local function new(capacity, options)
         end
         local old = jobs[name]
         if old then
-            if p.coalesce and old.merge and old.group == p.group and not old.cancelled then
+            if p.coalesce and old.merge and old.group == p.group and not old.cancelled
+                and (not old.deadline or old.deadline > now) then
                 metrics.coalesced += 1
                 if old == running then old.again = true end
                 return old.handle, "Coalesced"
