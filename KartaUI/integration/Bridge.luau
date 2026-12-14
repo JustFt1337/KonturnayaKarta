@@ -13,12 +13,12 @@ return function(UI, env, editors, views)
 		editors = editors,
 	}
 	function api.Import(target, source)
+		if env.store then return env.store.import(target, source) end
 		for k, v in pairs(source) do
-			if type(v) == "table" and type(target[k]) == "table" then
+			if type(v) == "table" then
+				target[k] = {}
 				api.Import(target[k], v)
-			else
-				target[k] = v
-			end
+			else target[k] = v end
 		end
 	end
 	local shared = {}
@@ -254,6 +254,10 @@ return function(UI, env, editors, views)
 					end
 					return tostring(v)
 				end
+				if bound and env.store then
+					env.store.bind(source,key,kind,normalize)
+					initial = source[key]
+				end
 				if kind ~= "X" then
 					d.default = normalize(initial)
 				end
@@ -353,8 +357,18 @@ return function(UI, env, editors, views)
 				end
 				function h.Sync()
 					if bound then
+						display = nil
 						reflect(source[key])
+					elseif kind == "X" and env.store and env.store.text[title] then
+						reflect(env.store.text[title]())
 					end
+				end
+				if bound and cb and env.store and env.store.viewOnly(source,key) then
+					table.insert(env.store.refresh,function()
+						local v = source[key]
+						if kind == "M" then v = v or {} end
+						cb(v,v)
+					end)
 				end
 				function h.SetTitle(s)
 					if d.name == s then
@@ -572,6 +586,7 @@ return function(UI, env, editors, views)
 			Assets = api.assets,
 			Pages = api.pages,
 			Cleanup = function()
+				if env.store then pcall(env.store.flush) end
 				for _, off in connections do
 					off()
 				end
