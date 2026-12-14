@@ -1161,11 +1161,21 @@ for key in string.gmatch([[
 	windsblacklist materials2 stackselect discardselect printereggs nectars treats
 ]], "%S+") do selections[key] = true end
 local optional = {
-	bestbluefield = "string", bestredfield = "string", bestwhitefield = "string",
+	["misc.follow"] = "string", bestbluefield = "string", bestredfield = "string", bestwhitefield = "string",
 	farmposition = "string", oldtool = "string", lastfield = "string",
 	lastcycle = "number", started = "number", ["hive.bee"] = "string", ["sprouts.amount"] = "number",
 }
-local limits = { ["hive.amount"] = {1, 200}, ["misc.dapperslots"] = {1, 5} }
+-- Integer ranges exposed by the profile controls. Reject before a widget clamps
+-- its displayed value independently of the stored value.
+local limits = {
+	["hive.amount"] = {1, 200}, ["misc.dapperslots"] = {1, 5},
+	["autofarm.fieldinterval"] = {1, 60}, ["autoBlender.count"] = {1, 10000},
+	["rbc.maxround"] = {4, 25}, ["rbc.passcooldown"] = {0, 15},
+	["rbc.boostersround"] = {1, 25}, ["rbc.stackerround"] = {1, 25},
+	["rbc.precisemin"] = {1, 15}, ["rbc.highestcogmax"] = {1, 15},
+	["rbc.rerollmin"] = {4, 25}, ["rbc.rerollupgmax"] = {0, 5},
+	["rbc.rerollbeesmax"] = {0, 5},
+}
 
 local function inspect(schema, values, path, depth)
 	if depth > 32 then return "Profile nesting exceeds 32 levels" end
@@ -1176,6 +1186,12 @@ local function inspect(schema, values, path, depth)
 		if depth == 0 and (type(key) ~= "string" or kind ~= "table") then
 			return "Invalid section: " .. id
 		end
+		if depth == 1 and type(key) ~= "string" and next(schema) then
+			return "Expected named settings: " .. path
+		end
+		if id == "rbc.preset" and not table.find({"Blue", "Red", "White"}, value) then
+			return "Unknown preset: " .. id
+		end
 		if default ~= nil and type(default) ~= kind then
 			local legacy = default == false and (kind == (optional[id] or optional[key])
 				or kind == "table" and (selections[key] or path == "amulet"))
@@ -1183,7 +1199,7 @@ local function inspect(schema, values, path, depth)
 		end
 		if kind == "number" then
 			local range = limits[id]
-			if value ~= value or math.abs(value) == math.huge or range and (value < range[1] or value > range[2]) then
+			if value ~= value or math.abs(value) == math.huge or range and (value % 1 ~= 0 or value < range[1] or value > range[2]) then
 				return "Outside limits: " .. id
 			end
 		elseif kind == "table" then

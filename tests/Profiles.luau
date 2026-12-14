@@ -66,3 +66,17 @@ assert(#Profiles.diff(Settings.Registry, current, current, Settings.copy) == 0)
 assert(current.rbc.beepriorities.a == 1 and not next(schema.rbc.beepriorities))
 assert(stored.rbc.beepriorities.a == 2 and not stored.misc)
 print("Read-only profile comparison OK")
+
+-- Match the existing single-select controls and integer sliders.
+local controls = {misc={follow=false, dapperslots=5}, hive={amount=5},
+    rbc={preset="Blue",maxround=15,rerollupgmax=2}, autofarm={fieldinterval=10}}
+assert(Profiles.validate(controls, {misc={follow="None"}}))
+assert(Profiles.validate(controls, {misc={follow=false},rbc={preset="White",maxround=25}}))
+for _, invalid in {
+    {misc={dapperslots=1.5}}, {misc={follow={}}}, {hive={amount=2.2}},
+    {rbc={preset="Missing"}}, {rbc={maxround=26}}, {rbc={rerollupgmax=-1}},
+    {autofarm={fieldinterval=0}}, {misc={true}},
+} do
+    assert(not Profiles.validate(controls, invalid))
+end
+print("Profile editor boundaries OK")
