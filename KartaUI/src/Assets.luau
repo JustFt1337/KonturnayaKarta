@@ -1,11 +1,17 @@
 local Provider = {}
 Provider.__index = Provider
 local function preload(id)
+	-- Request an image explicitly. Bare content IDs can fail in Studio.
+	local image = Instance.new("ImageLabel")
+	image.Image = id
 	local loaded = false
-	game:GetService("ContentProvider"):PreloadAsync({ id }, function(_, status)
-		loaded = status == Enum.AssetFetchStatus.Success
+	local ok = pcall(function()
+		game:GetService("ContentProvider"):PreloadAsync({ image }, function(_, status)
+			loaded = status == Enum.AssetFetchStatus.Success
+		end)
 	end)
-	return loaded
+	image:Destroy()
+	return ok and loaded
 end
 function Provider.new(manifest, loader)
 	local approved = {}

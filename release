@@ -3315,11 +3315,17 @@ local Assets = (function()
 	local Provider = {}
 	Provider.__index = Provider
 	local function preload(id)
+		-- Request an image explicitly. Bare content IDs can fail in Studio.
+		local image = Instance.new("ImageLabel")
+		image.Image = id
 		local loaded = false
-		game:GetService("ContentProvider"):PreloadAsync({ id }, function(_, status)
-			loaded = status == Enum.AssetFetchStatus.Success
+		local ok = pcall(function()
+			game:GetService("ContentProvider"):PreloadAsync({ image }, function(_, status)
+				loaded = status == Enum.AssetFetchStatus.Success
+			end)
 		end)
-		return loaded
+		image:Destroy()
+		return ok and loaded
 	end
 	function Provider.new(manifest, loader)
 		local approved = {}
@@ -6316,7 +6322,7 @@ function E.beeList(api, sc, y, a, names, ranks)
 			tile.BackgroundTransparency = 0
 			tile.BackgroundColor3 = face.color
 		end
-		w:Thumbnail(card,api.env.image("bee",name),66,8,31,name:sub(1,1),tint)
+		w:Thumbnail(card,api.env.image("bee",name),63,5,37,name:sub(1,1),tint)
 		local tight = a < 400
 		local left = a - (tight and 105 or 158)
 		local title = w:label(card,name,110,0,math.max(1,left-114),47,"Body")
@@ -7726,9 +7732,16 @@ local function register(kind, name, uri)
 end
 for n,id in fieldImages do register("field",n,id) end
 for n,id in planterImages do register("planter",n,id) end
--- Optional asset overrides use the same keys as the KartaUI manifest.
+-- Standalone images verified in Studio. Client metadata can override these defaults.
+register("tab","RBC","rbxassetid://17047440768")
+for tier,id in pairs({Bronze=11783082821,Silver=11783084597,Gold=11783085716,
+    Diamond=11783087177,Supreme=11783088577}) do
+    register("amulet",tier.." Cog Amulet","rbxassetid://"..id)
+end
 for name,id in pairs({Gumdrops=1838129169,["Jelly Beans"]=3080740120,["Field Dice"]=2863468407,
-    ["Loaded Dice"]=8055428094,["Blue Extract"]=2495936060,["Red Extract"]=2495935291,
+    ["Smooth Dice"]=8054996680,["Loaded Dice"]=8055428094,Stinger=2314214749,Snowflake=6087969886,
+    ["Red Drive"]=11782094454,["Blue Drive"]=11782096305,["White Drive"]=11782092199,
+    ["Glitched Drive"]=11782097887,["Blue Extract"]=2495936060,["Red Extract"]=2495935291,
     ["Cloud Vial"]=3030569073,["Tropical Drink"]=3835877932,["Purple Potion"]=4935580111,
     ["Super Smoothie"]=5144657109,Glue=2504978518,Oil=2545746569,Enzymes=2584584968}) do
     register("item",name,"rbxassetid://"..id)
@@ -7752,7 +7765,7 @@ end
 pcall(function()
     local stickers=secureCall(require(ReplicatedStorage.Stickers.StickerTypes).GetTypes)
     for id,entry in pairs(stickers) do
-        local name=type(entry)=="table" and (entry.DisplayName or entry.Name) or id
+        local name=type(entry)=="table" and (entry.DisplayName or entry.Name or id) or id
         if tostring(name):lower():gsub("[^a-z]","")=="partyrobobear" then
             register("tab","RBC",iconOf(entry))
         end
@@ -7768,20 +7781,44 @@ pcall(function()
     end
 end)
 local faceColors,bodyColors = {},{}
-local models = ReplicatedStorage:FindFirstChild("BeeModels")
+local assets = ReplicatedStorage:FindFirstChild("Assets")
+local models = ReplicatedStorage:FindFirstChild("BeeModels") or (assets and assets:FindFirstChild("BeeModels"))
 if models then
     for _,model in models:GetChildren() do
         local face = model:FindFirstChild("FaceTexture")
         if face and face:IsA("Decal") then
             local name = model.Name:gsub("Bee$", "")
             register("bee",name,face.Texture)
-            if manifest["bee/"..name] then manifest["bee/"..name].mask = true end
+            if not manifest["bee/"..name] then continue end
+            manifest["bee/"..name].mask = true
             faceColors[name] = face.Color3
             local body=model:IsA("BasePart") and model or model:FindFirstChild("Body")
-            if body and body:IsA("BasePart") then bodyColors[name]=body.Color end
+            local value=model:FindFirstChild("BodyColor")
+            local color=value and value:IsA("Color3Value") and value.Value or (body and body:IsA("BasePart") and body.Color)
+            if color then bodyColors[name]=color end
         end
     end
 end
+-- Match the discovered bee icon in BeeMenu. Models above cover missing index data.
+pcall(function()
+    local root = ReplicatedStorage:FindFirstChild("Game")
+    local hiveData = root and root:FindFirstChild("BeesAndHive")
+    local module = ReplicatedStorage:FindFirstChild("BeeTypes") or (hiveData and hiveData:FindFirstChild("BeeTypes"))
+    if not module then return end
+    local index = require(module)
+    for name,entry in pairs(index:GetTypes()) do
+        if type(entry)=="table" and type(name)=="string" then
+            local outline = entry.FaceOutline
+            if type(outline)=="string" and outline~="" then register("bee",name,outline) end
+            local spec = manifest["bee/"..name]
+            if spec then
+                spec.mask = true
+                if typeof(entry.FaceColor)=="Color3" then faceColors[name]=entry.FaceColor end
+                bodyColors[name]=typeof(entry.BodyColor)=="Color3" and entry.BodyColor or Color3.fromRGB(200,200,200)
+            end
+        end
+    end
+end)
 local function image(kind,name)
     local key = kind.."/"..tostring(name)
     if manifest[key] then return key end
@@ -7800,9 +7837,9 @@ local function hive()
                 item.alt=item.name:sub(1,3)
                 item.image=image("bee",item.name)
                 local plate = cell.Faceplate
-                if plate:IsA("BasePart") then item.color = bodyColors[item.name] or plate.Color end
+                item.color = bodyColors[item.name] or (plate:IsA("BasePart") and plate.Color)
                 local face = plate:FindFirstChildWhichIsA("Decal",true)
-                if face then item.tint = faceColors[item.name] or face.Color3 end
+                item.tint = faceColors[item.name] or (face and face.Color3)
                 item.gifted=cell:FindFirstChild("GiftedCell")~=nil
                 item.level="1"
                 for _,obj in cell:GetChildren() do
@@ -7973,7 +8010,7 @@ end
 		planters = ui.AddTab("Planters", "rbxassetid://10747362748", true),
 		toys = ui.AddTab("Toys", "rbxassetid://10747361919", true),
 		stats = ui.AddTab("Stats", "rbxassetid://10709782845", true),
-		rbc = ui.AddTab("RBC", "http://www.roblox.com/asset/?id=113324128574355", true),
+		rbc = ui.AddTab("RBC", "rbxassetid://17047440768", true),
 		webhook = ui.AddTab("Dashboard", "rbxassetid://10723426722", true),
 		config = ui.AddTab("Config", "rbxassetid://10734950309", true),
 		debug = ui.AddTab("Debug", "rbxassetid://10709782845", true),

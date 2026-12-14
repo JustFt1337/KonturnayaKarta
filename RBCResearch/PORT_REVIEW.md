@@ -56,7 +56,9 @@
 
 ## Проверка иконок в Studio
 
-Проверить на живых данных ключи manifest перед вызовом Bridge в release. Для вкладки используется tab/RBC (Party Robo Bear), для амулетов amulet/<тип> Cog Amulet, для материалов, драйвов и дайсов item/<DisplayName>. Для пчёл проверить BeeModels, bodyColors и faceColors. Если у исходной иконки атлас, передать offset, size и bounds в AssetProvider. Проверить заголовок и нижнюю панель, все пять амулетов, 13 материалов, четыре драйва, три дайса и контраст лиц в разных темах.
+В Michael Swarm проверены 26 отдельных изображений без атласа. Заголовок и нижняя панель используют tab/RBC (Party Robo Bear), пять амулетов — amulet/<тип> Cog Amulet, 13 материалов, четыре драйва и три дайса — item/<DisplayName>. Для загрузки AssetProvider передаёт в PreloadAsync объект ImageLabel.
+
+В Bee Priorities лицо, оттенок и фон берутся из FaceOutline, FaceColor и BodyColor индекса BeeTypes, как в BeeMenu. Запасной источник — BeeModels. Для визуальной проверки откройте вкладку RBC и редакторы в светлой и тёмной темах.
 
 
 ## Источники подсказок

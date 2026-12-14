@@ -330,7 +330,7 @@ function E.beeList(api, sc, y, a, names, ranks)
 			tile.BackgroundTransparency = 0
 			tile.BackgroundColor3 = face.color
 		end
-		w:Thumbnail(card,api.env.image("bee",name),66,8,31,name:sub(1,1),tint)
+		w:Thumbnail(card,api.env.image("bee",name),63,5,37,name:sub(1,1),tint)
 		local tight = a < 400
 		local left = a - (tight and 105 or 158)
 		local title = w:label(card,name,110,0,math.max(1,left-114),47,"Body")
