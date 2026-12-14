@@ -18,12 +18,30 @@ for module in ("Diagnostics", "Registry", "Lifecycle", "Scheduler"):
         assert body.count(f"local {module} = (function()\n{code}\nend)()") == 1, module
     if module == "Registry":
         prefix += "local Registry = (function()\n" + code + "\nend)()\n"
+if "--studio" in sys.argv[1:]:
+    print(prefix + body + "\n" + (root / "tests/RuntimeStudio.luau").read_text(encoding="utf-8"))
+    sys.exit(0)
 for section in ("BINDING", "DEBUG"):
     code = source.split(f"-- BEGIN SERVICE {section}\n", 1)[1].split(f"-- END SERVICE {section}", 1)[0]
     body += f"\nlocal function bind{section}(api, RunService, localPlayer, ui, Debug)\n{code}\nend\n"
 dirty = source.split("-- BEGIN BRIDGE DIRTY\n", 1)[1].split("-- END BRIDGE DIRTY", 1)[0]
 body += "\nlocal function bridgeDirty(api, warn)\n" + dirty + "\nreturn dirty\nend\n"
 spec = (root / "tests/LocalServices.luau").read_text(encoding="utf-8")
+if "--bench" in sys.argv[1:]:
+    spec = (root / "tests/RuntimeBench.luau").read_text(encoding="utf-8")
+elif "--soak" not in sys.argv[1:]:
+    runtime = (root / "tests/Runtime.luau").read_text(encoding="utf-8")
+    for section in ("FIELD SAMPLER", "BOSS SAMPLER"):
+        snippet = source.split(f"-- BEGIN {section}\n", 1)[1].split(f"-- END {section}", 1)[0]
+        runtime = runtime.replace(f"-- INSERT {section}", snippet)
+    for name in ("Stats", "PlanterStats"):
+        start = source.index(f'assert(ui.runtime.every("{name}"')
+        end = source.index("end))", start) + len("end))")
+        runtime = runtime.replace(f"-- INSERT {name}", source[start:end])
+    assert source.count("ui.runtime.expire(") == 14
+    for name in ("Stats", "PlanterStats", "Field Farming Stats", "Boss Stats"):
+        assert f'threads:Add("{name}"' not in source
+    spec += "\ndo\n" + runtime + "\nend\n"
 if "--soak" in sys.argv[1:]:
     assert body.count("q.frame(time)") == 1
     body = "local sampleIndex, frameTimes\n" + body.replace("q.frame(time)",
