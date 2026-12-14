@@ -9378,6 +9378,8 @@ end
 				Cogmower = "cogs",
 			}
 
+			-- A disconnected watcher may have missed removals.
+			for _, key in pairs(mobKeys) do table.clear(tracked[key]) end
 			connections:Add("rbcmobs", workspace.ChildAdded:Connect(function(n)
 				local l = mobKeys[n.Name]
 
@@ -64439,16 +64441,17 @@ do
 			reportStatus(3)
 
 			while true do
-				if not cfg or not cfg.rbc.enabled or not v131.challenge.Visible then break end
-				if cogType == "goldcogs" and not rbc.GoldAllowed(cfg.rbc, round) then break end
-				local active, data, liveRound = v131.RunningSnapshot(round)
-				if not active or liveRound ~= round then break end
-				if cogType ~= "goldcogs" then
-					local groups = v131.ReadTaskGroups(active, data)
-					if not groups or #groups.cogs == 0 then break end
-				end
 				if os.clock() - now < (cogType == "goldcogs" and 6 or 1) then
 					if RunService.Heartbeat:Wait() then
+						if not cfg or not cfg.rbc.enabled or not v131.challenge.Visible then break end
+						if cogType == "goldcogs" and not rbc.GoldAllowed(cfg.rbc, round) then break end
+						local active, data, liveRound = v131.RunningSnapshot(round)
+						if not active or liveRound ~= round then break end
+						if cogType ~= "goldcogs" then
+							local groups = v131.ReadTaskGroups(active, data)
+							if not groups or #groups.cogs == 0 then break end
+						end
+						if not cfg or not cfg.rbc.enabled or not v131.challenge.Visible then break end
 						if goldcogs then
 							now = os.clock()
 						end
@@ -64458,6 +64461,7 @@ do
 						if cogField.Name ~= "Mountain Top Field" or not tracked.mondo then
 							local farmOptions = {}
 							goToField()
+							if not cfg or not cfg.rbc.enabled or not v131.challenge.Visible then break end
 
 							if cfg.combat.avoidmobs then
 								getAggroMobs()
@@ -64813,6 +64817,9 @@ do
 			end
 			if action ~= "play" then return end
 
+			-- Restored settings can enter a round without a switch callback.
+			watchRbcMobs(true)
+			local warnedMissingCog = false
 			local now = os.clock()
 
 			while true do
@@ -64866,7 +64873,17 @@ do
 						end
 						if rbc.DriveStep(currentRound, live, data, groups) then continue end
 						local cogmowerTask = #groups.cogs > 0
-						if not rbc:HandleCogmowers(cogmowerTask, currentRound) then
+						if not cfg or not cfg.rbc.enabled or not rbc.challenge.Visible then error("return", 0) end
+						if rbc:HandleCogmowers(cogmowerTask, currentRound) then
+							continue
+						elseif cogmowerTask and groups.remaining == #groups.cogs then
+							if not warnedMissingCog then
+								logger.warn("RBC: waiting for an accessible Cogmower in round", currentRound, "tracked", next(tracked.cogs) ~= nil)
+								warnedMissingCog = true
+							end
+							task.wait(0.15)
+							continue
+						else
 							if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
 								local target = rbc.TaskTarget(groups, cfg.rbc.preset)
 								if not target then error("return", 0) end
@@ -69441,7 +69458,7 @@ which bees and get all 3 targets if
 			do
 				local rbcFolder = controls.rbc.AddFolder("Robo Bear Challenge")
 				rbcFolder.Group("Run settings")
-				controls["Auto RBC"] = rbcFolder.AddSwitch("Auto RBC", nil, "rbc", "enabled")
+				controls["Auto RBC"] = rbcFolder.AddSwitch("Auto RBC", watchRbcMobs, "rbc", "enabled")
 				rbcFolder.AddDropdown("Preset", { "Blue", "Red", "White" }, nil, nil, "rbc", "preset", { Width = 250 })
 				local rbcBeePriorityFolder = controls.rbc.AddFolder("Bee Priorities", true)
 				-- Keep every RBC folder alive: controls below are added to these folders.
