@@ -8972,7 +8972,7 @@ return V
 
 end)()
 -- BEGIN LOCAL SERVICES
-local newLocalServices = (function(Diagnostics)
+local newLocalServices, newRuntime = (function(Diagnostics)
 local Registry = (function()
 -- One owner per key. A lease identifies a registration, never just a name.
 local function new()
@@ -9690,7 +9690,129 @@ local function newLocalServices(heartbeat, status, current, clock, recover)
 		end,
 	})
 end
-return newLocalServices
+-- Application lifetime. Restarting a page or the UI driver must not reset live data.
+local function newRuntime(heartbeat, tasks, clock)
+    local q = Scheduler.new(64, {maxSteps=64, maxTimers=128, maxSeconds=0.002})
+    local serial, elapsed, closed = 0, 0, false
+    local now = clock or os.clock
+    local epoch = now()
+    -- Callers may run between Heartbeats. A relative delay starts at registration.
+    local function after(seconds)
+        return now() - epoch - elapsed + math.max(0, seconds)
+    end
+    local workers, timers, COUNT = {}, {}, {}
+    local life = Lifecycle.new(function(add)
+        assert(add("queue", q.close))
+        assert(add("work", function()
+            closed = true
+            for _, run in pairs(workers) do
+                run.cancelled = true
+                if run.thread and coroutine.status(run.thread) == "suspended" then
+                    pcall(tasks.cancel, run.thread)
+                end
+            end
+            table.clear(workers)
+            table.clear(timers)
+        end))
+        local connection = heartbeat:Connect(function()
+            if closed then return end
+            elapsed = now() - epoch
+            q.frame(elapsed)
+        end)
+        assert(add("driver", function() connection:Disconnect() end))
+    end)
+    assert(life.start())
+
+    local function every(name, period, fn)
+        return q.enqueue(name, 2, nil, function()
+            fn()
+            return "Completed"
+        end, {group="samples", delay=after(period), interval=period, maxRetries=3})
+    end
+
+    -- Only this step owns the resource. Cancellation invalidates publication
+    -- immediately but a suspended worker keeps ownership until it exits.
+    local function background(name, resource, delay, period, timeout, work, publish)
+        local run, stop, handle
+        local function step()
+            if not run then
+                local token = {untilTime=now() + timeout}
+                local function alive()
+                    return not closed and not token.cancelled and now() < token.untilTime
+                end
+                token.thread = tasks.defer(function()
+                    if alive() then token.ok, token.value = pcall(work, alive) end
+                end)
+                run, workers[name] = token, token
+                return "Pending"
+            end
+            if coroutine.status(run.thread) ~= "dead" then return "Pending" end
+            local result = run
+            workers[name], run = nil, nil
+            if stop then
+                handle("Stopped")
+                return "Skipped"
+            end
+            if now() >= result.untilTime then error("Worker timeout") end
+            if not result.ok then error(result.value or "Worker stopped") end
+            publish(result.value)
+            return "Completed"
+        end
+        local reason
+        handle, reason = q.enqueue(name, 2, nil, step, {
+            delay=after(delay), interval=period, resources={resource}, group="background", maxRetries=3,
+        })
+        if not handle then return nil, reason end
+        return function()
+            if stop or closed then return false end
+            stop = true
+            if not run then return handle("Stopped") end
+            run.cancelled = true
+            return true
+        end
+    end
+
+    -- The table and key identify the slot. Values can be reused (flame renewal).
+    local function forget(bucket, key)
+        local slots = timers[bucket]
+        if slots and slots[key] then
+            slots[key]("Replaced")
+            slots[key] = nil
+            slots[COUNT] -= 1
+            if slots[COUNT] == 0 then timers[bucket] = nil end
+        end
+    end
+    local function expire(bucket, key, seconds, paired, keepDark)
+        if closed then return end
+        forget(bucket, key)
+        local slots = timers[bucket] or {[COUNT]=0}
+        timers[bucket] = slots
+        slots[COUNT] += 1
+        local value = bucket[key]
+        serial += 1
+        slots[key] = assert(q.enqueue("Expire:" .. serial, 1, nil, function()
+            slots[key] = nil
+            slots[COUNT] -= 1
+            if slots[COUNT] == 0 then timers[bucket] = nil end
+            if bucket[key] ~= value or (keepDark and value.Dark) then return "Skipped" end
+            bucket[key] = nil
+            if paired then paired[key] = nil end
+            return "Completed"
+        end, {delay=after(seconds), group="expiry"}))
+    end
+    local function flame(bucket, key, value)
+        serial += 1
+        local cancel
+        cancel = assert(every("Flame:" .. serial, 1, function()
+            if bucket[key] ~= value then cancel("Removed") return end
+            value.T -= 1
+            value.Size = 1.4 + 0.35 * (value.T - 1) / 5
+        end))
+    end
+    return table.freeze({every=every, background=background, expire=expire, forget=forget,
+        flame=flame, snapshot=q.snapshot, destroy=life.destroy})
+end
+return newLocalServices, newRuntime
 end)(Profiles.Diagnostics)
 -- END LOCAL SERVICES
 local Host = (function()
@@ -10021,6 +10143,8 @@ ui=Bridge(UI,{store=K,profiles=Profiles,screen=ScreenGui,config=cfg,save=saveCon
     incomeUpgrades=function() return state.rbc.cogupgrades end,
     manifest=manifest,tabStickers=tabStickers,format=formatNumber,amulets=amulets,prepareAmulets=prepareAmulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
 Host(ui,logger)
+ui.runtime = newRuntime(RunService.Heartbeat, task)
+ScreenGui.Destroying:Once(ui.runtime.destroy)
 		local now = os.clock()
 		local pendingLogs = {}
 		logger.print = function(level, textColor3, ...)
@@ -11684,7 +11808,7 @@ end
 
 local mobCooldown
 
-mobCooldown = function(spawner, asText)
+mobCooldown = function(spawner, asText, alive)
 	if not getTimer(spawner.Name) then
 		local respawnDelay = 20
 
@@ -11701,10 +11825,12 @@ mobCooldown = function(spawner, asText)
 		end
 
 		local v67 = gameApi:Cache({ "MonsterTimes", spawner.Name })
+		if alive and not alive() then return end
 		local v68 = secureCall(gameApi.ClientMonsterTools, spawner.Name)
+		if alive and not alive() then return end
 		if not (not v67 or not v68 or not (workspace:GetServerTimeNow() - v67 <= v68 + respawnDelay)) then
 			setTimer(spawner.Name, os.time() + (v68 + respawnDelay - (workspace:GetServerTimeNow() - v67)))
-			return mobCooldown(spawner, asText)
+			return mobCooldown(spawner, asText, alive)
 		end
 	else
 		local now = os.time()
@@ -46872,14 +46998,9 @@ do
 
 					if effectName == "CogSawProjectile" then
 						local sawEntry = { Start = effectData.Pos1, End = effectData.Pos2 }
-						threadCount += 1
 						tracked.cogsaws[sawEntry] = true
 
-						threads.list[threadCount] = task.delay(effectData.EndTime - workspace.ServerTime.Value, function()
-							if tracked then
-								tracked.cogsaws[sawEntry] = nil
-							end
-						end)
+						ui.runtime.expire(tracked.cogsaws, sawEntry, effectData.EndTime - workspace.ServerTime.Value)
 
 						return true
 					end
@@ -46891,28 +47012,19 @@ do
 
 						if not (effectName ~= "Bubble" or effectData.Action ~= "Spawn") then
 							local bubbleEntry = { Name = true, ID = effectData.ID, Position = effectData.Pos, Gold = effectData.Gold }
-							threadCount += 1
 							tracked.bubbles[effectData.ID] = bubbleEntry
 
-							threads.list[threadCount] = task.delay(effectData.Dur, function()
-								if tracked then
-									tracked.bubbles[effectData.ID] = nil
-								end
-							end)
+							ui.runtime.expire(tracked.bubbles, effectData.ID, effectData.Dur)
 						elseif not (effectName ~= "Bubble" or effectData.Action ~= "Pop") then
+							ui.runtime.forget(tracked.bubbles, effectData.ID)
 							tracked.bubbles[effectData.ID] = nil
 						elseif effectName ~= "FallingCoconut" or effectData.Target ~= localPlayer and not effectData.Combo then
 							if (effectName == "FallingStar" or effectName == "BeesmasLightsFallingStar") and effectData.Target == localPlayer then
 								local showerEntry = { Name = true, Position = effectData.Pos, Start = os.time() }
-								threadCount += 1
 								tracked.showers[showerEntry] = true
 								tracked.showerClock[showerEntry] = os.clock()
 
-								threads.list[threadCount] = task.delay(2, function()
-									if tracked then
-										tracked.showers[showerEntry] = nil
-									end
-								end)
+								ui.runtime.expire(tracked.showers, showerEntry, 2)
 							elseif not (effectName ~= "LocalFlames" or effectData.A ~= "N" or effectData.PID ~= localPlayer.UserId) then
 								local flameEntry = tracked.flames[effectData.P]
 
@@ -46926,46 +47038,19 @@ do
 									}
 
 									tracked.flames[effectData.P] = flameData
-									threadCount += 1
-
-									threads.list[threadCount] = task.delay(flameData.T, function()
-										if not (not tracked or flameData.Dark) then
-											tracked.flames[effectData.P] = nil
-										end
-									end)
-
-									threadCount += 1
-
-									threads:Add(threadCount, function()
-										while not (not task.wait(1) or not tracked) do
-											if not tracked.flames[effectData.P] then
-												break
-											end
-											flameData.T = flameData.T - 1
-											flameData.Size = 1.4 + 0.35 * (flameData.T - 1) / 5
-										end
-									end)
+									ui.runtime.expire(tracked.flames, effectData.P, flameData.T, nil, true)
+									ui.runtime.flame(tracked.flames, effectData.P, flameData)
 								else
-									threadCount += 1
 									flameEntry.Dark = effectData.D
 									flameEntry.T = math.min(effectData.T, 6)
 
-									threads.list[threadCount] = task.delay(flameEntry.T, function()
-										if tracked then
-											tracked.flames[effectData.P] = nil
-										end
-									end)
+									ui.runtime.expire(tracked.flames, effectData.P, flameEntry.T)
 								end
 							elseif effectName == "MythicMeteor" then
 								local meteorEntry = { Name = true, Position = effectData.Pos, Size = Vector2.new(effectData.Radius, 0) }
-								threadCount += 1
 								tracked.meteors[meteorEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.FallDuration, function()
-									if tracked then
-										tracked.meteors[meteorEntry] = nil
-									end
-								end)
+								ui.runtime.expire(tracked.meteors, meteorEntry, effectData.FallDuration)
 							elseif not (effectName ~= "FieldStar" or not ((effectData.Action == "Make" or effectData.Action == "Destroy") and effectData.Type == "Guiding Star")) then
 								tracked.guiding[effectData.Zone] = effectData.Action == "Make" and 1 or nil
 							elseif effectName ~= "PluckedPetal" then
@@ -46974,14 +47059,9 @@ do
 								end
 							else
 								local petalEntry = { Name = true, ZoneName = effectData.ZoneName, Position = effectData.GoalPos }
-								threadCount += 1
 								tracked.petals[petalEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.Duration, function()
-									if tracked then
-										tracked.petals[petalEntry] = nil
-									end
-								end)
+								ui.runtime.expire(tracked.petals, petalEntry, effectData.Duration)
 							end
 						elseif effectData.Radius == 20 then
 							local trackedEntry = { Name = true, Position = effectData.Pos }
@@ -46990,36 +47070,21 @@ do
 								state.coconuts = state.coconuts + 1
 							end
 
-							threadCount += 1
 							tracked.crabcoconuts[trackedEntry] = os.time()
 
-							threads.list[threadCount] = task.delay(2.6, function()
-								if tracked then
-									tracked.crabcoconuts[trackedEntry] = nil
-								end
-							end)
+							ui.runtime.expire(tracked.crabcoconuts, trackedEntry, 2.6)
 						elseif effectData.Radius ~= 13 or not effectData.Friendly or not effectData.Combo or not cfg.autofarm.farmcombococonuts then
 							if not (effectData.Radius ~= 13 or not effectData.Friendly) then
 								local coconutEntry = { Name = true, Position = effectData.Pos, Start = os.clock(), End = os.clock() + effectData.Dur }
-								threadCount += 1
 								tracked.coconuts[coconutEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.Dur, function()
-									if tracked then
-										tracked.coconuts[coconutEntry] = nil
-									end
-								end)
+								ui.runtime.expire(tracked.coconuts, coconutEntry, effectData.Dur)
 							end
 						else
 							local comboCoconutEntry = { Name = true, Position = effectData.Pos, Points = effectData.Points }
-							threadCount += 1
 							tracked.combococonuts[comboCoconutEntry] = true
 
-							threads.list[threadCount] = task.delay(effectData.Dur, function()
-								if tracked then
-									tracked.combococonuts[comboCoconutEntry] = nil
-								end
-							end)
+							ui.runtime.expire(tracked.combococonuts, comboCoconutEntry, effectData.Dur)
 						end
 					end
 				else
@@ -47036,14 +47101,8 @@ do
 			else
 				tracked.precise2[effectData.ID] = { Name = true, ID = effectData.ID, Position = effectData.Pos, Mark = effectData.Mark }
 				tracked.precisegroup[effectData.ID] = effectData.FEID
-				threadCount += 1
 
-				threads.list[threadCount] = task.delay(2.5, function()
-					if tracked then
-						tracked.precise2[effectData.ID] = nil
-						tracked.precisegroup[effectData.ID] = nil
-					end
-				end)
+				ui.runtime.expire(tracked.precise2, effectData.ID, 2.5, tracked.precisegroup)
 
 				if not cfg.antilag.precise then
 					return true
@@ -47074,24 +47133,14 @@ do
 			if not cfg.detected.fastraretween or not (not state.stop and not state.fasttween and not state.stopfasttween and not (not state.rares[string.match(tokenData.Icon, "%d+")] and (not state.rares.Sticker or not tokenData.Rainbow))) then
 				if tokenData.Icon ~= "rbxassetid://1629547638" then
 					local tokenEntry = { Name = true, Position = tokenData.Pos, Rainbow = tokenData.Rainbow, Icon = tokenData.Icon }
-					threadCount += 1
 					tracked.tokens[tokenEntry] = true
 
-					threads.list[threadCount] = task.delay(tokenData.Dur, function()
-						if tracked then
-							tracked.tokens[tokenEntry] = nil
-						end
-					end)
+					ui.runtime.expire(tracked.tokens, tokenEntry, tokenData.Dur)
 				else
 					local tokenEntry = { Name = true, Position = tokenData.Pos, Rainbow = tokenData.Rainbow, Icon = tokenData.Icon }
-					threadCount += 1
 					tracked.tokenlink[tokenEntry] = true
 
-					threads.list[threadCount] = task.delay(tokenData.Dur, function()
-						if tracked then
-							tracked.tokenlink[tokenEntry] = nil
-						end
-					end)
+					ui.runtime.expire(tracked.tokenlink, tokenEntry, tokenData.Dur)
 				end
 			else
 				local distance = distanceTo(tokenData.Pos)
@@ -47112,17 +47161,15 @@ do
 			local tokenEntry = { Name = true, ID = tokenData.ID, Position = tokenData.Pos, Icon = tokenData.Icon, Start = os.clock() }
 			local listName = owner.dupedmap[tokenData.Icon] or "dupedtokens"
 			tracked[listName][tokenData.ID] = tokenEntry
-			threadCount += 1
 
-			threads.list[threadCount] = task.delay(tokenData.EndTime - workspace.ServerTime.Value, function()
-				if tracked then
-					tracked[listName][tokenData.ID] = nil
-				end
-			end)
+			ui.runtime.expire(tracked[listName], tokenData.ID, tokenData.EndTime - workspace.ServerTime.Value)
 		end,
 		DupedTokenDestroy = function(tokenId)
+			ui.runtime.forget(tracked.dupedbear, tokenId)
 			tracked.dupedbear[tokenId] = nil
+			ui.runtime.forget(tracked.dupedsmiley, tokenId)
 			tracked.dupedsmiley[tokenId] = nil
+			ui.runtime.forget(tracked.dupedtokens, tokenId)
 			tracked.dupedtokens[tokenId] = nil
 		end,
 		DupedTokenCharge = function(tokenId)
@@ -69600,20 +69647,32 @@ do
 end)
 
 
-threads:Add("Field Farming Stats", function()
-	local core = localPlayer:WaitForChild("CoreStats")
-	local pollenValue, honeyValue = core:WaitForChild("Pollen"), core:WaitForChild("Honey")
-	local lastPollen, lastHoney = pollenValue.Value, honeyValue.Value
+-- BEGIN FIELD SAMPLER
+do
+	local function read()
+		local core = localPlayer:FindFirstChild("CoreStats")
+		local pollen = core and core:FindFirstChild("Pollen")
+		local honey = core and core:FindFirstChild("Honey")
+		if pollen and honey then return pollen.Value, honey.Value end
+	end
+	local lastPollen, lastHoney = read()
 	local pendingByField = {}
 	local pendingConversion = false
 	state.fieldFarmStats = state.fieldFarmStats or {}
 	state.honeySourceStats = state.honeySourceStats or { Conversion = 0, HoneyTokens = 0, OtherDirect = 0 }
-	while task.wait(0.20) do
-		local pollenNow, honeyNow = pollenValue.Value, honeyValue.Value
+	assert(ui.runtime.every("Field Farming Stats", 0.20, function()
+		local pollenNow, honeyNow = read()
+		if not pollenNow then return end
+		if not lastPollen then
+			lastPollen, lastHoney = pollenNow, honeyNow
+			return
+		end
+		local character = localPlayer.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if pollenNow > lastPollen and not root then return end
 		local pollenDelta, honeyDelta = pollenNow - lastPollen, honeyNow - lastHoney
 		lastPollen, lastHoney = pollenNow, honeyNow
 		if pollenDelta > 0 then
-			local root = getRootPart()
 			local field = root and getFieldAt(root.Position)
 			if field then
 				local name = field.Name
@@ -69656,8 +69715,9 @@ threads:Add("Field Farming Stats", function()
 				state.honeySourceStats.OtherDirect = (state.honeySourceStats.OtherDirect or 0) + honeyDelta
 			end
 		end
-	end
-end)
+	end))
+end
+-- END FIELD SAMPLER
 
 local Home = controls.home.AddFolder("Overview")
 	-- Original visible credit: Created by Quater & Uze271 & MrLadn0.
@@ -69679,8 +69739,7 @@ local Home = controls.home.AddFolder("Overview")
 		["Tacky Planter"] = "rbxassetid://8284648621", ["Ticket Planter"] = "rbxassetid://8346910600",
 	}
 	local overviewPlanters, overviewNectars = Home.AddOverviewCards()
-	threads:Add("Stats", function()
-		while task.wait(1) do
+	assert(ui.runtime.every("Stats", 1, function()
 			local n = os.clock() - state.start
 			local P = localPlayer.CoreStats.Honey.Value - state.honeyatstart
 			local H = P / n * 3600
@@ -69720,8 +69779,7 @@ card.nectarName.Text = name
 				local bar = buffs and buffs.Nectar and buffs.Nectar[name]
 				label.Text = bar and formatTime(math.max(0, bar.Size.Y.Scale * 86400)) or "—"
 			end
-		end
-	end)
+	end))
 
 	controls["Stop Everything"] = Home.AddSwitch("Stop Everything", function(stop)
 		if not stop or not threads:Get("Autofarm") then
@@ -70528,17 +70586,22 @@ which bees and get all 3 targets if
 				local snailLabel = bossTimersFolder.AddLabel("Stump Snail: 0?")
 				bossTimersFolder.Toggle(true, true)
 
-				threads:Add("Boss Stats", function()
-					task.wait(5)
-
-					while task.wait(1) do
-						commandoLabel.Text = "Commando Chick: " .. (mobCooldown(monsterSpawners["Commando Chick"], true) or "✅")
-						crabLabel.Text = "Coconut Crab: " .. (mobCooldown(monsterSpawners.CoconutCrab, true) or "✅")
-						tunnelBearLabel.Text = "Tunnel Bear: " .. (mobCooldown(monsterSpawners.TunnelBear, true) or "✅")
-						kingBeetleLabel.Text = "King Beetle: " .. (mobCooldown(monsterSpawners["King Beetle Cave"], true) or "✅")
-						snailLabel.Text = "Stump Snail: " .. (mobCooldown(monsterSpawners.StumpSnail, true) or "✅")
+				-- BEGIN BOSS SAMPLER
+				assert(ui.runtime.background("Boss Stats", "BossTimerRead", 6, 1, 15, function(alive)
+					local values = {}
+					for i, name in ipairs({"Commando Chick", "CoconutCrab", "TunnelBear", "King Beetle Cave", "StumpSnail"}) do
+						if not alive() then return end
+						values[i] = mobCooldown(monsterSpawners[name], true, alive) or "✅"
 					end
-				end)
+					return values
+				end, function(values)
+					commandoLabel.Text = "Commando Chick: " .. values[1]
+					crabLabel.Text = "Coconut Crab: " .. values[2]
+					tunnelBearLabel.Text = "Tunnel Bear: " .. values[3]
+					kingBeetleLabel.Text = "King Beetle: " .. values[4]
+					snailLabel.Text = "Stump Snail: " .. values[5]
+				end))
+				-- END BOSS SAMPLER
 
 				Bosses.AddSwitch("Wait For Baby Love", nil, "combat", "babylove")
 				Bosses.AddSwitch("Auto Kill Tunnel Bear", nil, "combat", "killtunnelbear")
@@ -70821,8 +70884,7 @@ which bees and get all 3 targets if
 				local planter3Label = planterTimersFolder.AddLabel("Planter 3: 0?")
 				planterTimersFolder.Toggle(true, true)
 
-				threads:Add("PlanterStats", function()
-					while task.wait(3) do
+				assert(ui.runtime.every("PlanterStats", 3, function()
 						for i = 1, 3 do
 							local text = planterTimeLeft(tracked.planters[i], true) or "Planter " .. i .. ": 0?"
 
@@ -70836,8 +70898,7 @@ which bees and get all 3 targets if
 								planter2Label.Text = text
 							end
 						end
-					end
-				end)
+				end))
 
 				local planterNames = {
 					"Paper Planter",
