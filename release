@@ -5740,7 +5740,7 @@ return function(UI, env, editors, views)
 		local w = api.window
 		if not w or w.dead then return end
 		local key = folder.tab .. "/" .. folder.section
-		local handle, reason = api.services.invalidate(key, function()
+		local handle, reason, token = api.services.invalidate(key, function()
 			if w.dead or w ~= api.window then return "Skipped", "Window changed" end
 			if folder.navDirty and w.tab == folder.tab then
 				folder.navDirty = nil
@@ -5757,7 +5757,24 @@ return function(UI, env, editors, views)
 			end
 			return "Completed"
 		end)
-		if not handle then warn("Bridge.dirty " .. key .. ": " .. reason) end
+		folder.retryLayout = token
+		if not handle and reason ~= "Full" then warn("Bridge.dirty " .. key .. ": " .. reason) end
+	end
+
+	-- Only existing section records carry demand; never retain an extra queue of callbacks.
+	function api.retryDirty(slots, token)
+		local restored = 0
+		for _, page in ipairs(api.pages) do
+			for _, folder in ipairs(page.sections) do
+				if folder.retryLayout == token then
+					if restored == slots then return true, restored end
+					folder.retryLayout = nil
+					dirty(folder)
+					restored += 1
+				end
+			end
+		end
+		return false, restored
 	end
 	-- END BRIDGE DIRTY
 	local function notify(title, detail)
@@ -8560,18 +8577,19 @@ local function new(capacity, options)
     end
 
     return table.freeze({enqueue = enqueue, tick = tick, frame = frame, signal = signal, cancelGroup = cancelGroup,
+        available = function() return closed and 0 or limit - size end,
         close = close, snapshot = snapshot})
 end
 
 return table.freeze({new = new})
 end)()
-local function newLocalServices(heartbeat, status, current, clock)
-	local queue
+local function newLocalServices(heartbeat, status, current, clock, recover)
+	local queue, generation, overflow, recovered
 	local lifecycle = Lifecycle.new(function(add)
 		local q = Scheduler.new(32, {
 			maxJobs = 256, maxSteps = 8, maxSeconds = 0.002, fairEvery = 4, clock = clock,
 		})
-		queue = q
+		queue, generation, overflow, recovered = q, {}, false, 0
 		assert(add("queue", q.close))
 		local time, sampled, frames = 0, 0, 0
 		assert(q.enqueue("UIStatus", 2, nil, function(now)
@@ -8618,13 +8636,22 @@ local function newLocalServices(heartbeat, status, current, clock)
 			if active and (active.disposed or not active.refreshLocal) then active = nil end
 			if active ~= view or (active and active.ticket ~= ticket) then bindPage(active) end
 			q.frame(time)
+			if overflow and lease.active() and q.available() > 0 then
+				local pending, count = recover(math.min(8, q.available()), generation)
+				overflow, recovered = pending, recovered + count
+			end
 		end)
 	end)
 	return table.freeze({
 		start = lifecycle.start, stop = lifecycle.stop, destroy = lifecycle.destroy,
 		invalidate = function(key, step)
 			if not queue then return nil, "NotStarted" end
-			return queue.enqueue("Layout:" .. key, 0, nil, step, {group = "layout", coalesce = true})
+			local handle, reason = queue.enqueue("Layout:" .. key, 0, nil, step, {group = "layout", coalesce = true})
+			if reason == "Full" and recover then
+				overflow = true
+				return nil, reason, generation
+			end
+			return handle, reason
 		end,
 		restart = function()
 			if queue and queue.snapshot().running then return false, "Busy" end
@@ -8635,6 +8662,7 @@ local function newLocalServices(heartbeat, status, current, clock)
 		snapshot = function()
 			local state = lifecycle.snapshot()
 			state.queue = queue and queue.snapshot()
+			state.recovered = recovered or 0
 			return state
 		end,
 	})
@@ -8707,7 +8735,7 @@ return function(api, logger)
 	end, function()
 		local w = api.window
 		return w and not w.dead and w.current or nil
-	end)
+	end, nil, api.retryDirty)
 	-- END SERVICE BINDING
 	local mount = api.Mount
 	function api.Mount()
@@ -71054,6 +71082,13 @@ which bees and get all 3 targets if
 						m.rejected, m.lastRejection or "none"),
 						string.format("%.2f ms total · %.1f ms max wait · %d time / %d step stops · %d overruns",
 							m.duration * 1000, m.maxWait * 1000, m.timeStops, m.stepStops, m.overruns))
+				end)
+				Debug.AddButton("Scheduler Recovery", function()
+					local state = services.snapshot()
+					if not state.queue then return end
+					local m = state.queue.metrics
+					ui.Notify(string.format("%d restored · %d retries · %d exhausted", state.recovered, m.retries, m.exhausted),
+						string.format("Last exhausted: %s · timer stops: %d", m.lastExhausted or "none", m.timerStops))
 				end)
 				Debug.AddButton("Last Scheduler Issue", function()
 					local q = services.snapshot().queue

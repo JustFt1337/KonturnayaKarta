@@ -462,6 +462,7 @@ local function new(capacity, options)
     end
 
     return table.freeze({enqueue = enqueue, tick = tick, frame = frame, signal = signal, cancelGroup = cancelGroup,
+        available = function() return closed and 0 or limit - size end,
         close = close, snapshot = snapshot})
 end
 

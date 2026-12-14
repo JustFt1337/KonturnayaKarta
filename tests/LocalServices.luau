@@ -173,11 +173,11 @@ assert(sampleCount == 100 and paintCount == 150)
 assert(unstable.snapshot().queue.size == 2 and unstable.destroy())
 print("Local services: irregular frame cadence OK")
 
-local host = {window = {tab = 1, current = {tab = 1, section = 1}}}
+local host = {pages = {{sections = {}}}, window = {tab = 1, current = {tab = 1, section = 1}}}
 local updates, failures, shows = {}, {}, 0
 local a, b = {tab=1, section=1}, {tab=2, section=1}
 local dirty = bridgeDirty(host, function(reason) table.insert(failures, reason) end)
-host.services = newLocalServices(signal, function() end, nil, function() return 0 end)
+host.services = newLocalServices(signal, function() end, nil, function() return 0 end, host.retryDirty)
 function host.window:Invalidate(tab, section)
 	table.insert(updates, tab .. "/" .. section)
 	if #updates == 1 then dirty(a) dirty(a) end
@@ -205,12 +205,26 @@ assert(host.services.restart())
 staleFrame(1)
 signal.fire(0.01)
 assert(#updates == 3)
-for i = 1,256 do dirty({tab=3, section=i}) end
+local sections = host.pages[1].sections
+for i = 1,270 do
+    sections[i] = {tab=3, section=i}
+    dirty(sections[i])
+end
+dirty(sections[270])
 local snapshot = host.services.snapshot().queue
-assert(snapshot.size == 256 and snapshot.metrics.rejected == 1 and #failures == 1)
-assert(failures[1]:find("Full"))
+assert(snapshot.size == 256 and snapshot.metrics.rejected == 16 and #failures == 0)
+assert(sections[270].retryLayout)
 signal.fire(0.01)
 assert(#updates == 11 and host.services.snapshot().queue.metrics.stepStops == 1)
+for _=1,36 do signal.fire(0.01) end
+assert(#updates==273 and host.services.snapshot().recovered==15)
+local unique = {}
+for i=4,#updates do assert(not unique[updates[i]]) unique[updates[i]]=true end
+for i=1,270 do assert(unique["3/"..i] and not sections[i].retryLayout) end
+for i=1,270 do dirty(sections[i]) end
+assert(host.services.restart())
+signal.fire(0.1)
+assert(#updates==273 and host.services.snapshot().recovered==0)
 assert(host.services.destroy() and host.services.snapshot().queue.size == 0)
 print("Bridge.dirty: coalescing, trailing update, restart, overload and budget OK")
 
