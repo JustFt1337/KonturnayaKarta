@@ -3,15 +3,18 @@ local function new(capacity)
     local counts = {Completed = 0, Skipped = 0, Cancelled = 0, Timeout = 0, Failed = 0}
     local ring, sequence = {}, 0
 
-    local function record(name, outcome, at, detail)
+    local function record(name, outcome, at, detail, waitTime, duration)
         assert(type(name) == "string" and counts[outcome] ~= nil)
         assert(type(at) == "number" and math.abs(at) < math.huge)
         assert(detail == nil or type(detail) == "string")
+        assert(waitTime == nil or (type(waitTime) == "number" and waitTime >= 0))
+        assert(duration == nil or (type(duration) == "number" and duration >= 0))
         local slot = sequence % capacity + 1
         sequence += 1
         counts[outcome] += 1
         ring[slot] = table.freeze({
             id = sequence, name = name, outcome = outcome, at = at, detail = detail,
+            waitTime = waitTime, duration = duration,
         })
         return ring[slot]
     end
