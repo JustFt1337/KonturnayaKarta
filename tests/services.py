@@ -24,7 +24,12 @@ for section in ("BINDING", "DEBUG"):
 dirty = source.split("-- BEGIN BRIDGE DIRTY\n", 1)[1].split("-- END BRIDGE DIRTY", 1)[0]
 body += "\nlocal function bridgeDirty(api, warn)\n" + dirty + "\nreturn dirty\nend\n"
 spec = (root / "tests/LocalServices.luau").read_text(encoding="utf-8")
+if "--soak" in sys.argv[1:]:
+    assert body.count("q.frame(time)") == 1
+    body = "local sampleIndex, frameTimes\n" + body.replace("q.frame(time)",
+        "local t=os.clock() q.frame(time) if sampleIndex then frameTimes[sampleIndex]=(os.clock()-t)*1000 end")
+    spec = (root / "tests/ServicesSoak.luau").read_text(encoding="utf-8")
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "services.luau"
     path.write_text(prefix + body + "\n" + spec, encoding="utf-8")
-    subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
+    subprocess.run([sys.argv[1] if len(sys.argv)>1 and sys.argv[1] != "--soak" else "luau", str(path)], check=True, timeout=30)
