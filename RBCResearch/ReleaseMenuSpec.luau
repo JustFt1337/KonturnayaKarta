@@ -1477,17 +1477,31 @@ do
 	end
 end
 do
-	local restore,finish,beginDrag
-	local root={Position="moved"}
-	local w={W=864,scale={Scale=1},glass=function() return {} end,icon=function() end,
+	local restore,finish,beginDrag,positionDone
+	local root,reveal={Position="center"},{Position="moved"}
+	local w={W=864,H=584,running={},scale={Scale=1},glass=function() return {} end,icon=function() end,
 		button=function(_,_,_,_,_,_,fn) restore=fn return {} end,Close=function() end,
 		dragOn=function(_,hit,fn) assert(hit) beginDrag=fn end,
-		duration=function(_,t) return t==0 and 0 or 0.21 end,
-		animate=function(_,obj,props) for k,v in pairs(props) do obj[k]=v end end}
-	local icon=mountLauncher(w,root,{AbsoluteSize={X=800,Y=600}}, {delay=function(_,fn) finish=fn end})
+		animate=function(self,obj,props,motion)
+			for k,v in pairs(props) do obj[k]=v end
+			self.running[obj]=nil
+			if motion~=0 then
+				assert(obj==reveal)
+				self.running[obj]={
+					Size={Completed={Once=function(_,fn) finish=fn end}},
+					Position={Completed={Once=function(_,fn) positionDone=fn end}},
+				}
+			end
+		end}
+	local icon=mountLauncher(w,root,{AbsoluteSize={X=800,Y=600}},reveal)
 	eq(icon.Visible,false)
 	w:Minimize(true)
 	eq(root.Interactable,false)
+	eq(w.scale.Scale,1)
+	eq(reveal.Size.x,52)
+	eq(reveal.ClipsDescendants,true)
+	positionDone()
+	eq(icon.Visible,false)
 	finish()
 	eq(root.Visible,false)
 	eq(icon.Visible,true)
@@ -1497,24 +1511,32 @@ do
 	eq(placed.X.Scale*800+placed.X.Offset,770)
 	eq(placed.Y.Scale*600+placed.Y.Offset,30)
 	eq(placed.X.Scale*360+placed.X.Offset,330)
-	eq(root.Position,placed)
+	eq(reveal.Position,placed)
 	restore()
 	eq(w.minimized,true)
 	eq(icon.Visible,true)
 	beginDrag({X=770,Y=30})({X=772,Y=33})
 	eq(icon.Position,placed)
 	restore()
+	eq(root.Interactable,false)
+	eq(reveal.ClipsDescendants,true)
+	eq(reveal.Size.x,868)
+	eq(root.Position,"center")
 	finish()
+	eq(root.Interactable,false)
+	positionDone()
+	eq(reveal.ClipsDescendants,false)
 	eq(root.Visible,true)
-	eq(root.Position,"moved")
+	eq(reveal.Position,"moved")
 	eq(root.Interactable,true)
 	eq(w.scale.Scale,1)
 	eq(icon.Visible,false)
 	w:Minimize(true)
-	eq(root.Position,placed)
-	local late=finish
+	eq(reveal.Position,placed)
+	local late,latePosition=finish,positionDone
 	w:Minimize(false,true)
 	late()
+	latePosition()
 	eq(root.Visible,true)
 	eq(icon.Visible,false)
 end

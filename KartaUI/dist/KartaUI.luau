@@ -2125,7 +2125,13 @@ local Workspace = (function()
 	local input = game:GetService("UserInputService")
 	return function(w, make, o)
 		local gui = w.gui
-		local root = w:glass(gui, 0, 0, 960, 608, 34, "Background", "BackgroundEnd", 0.015, true)
+		-- Only the reveal frame changes size. The window keeps its final text metrics.
+		local reveal = w:box(gui, 0, 0, 0, 0)
+		reveal.Name = "WindowReveal"
+		reveal.AnchorPoint = Vector2.new(0.5, 0.5)
+		reveal.Position = UDim2.fromScale(0.5, 0.5)
+		reveal.Size = UDim2.fromScale(1, 1)
+		local root = w:glass(reveal, 0, 0, 960, 608, 34, "Background", "BackgroundEnd", 0.015, true)
 		w.root = root
 		root.Name = "Window"
 		root.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -2499,32 +2505,49 @@ local Workspace = (function()
 				local sy,oy = axis(y+dy,size.Y)
 				anchor = UDim2.new(sx,ox,sy,oy)
 				launcher.Position = anchor
-				root.Position = anchor
+				reveal.Position = anchor
 			end
 		end)
-		local origin, targetScale, ticket = root.Position,1,0
+		local origin, targetScale, ticket = reveal.Position,1,0
 		function w:Minimize(value,instant)
 			if value == w.minimized and not instant then return end
 			w:Close()
 			ticket += 1
 			local id = ticket
-			if value and not w.minimized then origin = root.Position end
+			if value and not w.minimized then origin = reveal.Position end
 			w.minimized = value
 			w.drag = nil
 			local motion = instant and 0 or "Normal"
-			local duration = w:duration(motion)
+			-- Use even dimensions so the center stays on a whole pixel at rest.
+			local expanded = O(2*math.ceil(w.W*targetScale/2)+4, 2*math.ceil(w.H*targetScale/2)+4)
+			local folded = O(52,52)
+			if not reveal.ClipsDescendants then
+				reveal.Size = value and expanded or folded
+			end
+			reveal.ClipsDescendants = true
 			root.Visible = true
 			root.Interactable = false
 			launcher.Visible = false
-			w:animate(root,{Position=value and anchor or origin},motion)
-			w:animate(w.scale,{Scale=value and 50 / w.W or targetScale},motion)
+			w:animate(w.scale,{Scale=targetScale},0)
+			w:animate(reveal,{Position=value and anchor or origin,Size=value and folded or expanded},motion)
 			local function finish()
 				if w.dead or ticket ~= id then return end
 				root.Visible = not value
 				root.Interactable = not value
+				reveal.ClipsDescendants = false
 				launcher.Visible = value
 			end
-			if duration == 0 then finish() else task.delay(duration,finish) end
+			local slots = w.running[reveal]
+			local pending = 0
+			local function completed()
+				pending -= 1
+				if pending == 0 then finish() end
+			end
+			for _,tween in pairs(slots or {}) do
+				pending += 1
+				tween.Completed:Once(completed)
+			end
+			if pending == 0 then finish() end
 		end
 		function w:resize()
 			local v = o.Viewport or gui.AbsoluteSize
@@ -2547,6 +2570,9 @@ local Workspace = (function()
 			if folded then
 				origin = UDim2.fromScale(0.5,0.5)
 				w:Minimize(true,true)
+			elseif reveal.ClipsDescendants then
+				origin = UDim2.fromScale(0.5,0.5)
+				w:Minimize(false,true)
 			elseif w.W and w.W == W and w.H == H then
 				w:animate(self.scale, { Scale = target }, "Normal")
 			else
@@ -2588,10 +2614,10 @@ local Workspace = (function()
 			local sx = a - searchWidth - 113
 			local drag = w:box(header, 0, 0, sx, 60)
 			w:dragOn(drag, function(start)
-				local delta = root.Position
+				local delta = reveal.Position
 				return function(pos)
 					local bounds = (gui.AbsoluteSize - root.AbsoluteSize) / 2
-					root.Position = UDim2.new(
+					reveal.Position = UDim2.new(
 						0.5,
 						math.clamp(delta.X.Offset + pos.X - start.X, -math.abs(bounds.X), math.abs(bounds.X)),
 						0.5,
@@ -2636,12 +2662,12 @@ local Workspace = (function()
 		end
 		function w:SetViewport(v)
 			o.Viewport = v
-			root.Position = UDim2.fromScale(0.5, 0.5)
+			reveal.Position = UDim2.fromScale(0.5, 0.5)
 			w:resize()
 		end
 		w:listen(gui:GetPropertyChangedSignal("AbsoluteSize"), function()
 			if not w.dead then
-				root.Position = UDim2.fromScale(0.5, 0.5)
+				reveal.Position = UDim2.fromScale(0.5, 0.5)
 				w:resize()
 			end
 		end)
