@@ -856,6 +856,13 @@ do
 	eq(attempt(),nil)
 	round.ActiveQuest.Tasks[1].Type="Collect Pollen"
 	eq(#requests,0)
+	cfg.rbc.customdice=true
+	cfg.rbc.dicerules={["No Dice"]={true,1,1,{}},["Loaded Dice"]={true,1,1,{}}}
+	cfg.rbc.useglitter=false
+	eq(attempt(),nil)
+	eq(#requests,0)
+	cfg.rbc.customdice=false
+	cfg.rbc.useglitter=true
 	eq(attempt(),"Loaded Dice")
 	eq(rbc.boostBudget.dice,1)
 	eq(attempt(),nil)
@@ -1453,8 +1460,12 @@ do
 		eq(rbc.DriveAllowed(profile.driverules[current],8,3,true,{Honey=true}),false)
 		eq(rbc.DriveAllowed(profile.driverules[current],9,3,true,{Honey=true}),true)
 		search,rows,scrolls,sliders=nil,{},{},{}
-		profile.customdice,profile.usedice=true,true
+		profile.customdice,profile.usedice=false,false
 		E.items(api,"RBC Dice",{"Field Dice","Smooth Dice","Loaded Dice"})
+		switches["Use Dice"](true)
+		switches["Use custom dice rules"](true)
+		eq(profile.customdice,true)
+		eq(profile.usedice,true)
 		toggles[rows["Field Dice"]].set(true)
 		switches.Red(false)
 		inputs[1].Text="4, 8-10"
@@ -1462,6 +1473,24 @@ do
 		eq(rbc.DiceChoice(profile,8,{Pollen="Red"}),nil)
 		eq(rbc.DiceChoice(profile,8,{Pollen="Blue"}),"Field Dice")
 		eq(rbc.DiceChoice(profile,7,{Pollen="Blue"}),nil)
+		rows["No Dice"].click()
+		actions["No fields"]()
+		switches["Mushroom Field"](true)
+		switches["Block all dice"](true)
+		inputs[1].Text="25"
+		inputs[1].FocusLost.fire()
+		local deny=profile.dicerules["No Dice"]
+		eq(deny[4]["Spider Field"],true)
+		eq(deny[4]["Mushroom Field"],nil)
+		eq(rbc.RoundEnabled(deny[3],24),false)
+		eq(rbc.RoundEnabled(deny[3],25),true)
+		profile.dicerules["Loaded Dice"]={true,1,1,{}}
+		eq(rbc.DiceChoice(profile,25,{Field="Mushroom Field"}),nil)
+		eq(rbc.DiceChoice(profile,25,{Field="Spider Field"}),"Loaded Dice")
+		actions["All fields"]()
+		eq(rbc.DiceChoice(profile,25,{Field="Spider Field"}),nil)
+		switches["Require 2+ fields of this color"](true)
+		eq(rbc.DiceChoice(profile,25,{Field="Spider Field"}),"Loaded Dice")
 	end
 end
 do
@@ -1767,6 +1796,44 @@ do
 	eq(rbc.DiceChoice(rules,8,{Pollen="Blue"}),"Loaded Dice")
 	eq(rbc.DiceChoice(rules,5,{Pollen="Blue"}),nil)
 	eq(rbc.DiceChoice(rules,8,{Pollen="Red"}),"Field Dice")
+	do
+		local s={usedice=true,customdice=true,preset="Red",bestredfield="Mushroom Field",dicerules={
+			["No Dice"]={true,1,25,{["Rose Field"]=true,White=true,Blue=true}},
+			["Smooth Dice"]={true,2,1,{}},
+			["Loaded Dice"]={true,1,25,{Red=true,Blue=true,Mixed=true},true},
+		}}
+		local function check(tasks,n,done)
+			local groups=rbc.TaskGroups({ActiveQuest={Tasks=tasks}},{},function(entry) return done==entry and 10 or 0 end)
+			local target=rbc.TaskTarget(groups,s.preset)
+			local field=rbc.ResolveField(target,nil,s)
+			return rbc.DiceChoice(s,n or 25,target,field,tasks)
+		end
+		local mushroom=questTask("Collect Pollen",10,0,nil,"Mushroom Field")
+		local honey=questTask("Make Honey",10,0)
+		local goo=questTask("Collect Goo",10,0)
+		local a=questTask("Collect Pollen",10,0,nil,"Spider Field")
+		local b=questTask("Collect Goo",10,0,nil,"Pumpkin Patch")
+		eq(check({mushroom}),nil)
+		eq(check({mushroom},24),"Smooth Dice")
+		eq(check({honey}),nil)
+		eq(check({goo}),nil)
+		eq(check({honey,goo}),nil)
+		s.bestredfield="Rose Field"
+		eq(check({honey,goo}),"Smooth Dice")
+		s.bestredfield="Mushroom Field"
+		eq(check({goo,a,b}),"Loaded Dice")
+		eq(check({goo,a,b},25,a),"Loaded Dice")
+		eq(check({a,a}),"Smooth Dice")
+		eq(check({a}),"Smooth Dice")
+		s.dicerules["No Dice"][4].Honey=true
+		eq(check({honey}),"Smooth Dice")
+		eq(check({honey,goo}),nil)
+		eq(check({honey,mushroom}),nil)
+		s.dicerules["No Dice"][4]["No named field"]=true
+		eq(check({goo}),"Smooth Dice")
+		s.dicerules["Loaded Dice"][4]["Multiple fields"]=true
+		eq(check({a,b}),"Smooth Dice")
+	end
 	local timer={true,35,3,{},false,false,true}
 	local ctx={round=3,mobs={}}
 	eq(rbc.MaterialDue("Stinger",timer,ctx,10,44),false)

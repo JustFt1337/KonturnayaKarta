@@ -1228,6 +1228,7 @@ local K = (function()
 						if key=="driverules" or key=="dicerules" then
 							if not finite(v[3]) and type(v[3])~="table" then continue end
 							if type(v[4])~="table" then continue end
+							if key=="dicerules" and type(v[5])~="boolean" then v[5]=nil end
 						end
 						if v[4] and type(v[4]) ~= "table" then continue end
 					end
@@ -7347,7 +7348,7 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			end
 		end
 	end
-	row.sync=toggle(drive and "Use drive" or dice and "Use dice" or "Use this material",1)
+	row.sync=toggle(drive and "Use drive" or name=="No Dice" and "Block all dice" or dice and "Use this dice type" or "Use this material",1)
 	slider("First round",3,25)
 	local function roundsText()
 		local current = rule(row)[3]
@@ -7379,8 +7380,47 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			toggle(label,4,true)
 		end
 	elseif dice then
-		slider("Priority (1 first)",2,3)
-		for _,label in ipairs({"Blue","Red","White"}) do toggle(label,4,true) end
+		local deny=name=="No Dice"
+		local function heading(title)
+			w:label(detail,title,0,y,width,36,"SectionTitle","Accent")
+			y+=36
+		end
+		local function hint(text)
+			local h=22*math.ceil(#text*9/math.max(width,1))+8
+			w:label(detail,text,0,y,width,h,"Description","Muted").TextWrapped=true
+			y+=h
+		end
+		if deny then
+			hint("Matching targets block every dice type, even priority 1. Glitter is separate.")
+		else
+			slider("Priority (1 first)",2,3)
+			hint("Lowest number wins among matching dice. If none match, no dice roll.")
+		end
+		heading("Quest type")
+		hint("Named field tasks take priority. For a shared target, any enabled type matches.")
+		for _,label in ipairs({"Pollen","Honey","Goo"}) do toggle(label,4,true) end
+		heading("Quest layout")
+		hint("Counts distinct fields in the original quest, even after one is done.")
+		for _,label in ipairs({"No named field","One field","Multiple fields"}) do toggle(label,4,true) end
+		toggle("Require 2+ fields of this color",5)
+		heading("Quest color")
+		hint("For general Honey or Goo, the farming preset supplies the color.")
+		for _,label in ipairs({"Blue","Red","White","Mixed"}) do toggle(label,4,true) end
+		heading("Target fields")
+		hint("Checks the actual farming field, including Best Field for Honey or Goo. All filters above still apply.")
+		local fields={"Bamboo Field","Blue Flower Field","Cactus Field","Clover Field","Coconut Field","Dandelion Field","Mountain Top Field","Mushroom Field","Pepper Patch","Pine Tree Forest","Pineapple Patch","Pumpkin Patch","Rose Field","Spider Field","Strawberry Field","Stump Field","Sunflower Field"}
+		local renders={}
+		local function batch(on)
+			local blocked=table.clone(rule(row)[4])
+			for _,label in ipairs(fields) do blocked[label]=not on or nil end
+			update(row,4,blocked)
+			for label,render in pairs(renders) do render(not rule(row)[4][label]) end
+		end
+		local half=math.floor((width-8)/2)
+		w:Action(detail,"All fields",0,y,half,function() batch(true) end)
+		w:Action(detail,"No fields",half+8,y,half,function() batch(false) end)
+		y+=46
+		for _,label in ipairs(fields) do renders[label]=toggle(label,4,true) end
 	else
 		if name=="Stinger" then
 			toggle("Auto Stinger",6)
@@ -7461,6 +7501,7 @@ local function catalog(api,names,kind)
 	local noun = ({driverules="drive",dicerules="dice",materials="material",upgrades="upgrade"})[field]
 	if materials then
 		for i,n in ipairs(names) do list[i]={id=n,image=api.env.image("item",n)} end
+		if field=="dicerules" then table.insert(list,{id="No Dice"}) end
 	else list = E.upgradeRows(api,names) end
 	local a,h = w.W-28,w.H-28
 	local p = w:Overlay(a,h)
@@ -7491,7 +7532,24 @@ local function catalog(api,names,kind)
 	end
 	w:label(browser,materials and title or (cfg.preset or "RBC").." upgrades",14,3,left-104,42,"SectionTitle")
 	local count = w:label(browser,"",left-95,3,80,42,"Caption","Muted","Right")
-	local sc = w:Scroll(browser,6,46,left-12,height-54)
+	local offset=0
+	if field=="dicerules" then
+		local function master(label,key,handle)
+			w:label(browser,label,14,44+offset,left-84,42,"Body").TextWrapped=true
+			w:Toggle(browser,left-66,52+offset,function() return cfg[key]==true end,function(value)
+				if handle then handle.Set(value) return end
+				local previous=cfg[key]
+				cfg[key]=value
+				if not pcall(api.env.save) then cfg[key]=previous w:Notify("Could not save dice settings") end
+			end)
+			offset+=42
+		end
+		master("Use Dice","usedice",api.useDice)
+		master("Use custom dice rules","customdice",api.diceMode)
+		w:label(browser,"Custom off uses Default dice. Auto Boosters required.",14,44+offset,left-28,54,"Description","Muted").TextWrapped=true
+		offset+=56
+	end
+	local sc = w:Scroll(browser,6,46+offset,left-12,height-54-offset)
 	local empty = w:label(sc,"No matching results",0,6,left-16,46,"Body","Muted","Center")
 	local detail = w:Scroll(editor,13,9,right-26,height-18)
 	local width = right-34
@@ -7503,7 +7561,7 @@ local function catalog(api,names,kind)
 			local color = row.id:match("^(%a+)")
 			return {(cfg.usedrives or {})[color]==true,0,{},{},true,true,false}
 		elseif field=="dicerules" then
-			return {false,table.find(names,row.id),1,{}}
+			return {false,table.find(names,row.id) or 1,1,{}}
 		elseif materials then return materialDefault(row.id) end
 		local item = entries and (entries[row.id] or row.id == "Refactor" and entries.Refractor)
 		return type(item) == "table" and item or {false,false,100,false}
@@ -7632,7 +7690,8 @@ local function catalog(api,names,kind)
 		row.tile = tile
 		w:RowHover(tile)
 		if materials then
-			w:Thumbnail(tile,row.image,5,7,30,row.id:sub(1,1))
+			if row.id=="No Dice" then w:label(tile,"×",5,7,30,30,"SectionTitle","Accent","Center")
+			else w:Thumbnail(tile,row.image,5,7,30,row.id:sub(1,1)) end
 		else
 			local grade = w:label(tile,row.grade or "·",0,0,38,44,"SectionTitle","Muted","Center")
 			if row.color then grade.TextColor3 = row.color end
@@ -64613,6 +64672,7 @@ do
 				end
 				if entry.Zone ~= nil and (type(entry.Zone) ~= "string" or entry.Zone == "") then return end
 				local task = { index = i, Pollen = color, Field = entry.Zone, remaining = remaining }
+				task.Kind=entry.Type=="Collect Goo" and "Goo" or entry.Type=="Make Honey" and "Honey" or "Pollen"
 				local group
 				if entry.Type == "Collect Pollen" or entry.Type == "Make Honey" then group = groups.pollen
 				elseif entry.Type == "Collect Goo" then group = groups.goo
@@ -64645,7 +64705,16 @@ do
 					end
 				end
 			end
-			return best and { Field = best.Field, Pollen = best.Pollen } or { Pollen = preset }
+			local kinds={}
+			for _,list in ipairs({groups.pollen,groups.goo}) do
+				for _,task in ipairs(list) do
+					if task.Field==(best and best.Field) and task.Pollen==(best and best.Pollen) then
+						kinds[task.Kind or (list==groups.goo and "Goo" or "Pollen")]=true
+					end
+				end
+			end
+			if best then return {Field=best.Field,Pollen=best.Pollen,Kinds=kinds} end
+			return {Pollen=preset,Kinds=kinds}
 		end,
 		CanPrepare = function()
 			return cfg and cfg.rbc.enabled and not rbc.frame.Visible
@@ -65006,18 +65075,46 @@ do
 			if type(value)=="number" then return rbc.RoundKey(value) ~= nil and round>=value end
 			return type(value)=="table" and not value["Round "..round]
 		end,
-		DiceChoice = function(settings,round,target)
+		-- Count the original distinct field objectives, so finishing the first of
+		-- two fields cannot silently change the rules for the second.
+		DiceLayout = function(tasks,preset)
+			local seen,counts,total={},{},0
+			for _,entry in ipairs(tasks or {}) do
+				local field=entry.Zone
+				if field and not seen[field] and (entry.Type=="Collect Pollen" or entry.Type=="Collect Goo") then
+					seen[field]=true
+					total+=1
+					local color=rbc.FieldColor({Field=field},preset) or "Mixed"
+					counts[color]=(counts[color] or 0)+1
+				end
+			end
+			return total==0 and "No named field" or total==1 and "One field" or "Multiple fields",counts
+		end,
+		DiceChoice = function(settings,round,target,field,tasks)
 			if not settings.usedice then return end
 			if not settings.customdice then return settings.dicetype end
-			local color = rbc.FieldColor(target,settings.preset)
-			if not color or type(settings.dicerules)~="table" then return end
+			if type(settings.dicerules)~="table" then return end
+			field=field or target.Field
+			local color=rbc.FieldColor(target,settings.preset) or (field and "Mixed")
+			if not color then return end
+			local layout,counts=rbc.DiceLayout(tasks,settings.preset)
+			local function matches(rule)
+				if type(rule)~="table" or rule[1]~=true or not rbc.RoundEnabled(rule[3],round) then return false end
+				local blocked=rule[4]
+				if type(blocked)~="table" or blocked[color] or blocked[layout] or (field and blocked[field]) then return false end
+				if rule[5] and (counts[color] or 0)<2 then return false end
+				-- A named objective takes precedence over unrelated generic tasks.
+				for kind in pairs(target.Kinds or {Pollen=true}) do
+					if not blocked[kind] then return true end
+				end
+				return false
+			end
+			if matches(settings.dicerules["No Dice"]) then return end
 			local selected,priority
 			for _,name in ipairs({"Field Dice","Smooth Dice","Loaded Dice"}) do
-				local rule = settings.dicerules[name]
-				if type(rule)=="table" and rule[1]==true and rbc.RoundEnabled(rule[3],round)
-					and type(rule[4])=="table" and not rule[4][color] and rbc.ValidNumber(rule[2])
-					and (not priority or rule[2]<priority) then
-					selected,priority = name,rule[2]
+				local rule=settings.dicerules[name]
+				if matches(rule) and rbc.ValidNumber(rule[2]) and (not priority or rule[2]<priority) then
+					selected,priority=name,rule[2]
 				end
 			end
 			return selected
@@ -65087,7 +65184,7 @@ do
 			if not groups or groups.remaining == 0 or #groups.pollen + #groups.goo == 0 then return end
 			local target = rbc.TaskTarget(groups, settings.preset)
 			if not target then return end
-			dice = rbc.DiceChoice(settings,round,target)
+			dice = rbc.DiceChoice(settings,round,target,field,live.ActiveQuest.Tasks)
 			if target.Field and settings.stopanyfield ~= false and rbc.AnyQuestBoost(groups,field,buffs.Fields,budget) then dice = nil end
 			if not dice and not settings.useglitter then return end
 			local forced = rbc.RequiredField(target, live.ActiveUpgrades, settings)
@@ -70560,11 +70657,13 @@ which bees and get all 3 targets if
 				rbcToys.AddSwitch("Auto Boosters", nil, "rbc", "boosters", { Tooltip = "Enable Toys and global Auto Boosters. Use machines first, then selected items at the target field." })
 				rbcToys.AddSwitch("Reserve boosters for RBC", nil, "rbc", "boostersrbc", {Tooltip="Skip field boosters during regular farming."})
 				rbcToys.AddSlider("First Booster Round", nil, 1, 25, "rbc", "boostersround", { Left = true })
-				rbcToys.AddSwitch("Use Dice", nil, "rbc", "usedice", {Tooltip="Roll for the current field objective. Requires Auto Boosters."})
+				rbcToys.Group("Dice rules")
+				ui.useDice = rbcToys.AddSwitch("Use Dice", nil, "rbc", "usedice", {Tooltip="Roll for the current field objective. Requires Auto Boosters."})
 				rbcToys.AddDropdown("Default dice", {"Field Dice", "Smooth Dice", "Loaded Dice"}, nil, nil, "rbc", "dicetype", {Item=true})
-				rbcToys.AddSwitch("Use custom dice rules",nil,"rbc", "customdice",{Tooltip="Replaces Default dice. Only matching enabled dice can roll. Lowest priority number wins."})
+				ui.diceMode = rbcToys.AddSwitch("Use custom dice rules",nil,"rbc", "customdice",{Tooltip="Replaces Default dice. Only matching enabled dice can roll. Lowest priority number wins."})
 				rbcToys.AddModal("Configure Dice", {"Field Dice","Smooth Dice","Loaded Dice"},135,"RBC Dice")
 				rbcToys.AddSwitch("Stop on any quest field",nil,"rbc", "stopanyfield",{Tooltip="When multiple field objectives remain, stop rolling at the first matching boost. Finish the current field first."})
+				rbcToys.Group("Boost target")
 				rbcToys.AddSwitch("Use Glitter", nil, "rbc", "useglitter", { Tooltip = "Once per round, respecting Glitter Interval. Requires Auto Boosters." })
 				rbcToys.AddSlider("Wanted Field Boost", nil, 1, 4, "boosters", "wanted", {Left=true})
 				rbcToys.Group("Sticker Stack")
