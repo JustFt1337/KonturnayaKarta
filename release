@@ -1279,6 +1279,13 @@ function Profiles.status()
 	local stats = Profiles.log.snapshot()
 	return string.format("Profiles · %d OK · %d failed", stats.counts.Completed, stats.counts.Failed)
 end
+-- Legacy writers return nil on success and raise on failure.
+function Profiles.trySave(save)
+	local ok, result = pcall(save)
+	if not ok then return false, result end
+	if result == false then return false, "Profile not saved" end
+	return true
+end
 -- END PROFILE DATA
 
 function Profiles.encode(values)
@@ -5992,7 +5999,7 @@ return function(UI, env, editors, views)
 					end
 					if bound then
 						source[key] = value
-						local success, err = pcall(env.save)
+						local success, err = Profiles.trySave(env.save)
 						if not success then
 							source[key] = old
 							reflect(old)
@@ -6289,8 +6296,13 @@ function E.hive(api, config, key)
 		m:Select(config[key])
 	end
 	w:GridSelector(p, 8, 56, a - 16, h - 72, m, 5, 10, function(row)
+		local previous = config[key]
 		config[key] = row.id
-		api.env.save()
+		if not Profiles.trySave(api.env.save) then
+			config[key] = previous
+			w:Notify("Could not save position")
+			return
+		end
 		w:Close()
 	end)
 end
@@ -6412,7 +6424,7 @@ local function form(api, title, read, write, build, validate)
 			return
 		end
 		local restore = write(r:Get("fragment"))
-		local saved = pcall(api.env.save)
+		local saved = Profiles.trySave(api.env.save)
 		if not saved then
 			restore()
 			w:Close()
@@ -6577,7 +6589,7 @@ function E.beeList(api, sc, y, a, names, ranks)
 		for _,name in ipairs(names) do
 			if not cards[name] then nextRank += 1 ranks[name] = nextRank end
 		end
-		if not pcall(api.env.save) then
+		if not Profiles.trySave(api.env.save) then
 			for _,name in ipairs(names) do ranks[name] = old[name] end
 			order = E.beeOrder(names, cells, ranks)
 			layout()
@@ -6619,7 +6631,7 @@ function E.beeList(api, sc, y, a, names, ranks)
 				local n = math.clamp(current()+delta,1,25)
 				if n == current() then return end
 				rounds[name] = n
-				if not pcall(api.env.save) then
+				if not Profiles.trySave(api.env.save) then
 					rounds[name] = before
 					w:Notify("Could not save the first round")
 				end
@@ -6867,7 +6879,7 @@ local function catalog(api,names,materials)
 		nextRules[row.id] = item
 		if row.id == "Refactor" and nextRules.Refractor then nextRules.Refractor = item end
 		cfg[field] = nextRules
-		if not pcall(api.env.save) then
+		if not Profiles.trySave(api.env.save) then
 			cfg[field] = old
 			w:Notify("Save failed. Previous settings restored.")
 		end
@@ -7179,7 +7191,7 @@ function E.cogHeader(api,bar,width,tier,i)
 		local old = cfg.cogtiers
 		cfg.cogtiers = table.clone(old or {})
 		cfg.cogtiers[tier] = value
-		if not pcall(api.env.save) then cfg.cogtiers = old w:Notify("Could not save tier") end
+		if not Profiles.trySave(api.env.save) then cfg.cogtiers = old w:Notify("Could not save tier") end
 	end)
 	return 68
 end
@@ -7246,7 +7258,7 @@ function E.cogStats(api,sc,y,a,tier)
 				group[c.key]=value
 			end
 			t[id],nextPools[tier],cfg.cogpools=group,t,nextPools
-			if pcall(api.env.save) then return true end
+			if Profiles.trySave(api.env.save) then return true end
 			cfg.cogpools=before
 			w:Notify("Could not save priorities")
 			return false
@@ -7274,7 +7286,7 @@ function E.cogStats(api,sc,y,a,tier)
 				v[2] = false
 				group[key],t[id],nextPools[tier] = v,group,t
 				cfg.cogpools = nextPools
-				if not pcall(api.env.save) then
+				if not Profiles.trySave(api.env.save) then
 					cfg.cogpools = before
 					w:Notify("Could not save stat")
 				end
@@ -69221,7 +69233,7 @@ which bees and get all 3 targets if
 
 				local previousRoute = cfg.toys.route
 				cfg.toys.route = route
-				local saved, saveError = pcall(saveConfig)
+				local saved, saveError = Profiles.trySave(saveConfig)
 				if not saved then
 					cfg.toys.route = previousRoute
 					warn(saveError)
@@ -69249,13 +69261,15 @@ which bees and get all 3 targets if
 			end, 95)
 
 			Progression.AddButton("Reset Route", function()
+				local previous = cfg.toys.route
 				cfg.toys.route = false
-				remoteData.time = nil
-				local ok, saveError = pcall(saveConfig)
+				local ok, saveError = Profiles.trySave(saveConfig)
 				if not ok then
+					cfg.toys.route = previous
 					warn(saveError)
 					ui.Notify("Auto Progression", "Could not save route reset")
 				else
+					remoteData.time = nil
 					ui.Notify("Auto Progression", "Default route restored")
 				end
 			end, 90)
