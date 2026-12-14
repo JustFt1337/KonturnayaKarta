@@ -1018,8 +1018,8 @@ gameApi.SetupSecureCall = function()
 			local Z, p
 			local q
 			threadCount += 1
-
-			threads.list[threadCount] = task.spawn(function(...)
+			local callId = threadCount
+			threads.list[callId] = task.spawn(function(...)
 				setthreadidentity(5)
 
 				Z, p = pcall(function(...)
@@ -1032,7 +1032,7 @@ gameApi.SetupSecureCall = function()
 			while not q do
 				task.wait()
 			end
-
+			threads.list[callId] = nil
 			if not Z then
 				error(p)
 			end
@@ -9701,6 +9701,8 @@ local function newRuntime(heartbeat, tasks, clock)
         return now() - epoch - elapsed + math.max(0, seconds)
     end
     local workers, timers, COUNT = {}, {}, {}
+    local batch, outstanding, compact = nil, 0, false
+    local requested, waiting = {}, {}
     local life = Lifecycle.new(function(add)
         assert(add("queue", q.close))
         assert(add("work", function()
@@ -9713,11 +9715,15 @@ local function newRuntime(heartbeat, tasks, clock)
             end
             table.clear(workers)
             table.clear(timers)
+            batch, outstanding = nil, 0
+            table.clear(requested)
+            table.clear(waiting)
         end))
         local connection = heartbeat:Connect(function()
             if closed then return end
             elapsed = now() - epoch
-            q.frame(elapsed)
+            local _, reason = q.frame(elapsed)
+            if reason == "Steps" and outstanding > 32 then compact = true end
         end)
         assert(add("driver", function() connection:Disconnect() end))
     end)
@@ -9772,6 +9778,78 @@ local function newRuntime(heartbeat, tasks, clock)
         end
     end
 
+    -- A report has one pending timer OR one owner. Only the worker's final
+    -- continuation arms the next timer. A rapid restart replaces the request,
+    -- never a suspended owner. No frame polling or immediate POST retries.
+    local function report(name, enabled, period, work)
+        if closed then return false end
+        if enabled and requested[name] then return false end
+        requested[name] = nil
+        if waiting[name] then waiting[name]("Disabled") waiting[name] = nil end
+        local owner = workers[name]
+        if owner then owner.cancelled = true end
+        if not enabled then return true end
+        local function arm(delay)
+            waiting[name] = assert(q.enqueue(name, 2, nil, function()
+                waiting[name] = nil
+                local token = {}
+                workers[name] = token
+                local function alive()
+                    return not closed and not token.cancelled
+                end
+                token.thread = tasks.defer(function()
+                    local ok, result = pcall(function()
+                        if alive() then return work(alive) end
+                    end)
+                    if closed then return end
+                    workers[name] = nil
+                    local nextArm = requested[name]
+                    if nextArm then nextArm(nextArm == arm and period or 0) end
+                    if alive() and (not ok or result == false) then
+                        warn(name .. " failed. Next attempt at the regular interval.")
+                    end
+                end)
+                return "Completed"
+            end, {delay=after(delay), group="reports"}))
+        end
+        requested[name] = arm
+        if not owner then arm(0) end
+        return true
+    end
+    -- Above the high-water mark share short, rounded-up deadlines. Only
+    -- local removals can join a batch. No user callbacks, waits or early expiry.
+    local function removal(delay, clear)
+        serial += 1
+        local name = "Expire:" .. serial
+        if outstanding > 4096 then compact = true end
+        if not compact or outstanding <= 32 then
+            compact = false
+            return assert(q.enqueue(name, 1, nil, clear, {delay=delay, group="expiry"}))
+        end
+        local due = math.ceil((elapsed + delay) * 120) / 120
+        if not batch or batch.due ~= due or batch.count == 16 then
+            local page = {due=due, count=0, live=0}
+            page.cancel = assert(q.enqueue(name, 1, nil, function()
+                if batch == page then batch = nil end
+                for i=1,page.count do
+                    if page[i] then page[i]() end
+                end
+                return "Completed"
+            end, {delay=due-elapsed, group="expiry"}))
+            batch = page
+        end
+        local page = batch
+        local index = page.count + 1
+        page.count, page.live, page[index] = index, page.live + 1, clear
+        return function(reason)
+            page[index] = nil
+            page.live -= 1
+            if page.live == 0 then
+                if batch == page then batch = nil end
+                page.cancel(reason)
+            end
+        end
+    end
     -- The table and key identify the slot. Values can be reused (flame renewal).
     local function forget(bucket, key)
         local slots = timers[bucket]
@@ -9779,6 +9857,7 @@ local function newRuntime(heartbeat, tasks, clock)
             slots[key]("Replaced")
             slots[key] = nil
             slots[COUNT] -= 1
+            outstanding -= 1
             if slots[COUNT] == 0 then timers[bucket] = nil end
         end
     end
@@ -9789,8 +9868,9 @@ local function newRuntime(heartbeat, tasks, clock)
         timers[bucket] = slots
         slots[COUNT] += 1
         local value = bucket[key]
-        serial += 1
-        slots[key] = assert(q.enqueue("Expire:" .. serial, 1, nil, function()
+        outstanding += 1
+        slots[key] = removal(after(seconds), function()
+            outstanding -= 1
             slots[key] = nil
             slots[COUNT] -= 1
             if slots[COUNT] == 0 then timers[bucket] = nil end
@@ -9798,7 +9878,7 @@ local function newRuntime(heartbeat, tasks, clock)
             bucket[key] = nil
             if paired then paired[key] = nil end
             return "Completed"
-        end, {delay=after(seconds), group="expiry"}))
+        end)
     end
     local function flame(bucket, key, value)
         serial += 1
@@ -9809,8 +9889,16 @@ local function newRuntime(heartbeat, tasks, clock)
             value.Size = 1.4 + 0.35 * (value.T - 1) / 5
         end))
     end
-    return table.freeze({every=every, background=background, expire=expire, forget=forget,
-        flame=flame, snapshot=q.snapshot, destroy=life.destroy})
+    return table.freeze({report=report, every=every, background=background, expire=expire, forget=forget,
+        flame=flame, destroy=life.destroy, snapshot=function()
+            local state = q.snapshot()
+            state.expirations, state.workers = outstanding, {}
+            for name, token in pairs(workers) do
+                state.workers[name] = token.cancelled and "Stopping" or "Running"
+            end
+            return state
+        end})
+
 end
 return newLocalServices, newRuntime
 end)(Profiles.Diagnostics)
@@ -10147,6 +10235,31 @@ ui.runtime = newRuntime(RunService.Heartbeat, task)
 ScreenGui.Destroying:Once(ui.runtime.destroy)
 		local now = os.clock()
 		local pendingLogs = {}
+-- BEGIN REPORT LOGS
+-- Disconnect logs must start immediately, even when there is no next frame.
+reporting.logs = function(entries)
+    threadCount += 1
+    local id = threadCount
+    local key = cfg.webhook.key
+    local thread = task.spawn(function()
+        local ok, response = pcall(function()
+            return http_request({
+                Headers = {["Content-Type"]="application/json", ["X-API-Key"]=key},
+                Method = "POST",
+                Url = "https://api.gumtune.net/logs/batch_new",
+                Body = HttpService:JSONEncode({roblox_account_id=tostring(localPlayer.UserId), logs=entries}),
+            })
+        end)
+        threads.list[id] = nil
+        -- Do not feed transport failures back into the batch being logged.
+        if not ok or type(response) ~= "table" or not response.Success
+            or (response.StatusCode ~= 200 and response.StatusCode ~= 204) then
+            warn("Failed to send logs to dashboard")
+        end
+    end)
+    if coroutine.status(thread) ~= "dead" then threads.list[id] = thread end
+end
+-- END REPORT LOGS
 		logger.print = function(level, textColor3, ...)
 			local args = { ... }
 			local message
@@ -10205,16 +10318,7 @@ ui.PushLog(text,textColor3)
 							})
 						end
 
-						threadCount += 1
-
-						threads:Add(threadCount, function()
-							httprequest({
-								Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-								Method = "POST",
-								Url = "https://api.gumtune.net/logs/batch_new",
-								Body = HttpService:JSONEncode({ roblox_account_id = tostring(localPlayer.UserId), logs = payloadLogs }),
-							}, "Failed to send logs to dashboard:")
-						end)
+						reporting.logs(payloadLogs)
 					end
 				end
 end
@@ -10915,15 +11019,7 @@ end
 	connections:Add("disconnect", getService("GuiService").ErrorMessageChanged:Connect(function(kickMessage)
 		if not state.disconnect and cfg.webhook.dashboard and cfg.webhook.key ~= "" then
 			local entries = {{log_level = "error", content = "Kick message: " .. kickMessage}}
-			threadCount += 1
-			threads:Add(threadCount, function()
-				httprequest({
-					Headers = {["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key},
-					Method = "POST",
-					Url = "https://api.gumtune.net/logs/batch_new",
-					Body = HttpService:JSONEncode({roblox_account_id = tostring(localPlayer.UserId), logs = entries}),
-				}, "Failed to send logs to dashboard:")
-			end)
+			reporting.logs(entries)
 		end
 
 		local stats = reporting.stats
@@ -48460,7 +48556,53 @@ do
 		end
 	end
 
-	reporting.SendGraph = function(v121, isTest)
+	-- BEGIN REPORT TRANSPORT
+	-- Capture credentials for one cycle. Never forward a prepared payload
+	-- after disable, disconnect, or a switch to another account key.
+	reporting.transport = function(alive, request, encode)
+		local key = cfg.webhook.key
+		local function current()
+			return alive() and not state.disconnect and key ~= "" and cfg.webhook.key == key
+		end
+		return function(path, data)
+			if not current() then return false end
+			local headers = {["X-API-Key"] = key}
+			local options = {Url="https://api.gumtune.net/" .. path, Headers=headers, Method="GET"}
+			if data then
+				headers["Content-Type"] = "application/json"
+				options.Method, options.Body = "POST", encode(data)
+			end
+			if not current() then return false end
+			local ok, response = pcall(request, options)
+			if not current() or not ok or type(response) ~= "table" then return false end
+			local code = response.StatusCode
+			return response.Success and (code == 200 or code == 204), code
+		end, current
+	end
+
+	reporting.deliver = function(send, current, account, builders)
+		if not current() then return end
+		local found, code = send("accounts/" .. account.roblox_account_id)
+		if not found then
+			if code ~= 404 or not current() or not send("accounts", account) then return false end
+		end
+		local success = true
+		for _, stage in ipairs(builders) do
+			if not current() then return end
+			local data = stage[2](current)
+			if not data or not current() then return false end
+			if not send(stage[1], data) then success = false end
+		end
+		return success
+	end
+	-- END REPORT TRANSPORT
+
+	reporting.channel = function(alive)
+		return reporting.transport(alive, http_request, function(data) return HttpService:JSONEncode(data) end)
+	end
+
+	reporting.SendGraph = function(v121, isTest, alive)
+		local sent = true
 		if state.disconnect or not cfg.webhook.dashboard or cfg.webhook.key == "" then
 			return
 		end
@@ -48513,7 +48655,7 @@ do
 			honey_values = graph.honey_values,
 			backpack_values = graph.backpack_values,
 			static_buff_values = graph.static_buff_values,
-			buff_values = graph.buff_values,
+			buff_values = table.clone(graph.buff_values),
 			gatherTime = graph.gatherTime,
 			convertTime = graph.convertTime,
 			otherTime = graph.otherTime,
@@ -48594,7 +48736,7 @@ do
 		end
 
 		if not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
-			local ok, result = pcall(function()
+			local send = reporting.channel(alive)
 				local copy = deepCopy(payload)
 				copy.roblox_account_id = tostring(localPlayer.UserId)
 				copy.hidebranding = nil
@@ -48615,7 +48757,7 @@ do
 				end
 
 				for _, buffName in ipairs({ "balloonpollen", "fieldcorruption", "flameheat", "precision", "precisemark" }) do
-					copy.buff_values[buffName] = graph.buff_values2[buffName]
+					copy.buff_values[buffName] = graph.buff_values2[buffName] and table.clone(graph.buff_values2[buffName])
 				end
 
 				for k, buffValue in pairs(copy.buff_values) do
@@ -48634,18 +48776,7 @@ do
 					end
 				end
 
-				httprequest({
-					Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-					Method = "POST",
-					Url = "https://api.gumtune.net/graph",
-					Body = HttpService:JSONEncode(copy),
-				}, "Failed to send graph to dashboard:")
-			end)
-
-			if not ok then
-				task.wait()
-				logger.warn(result)
-			end
+			sent = send("graph", copy)
 		end
 
 		if isTest then
@@ -48664,22 +48795,12 @@ do
 			state.honey_earned = nil
 			state.honey_average = nil
 		end
+		return sent
 	end
 
 	reporting.GraphStart = function(v121, enabled)
-		if not enabled or threads:Get("webhookgraph") then
-			if not enabled then
-				threads:Cancel("webhookgraph")
-			end
-		else
-			v121.graph = deepCopy(v121.default_graph)
-
-			threads:Add("webhookgraph", function()
-				v121.hourstart = os.time()
-				v121.start = os.time()
-				local lastBucket = -1
-
-				while true do
+		local lastBucket = -1
+		local changed = ui.runtime.report("webhookgraph", enabled, 1, function(alive)
 					local hourstart = v121.hourstart
 					local elapsedSeconds = os.time() - hourstart
 					local elapsedMinutes = math.floor(elapsedSeconds / 60)
@@ -48731,6 +48852,7 @@ do
 
 					pcall(function()
 						local n = secureCall(gameApi.BuffTile, "Field Corruption")
+					if not alive() then return end
 						graph.buff_values2.fieldcorruption[bucketKey] = n and math.floor((n.Mods[1].MinValue + n.Mods[1].ValuePerStack * (n.Combo - 1)) * 1000) / 10 or nil
 
 						for n, n in ipairs(workspace.Balloons.HiveBalloons:GetChildren()) do
@@ -48739,7 +48861,7 @@ do
 							end
 						end
 					end)
-
+				if not alive() then return end
 					for _, buffName in ipairs({ "clock", "blessing", "bloat", "tideblessing", "mondo" }) do
 						local buffTile = buffs.Graph[buffName]
 						local staticBuffValues = graph.static_buff_values
@@ -48759,11 +48881,9 @@ do
 						graph.static_buff_values[string.lower(nectarName)] = nectarBuff and math.floor(nectarBuff.Size.Y.Scale * 100) or 0
 					end
 
-					if not (elapsedMinutes > 59) then
-						task.wait(1)
-						continue
-					end
-					v121:SendGraph()
+				if elapsedMinutes <= 59 then return end
+				local sent = v121:SendGraph(false, alive)
+				if not alive() then return end
 					v121.hourstart = os.time()
 					v121.statsold = {}
 					lastBucket = -1
@@ -48778,49 +48898,16 @@ do
 					copy.convertTime = graph.convertTime
 					copy.otherTime = graph.otherTime
 					v121.graph = copy
-				end
-			end)
+				return sent
+		end)
+		if enabled and changed then
+			v121.graph = deepCopy(v121.default_graph)
+			v121.hourstart = os.time()
+			v121.start = v121.hourstart
 		end
 	end
 
-	reporting.SendDashboard = function()
-		if cfg.webhook.key == "" or state.disconnect then
-			return
-		end
-
-		local ok, result = pcall(function()
-			local response = http_request({
-				Method = "GET",
-				Url = "https://api.gumtune.net/accounts/" .. tostring(localPlayer.UserId),
-				Headers = { ["X-API-Key"] = cfg.webhook.key },
-			})
-
-			if not (not response.Success or not (response.StatusCode == 200 or response.StatusCode == 204)) then
-				return true
-			end
-
-			if not httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-				Method = "POST",
-				Url = "https://api.gumtune.net/accounts",
-				Body = HttpService:JSONEncode({ roblox_account_id = tostring(localPlayer.UserId), roblox_account_name = localPlayer.Name }),
-			}, "Failed to create account in dashboard:") then
-				return
-			end
-
-			return true
-		end)
-
-		if not ok then
-			task.wait()
-			logger.warn(result)
-		end
-
-		if not result then
-			return
-		end
-
-		local ok2, result2 = pcall(function()
+	reporting.macroPayload = function(current)
 			local start = state.start
 			local elapsed = os.clock() - start
 			local sessionHoney = localPlayer.CoreStats.Honey.Value - state.honeyatstart
@@ -48906,6 +48993,7 @@ do
 				end
 			end
 
+			if not current() then return end
 			local playerCache = gameApi:Cache()
 			local amulets = {}
 			local hasAmulets = nil
@@ -48961,6 +49049,7 @@ do
 				payload.amulets = amulets
 			end
 
+			if not current() then return end
 			local badgeSets = secureCall(gameApi.Badges.GetSets)
 
 			if badgeSets then
@@ -49100,6 +49189,7 @@ do
 				payload.blender_data = blenderData
 			end
 
+			if not current() then return end
 			for k, shopTool in pairs(secureCall(gameApi.CyclingShopTools.GetCache)) do
 				table.insert(payload.dapper_bear_shop.items, {
 					index = tonumber(string.match(k, "%d")),
@@ -49158,6 +49248,7 @@ do
 			local questList = {}
 
 			for _, activeQuest in ipairs(playerCache.Quests.Active) do
+				if not current() then return end
 				local questDef = secureCall(gameApi.Quests.Get, nil, activeQuest.Name)
 
 				if not (not questDef or not (not questDef.Hidden and (not questDef.Expiration or serverTimeNow < questDef.Expiration))) then
@@ -49405,20 +49496,19 @@ do
 				auto_progression_route = routeList,
 			}
 
-			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-				Method = "POST",
-				Url = "https://api.gumtune.net/macro-stats",
-				Body = HttpService:JSONEncode(payload),
-			}, "Failed to send macro stats to dashboard:")
+			return payload
+	end
 
+	reporting.inventoryPayload = function(current)
 			local currentInventory = inventory:Fetch()
-			if not currentInventory then
+			if not current() or not currentInventory then
 				return
 			end
 
 			if not inventory.start then
-				inventory.start = inventory:Fetch()
+				local baseline = inventory:Fetch()
+				if not current() then return end
+				inventory.start = baseline
 			end
 
 			local changes = {}
@@ -49449,14 +49539,12 @@ do
 				inventoryPayload.changes = changes
 			end
 
-			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-				Method = "POST",
-				Url = "https://api.gumtune.net/inventory",
-				Body = HttpService:JSONEncode(inventoryPayload),
-			}, "Failed to send inventory to dashboard:")
+			return inventoryPayload
+	end
 
+	reporting.hivePayload = function(current)
 			local hivePayload = { roblox_account_id = tostring(localPlayer.UserId), slots = {} }
+			if not current() then return end
 			local Honeycomb = gameApi:Cache("Honeycomb")
 			local driveCounts = gameApi:Cache({ "MiscInfo", "DBDrives", "Counts" })
 
@@ -49468,6 +49556,7 @@ do
 					local driveInfo = nil
 
 					if hiveBee.Equips then
+						if not current() then return end
 						for _, equip in ipairs(hiveBee.Equips) do
 							local typeDef = secureCall(equip.GetTypeDef, equip)
 							local modifiers, hiveModifiers, abilities = secureCall(equip.GenerateModifiers, equip)
@@ -49629,14 +49718,12 @@ do
 				end
 			end
 
-			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-				Method = "POST",
-				Url = "https://api.gumtune.net/hive-state",
-				Body = HttpService:JSONEncode(hivePayload),
-			}, "Failed to send hive state to dashboard:")
+			return hivePayload
+	end
 
+	reporting.stickerPayload = function(current)
 			local stickerPayload = { roblox_account_id = tostring(localPlayer.UserId), stickers = {} }
+			if not current() then return end
 			local stickerCache = gameApi:Cache()
 			local stickerMap = secureCall(gameApi.StickerStack.GetStickerStackMap, stickerCache)
 			local stickerTypes = secureCall(require(ReplicatedStorage.Stickers.StickerTypes).GetTypes)
@@ -49649,19 +49736,27 @@ do
 				})
 			end
 
-			httprequest({
-				Headers = { ["Content-Type"] = "application/json", ["X-API-Key"] = cfg.webhook.key },
-				Method = "POST",
-				Url = "https://api.gumtune.net/sticker-index",
-				Body = HttpService:JSONEncode(stickerPayload),
-			}, "Failed to send sticker index to dashboard:")
-		end)
-
-		if not ok2 then
-			task.wait()
-			logger.warn(result2)
-		end
+			return stickerPayload
 	end
+
+	-- BEGIN DASHBOARD CYCLE
+	reporting.SendDashboard = function(alive)
+		if not inventory.start then
+			local baseline = inventory:Fetch()
+			if not alive() then return end
+			inventory.start = baseline
+		end
+		local send, current = reporting.channel(alive)
+		return reporting.deliver(send, current, {
+			roblox_account_id=tostring(localPlayer.UserId), roblox_account_name=localPlayer.Name,
+		}, {
+			{"macro-stats", reporting.macroPayload},
+			{"inventory", reporting.inventoryPayload},
+			{"hive-state", reporting.hivePayload},
+			{"sticker-index", reporting.stickerPayload},
+		})
+	end
+	-- END DASHBOARD CYCLE
 
 	reporting.Items = function(reportChanges)
 		if not inventory.start then
@@ -72272,22 +72367,7 @@ which bees and get all 3 targets if
 					reporting:GraphStart(enabled)
 					watchAlerts(enabled)
 
-					if not (not enabled or inventory.start) then
-						pcall(reporting.Items)
-					end
-
-					if not enabled or threads:Get("dashboard") then
-						if not enabled then
-							threads:Cancel("dashboard")
-						end
-					else
-						threads:Add("dashboard", function()
-							while true do
-								reporting:SendDashboard()
-								task.wait(240)
-							end
-						end)
-					end
+			ui.runtime.report("dashboard", enabled, 240, reporting.SendDashboard)
 				end, "webhook", "dashboard")
 
 				dashboardFolder.AddTextBox("API Key", function(n)

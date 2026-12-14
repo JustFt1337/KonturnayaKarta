@@ -51,3 +51,7 @@ with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "services.luau"
     path.write_text(prefix + body + "\n" + spec, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv)>1 and sys.argv[1] != "--soak" else "luau", str(path)], check=True, timeout=30)
+
+if not any(flag in sys.argv for flag in ("--bench", "--soak")):
+    subprocess.run([sys.executable, str(root / "tests/reports.py"),
+                    sys.argv[1] if len(sys.argv)>1 else "luau"], check=True)
