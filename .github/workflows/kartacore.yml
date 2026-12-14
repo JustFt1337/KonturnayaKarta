@@ -1,9 +1,9 @@
 name: KartaCore
 on:
   push:
-    paths: ['KartaCore/**', '.github/workflows/kartacore.yml']
+    paths: ['KartaApp/**', 'KartaCore/**', 'KartaUI/**', 'RBCResearch/**', 'FEATURE_MATRIX.md', '.github/workflows/kartacore.yml']
   pull_request:
-    paths: ['KartaCore/**', '.github/workflows/kartacore.yml']
+    paths: ['KartaApp/**', 'KartaCore/**', 'KartaUI/**', 'RBCResearch/**', 'FEATURE_MATRIX.md', '.github/workflows/kartacore.yml']
   workflow_dispatch:
 
 permissions:
@@ -34,3 +34,14 @@ jobs:
           cmake --build build --target Luau.Repl.CLI --parallel 2
       - name: Test and demonstrate
         run: python3 KartaCore/check.py ./build/luau
+      - name: Exercise standalone RBC model
+        run: |
+          python3 RBCResearch/bundle.py build/research
+          ./build/luau build/research/Tests.luau
+      - name: Test Workbench and assemble Studio place
+        run: python3 KartaApp/build.py --cli ./build/luau --out build/workbench
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Karta-Workbench
+          path: build/workbench/
+          if-no-files-found: error
