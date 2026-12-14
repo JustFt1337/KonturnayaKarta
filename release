@@ -1673,6 +1673,39 @@ local K = (function()
 		decode(raw)
 		return raw
 	end
+	-- Unversioned Atlas profiles only. Keep native fields authoritative, including false and zero.
+	local function importR6RBC(r)
+		if type(r) ~= "table" then return end
+		if r.buydrives == false then r.buydrives = {} end
+		if r.rerollmin == nil then r.rerollmin = r.rerollquestsmin end
+		if r.rerollupgmax == nil then r.rerollupgmax = r.rerollupgradesmax end
+		if r.maxround == nil and r.minround ~= nil then
+			local n = r.minround
+			assert(finite(n) and n%1 == 0 and n>=4 and n<=25, "Invalid rbc.minround")
+			-- R6 stops on reaching N. Karta finishes N before stopping.
+			assert(n>4 or not (r.quitround or r.disableround), "RBC cannot stop before round 4")
+			if n>4 then r.maxround = n-1 end
+		end
+		if r.minround ~= nil then
+			if r.stoproundend == nil then r.stoproundend = r.quitround end
+			if r.disableroundend == nil then r.disableroundend = r.disableround end
+		end
+		if type(r.upgrades) == "boolean" and r.upgrades2 ~= nil then
+			if r.upgradesenabled == nil then r.upgradesenabled = r.upgrades end
+			r.upgrades = r.upgrades2
+		end
+		if type(r.beepriority) == "table" and r.beepriorities == nil then
+			local ranks, rounds = {}, {}
+			for name, pair in pairs(r.beepriority) do
+				if type(pair) == "table" then ranks[name], rounds[name] = pair[1], pair[2] end
+			end
+			r.beepriorities = ranks
+			if r.beepriorityrounds == nil then r.beepriorityrounds = rounds end
+			if r.beeprioritiesenabled == nil then r.beeprioritiesenabled = next(ranks) ~= nil end
+		end
+		-- Round-indexed materials2 cannot be used as item-indexed Karta rules.
+		if type(r.materials) == "boolean" and r.materials2 ~= nil then r.materials = false end
+	end
 	local function unpackProfile(data)
 		local src = data
 		if data.version ~= nil then
@@ -1680,6 +1713,7 @@ local K = (function()
 			src = data.settings
 		end
 		assert(type(src) == "table","Missing settings")
+		if data.version == nil then importR6RBC(src.rbc) end
 		-- Reject invalid scalar edits before switching, including partial imports.
 		local validProfile, reason = Profiles.validate(defaults, src)
 		assert(validProfile, reason)

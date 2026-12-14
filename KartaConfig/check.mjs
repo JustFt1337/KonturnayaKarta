@@ -230,9 +230,26 @@ local before=files["KK/configs/Two.json"]
 files["atlas-Sample.json"]="Legacy.json"
 files["atlascache-Sample.json"]=json({Blender=1234})
 files["atlasplanters-Sample.json"]=json({swirled={Test=666}})
+-- R6 raw profile -> migration -> native export. Exercise real validation and serialization.
+local r6=json({rbc={preset="Red",buydrives=false,minround=15,quitround=true,disableround=false,
+	rerollquestsmin=12,rerollupgradesmax=0,upgrades=true,upgrades2={Test={true,false,2,{["Round 8"]=true}}},
+	beepriority={Bomber={1,7},Basic={2,1}},materials=false,materials2=false}})
+files["atlas/R6.json"]=r6
 local migration=boot(42)
 assert(migration.prompt)
 print(migration.migrate())
+do
+	local x=migration.parse(migration.export("R6")).rbc
+	assert(files["atlas/R6.json"]==r6 and x.preset=="Red" and next(x.buydrives)==nil)
+	assert(x.maxround==14 and x.stoproundend and not x.disableroundend)
+	assert(x.rerollmin==12 and x.rerollupgmax==0)
+	assert(x.upgradesenabled and x.upgrades.Test[4]["Round 8"])
+	assert(x.beeprioritiesenabled and x.beepriorities.Bomber==1 and x.beepriorityrounds.Bomber==7)
+	local mixed=migration.parse(json({rbc={rerollupgmax=0,rerollupgradesmax=4,stoproundend=false,quitround=true,minround=9,maxround=17}})).rbc
+	assert(mixed.rerollupgmax==0 and not mixed.stoproundend and mixed.maxround==17)
+	assert(not pcall(migration.parse,json({rbc={minround=4,quitround=true}})))
+	assert(not pcall(migration.parse,json({rbc={rerollupgradesmax=6}})))
+end
 assert(files["KK/cache/42.json"] and migration.timers.swirled.Test==666)
 assert(files["atlas/Legacy.json"]==legacy and files["KK/configs/Two.json"]==before)
 assert(not files["KK/configs/Legacy.json"]:find("leak"))
