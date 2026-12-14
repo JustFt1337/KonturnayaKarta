@@ -2021,8 +2021,15 @@ do
 	local s=cfg.rbc
 	s.preparescorch,s.scorchround,s.scorchthreshold=true,4,25
 	eq(rbc.ChoosePassive(s,3,grid),nil)
-	eq(rbc.ChoosePassive(s,4,grid),"scorch")
+	eq(rbc.ChoosePassive(s,4,grid),nil)
+	scorch.Text.Text="2s"
+	eq(rbc.PreparationReady(4),false)
+	scorch.Text.Text="24"
 	s.scorchfirst=true
+	s.scorchround=5
+	eq(rbc.PreparationReady(4),true)
+	eq(rbc.PreparationReady(5),false)
+	s.scorchround=4
 	eq(rbc.ChoosePassive(s,4,grid),"scorch")
 	eq(rbc.PrepToken("scorch","2499540966"),false)
 	eq(rbc.PrepToken("shower","2499540966"),true)
@@ -2035,14 +2042,15 @@ do
 	bg.Text.Text="15"
 	farmStep=function(o)
 		steps+=1
-		if steps==2 then eq(o.showerPrep,"scorch") scorch.Text.Text="25"
-		else eq(o.showerPrep,"shower") bg.Text.Text="30" end
+		eq(steps,2)
+		eq(o.showerPrep,"scorch")
+		scorch.Text.Text="25"
 	end
 	eq(rbc.PrepareShower("resume"),true)
-	eq(steps,3)
+	eq(steps,2)
 	eq(rbc.PrepareShower("resume"),true)
-	eq(steps,3)
-	eq(bg.Text.Text,"30")
+	eq(steps,2)
+	eq(bg.Text.Text,"15")
 	eq(rbc.PreparationReady(4),true)
 	bg.Text.Text="2s"
 	eq(rbc.PreparationReady(4),false)
@@ -2071,7 +2079,7 @@ do
 	bg.Text.Text="28"
 	goToField=function() cfg.rbc.enabled=false end
 	eq(rbc.PrepareShower("resume"),false)
-	eq(steps,3)
+	eq(steps,2)
 	cfg,state,task,RunService,gameApi.Cache=oldCfg,oldState,oldTask,oldRun,oldCache
 	availableFields,reportStatus,setField,goToField,farmStep=oldFields,oldStatus,oldSet,oldGo,oldFarm
 	rbc.CanPrepare,rbc.EntryStatus=oldPrepare,oldEntry

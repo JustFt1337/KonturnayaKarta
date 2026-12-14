@@ -7512,7 +7512,7 @@ function E.starOrder(api, parent, y, width)
 			ranks[scorch].Text=tostring(i)
 		end
 	end
-	w:label(parent,"Drag to rank · first ready passive wins",6,y,width-12,42,"Description").TextWrapped=true
+	w:label(parent,"Drag to rank · only #1 needs stacks. Both must be off cooldown.",6,y,width-12,42,"Description").TextWrapped=true
 	for _,scorch in ipairs({true,false}) do
 		local card=w:box(parent,0,0,width,45,11,"Surface",0.48)
 		cards[scorch]=card
@@ -66012,7 +66012,7 @@ do
 			local nextRound, committed = rbc.PreparationRound(active)
 			return not committed and nextRound ~= nil and nextRound == round
 		end,
-		-- Re-evaluate every enabled passive; priority chooses which unfinished counter to work on first.
+		-- Only the highest-ranked eligible passive needs stacks. Both must be off cooldown.
 		PassiveCount = function(grid,kind)
 			if not grid then return end
 			local id=kind=="scorch" and "5101327864" or "5101364168"
@@ -66033,19 +66033,19 @@ do
 			return rbc.PassiveCount(grid,"shower")
 		end,
 		ChoosePassive = function(settings,round,grid)
-			local waiting, unavailable = false, false
+			local primary
 			local order=settings.scorchfirst and {"scorch","shower"} or {"shower","scorch"}
 			for _,kind in ipairs(order) do
 				if settings["prepare"..kind] and round>=settings[kind.."round"] then
 					local n=rbc.PassiveCount(grid,kind)
-					if type(n)=="number" then
+					if n=="cooldown" then return "cooldown" end
+					if type(n)~="number" then return "unavailable" end
+					if not primary then
+						primary=kind
 						if n<settings[kind.."threshold"] then return kind,n end
-					elseif n=="cooldown" then waiting=true
-					else unavailable=true end
+					end
 				end
 			end
-			if waiting then return "cooldown" end
-			if unavailable then return "unavailable" end
 		end,
 		PreparationReady = function(round)
 			return round ~= nil and not rbc.NeedsPrecision(round)
@@ -72021,11 +72021,11 @@ which bees and get all 3 targets if
 					controls["Prepare 10x Precision"] = prep.AddSwitch("Prepare 10x Precision", function(on) watchStations(on) end, "rbc", "precise", {PreciseHive=true,Tooltip="Requires Precise Bee in your hive. Maintain fresh 10x Precision with all enabled passives before opening Robo Bear."})
 					prep.AddSlider("First Precision round", nil, 1, 15, "rbc", "precisemin", { Left = true })
 					prep.Group("Star Shower")
-					prep.AddSwitch("Prepare Star Shower",nil,"rbc", "prepareshower",{Tooltip="Wait for cooldown and the configured Boost/Mark threshold before opening Robo Bear. Missing counters or a timeout block preparation until retry."})
+					prep.AddSwitch("Prepare Star Shower",nil,"rbc", "prepareshower",{Tooltip="Wait for cooldown. Only the highest-ranked passive enabled for this round needs its threshold."})
 					prep.AddSlider("Star Shower threshold",nil,1,39,"rbc", "showerthreshold",{Left=true})
 					prep.AddSlider("First Star Shower round",nil,1,25,"rbc", "showerround",{Left=true})
 					prep.Group("Scorching Star")
-					prep.AddSwitch("Prepare Scorching Star",nil,"rbc", "preparescorch",{Tooltip="Wait for cooldown and the configured Boost threshold before opening Robo Bear."})
+					prep.AddSwitch("Prepare Scorching Star",nil,"rbc", "preparescorch",{Tooltip="Wait for cooldown. Only the highest-ranked passive enabled for this round needs its threshold."})
 					prep.AddSlider("Scorching Star threshold",nil,1,29,"rbc", "scorchthreshold",{Left=true})
 					prep.AddSlider("First Scorching Star round",nil,1,25,"rbc", "scorchround",{Left=true})
 					prep.Group("Passive priority")
