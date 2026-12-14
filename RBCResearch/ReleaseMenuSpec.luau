@@ -1856,6 +1856,39 @@ do
 		local original=Vector3
 		Vector3={new=function(x,y,z) return point(x,z) end}
 		function center:Lerp(p,t) return point(p.X*t,p.Z*t) end
+		-- Ordinary mobs share the RBC sweep and escape planner, including airborne dashes.
+		local mobRoot={Position={X=-24,Y=14,Z=0},AssemblyLinearVelocity={X=40,Y=18,Z=0}}
+		local mob={Name="Mantis (Lvl 8)",Parent=true,HumanoidRootPart=mobRoot,Humanoid={Health=10}}
+		function mob:FindFirstChild(name) return self[name] end
+		local function scan() return rbc.Hazards({mobs={[mob]=true}}) end
+		local jump=scan()
+		eq(#jump,1)
+		eq(rbc.Clearance(center,jump)<0,true)
+		eq(rbc.SafePoint(center,center,size,jump,true)~=center,true)
+		local path=rbc.FieldAvoid(nil,jump,0)
+		eq(next(path)~=nil,true)
+		eq(rbc.FieldAvoid(nil,{},0),nil)
+		rbc.Motion[mobRoot]=nil -- independent grounded sample
+		mobRoot.AssemblyLinearVelocity.Y=0
+		eq(rbc.Clearance(center,scan())>0,true)
+		mobRoot.AssemblyLinearVelocity={X=0,Y=0,Z=0}
+		rbc.Motion[mobRoot]={x=-28,y=12,z=0,time=os.clock()-0.1}
+		eq(rbc.Clearance(center,scan())<0,true)
+		for _,species in ipairs({"Ladybug","Rhino Beetle","Spider","Mantis","Scorpion","Werewolf"}) do
+			mob.Name=species
+			eq(#scan(),1)
+		end
+		mob.Humanoid.Health=0
+		eq(#scan(),0)
+		mob.Humanoid.Health=10
+		mob.Parent=nil
+		eq(#scan(),0)
+		mob.Parent=true
+		mob.Name="King Beetle"
+		eq(#scan(),0)
+		mob.Name="Ladybug"
+		mob.HumanoidRootPart=nil
+		eq(#scan(),0)
 		eq(rbc.SafePoint(center,center,size,{},false),center)
 		local landing=rbc.SafePoint(center,center,size,lanes,false)
 		eq(rbc.Clearance(landing,lanes)>=8,true)

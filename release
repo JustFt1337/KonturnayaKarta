@@ -557,7 +557,6 @@ local cfg = {
 		customdice = false,
 		dicerules = false,
 		stopanyfield = true,
-		skipfieldmobs = true,
 		prepareshower = false,
 		showerthreshold = 30,
 		showerround = 1,
@@ -54679,7 +54678,7 @@ do
 					return
 				end
 
-				if interruptForStar and (state.rbc.TakeShower() or state.rbc.Escape()) then return true end
+				if interruptForStar and ((interruptForStar~="prep" and state.rbc.TakeShower()) or state.rbc.Escape()) then return true end
 				if not ((object.Name == true or object.Parent) and (object.Name ~= true or not trackedKey or not (not hasId and not tracked[trackedKey][object] or not (not hasId or tracked[trackedKey][object.ID])))) then
 					break
 				end
@@ -54952,6 +54951,7 @@ do
 						break
 					end
 
+					if (options.rbc or options.rbcPrep) and state.rbc.Escape() then return true end
 					if not preciseMark.Parent or os.clock() - now > 4 then
 						touchedMarks[preciseMark] = true
 
@@ -54985,6 +54985,7 @@ do
 					if not RunService.Heartbeat:Wait() then
 						return
 					end
+					if (options.rbc or options.rbcPrep) and state.rbc.Escape() then return true end
 					now2 = os.clock()
 
 					if distanceTo(v132.v.Position, true) > 6 then
@@ -54993,6 +54994,7 @@ do
 
 					while not (not v132.v.Parent or not (not not (distanceTo(v132.v.Position, true) > 6) and os.clock() - now2 < 4)) do
 						RunService.Heartbeat:Wait()
+						if (options.rbc or options.rbcPrep) and state.rbc.Escape() then return true end
 					end
 
 					local mark = v132.v
@@ -55027,6 +55029,7 @@ do
 
 			while not (not v132.v.Parent or not (os.clock() - now2 < 4)) do
 				RunService.Heartbeat:Wait()
+				if (options.rbc or options.rbcPrep) and state.rbc.Escape() then return true end
 			end
 		end
 
@@ -55066,6 +55069,7 @@ do
 						break
 					end
 
+					if (options.rbc or options.rbcPrep) and state.rbc.Escape() then return true end
 					if not tracked.precise2[mark.ID] or os.clock() - now > 4 then
 						touchedMarks[mark] = true
 
@@ -55099,6 +55103,7 @@ do
 					if not RunService.Heartbeat:Wait() then
 						return
 					end
+					if (options.rbc or options.rbcPrep) and state.rbc.Escape() then return true end
 					now2 = os.clock()
 
 					if distanceTo(v134.v.Position, true) > 6 then
@@ -55107,6 +55112,7 @@ do
 
 					while not (not tracked.precise2[v134.v.ID] or not (not not (distanceTo(v134.v.Position, true) > 6) and os.clock() - now2 < 4)) do
 						RunService.Heartbeat:Wait()
+						if (options.rbc or options.rbcPrep) and state.rbc.Escape() then return true end
 					end
 
 					local mark = v134.v
@@ -55141,6 +55147,7 @@ do
 
 			while not (not tracked.precise2[v134.v.ID] or not (os.clock() - now2 < 4)) do
 				RunService.Heartbeat:Wait()
+				if (options.rbc or options.rbcPrep) and state.rbc.Escape() then return true end
 			end
 		end
 
@@ -55216,7 +55223,8 @@ do
 			local now = os.clock()
 
 			while true do
-				if options.rbc and (state.rbc.TakeShower() or state.rbc.Escape()) then return true end
+				if options.rbc and state.rbc.TakeShower() then return true end
+				if (options.rbc or options.rbcPrep) and state.rbc.Escape() then return true end
 				if options.showerPrep and not state.rbc.NeedTokens(options.showerPrep) then return true end
 				if not RunService.Heartbeat:Wait() or not ((token.Name == true or token.Parent) and not (distanceTo(token.Position) > 200)) then
 					return
@@ -55231,22 +55239,24 @@ do
 		end
 
 		collectTarget = function(options)
-			if options.rbc and (state.rbc.TakeShower() or state.rbc.Escape()) then return true end
+			local interrupt=options.rbc or (options.rbcPrep and "prep")
+			if options.rbc and state.rbc.TakeShower() then return true end
+			if interrupt and state.rbc.Escape() then return true end
 			local targetKind, targetObject = pickTarget(options)
 			if targetKind == "Token" then
 				return collectToken(targetObject,options)
 			end
 
 			if targetKind == "Shower" then
-				return collectObject(targetObject, "showers", 5, true, nil, cfg.detected.fastshowertween)
+				return collectObject(targetObject, "showers", 5, true, nil, cfg.detected.fastshowertween,nil,nil,interrupt)
 			end
 
 			if targetKind == "Combo Coconut" then
-				return collectObject(targetObject, "combococonuts", 10, true, nil, cfg.detected.fastcoconuttween, nil, nil, options.rbc)
+				return collectObject(targetObject, "combococonuts", 10, true, nil, cfg.detected.fastcoconuttween, nil, nil, interrupt)
 			end
 
 			if targetKind == "Coconut" then
-				return collectObject(targetObject, "coconuts", 2, true, nil, cfg.detected.fastcoconuttween, nil, nil, options.rbc)
+				return collectObject(targetObject, "coconuts", 2, true, nil, cfg.detected.fastcoconuttween, nil, nil, interrupt)
 			end
 
 			if targetKind == "Precise Convert" then
@@ -55258,7 +55268,7 @@ do
 			end
 
 			if targetKind == "Precise" then
-				return collectObject(targetObject, "precise", 6, nil, nil, nil, nil, nil, options.rbc)
+				return collectObject(targetObject, "precise", 6, nil, nil, nil, nil, nil, interrupt)
 			end
 
 			if targetKind == "Precise2Convert" then
@@ -55270,7 +55280,7 @@ do
 			end
 
 			if targetKind == "Precise2" or targetKind == "Precise2All" then
-				return collectObject(targetObject, nil, 6, nil, nil, nil, nil, true, options.rbc)
+				return collectObject(targetObject, nil, 6, nil, nil, nil, nil, true, interrupt)
 			end
 
 			if targetKind == "Puppy Ball" then
@@ -55290,23 +55300,23 @@ do
 			end
 
 			if targetKind == "Petal" then
-				return collectObject(targetObject, "petals", 6, nil, nil, nil, nil, nil, options.rbc)
+				return collectObject(targetObject, "petals", 6, nil, nil, nil, nil, nil, interrupt)
 			end
 
 			if targetKind == "Cloud" then
-				return collectObject(targetObject, nil, 10, true, true, nil, true, nil, options.rbc)
+				return collectObject(targetObject, nil, 10, true, true, nil, true, nil, interrupt)
 			end
 
 			if targetKind == "Fuzz" then
-				return collectObject(targetObject, "fuzzbombs", 2, nil, true, nil, nil, nil, options.rbc)
+				return collectObject(targetObject, "fuzzbombs", 2, nil, true, nil, nil, nil, interrupt)
 			end
 
 			if targetKind == "Bubble" then
-				return collectObject(targetObject, "bubbles", 8.5, nil, nil, nil, nil, true, options.rbc)
+				return collectObject(targetObject, "bubbles", 8.5, nil, nil, nil, nil, true, interrupt)
 			end
 
 			if targetKind == "Flame" then
-				return collectObject(targetObject, "flames", nil, nil, nil, nil, nil, nil, options.rbc)
+				return collectObject(targetObject, "flames", nil, nil, nil, nil, nil, nil, interrupt)
 			end
 
 			if targetKind == "Triangulate" then
@@ -55316,10 +55326,22 @@ do
 			if not targetKind then
 				return
 			end
-			return collectObject(targetObject, nil, nil, nil, nil, nil, nil, nil, options.rbc)
+			return collectObject(targetObject, nil, nil, nil, nil, nil, nil, nil, interrupt)
 		end
 
 		farmStep = function(options)
+		if options.rbc or options.rbcPrep then
+			local regular=state.rbc.FieldLanes(tracked)
+			if regular and regular[1] then
+				local map=state.rbc.FieldAvoid(nil,regular,getRootPart().Position.Y)
+				options.mobAvoid=map
+				if options.avoid then
+					for point,radius in pairs(map) do options.avoid[point]=math.max(options.avoid[point] or 0,radius) end
+				else
+					options.avoid=map
+				end
+			end
+		end
 			if not collectTarget(options) and not options.ignoreflower and (not nextMoveTime or nextMoveTime < os.clock()) then
 				local target = randomFieldPosition(options)
 
@@ -64818,10 +64840,9 @@ do
 				local id = icon and icon:match("%d+")
 				if not id or not (preparing and rbc.PrepToken(preparing,id) or not preparing and id=="2000457501") then continue end
 				if getFieldAt(token.Position) ~= currentField then continue end
-				if not preparing then
-					lanes=lanes or rbc.Hazards(tracked)
-					if rbc.Clearance(token.Position,lanes)<=0 then continue end
-				end
+				if options.mobAvoid and isPathClear(token.Position,options.mobAvoid,true,true) then continue end
+				lanes=lanes or rbc.Hazards(tracked)
+				if rbc.Clearance(token.Position,lanes)<=0 then continue end
 				local d = distanceTo(token.Position,true)
 				if not distance or d<distance then nearest,distance=token,d end
 			end
@@ -64857,7 +64878,7 @@ do
 					if logger and logger.log then logger.log("Preparing",kind=="scorch" and "Scorching Star" or "Star Shower",settings[kind.."threshold"]) end
 					reportStatus(1,field)
 					setField(field)
-					goToField()
+					goToField(rbc)
 					farming=true
 					if not rbc.NeedTokens(kind) then return end
 				end
@@ -64865,37 +64886,92 @@ do
 					convertHoney()
 					farming=false
 				else
-					farmStep({nowait=true,showerPrep=kind})
+					farmStep({nowait=true,showerPrep=kind,rbcPrep=true})
 				end
 				if not RunService.Heartbeat:Wait() then return end
 			end
 		end,
-		-- Short swept segments in the field plane. Sample replicated motion too,
-		-- since anchored movers can report zero assembly velocity.
+		-- Anchored models may only report position changes. Sample horizontal
+		-- and vertical motion so that an airborne lunge gets a longer corridor.
 		Motion = setmetatable({},{__mode="k"}),
+		Sweep = function(body,now,ordinary)
+			local p,v=body.Position,body.AssemblyLinearVelocity
+			local vx,vy,vz=v and v.X or 0,v and v.Y or 0,v and v.Z or 0
+			local last=rbc.Motion[body]
+			local dt=last and now-last.time
+			if dt and dt<0.35 then
+				if vx*vx+vz*vz<1 then
+					if dt>=0.05 then
+						vx,vz=(p.X-last.x)/dt,(p.Z-last.z)/dt
+					else
+						vx,vz=last.vx,last.vz
+					end
+				end
+				if ordinary and math.abs(vy)<1 then
+					vy=dt>=0.05 and (p.Y-last.y)/dt or last.vy
+				end
+			end
+			if not dt or dt>=0.05 then
+				rbc.Motion[body]={x=p.X,y=p.Y,z=p.Z,vx=vx,vy=vy,vz=vz,time=now}
+			end
+			local jump=ordinary and math.abs(vy)>6
+			local speed=math.max(1,math.sqrt(vx*vx+vz*vz))
+			local horizon=math.min(jump and 0.55 or 0.38,(jump and 24 or ordinary and 16 or 12)/speed)
+			return {p,vx*horizon,vz*horizon,jump and 9 or ordinary and 7 or 6}
+		end,
+		FieldSpecies = {"Ladybug","Rhino","Spider","Mantis","Scorpion","Werewolf"},
+		FieldLanes = function(entities)
+			if not entities or not entities.mobs or not next(entities.mobs) then return end
+			local now=os.clock()
+			local cache=rbc.fieldScan
+			if cache and cache.source==entities.mobs and cache.center==position and now-cache.time<0.04 then
+				return cache.lanes
+			end
+			local lanes={}
+			for model in pairs(entities.mobs) do
+				if not model.Parent then continue end
+				local known=false
+				for _,species in ipairs(rbc.FieldSpecies) do
+					if model.Name:find(species,1,true) then known=true break end
+				end
+				if not known then continue end
+				local root=model:FindFirstChild("HumanoidRootPart")
+				if not root then continue end
+				local p=root.Position
+				if position and vector and (math.abs(p.X-position.X)>vector.X/2+40
+					or math.abs(p.Z-position.Z)>vector.Z/2+40 or math.abs(p.Y-position.Y)>42) then continue end
+				local humanoid=model:FindFirstChild("Humanoid")
+				if humanoid and humanoid.Health<=0 then continue end
+				table.insert(lanes,rbc.Sweep(root,now,true))
+			end
+			rbc.fieldScan={source=entities.mobs,center=position,time=now,lanes=lanes}
+			return lanes
+		end,
+		-- Project airborne hazards onto the farming plane for the normal path picker.
+		FieldAvoid = function(avoid,lanes,height)
+			if not lanes or not lanes[1] then return avoid end
+			avoid=avoid or {}
+			for _,lane in ipairs(lanes) do
+				local p,dx,dz=lane[1],lane[2],lane[3]
+				local steps=math.ceil(math.sqrt(dx*dx+dz*dz)/6)
+				for i=0,steps do
+					local t=i/math.max(steps,1)
+					local at=Vector3.new(p.X+dx*t,height,p.Z+dz*t)
+					avoid[at]=math.max(avoid[at] or 0,lane[4]+2)
+				end
+			end
+			return avoid
+		end,
 		Hazards = function(entities)
 			local lanes,now={},os.clock()
+			local regular=rbc.FieldLanes(entities)
+			if regular then
+				for _,lane in ipairs(regular) do table.insert(lanes,lane) end
+			end
 			for _,kind in ipairs({"cogs","goldcogs","cogturrets"}) do
 				for model in pairs(entities[kind] or {}) do
 					local body=model:FindFirstChild("Body")
-					if not body then continue end
-					local p=body.Position
-					local v=body.AssemblyLinearVelocity
-					local vx,vz=v and v.X or 0,v and v.Z or 0
-					local last=rbc.Motion[body]
-					if last and now-last.time<0.35 and vx*vx+vz*vz<1 then
-						local dt=now-last.time
-						if dt>=0.05 then
-							vx,vz=(p.X-last.x)/dt,(p.Z-last.z)/dt
-						else
-							vx,vz=last.vx,last.vz
-						end
-					end
-					if not last or now-last.time>=0.05 then
-						rbc.Motion[body]={x=p.X,z=p.Z,vx=vx,vz=vz,time=now}
-					end
-					local horizon=math.min(0.38,12/math.max(1,math.sqrt(vx*vx+vz*vz)))
-					table.insert(lanes,{p,vx*horizon,vz*horizon,6})
+					if body then table.insert(lanes,rbc.Sweep(body,now,false)) end
 				end
 			end
 			for saw in pairs(entities.cogsaws or {}) do
@@ -65698,9 +65774,6 @@ do
 							if rbc.Escape() then continue end
 							if not cfg or not cfg.rbc.enabled or not v131.challenge.Visible then break end
 
-							if cfg.combat.avoidmobs and not cfg.rbc.skipfieldmobs then
-								getAggroMobs()
-							end
 
 							if not (not cfg.autofarm.autosprinkler or farmState.field == cogField.Name) then
 								farmState:Handle()
@@ -66138,9 +66211,6 @@ do
 									killMondo(true, true)
 								end
 
-								if cfg.combat.avoidmobs and not cfg.rbc.skipfieldmobs then
-									getAggroMobs()
-								end
 
 								if not (not cfg.autofarm.autosprinkler or farmState.field == target.Field) then
 									farmState:Handle()
@@ -66319,12 +66389,10 @@ do
 						if not RunService.Heartbeat:Wait() or not rbc.CanPrepare() then return end
 						if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
 							reportStatus(1, "Rose Field")
-							goToField()
+							goToField(rbc)
 							if not rbc.CanPrepare() then return end
 
-							if cfg.combat.avoidmobs then
-								getAggroMobs()
-							end
+							if rbc.Escape() then continue end
 
 							if not (not cfg.autofarm.autosprinkler or farmState.field == currentField.Name) then
 								farmState:Handle()
@@ -66334,7 +66402,7 @@ do
 								input:handleShiftLock(true)
 							end
 
-							farmStep({ nowait = true })
+							farmStep({nowait=true,rbcPrep=true})
 						elseif shouldConvert() then
 							convertHoney()
 						end
@@ -70650,6 +70718,23 @@ which bees and get all 3 targets if
 				rbcFolder.Group("Run settings")
 				controls["Auto RBC"] = rbcFolder.AddSwitch("Auto RBC", watchRbcMobs, "rbc", "enabled")
 				rbcFolder.AddDropdown("Preset", { "Blue", "Red", "White" }, nil, nil, "rbc", "preset", { Width = 250 })
+				do
+					local prep = controls.rbc.AddFolder("Preparation", true)
+					prep.Group("Precision")
+					prep.AddSwitch("Prepare 10x Precision", nil, "rbc", "precise", {Tooltip="Build Precision in Rose Field before talking to Robo Bear. Stop after 90 seconds."})
+					prep.AddSlider("First Precision round", nil, 1, 15, "rbc", "precisemin", { Left = true })
+					prep.Group("Star Shower")
+					prep.AddSwitch("Prepare Star Shower",nil,"rbc", "prepareshower",{Tooltip="Wait out cooldown and collect Boost or Mark tokens before visiting Robo Bear. Skips missing counters. Limit 120 seconds."})
+					prep.AddSlider("Star Shower threshold",nil,1,39,"rbc", "showerthreshold",{Left=true})
+					prep.AddSlider("First Star Shower round",nil,1,25,"rbc", "showerround",{Left=true})
+					prep.Group("Scorching Star")
+					prep.AddSwitch("Prepare Scorching Star",nil,"rbc", "preparescorch",{Tooltip="Collect Boost tokens before starting the round."})
+					prep.AddSlider("Scorching Star threshold",nil,1,29,"rbc", "scorchthreshold",{Left=true})
+					prep.AddSlider("First Scorching Star round",nil,1,25,"rbc", "scorchround",{Left=true})
+					prep.Group("Passive priority")
+					prep.Inline(function(parent,y,width) return ui.editors.starOrder(ui,parent,y,width) end)
+					prep.Toggle(true, true)
+				end
 				local rbcBeePriorityFolder = controls.rbc.AddFolder("Bee Priorities", true)
 				-- Keep every RBC folder alive: controls below are added to these folders.
 				local rbcToys = controls.rbc.AddFolder("Toys", true)
@@ -70703,16 +70788,6 @@ which bees and get all 3 targets if
 				rbcFolder.Group("Robo Pass")
 				rbcFolder.AddSwitch("Auto Buy Robo Pass", nil, "rbc", "buypass")
 				rbcFolder.AddSlider("Purchase Cooldown (mins)", nil, 0, 15, "rbc", "passcooldown", { Left = true })
-				rbcFolder.Group("Preparation")
-				rbcFolder.AddSwitch("Prepare 10x Precision", nil, "rbc", "precise", {Tooltip="Build Precision in Rose Field before talking to Robo Bear. Stop after 90 seconds."})
-				rbcFolder.AddSlider("Minimum Round", nil, 1, 15, "rbc", "precisemin", { Left = true })
-				rbcFolder.AddSwitch("Prepare Star Shower",nil,"rbc", "prepareshower",{Tooltip="Wait out cooldown and collect Boost or Mark tokens before visiting Robo Bear. Skips missing counters. Limit 120 seconds."})
-				rbcFolder.AddSlider("Star Shower threshold",nil,1,39,"rbc", "showerthreshold",{Left=true})
-				rbcFolder.AddSlider("First Star Shower round",nil,1,25,"rbc", "showerround",{Left=true})
-				rbcFolder.AddSwitch("Prepare Scorching Star",nil,"rbc", "preparescorch",{Tooltip="Collect Boost tokens before starting the round."})
-				rbcFolder.AddSlider("Scorching Star threshold",nil,1,29,"rbc", "scorchthreshold",{Left=true})
-				rbcFolder.AddSlider("First Scorching Star round",nil,1,25,"rbc", "scorchround",{Left=true})
-				rbcFolder.Inline(function(parent,y,width) return ui.editors.starOrder(ui,parent,y,width) end)
 				rbcFolder.Group("Bee selection")
 				rbcFolder.AddSwitch("Reroll Bees For Digital", nil, "rbc", "rerollbees")
 				rbcFolder.AddSlider("Maximum Rerolls", nil, 0, 5, "rbc", "rerollbeesmax", { Left = true })
@@ -70723,7 +70798,6 @@ which bees and get all 3 targets if
 				rbcFolder.AddSwitch("Kill Gold Cogmowers", nil, "rbc", "goldcogmowers")
 				rbcFolder.AddDropdown("Golden Cogmower windows", {"Early","Middle","Late"}, nil, nil, "rbc", "goldwindows", {Multiple=true, Labels={Early="Early (3, 4, 6)", Middle="Middle (12, 13, 14, 16)", Late="Late (21–24)"}, Tooltip="Only pursue a detected spawn. Early 3/4/6, middle 12/13/14/16, late 21–24."})
 
-				rbcFolder.AddSwitch("Skip regular field mobs",nil,"rbc", "skipfieldmobs",{Tooltip="Skip ordinary field mob aggro during rounds. Keep RBC hazard avoidance."})
 				rbcFolder.AddSwitch("Track Mobs", function(n)
 					if n then
 						local n, q = pcall(function()

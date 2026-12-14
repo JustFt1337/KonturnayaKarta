@@ -36,6 +36,11 @@ const uiStart = source.indexOf("local rbcFolder = controls.rbc.AddFolder(");
 const uiEnd = source.indexOf("rbcAmuletFolder.AddAmuletModal(", uiStart);
 if (!defaults || uiStart < 0 || uiEnd < uiStart) throw new Error("Missing RBC settings or controls");
 const uiBlock = source.slice(uiStart, uiEnd);
+const prep = uiBlock.slice(uiBlock.indexOf('local prep = controls.rbc.AddFolder("Preparation"'), uiBlock.indexOf('local rbcBeePriorityFolder'));
+for (const key of ["precise","precisemin","prepareshower","showerthreshold","showerround","preparescorch","scorchthreshold","scorchround"]) {
+    if (!prep.includes('"rbc", "'+key+'"') || uiBlock.split('"rbc", "'+key+'"').length !== 2) throw new Error("Missing or repeated preparation control: "+key);
+}
+if (!prep.includes("ui.editors.starOrder") || source.includes("skipfieldmobs") || /getAggroMobs\(\)/.test(controller+handlers+helpers)) throw new Error("Stale RBC preparation or field dodge");
 const keys = new Set([...defaults.matchAll(/^\t\t(\w+) = /gm)].map(m => m[1]));
 const bound = new Set([...uiBlock.matchAll(/"rbc", "(\w+)"/g)].map(m => m[1]));
 for (const key of bound) if (!keys.has(key)) throw new Error("Unknown RBC control: " + key);
