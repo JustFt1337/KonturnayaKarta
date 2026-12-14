@@ -4794,26 +4794,35 @@ local Widgets = (function()
 			local list = w:Scroll(p, x, y, a, h)
 			w:Watch(list, id, function(items)
 				list:ClearAllChildren()
-				local function save()
-					reg:Set(id, items, "user")
+				local function save(candidate)
+					local ok, err = reg:Set(id, candidate, "user")
+					if not ok then
+						w:Notify(err)
+					end
+					return ok
 				end
 				for i, s in items do
 					local yy = (i - 1) * 47
 					local field = w:label(list, s, 8, yy, a - 72, 42, "Body", "Text", nil, true)
 					field.FocusLost:Connect(function()
 						if field.Parent and s ~= field.Text then
-							items[i] = field.Text
-							save()
+							local candidate = table.clone(items)
+							candidate[i] = field.Text
+							if not save(candidate) and field.Parent then
+								field.Text = s
+							end
 						end
 					end)
 					w:Action(list, "−", a - 54, yy, 43, function()
-						table.remove(items, i)
-						save()
+						local candidate = table.clone(items)
+						table.remove(candidate, i)
+						save(candidate)
 					end)
 				end
 				w:Action(list, "Add", 0, #items * 47, 90, function()
-					table.insert(items, "")
-					save()
+					local candidate = table.clone(items)
+					table.insert(candidate, "")
+					save(candidate)
 				end, true)
 				list.CanvasSize = O(0, (#items + 1) * 47)
 			end)
