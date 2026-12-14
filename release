@@ -549,6 +549,10 @@ local cfg = {
 	},
 	rbc = {
 		enabled = false,
+		autorejoin = false,
+		rejointimer = true,
+		rejoinminutes = 30,
+		rejoinrounds = {},
 		preset = "Blue",
 		autobuydrives = false,
 		buydrives = false,
@@ -1174,7 +1178,7 @@ local K = (function()
 		partymobsbl2 gummybeacon3 allowed allowedBlue allowedRed allowedWhite fieldsblacklist fieldsblacklistBlue
 		fieldsblacklistRed fieldsblacklistWhite instantType dmwhitelist wlstingers wlstarsaw beetypes rjbeetypes
 		rjrarity blacklist followfieldblacklist blacklistedfields swirledwaxp causticwaxp priorityfields buydrives
-		usedrives goldwindows demonrounds rarity3 intwhitelist windsblacklist stackselect discardselect printereggs
+		usedrives goldwindows demonrounds rejoinrounds rarity3 intwhitelist windsblacklist stackselect discardselect printereggs
 		nectars rares cogtiers
 	]], "%S+") do sets[key] = true end
 	for key in string.gmatch("farmposition bestbluefield bestredfield bestwhitefield follow bee ant3 kb3 moon3 rbc3 sb3 snail3 star3", "%S+") do optional[key] = true end
@@ -9679,15 +9683,23 @@ end
 		stats.Disconnects = stats.Disconnects + 1
 		state.disconnect = true
 
-		if cfg.misc.autorejoin2 then
+		if cfg.misc.autorejoin2 and not state.rbcTransfer then
 			task.wait(3)
 			TeleportService:TeleportCancel()
 			TeleportService:Teleport(game.PlaceId, localPlayer)
 		end
 	end))
 
-	connections:Add("reconnect", TeleportService.TeleportInitFailed:Connect(function()
+	connections:Add("reconnect", TeleportService.TeleportInitFailed:Connect(function(player, _, _, place)
+		if player ~= localPlayer then return end
+		local request=state.rbcTransfer
+		if request then
+			if not place or place==request.place then request.failed=true end
+			return
+		end
+		if not cfg.misc.autorejoin2 then return end
 		task.wait(3)
+		if state.rbcTransfer or not cfg.misc.autorejoin2 then return end
 		TeleportService:TeleportCancel()
 		TeleportService:Teleport(game.PlaceId, localPlayer)
 	end))
@@ -10220,6 +10232,7 @@ end
 	end
 
 	watchRbcMobs = function(enable)
+		if not enable and state.rbc and state.rbc.RejoinSession then table.clear(state.rbc.RejoinSession) end
 		if not enable or connections:Get("rbcmobs") then
 			if not enable and not cfg.rbc.enabled and not cfg.beesmas.roboparty then
 				connections:Cancel("rbcmobs")
@@ -64352,6 +64365,75 @@ do
 			if count == 0 then return 0 end
 			return rbc.RoundKey(count)
 		end,
+		-- Session-only. Never replay a completed round after reconnecting.
+		RejoinDue = function(session, settings, now, running, finished, safe)
+			if not settings.enabled or not settings.autorejoin then
+				session.since, session.round, session.pending = nil, nil, nil
+				return
+			end
+			session.since = session.since or now
+			if running then
+				session.round = rbc.RoundKey(running)
+				session.pending = nil
+				return
+			end
+			if session.round and rbc.RoundKey(finished) == session.round then
+				session.pending, session.round = session.round, nil
+			end
+			if not safe then return end
+			local list, minutes = settings.rejoinrounds, settings.rejoinminutes
+			if session.pending and type(list)=="table" and list["Round "..session.pending] then
+				return "Round "..session.pending
+			end
+			if settings.rejointimer and rbc.ValidNumber(minutes) and minutes>=5 and minutes<=240
+				and now-session.since >= minutes*60 then return "Timer" end
+		end,
+		RejoinSession = {},
+		CheckRejoin = function(ending, completed)
+			local settings, session = cfg.rbc, rbc.RejoinSession
+			if not settings.autorejoin or not settings.enabled then
+				table.clear(session)
+				return
+			end
+			local ok,data = pcall(gameApi.Cache,gameApi)
+			local challenges = ok and type(data)=="table" and data.RoboChallenges
+			if type(challenges)~="table" then return end
+			local live = challenges.ActiveChallenge
+			if live and type(live)~="table" then return end
+			local running = live and live.RoundState=="Running"
+			local safe = not running and not (rbc.challenge.Visible and rbc.challenge.Position.X.Scale<0.9)
+				and (ending or not live or live.RoundState~="Lost" and live.RoundState~="Complete")
+			local reason = rbc.RejoinDue(session,settings,os.clock(),running and live.Round,
+				completed or live and live.FinishedRound,safe)
+			if ending then session.round,session.pending=nil,nil end
+			if not reason then return end
+			session.since,session.pending,session.round=os.clock(),nil,nil
+			local job = game.JobId
+			if not job or job=="" then
+				ui.Notify("RBC Rejoin","No server ID available. Staying here.")
+				return
+			end
+			if not pcall(K.flush) then
+				ui.Notify("RBC Rejoin","Could not save settings. Staying here.")
+				return
+			end
+			for attempt=1,2 do
+				if not cfg.rbc.enabled or not cfg.rbc.autorejoin then break end
+				local request={place=game.PlaceId, job=job}
+				state.rbcTransfer=request
+				logger.log("RBC Rejoin",reason,attempt)
+				local sent=pcall(function()
+					TeleportService:TeleportToPlaceInstance(request.place,job,localPlayer)
+				end)
+				local deadline=os.clock()+15
+				while sent and not request.failed and os.clock()<deadline do task.wait(0.25) end
+				if sent and not request.failed then break end
+				if attempt==1 then task.wait(3) end
+			end
+			state.rbcTransfer=nil
+			ui.Notify("RBC Rejoin","Same server unavailable. Continuing here.")
+			return true
+		end,
 		BetweenRoundsAction = function()
 			local ok, data = pcall(gameApi.Cache, gameApi)
 			if not ok or type(data) ~= "table" or type(data.RoboChallenges) ~= "table" then return "wait" end
@@ -65954,6 +66036,11 @@ do
 			end
 		end
 
+		if not rewardsPopUp.Visible and not (rbc.frame.Visible and rbc.frame.MainFrame.Box.EndScreen.Visible) then
+			local completed=rbc.RejoinSession.completed
+			rbc.RejoinSession.completed=nil
+			if rbc.CheckRejoin(completed~=nil,completed) then return true end
+		end
 		local between, entry
 		if rbc.CanPrepare() then
 			if cfg.rbc.disableroundend then between = rbc.BetweenRoundsAction() end
@@ -66087,6 +66174,7 @@ do
 						local latest, _, latestRound = rbc.MenuSnapshot(box)
 						if not latest or latestRound ~= round or rbc.RoundAction(cfg.rbc, latest, latestRound) ~= "play" then continue end
 						if questSelectScreen.Visible or beeSelectScreen.Visible then continue end
+						if rbc.CheckRejoin() then return true end
 						if rbc.NeedsPrecision(latestRound) then
 							secureCall(gameApi.RoboBearGuiClose)
 							task.wait(0.25)
@@ -66096,6 +66184,7 @@ do
 					local now = os.clock()
 					rbc.starttime = now
 					rbc.driveState = nil
+					if not visible and cfg.rbc.autorejoin then rbc.RejoinSession.round=round end
 					gameApi:Event(visible and "RoboBearClaimRewards" or "RoboBearRoundStart")
 
 					if visible then
@@ -66128,6 +66217,11 @@ do
 					if rewardsPopUp.Visible then handleAmuletPopup(rbc.frame) end
 					disableRBC()
 					return
+				end
+				if cfg.rbc.autorejoin then
+					if rewardsPopUp.Visible then handleAmuletPopup(rbc.frame) end
+					if not rewardsPopUp.Visible then rbc.CheckRejoin(true,completedRounds)
+					else rbc.RejoinSession.completed=completedRounds end
 				end
 			end
 			return true
@@ -70876,6 +70970,13 @@ which bees and get all 3 targets if
 				}
 				rbcFolder.AddModal("Configure Materials", materialNames, 135, "RBC Materials")
 
+				rbcFolder.Group("Debug")
+				rbcFolder.AddSwitch("Auto Rejoin", function()
+					table.clear(state.rbc.RejoinSession)
+				end, "rbc", "autorejoin", {Tooltip="Auto RBC only. Tries the same server between rounds. Rejoining does not launch the script."})
+				rbcFolder.AddSwitch("Rejoin on timer", nil, "rbc", "rejointimer", {Tooltip="Wait for the current round to finish. Turn off to use selected rounds only."})
+				rbcFolder.AddSlider("Interval (minutes)", nil, 5, 240, "rbc", "rejoinminutes", {Left=true})
+				rbcFolder.AddDropdown("Rejoin after rounds", combatRounds, nil, nil, "rbc", "rejoinrounds", {Multiple=true, Tooltip="Select completed rounds. With the timer enabled, the first trigger wins."})
 				rbcFolder.Toggle(true)
 				rbcQuestFolder.Group("Fields")
 				rbcQuestFolder.AddDropdown("Best Blue Field", state.rbc.blue, nil, nil, "rbc", "bestbluefield", { Field = true, Width = 250 })
