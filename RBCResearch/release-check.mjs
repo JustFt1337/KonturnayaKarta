@@ -14,7 +14,12 @@ const helpers = source.slice(from, dataEnd);
 const handlerStart = source.indexOf("\t\tBuyDrives = function()", to);
 const handlerEnd = source.indexOf("\n\t\tHandleCogmowers = function", handlerStart);
 if (handlerStart < 0 || handlerEnd <= handlerStart) throw new Error("Missing drive or material handlers");
-const handlers = source.slice(handlerStart, handlerEnd);
+const mobEnd = source.indexOf("\n\t\tDefaultMask = function", handlerEnd);
+const watchStart = source.indexOf("\twatchRbcMobs = function(enable)");
+const watchEnd = source.indexOf("\n\tfindMeteor = function", watchStart);
+if (mobEnd <= handlerEnd || watchStart < 0 || watchEnd <= watchStart) throw new Error("Missing RBC mob handlers");
+const handlers = source.slice(handlerStart, mobEnd);
+const watcher = source.slice(watchStart, watchEnd);
 const stepStart = source.indexOf("\tlocal function disableRBC()", handlerEnd);
 const stepEnd = source.indexOf("\n\tlocal function findPartyMob(", stepStart);
 if (stepStart < 0 || stepEnd <= stepStart) throw new Error("Missing RBC controller");
@@ -31,10 +36,15 @@ const uiStart = source.indexOf("local rbcFolder = controls.rbc.AddFolder(");
 const uiEnd = source.indexOf("rbcAmuletFolder.AddAmuletModal(", uiStart);
 if (!defaults || uiStart < 0 || uiEnd < uiStart) throw new Error("Missing RBC settings or controls");
 const uiBlock = source.slice(uiStart, uiEnd);
+const prep = uiBlock.slice(uiBlock.indexOf('local prep = controls.rbc.AddFolder("Preparation"'), uiBlock.indexOf('local rbcBeePriorityFolder'));
+for (const key of ["precise","precisemin","prepareshower","showerthreshold","showerround","preparescorch","scorchthreshold","scorchround"]) {
+    if (!prep.includes('"rbc", "'+key+'"') || uiBlock.split('"rbc", "'+key+'"').length !== 2) throw new Error("Missing or repeated preparation control: "+key);
+}
+if (!prep.includes("ui.editors.starOrder") || source.includes("skipfieldmobs") || /getAggroMobs\(\)/.test(controller+handlers+helpers)) throw new Error("Stale RBC preparation or field dodge");
 const keys = new Set([...defaults.matchAll(/^\t\t(\w+) = /gm)].map(m => m[1]));
 const bound = new Set([...uiBlock.matchAll(/"rbc", "(\w+)"/g)].map(m => m[1]));
 for (const key of bound) if (!keys.has(key)) throw new Error("Unknown RBC control: " + key);
-const special = new Set(["beepriorities", "beepriorityrounds", "usedrives", "buydrives", "driverules", "materials", "upgrades"]);
+const special = new Set(["beepriorities", "beepriorityrounds", "usedrives", "buydrives", "driverules", "dicerules", "scorchfirst", "materials", "upgrades"]);
 for (const key of keys) {
     if (!bound.has(key) && !special.has(key)) throw new Error("Unbound RBC setting: " + key);
 }
@@ -84,7 +94,7 @@ try {
     console.log("Release compiled (not executed)");
     const fixtures = readFileSync(new URL("./ReleaseMenuSpec.luau", import.meta.url), "utf8");
     const run = vm.loadstring(
-        "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\n" + toys + "\nrbc = {\n" +
+        "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal position,vector,getHumanoid,TweenService,TweenInfo,Enum,CFrame\nlocal getRootPart, Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\nlocal connections, watchRbcMobs, currentField, setField, goToField, farmStep, convertHoney\n" + watcher + "\n" + toys + "\nrbc = {\n" +
         helpers + "\n" + handlers + "\n}\n" +
         controller + "\n" + cog + "\n" + stubs + launchSpec + overlay + picker + groupPage + itemEditor + "\n" + fixtures,
         "ReleaseMenuSynthetic", true);

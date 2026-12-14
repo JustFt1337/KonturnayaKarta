@@ -1,0 +1,271 @@
+// Run with the same luau-web dependency as RBCResearch. No application startup.
+import {readFileSync} from "node:fs";
+import {LuauState} from "luau-web";
+const source = readFileSync(process.argv[2] ?? "release","utf8").replace(/\r\n/g,"\n");
+function section(start,end) {
+    const i=source.indexOf(start), j=source.indexOf(end,i);
+    if(i<0 || j<i) throw Error(start);
+    return source.slice(i,j);
+}
+const settings=section("local cfg = {","local cache = {}");
+const store=section("-- BEGIN PROFILE DATA","local function waitForLanding");
+const registry=section("local S = (function()\n\tlocal function copy(t)","local Typography =");
+const bridge=section("local Bridge = (function()","local Editors = (function()");
+const presets=section("local builtinConfigs = {","local Movement = config.AddFolder");
+const controls=section("local patternFolder, faceFolder","ui.Mount()");
+for (const name of ["Switch","Slider","Dropdown","TextBox","Modal","BeeModal","AmuletModal","Priorities"])
+    console.log(name,controls.split(".Add"+name+"(").length-1);
+if (/testrealm-v2|\b(?:writefile|makefolder|delfile)\s*\(/.test(source.replace(store,""))) throw Error("Unmanaged storage or stale loader");
+// Pass JSON primitives across the VM boundary. JSON.parse also rejects malformed writes.
+let stream=[];
+function feed(v) {
+    if(v && typeof v==="object") {
+        stream.push("table");
+        for(const [k,x] of Object.entries(v)) {
+            stream.push(Array.isArray(v)? Number(k)+1 : k);
+            feed(x);
+        }
+        stream.push(false);
+    } else stream.push(typeof v,v);
+}
+const vm=await LuauState.createAsync({
+    parse(raw){stream=[];feed(JSON.parse(raw));},
+    take(){return stream.shift()},
+    quote(v){return JSON.stringify(v)}
+});
+try {
+    vm.loadstring(source,"CompileOnly",true);
+    const test=vm.loadstring(`
+local HttpService = {}
+local function json(v)
+	if type(v) ~= "table" then return quote(v) end
+	local list = {}
+	if #v > 0 then
+		for i,item in ipairs(v) do list[i] = json(item) end
+		return "["..table.concat(list,",").."]"
+	end
+	for k,item in pairs(v) do table.insert(list,quote(k)..":"..json(item)) end
+	table.sort(list)
+	return "{"..table.concat(list,",").."}"
+end
+function HttpService:JSONEncode(v) return json(v) end
+local function nextValue()
+	if take() ~= "table" then return take() end
+	local result = {}
+	while true do
+		local key = take()
+		if not key then return result end
+		result[key] = nextValue()
+	end
+end
+function HttpService:JSONDecode(raw) parse(raw) return nextValue() end
+local files,dirs,writes = {},{},{}
+local fail,truncate
+local function isfile(p) return files[p] ~= nil end
+local function isfolder(p) return dirs[p] end
+local function makefolder(p) assert(p:sub(1,2)=="KK") dirs[p]=true end
+local function listfiles(dir)
+	local result = {}
+	for p in pairs(files) do if p:sub(1,#dir+1)==dir.."/" then table.insert(result,p) end end
+	return result
+end
+local function readfile(p) return assert(files[p],p) end
+local function writefile(p,s)
+	assert(p:sub(1,3)=="KK/")
+	if p==fail then error("disk full") end
+	writes[p]=(writes[p] or 0)+1
+	if truncate == p then truncate=nil files[p]="{" else files[p]=s end
+end
+local function delfile(p) assert(p:sub(1,3)=="KK/") files[p]=nil end
+local task = {defer=function(fn) fn() end,delay=function(_,fn) return {fn} end,cancel=table.clear}
+local warn = function() end
+local function boot(id)
+	local localPlayer = {UserId=id,Name="Sample"}
+	local state,cache = {},{}
+	${settings}
+	${store}
+	K.validateRoute=function(t) return type(t[1])=="table" end
+	K.start(function() end)
+	K.ready=true
+	return K,cfg,state,saveConfig
+end
+local k,c,s,save = boot(42)
+local file="KK/configs/Preset 1.json"
+assert(s.config=="Preset 1" and files[file], k.status)
+for _,n in ipairs({"configs","accounts","cache","timers","backups"}) do assert(dirs["KK/"..n]) end
+local function count(t)
+	local n=0
+	for key,v in pairs(t) do
+		if type(v)=="table" and next(v) and key~="beepriorities" and key~="goldwindows" and key~="buydrives" and key~="usedrives" then n+=count(v) else n+=1 end
+	end
+	return n
+end
+print("Profile fields",count(k.default()))
+local r=c.rbc
+r.goldwindows={}
+r.cogupgrades=false
+r.passcooldown=0
+r.rerollupgmax=0
+r.beepriorities.Basic,r.beepriorities.Bomber=2,1
+r.beepriorityrounds={Basic=9}
+r.upgrades={Refactor={true,false,23,{["Round 2"]=true}}}
+r.driverules={Blue={true,0,{}, {},false,true,false}}
+r.customdice=true
+r.dicerules={["Loaded Dice"]={true,1,{["Round 3"]=true},{Red=true,Goo=true},true},["No Dice"]={true,1,25,{["Spider Field"]=true,Honey=true},false}}
+r.driverules.Red={true,1,4,{},false,false,false}
+r.showerthreshold=32
+r.prepareshower=true
+r.preparescorch=true
+r.scorchfirst=true
+r.scorchthreshold=21
+r.scorchround=6
+r.materials={Stinger={true,15,3,{},true,false,true},Oil={false,1,{["Round 2"]=true},{},false}}
+r.usedrives={}
+c.toys.materials=true
+c.toys.route={{Type="Bees",Data=3},{Type="Bees",Data=1}}
+c.amulet.cogpools={Gold={P1={A={false,false,0,2},B={true,false,1,1}}}}
+c.amulet.moon4={P1={L={false,true,0}}}
+c.webhook.key="secret-42"
+c.sprouts.left=33
+local full=json(k.snapshot(c))
+k.flush(true)
+assert(not files[file]:find("secret%-42") and not files[file]:find('"left"'))
+local k2,c2=boot(42)
+assert(json(k2.snapshot(c2))==full and c2.webhook.key=="secret-42")
+local snap=k.snapshot(c)
+r.beepriorityrounds.Basic=3
+assert(snap.rbc.beepriorityrounds.Basic==9)
+local base=writes[file]
+for i=1,50 do c.vars.walkspeed=i save() end
+assert(writes[file]==base)
+k.job[1]()
+assert(writes[file]==base+1 and k.status=="Saved")
+local prior=files[file]
+for _,mode in ipairs({"error","truncate"}) do
+	c.vars.walkspeed=55
+	if mode=="error" then fail=file else truncate=file end
+	assert(not pcall(k.commit) and files[file]==prior and k.status=="Save failed")
+	fail=nil
+end
+k.flush(true)
+files[file]="{"
+local recovered,recoveredCfg=boot(42)
+assert(recoveredCfg.vars.walkspeed==50 and files[file]==prior)
+k.create("Two",{rbc={enabled=false,maxround="bad",driverules=5},toys={wealthclock=false}})
+for _,bad in ipairs({"Two","two","../x","NUL","a.","a/b",""}) do assert(not pcall(k.create,bad,c)) end
+k.bindAccount("Preset 1")
+k.rename("Preset 1","One")
+assert(s.config=="One" and not files[file])
+k.switch("Two")
+assert(c.rbc==r and r.maxround==15 and c.toys.wealthclock==false and r.upgrades==false)
+k.switch("One")
+assert(c.rbc.goldwindows and next(c.rbc.goldwindows)==nil and c.rbc.beepriorityrounds.Basic==3)
+local other,otherCfg=boot(77)
+other.bindAccount("Two")
+local _,_,a=boot(42)
+local _,_,b=boot(77)
+assert(a.config=="One" and b.config=="Two" and otherCfg.webhook.key=="")
+k.bind(c.vars,"late","T",function(v) return v==true end)
+assert(k.default().vars.late==false)
+c.vars.late=true
+k.flush(true)
+local newer,loaded=boot(42)
+newer.bind(loaded.vars,"late","T",function(v) return v==true end)
+assert(loaded.vars.late==true)
+${registry}
+${bridge}
+k.create("Diff check",k.current())
+local diffFile="KK/configs/Diff check.json"
+local priorWrites=writes[diffFile]
+assert(#k.compare("Diff check",S.Registry)==0)
+local original=c.misc.anonymous
+c.misc.anonymous=not original
+local changes,details=k.compare("Diff check",S.Registry)
+assert(#changes==1 and changes[1]=="misc.anonymous" and details[changes[1]])
+assert(writes[diffFile]==priorWrites and c.misc.anonymous~=original and s.config=="One")
+assert(not pcall(k.parse,'{"misc":{"anonymous":true},"vars":{"walkspeed":"bad"}}'))
+assert(not pcall(k.delete,"one"))
+c.misc.anonymous=original
+k.delete("Diff check")
+local ui=Bridge({SettingsRegistry=S.Registry,AssetProvider={new=function() return {} end}},
+	{config=c,store=k,save=save},{},{})
+local folder=ui.AddTab("Config").AddFolder("Spec")
+local toggle=folder.AddSwitch("Enabled",nil,"rbc","enabled")
+local slider=folder.AddSlider("Limit",nil,4,25,"rbc","maxround")
+local multi=folder.AddDropdown("Windows",{"Early","Late"},nil,nil,"rbc","goldwindows",{Multiple=true})
+local duplicate=folder.AddSlider("Same limit",nil,4,25,"rbc","maxround")
+slider.Set(18)
+assert(duplicate.Get()==18)
+toggle.Set(true)
+multi.Set({Late=true})
+k.sync=function() for _,h in pairs(ui.bindings) do h.Sync() end end
+k.switch("Two")
+assert(toggle.Get()==false and slider.Get()==15 and multi.Get().Early)
+k.switch("One")
+assert(toggle.Get() and slider.Get()==18 and multi.Get().Late and not multi.Get().Early)
+local frame={GetPropertyChangedSignal=function(_,prop) return prop end}
+local window={themes={Palettes={Night=true}},root={Parent=frame},gui=frame,
+	SetTheme=function(w,v) w.theme=v end,listen=function(w,key,cb) w[key]=cb end}
+ui.window=window
+ui.appearance={"scale","motion"}
+ui.registry:Register({id="scale",name="Scale",kind="S",default=100,min=75,max=108})
+ui.registry:Register({id="motion",name="Motion",kind="T",default=true})
+k.appearance(ui)
+ui.registry:Set("scale",86)
+ui.registry:Set("motion",false)
+ui.registry:Pin(toggle.id,true)
+window:SetTheme("Night")
+window.drag=true
+frame.Position={X={Scale=0.5,Offset=-20},Y={Scale=0.5,Offset=40}}
+window.Position()
+k.flush()
+local prefs=boot(42).prefs
+assert(prefs.scale==86 and prefs.motion==false and prefs.theme=="Night" and prefs.x==-20 and prefs.y==40 and prefs.pins[toggle.id])
+local legacy=json({rbc={rerollbeesmax=0,materials={}},webhook={key="leak"},toys={route={{Type="Bees",Data=2,apiKey="leak"}}}})
+dirs.atlas=true
+files["atlas/Legacy.json"]=legacy
+files["atlas/Two.json"]=legacy
+files["atlas/bad.json"]="{"
+local before=files["KK/configs/Two.json"]
+files["atlas-Sample.json"]="Legacy.json"
+files["atlascache-Sample.json"]=json({Blender=1234})
+files["atlasplanters-Sample.json"]=json({swirled={Test=666}})
+local migration=boot(42)
+assert(migration.prompt)
+print(migration.migrate())
+assert(files["KK/cache/42.json"] and migration.timers.swirled.Test==666)
+assert(files["atlas/Legacy.json"]==legacy and files["KK/configs/Two.json"]==before)
+assert(not files["KK/configs/Legacy.json"]:find("leak"))
+assert(not migration.export("One"):find("secret%-42"))
+migration.switch("Legacy")
+migration.dismiss()
+assert(not boot(42).prompt)
+migration.duplicate("Legacy","Duplicate")
+migration.delete("Duplicate")
+assert(not isfile("KK/configs/Duplicate.json"))
+migration.switch("One","reset")
+migration.switch("One","restore")
+local legacyFirst=json({autofarm={enabled=true}})
+files["atlas/Preset 1.json"]=legacyFirst
+files["KK/configs/Preset 1.json"]=nil
+files["KK/backups/configs_Preset 1.1.json"]=nil
+local first,_,firstState=boot(99)
+assert(firstState.config~="Preset 1")
+first.migrate()
+assert(files["atlas/Preset 1.json"]==legacyFirst and files["KK/configs/Preset 1.json"])
+k.fields={Blue={"Pine"},Red={},White={}}
+assert(k.snapshot({boosters={fieldsblacklist={Pine=true}}}).boosters.fieldsblacklistBlue.Pine)
+assert(not k.snapshot({boosters={fieldsblacklist={Pine=true},fieldsblacklistBlue={}}}).boosters.fieldsblacklist)
+assert(not pcall(migration.parse,'{"version":99,"settings":{}}'))
+${presets}
+local total=0
+for name,raw in pairs(builtinConfigs) do
+	local item=k.snapshot(k.parse(raw))
+	assert(json(k.snapshot(item))==json(item),name)
+	total+=1
+end
+assert(total==12)
+print("KartaConfig checks passed",total,"presets")
+`,"KartaConfig",true);
+    await test();
+} finally {vm.destroy()}

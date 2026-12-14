@@ -426,6 +426,20 @@ return function(w, make, o)
 		end
 		if pending == 0 then finish() end
 	end
+	function w:DragWindow(handle)
+		w:dragOn(handle, function(start)
+			local delta = reveal.Position
+			return function(pos)
+				local bounds = (gui.AbsoluteSize - root.AbsoluteSize) / 2
+				reveal.Position = UDim2.new(
+					0.5,
+					math.clamp(delta.X.Offset + pos.X - start.X, -math.abs(bounds.X), math.abs(bounds.X)),
+					0.5,
+					math.clamp(delta.Y.Offset + pos.Y - start.Y, -math.abs(bounds.Y), math.abs(bounds.Y))
+				)
+			end
+		end)
+	end
 	function w:resize()
 		local v = o.Viewport or gui.AbsoluteSize
 		local mobile = v.Y > v.X or (v.X < 730 and v.Y > v.X * 0.74)
@@ -490,18 +504,7 @@ return function(w, make, o)
 		local searchWidth = mobile and 40 or 218
 		local sx = a - searchWidth - 113
 		local drag = w:box(header, 0, 0, sx, 60)
-		w:dragOn(drag, function(start)
-			local delta = reveal.Position
-			return function(pos)
-				local bounds = (gui.AbsoluteSize - root.AbsoluteSize) / 2
-				reveal.Position = UDim2.new(
-					0.5,
-					math.clamp(delta.X.Offset + pos.X - start.X, -math.abs(bounds.X), math.abs(bounds.X)),
-					0.5,
-					math.clamp(delta.Y.Offset + pos.Y - start.Y, -math.abs(bounds.Y), math.abs(bounds.Y))
-				)
-			end
-		end)
+		w:DragWindow(drag)
 		local search = w:box(header, sx, 11, searchWidth, 38, 18, "Surface", 0.33)
 		w:rim(search, 0.74)
 		w:icon(search, "Search", 11, 10, 18, "Muted")

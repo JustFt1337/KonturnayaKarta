@@ -213,20 +213,11 @@ local function overview(api, w, v, f, stats, data)
 			bottom += 31
 		end
 	end
-	v.resume = function()
-		v.refreshId = (v.refreshId or 0) + 1
-		local token = v.refreshId
-		local function refresh()
-			if w.dead or v.disposed or w.current ~= v or token ~= v.refreshId then
-				return
-			end
-			for _, tick in tickers do
-				tick()
-			end
-			task.delay(0.5, refresh)
-		end
-		refresh()
+	v.refreshName, v.refreshPeriod = "Overview", 0.5
+	v.refreshLocal = function()
+		for _, tick in tickers do tick() end
 	end
+	v.resume = v.refreshLocal
 end
 function V.page(api, w, v, f)
 	local rows, ids = {}, {}
@@ -305,35 +296,26 @@ function V.page(api, w, v, f)
 		v.host.Destroying:Once(function()
 			m.source:Destroy()
 		end)
-		v.resume = function()
-			v.generation = (v.generation or 0) + 1
-			local token = v.generation
-			local function draw()
-				if w.dead or v.disposed or w.current ~= v or token ~= v.generation then
-					return
-				end
-				local summary, list = api.env.stats()
-				total.Text = summary
-				if #list ~= #m.source.order then
-					m.source:Replace(list)
-					task.delay(1, draw)
-					return
-				end
-				for i, r in list do
-					local old = m.source.map[r.id]
-					if not old or m.source.order[i] ~= r.id then
-						m.source:Replace(list)
-						task.delay(1, draw)
-						return
-					end
-					if old.pollen ~= r.pollen or old.conversion ~= r.conversion or old.tokens ~= r.tokens then
-						m.source:Update(r.id, { pollen = r.pollen, conversion = r.conversion, tokens = r.tokens })
-					end
-				end
-				task.delay(1, draw)
+		v.refreshName, v.refreshPeriod = "FieldStats", 1
+		v.refreshLocal = function()
+			local summary, list = api.env.stats()
+			total.Text = summary
+			if #list ~= #m.source.order then
+				m.source:Replace(list)
+				return
 			end
-			draw()
+			for i, r in list do
+				local old = m.source.map[r.id]
+				if not old or m.source.order[i] ~= r.id then
+					m.source:Replace(list)
+					return
+				end
+				if old.pollen ~= r.pollen or old.conversion ~= r.conversion or old.tokens ~= r.tokens then
+					m.source:Update(r.id, { pollen = r.pollen, conversion = r.conversion, tokens = r.tokens })
+				end
+			end
 		end
+		v.resume = v.refreshLocal
 		return
 	end
 	local R = api.registry
