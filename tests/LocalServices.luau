@@ -35,6 +35,8 @@ assert(service.snapshot().live == 2 and signal.live == 1)
 for _ = 1,4 do signal.fire(0.25) end
 assert(restartReason == "Busy" and service.snapshot().queue.log.counts.Failed == 1)
 signal.fire(1)
+assert(hits == 1 and service.snapshot().queue.metrics.retries == 1)
+signal.fire(1)
 assert(service.snapshot().queue.log.counts.Completed == 1)
 local stale = signal.fire
 signal.fire(1)
@@ -211,3 +213,16 @@ signal.fire(0.01)
 assert(#updates == 11 and host.services.snapshot().queue.metrics.stepStops == 1)
 assert(host.services.destroy() and host.services.snapshot().queue.size == 0)
 print("Bridge.dirty: coalescing, trailing update, restart, overload and budget OK")
+
+local attempts = 0
+local recovering = newLocalServices(signal, function()
+    attempts += 1
+    if attempts <= 3 then error("status error", 0) end
+end, nil, function() return 0 end)
+assert(recovering.start())
+for _=1,20 do signal.fire(1) end
+assert(attempts==3 and recovering.snapshot().queue.metrics.lastExhausted=="UIStatus")
+assert(recovering.restart())
+signal.fire(1)
+assert(attempts==4 and recovering.snapshot().queue.log.counts.Completed==1 and recovering.destroy())
+print("Local services: stopped repeated failures and recovered on restart")

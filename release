@@ -8185,6 +8185,7 @@ local function new(capacity, options)
     -- Per-queue FIFO reservations. No handler can extend its set while holding it.
     local tails, events = {}, {}
     metrics.conflicts, metrics.maxBlocked = 0, 0
+    metrics.retries, metrics.exhausted = 0, 0
     local function woke(job)
         if job.blockedAt then
             metrics.maxBlocked = math.max(metrics.maxBlocked, now - job.blockedAt)
@@ -8309,6 +8310,10 @@ local function new(capacity, options)
         assert(p.group == nil or type(p.group) == "string")
         assert(p.waitFor == nil or (type(p.waitFor) == "string" and p.waitFor ~= ""))
         assert(p.context == nil or type(p.context) == "boolean")
+        if p.maxRetries ~= nil then
+            assert(finite(p.maxRetries) and p.maxRetries >= 0 and p.maxRetries % 1 == 0)
+        end
+        assert(p.retryDelay == nil or (finite(p.retryDelay) and p.retryDelay > 0))
         local keys
         if p.resources then
             assert(type(p.resources) == "table")
@@ -8342,6 +8347,10 @@ local function new(capacity, options)
             deadline = deadline, step = step, cancelled = false, cancel = cancel,
         }
         jobs[name] = job
+        if interval or p.maxRetries then
+            job.maxRetries = p.maxRetries or 2
+            job.retryDelay = p.retryDelay or interval or 1
+        end
         if p.context then job.registration = {} end
         if keys then job.keys = keys end
         if p.waitFor then
@@ -8422,12 +8431,26 @@ local function new(capacity, options)
             or (detail ~= nil and type(detail) ~= "string") then
             status, detail = "Failed", "invalid step result"
         end
-        if not job.cancelled and (job.interval or job.again) then
+        local nextDelay = job.interval
+        if status == "Failed" and not job.cancelled then
+            if not job.maxRetries then return finish(job, status, detail) end
+            job.failures = (job.failures or 0) + 1
+            if job.failures > job.maxRetries then
+                metrics.exhausted += 1
+                metrics.lastExhausted = job.name
+                return finish(job, status, detail)
+            end
+            metrics.retries += 1
+            nextDelay = job.retryDelay
+        elseif job.failures then
+            job.failures = nil
+        end
+        if not job.cancelled and (nextDelay or job.again) then
             if job.keys then release(job) end
             if job.registration then job.execution = nil end
             local event = report(job, status, detail)
             order += 1
-            job.turn, job.due = order, now + (job.interval or 0)
+            job.turn, job.due = order, now + (nextDelay or 0)
             job.again, job.duration = nil, nil
             timers.add(job)
             return event
@@ -8556,7 +8579,7 @@ local function newLocalServices(heartbeat, status, current, clock)
 			frames, sampled = 0, now
 			status(fps)
 			return "Completed"
-		end, {delay = 1, interval = 1, group = "host"}))
+		end, {delay = 1, interval = 1, group = "host", maxRetries = 2, retryDelay = 2}))
 
 		local connection, pageLease, view, ticket
 		local lease = assert(add("heartbeat", function()
@@ -8576,7 +8599,7 @@ local function newLocalServices(heartbeat, status, current, clock)
 				end
 				active.refreshLocal()
 				return "Completed"
-			end, {delay = active.refreshPeriod, interval = active.refreshPeriod, group = "view"})
+			end, {delay = active.refreshPeriod, interval = active.refreshPeriod, group = "view", maxRetries = 2, retryDelay = 1})
 			if not cancel then
 				-- Retry on the next heartbeat after the queue has drained.
 				if reason ~= "Full" then warn("Page registration: " .. reason) end
