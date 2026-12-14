@@ -3851,7 +3851,7 @@ local Workspace = (function()
 		launcher.Visible = false
 		local fallback = w:icon(launcher,"Map",10,10,32,"Accent")
 		if w.assets and w.assets.manifest["button/Restore"] then
-			local image = w:box(launcher,4,4,44,44,nil,nil,nil,"ImageLabel")
+			local image = w:box(launcher,0,0,52,52,nil,nil,nil,"ImageLabel")
 			image.ScaleType = Enum.ScaleType.Fit
 			w.assets:Bind(image,"button/Restore",fallback,nil,true)
 		end
@@ -7822,7 +7822,8 @@ end
 for n,id in fieldImages do register("field",n,id) end
 for n,id in planterImages do register("planter",n,id) end
 -- Standalone images verified in Studio. Client metadata can override these defaults.
-register("button","Restore","rbxassetid://94431222613936")
+-- ImageLabel uses the texture of decal 122093858860307.
+register("button","Restore","rbxassetid://125707477959809")
 register("tab","RBC","rbxassetid://17047440768")
 for tier,id in pairs({Bronze=11783082821,Silver=11783084597,Gold=11783085716,
     Diamond=11783087177,Supreme=11783088577}) do

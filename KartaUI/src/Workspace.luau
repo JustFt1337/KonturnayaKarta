@@ -348,7 +348,7 @@ return function(w, make, o)
 	launcher.Visible = false
 	local fallback = w:icon(launcher,"Map",10,10,32,"Accent")
 	if w.assets and w.assets.manifest["button/Restore"] then
-		local image = w:box(launcher,4,4,44,44,nil,nil,nil,"ImageLabel")
+		local image = w:box(launcher,0,0,52,52,nil,nil,nil,"ImageLabel")
 		image.ScaleType = Enum.ScaleType.Fit
 		w.assets:Bind(image,"button/Restore",fallback,nil,true)
 	end
