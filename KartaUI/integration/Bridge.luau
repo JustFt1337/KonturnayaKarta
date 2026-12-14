@@ -10,6 +10,7 @@ return function(UI, env, editors, views)
 		assets = UI.AssetProvider.new(env.manifest or {}),
 		pending = {},
 		UI = UI,
+		editors = editors,
 	}
 	function api.Import(target, source)
 		for k, v in pairs(source) do
@@ -155,6 +156,13 @@ return function(UI, env, editors, views)
 				add({ cards = cards, nectars = nectars })
 				return cards, nectars
 			end
+			function f.Group(title, collapsed)
+				add({ group = title, collapsed = collapsed == true })
+			end
+			function f.Inline(build)
+				f.dynamic = true
+				add({ inline = build })
+			end
 			function f.AddButton(title, fn)
 				local command = {
 					name = title,
@@ -180,13 +188,19 @@ return function(UI, env, editors, views)
 				end)
 			end
 			function f.AddAmuletModal(title, key, fixed)
+				if key == "rbc" then
+					f.Inline(function(sc, y, width)
+						return editors.cogList(api, sc, y, width)
+					end)
+					return
+				end
 				f.AddButton(title, function()
 					editors.amulet(api, title, key, fixed)
 				end)
 			end
 			function f.AddPriorities(names, config)
-				f.AddButton("Configure Bee Priorities", function()
-					editors.priority(api, names, config)
+				f.Inline(function(sc, y, width)
+					return editors.beeList(api, sc, y, width, names, config)
 				end)
 			end
 			local function control(kind, title, cb, src, key, o, d, skip)

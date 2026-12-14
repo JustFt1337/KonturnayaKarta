@@ -12,52 +12,6 @@ local function panel(api, title, width, height)
 	end)
 	return w, p, a, h
 end
-function E.priority(api, names, config)
-	local w, p, a, h = panel(api, "Bee priorities", 560, 520)
-	local narrow = a < 450
-	local settings = api.env.config.rbc
-	local rounds = type(settings.beepriorityrounds) == "table" and settings.beepriorityrounds or {}
-	local rows = {}
-	local function bounded(value, limit, fallback)
-		local n = tonumber(value)
-		if not n or n ~= n or math.abs(n) == math.huge then return fallback end
-		return math.clamp(math.floor(n), 1, limit)
-	end
-	for i, name in ipairs(names) do
-		if name ~= "Digital" then
-			table.insert(rows, {
-				id = name, name = name, image = api.env.image("bee", name),
-				rank = bounded(config[name], #names, i), first = bounded(rounds[name], 24, 1),
-			})
-		end
-	end
-	local m = model(api, rows)
-	w.onDismiss = function()
-		m.source:Destroy()
-	end
-	local function edit(key, values, limit)
-		return function(row, input)
-			local value = bounded(input, limit, row[key] or values[row.id])
-			if value ~= nil and value ~= (row[key] or values[row.id]) then
-				values[row.id] = value
-				if key == "first" then settings.beepriorityrounds = rounds end
-				api.env.save()
-			end
-			m.source:Update(row.id, { [key] = value })
-		end
-	end
-	w:DataTable(p, 14, 57, a - 28, h - 73, m, {
-		columns = {
-			{ title = "Bee", x = 0, w = 0.50, key = "name", image = not narrow },
-			{ title = narrow and "Rank" or "Priority", x = 0.50, w = 0.22, key = "rank", align = "Right", edit = edit("rank", config, #names) },
-			{ title = narrow and "Min rd" or "Min round", x = 0.72, w = 0.27, key = "first", align = "Right", edit = edit("first", rounds, 24) },
-		},
-		filterName = "Top 10",
-		filter = function(row)
-			return row.rank <= 10
-		end,
-	})
-end
 function E.hive(api, config, key)
 	local w, p, a, h = panel(api, "Select position", 362, 556)
 	local m = model(api, api.env.hive())
@@ -75,7 +29,7 @@ function E.hive(api, config, key)
 end
 -- A session owns only the relevant fragment. Unrelated profile changes are allowed.
 local function form(api, title, read, write, build, validate)
-	local w, p, a, h = panel(api, title, 490, 490)
+	local w, p, a, h = panel(api, title, 640, 620)
 	local r = api.UI.SettingsRegistry.new()
 	r:Register({ id = "fragment", default = read() })
 	local session = api.UI.EditorSession.Open(r)
@@ -120,8 +74,63 @@ local function form(api, title, read, write, build, validate)
 		y += 70
 	end
 	function fields.section(name)
-		w:label(sc, name, 0, y, width, 42, "ControlLabel", "Accent")
+		w:label(sc, name, 0, y, width, 42, "ControlLabel", "Accent").TextWrapped = true
 		y += 42
+	end
+	function fields.stat(name, t, lo, hi, step, optional)
+		local card = w:box(sc,0,y,width,86,12,"Surface",0.46)
+		local requiredWidth = optional and 80 or 0
+		local title = w:label(card,name,10,0,width-78-requiredWidth,43,"Body")
+		title.TextWrapped = true
+		w:Tooltip(title,name)
+		local value = w:label(card,"",width-79,44,68,32,"Caption","Accent","Right")
+		local function update()
+			value.Text = if name:find("%%") then tostring(math.round(t[3]*10000)/100) .. "%" else tostring(t[3])
+		end
+		update()
+		if hi > lo then
+			w:Slider(card,12,58,width-100,lo,hi,step,function() return t[3] end,function(n)
+				t[3] = math.round(n * 100000) / 100000
+				update()
+			end)
+		else
+			w:label(card,"Fixed value",10,44,width-95,32,"Caption","Muted")
+		end
+		local required
+		local render = w:Toggle(card,width-59,8,function() return t[1] end,function(on)
+			t[1] = on
+			if not on then
+				t[2] = false
+				if required then required.Text = "Optional" end
+			end
+		end)
+		if optional then
+			required = w:Action(card,t[2] and "Must" or "Optional",width-145,6,78,function()
+				t[2] = not t[2]
+				if t[2] then t[1] = true render(true) end
+				required.Text = t[2] and "Must" or "Optional"
+			end,false,31)
+		end
+		y += 93
+	end
+	function fields.rounds(selected, inverted, unavailable)
+		local cell = math.floor(width / 5)
+		for i = 1,25 do
+			local key = "Round " .. i
+			local x, top = (i-1)%5*cell, y + math.floor((i-1)/5)*42
+			if unavailable and unavailable(key) then
+				w:label(sc, "—", x, top, cell-4, 36, "Caption","Muted","Center")
+			else
+				local function on() return (not not selected[key]) ~= inverted end
+				local b = w:box(sc, x, top, cell-4,36,9,"Accent",on() and 0.58 or 0.96)
+				w:label(b, tostring(i),0,0,cell-4,36,"Body","Text","Center")
+				w:button(b,0,0,cell-4,36,function()
+					selected[key] = not selected[key] or nil
+					b.BackgroundTransparency = on() and 0.58 or 0.96
+				end)
+			end
+		end
+		y += 216
 	end
 	build(fields, values)
 	sc.CanvasSize = UDim2.fromOffset(0, y + 6)
@@ -156,6 +165,228 @@ local function form(api, title, read, write, build, validate)
 		w:Close()
 	end, true)
 end
+local effects = {
+	["Botnet"] = "Bee Gather Pollen +25% · cogs/round +1",
+	["Credit"] = "cogs/round +2",
+	["Defragment"] = "Capacity ×1.5 · Crit Power ×0.9",
+	["Homepage"] = "Sunflower pollen ×1.25 · Dandelion pollen ×1.25 · Mushroom pollen ×1.25 · Blue Flower pollen ×1.25",
+	["Iterate"] = "Pollen ×1.05",
+	["Overfit: Blue"] = "Blue Pollen ×1.25 · Move speed ×0.95 · Bee speed -5%",
+	["Overfit: Red"] = "Red Pollen ×1.25 · Capacity ×0.9",
+	["Overfit: White"] = "White Pollen ×1.25 · Convert Rate ×0.9",
+	["Sharpen"] = "Bee Attack ×1.2 · Capacity ×0.9",
+	["APM"] = "Focus → tool speed and pollen ×1.03 (20s, ten stacks)",
+	["Blue Screen"] = "Blue Boost → attack and blue bee attack ×1.03 (15s, ten stacks)",
+	["Crypto"] = "cogs/round +3 · Pollen ×0.8 · Capacity ×0.8",
+	["Commit"] = "Crit Chance +5% · Instant Conversion -10% · Instant Red Conversion -10% · Instant White Conversion -10%",
+	["Multithread"] = "Combat permits all ability tokens · −1 cog/round",
+	["Nullify"] = "Crit Power ×1.5 · Pollen ×0.8",
+	["Outsource"] = "Bee Gather Pollen ×1.5 · Tool Pollen ×0.85",
+	["RAM"] = "Capacity +75,000 · cogs/round +1",
+	["Router"] = "Strawberry pollen ×1.3 · Spider pollen ×1.3 · Bamboo pollen ×1.3 · Pineapple pollen ×1.3",
+	["Saturate"] = "Blue Bee Attack ×1.25 · Colorless Bee Attack ×1.25 · Red Bee Attack ×0.8",
+	["SSD: Blue"] = "Blue Field Capacity ×2 · Blue Bee Convert Rate ×1.5 · Crit Chance -3%",
+	["SSD: Red"] = "Red Field Capacity ×2 · Red Bee Convert Rate ×1.5 · Bomb Pollen ×0.75",
+	["SSD: White"] = "White Field Capacity ×2 · Colorless Bee Convert Rate ×1.5 · Bee Attack ×0.8",
+	["Subscribe"] = "cogs/round +1 · Event Bee Pollen ×1.1",
+	["Virus"] = "Bee Attack +1 · Crit Chance +1% · Pollen ×0.9",
+	["VPN"] = "Dodge Chance +10%",
+	["beeBay"] = "Bee choices +1 · cogs/round +1",
+	["Bandwidth"] = "Convert Rate At Hive ×1.25 · Mark Ability Pollen ×1.1 · Crimson and Cobalt Ability Pollen ×3",
+	["Base-15"] = "Cactus pollen ×1.25 · Pumpkin pollen ×1.25 · Pine Tree Forest Pollen ×1.25 · Rose pollen ×1.25",
+	["Client-Side"] = "Move speed ×1.25 · Tool Pollen ×1.25 · Convert Rate ×0.75",
+	["Demarcate"] = "Marks → crit power ×1.03 (15s, ten stacks)",
+	["F5"] = "Quest Reroll +1 · cogs/round -3",
+	["Fission"] = "Bomb Pollen ×4 · cogs/round +1 · Bee Attack +1 · Pollen ×0.75",
+	["FOV"] = "Upgrade choices +1 · crit chance −2%",
+	["Furnace"] = "Flame Pollen ×1.5 · Flame Duration ×1.5 · Flame Damage ×1.5 · cogs/round -4",
+	["HDD"] = "Capacity ×3 · Convert Rate at Hive ×4 · Convert Rate ×0.5 · Instant Conversion ×0 · Goo Conversion ×0.5",
+	["Virtual Pet"] = "Bee speed +10% · Scratch Pollen ×1.5 · Fetch Pollen ×3",
+	["RGB"] = "Crit Chance +1% · Flame Pollen ×1.25 · Bubble Pollen ×1.25 · Bee Gather Pollen ×0.8",
+	["Synchronize"] = "Bomb power ×1.2 · permanent matching bomb sync with Crimson / Cobalt",
+	["Torrent"] = "Instant Conversion +10% · Tornado Pollen ×1.5 · Beamstorm Pollen ×1.5",
+	["Trojan"] = "Bee Attack ×1.25 · Bee speed -10%",
+	["Network"] = "Mark Duration ×1.25 · Convert Rate ×1.5 · Bee Attack ×0.75",
+	["White Noise"] = "White Pollen ×1.1 · Buzz Bomb Pollen ×1.5 · cogs/round -1",
+	["Bluetooth"] = "Blue Bee Attack ×2 · Blue Pollen ×1.25",
+	["Bruteforce"] = "Super-Crit Chance +6% · Red Pollen ×1.25",
+	["Codec"] = "Instant Conversion +20% · Attack ×0.8",
+	["Corrupt"] = "Ability Duplication Chance +1% · Duped Ability Pollen ×2",
+	["Fluid Simulation"] = "Goo ×1.25 · White Pollen ×1.25",
+	["Optimize"] = "Pollen ×1.1 · Convert Rate ×1.1 · Capacity ×1.1",
+	["Overclock"] = "Bee speed +10% · Bee Ability Rate +10% · Capacity ×0.75",
+	["Pseudo-RNG"] = "Crit Chance +3% · Super-Crit Power ×1.25 · Clover pollen ×2",
+	["Reboot"] = "Quest Reroll +1",
+	["Stack Overflow"] = "cogs/round +10 · Movespeed ×0.75 · Bee speed -25%",
+	["The Cloud"] = "Capacity ×2.5",
+	["Wifi"] = "Stump pollen ×1.5 · Mountain Top pollen ×1.5 · Coconut pollen ×1.5 · Pepper Patch Pollen ×1.5",
+	["Equalize"] = "Bee Attack +1 · Ungifted Bee Attack ×1.25",
+	["Dynamo"] = "Bomb Pollen ×1.25 · Bee Gather Pollen ×0.9",
+	["Expansion"] = "Capacity ×1.25",
+	["GPU"] = "Pollen ×1.25 · cogs/round -4",
+	["Invert"] = "Red flower bubbles and blue flower flames collect ×4",
+	["NFT"] = "cogs/round +4 · Bee Attack -3",
+	["Inject"] = "Blue Bee Attack +2 · Colorless Bee Attack +1 · Impale Damage ×1.25",
+	["Malware"] = "Bee Attack +3 · Capacity ×0.75 · Convert Rate ×0.75",
+	["Normalize"] = "Pollen ×2 · Bee Attack ×2 · Crit Chance ×0",
+	["Pop-Up"] = "Bubble Pollen ×2 · Bubble Lifespan ×1.5 · Blue Bee Attack +3 · cogs/round -4",
+	["Proxy"] = "Haste → dodge +2% (20s, ten stacks)",
+	["Refractor"] = "Bee Ability Pollen ×1.1 · Convert Rate ×0.9",
+	["Respec: Blue"] = "Blue Pollen ×0.6 · White Pollen ×1.25 · Red Pollen ×1.25",
+	["Respec: Red"] = "Red Pollen ×0.6 · Blue Pollen ×1.25 · White Pollen ×1.25",
+	["Respec: White"] = "White Pollen ×0.6 · Blue Pollen ×1.25 · Red Pollen ×1.25",
+}
+effects.Refactor = effects.Refractor
+local function tiers(rows)
+	local result = {}
+	for grade, names in pairs(rows) do
+		for _, name in ipairs(string.split(names, "|")) do result[name] = grade end
+	end
+	return result
+end
+local upgradeGrades = {
+	Red = tiers({
+		S="Botnet|Credit|Homepage|Multithread|Nullify|Outsource|Router|SSD: Red|Demarcate|Virtual Pet|Bruteforce|Corrupt|Pseudo-RNG|The Cloud",
+		A="Blue Screen|Crypto|Subscribe|FOV|Network|NFT|Torrent|Refactor|Refractor|Bluetooth|Fluid Simulation|Optimize|Overclock|Reboot|Stack Overflow",
+		B="Defragment|Overfit: White|Sharpen|Expansion|GPU|RAM|F5|Furnace",
+		C="Overfit: Blue|Overfit: Red|Equalize|SSD: White|VPN|Proxy",
+		D="APM|SSD: Blue|Base-15|Client-Side|Respec: Blue",
+	}),
+	Blue = tiers({
+		S="Multithread|Homepage",
+		A="Botnet|Credit|Overfit: Blue|Overfit: White|Sharpen|Blue Screen|Commit|Equalize|Nullify|FOV|F5|HDD|Inject|Malware|Pop-Up|Refactor|Refractor|RGB|Virtual Pet|Bluetooth|Fluid Simulation|Optimize|Overclock|Reboot",
+		B="Defragment|Iterate|RAM|GPU|Router|Respec: Red|Respec: White|Bruteforce|Pseudo-RNG|Stack Overflow|The Cloud",
+		C="Invert|Trojan|Corrupt|Base-15",
+	}),
+}
+local gradeOrder = {S=1,A=2,B=3,C=4,D=5}
+local blueHints = {Botnet="Through R14", Credit="Through R15", RAM="Through R5", F5="After R10", GPU="From R16",
+	["Pop-Up"]="After R5", FOV="Through R15", ["Stack Overflow"]="Through R13", ["Overfit: Blue"]="Aim for 4–6 levels",
+	["Respec: Red"]="Late rounds only", ["Respec: White"]="Only if white is no longer needed"}
+local beeHints = {
+	Red={Digital="1",Precise="2",Spicy="3 · R8+",Vicious="4",Tabby="5",Bear="6",Basic="7",Vector="8 · R10+",Tadpole="9 · R15+",Windy="10 · R15+"},
+	Blue=tiers({S="Bear|Vicious|Windy|Precise|Shocked|Tabby|Tadpole|Bubble", A="Commander|Looker|Fuzzy|Rage|Music",
+		B="Shy|Lion|Ninja", C="Diamond", D="Buoyant|Festive"}),
+}
+function E.beeOrder(names, cells, ranks)
+	local seen, order = {}, {}
+	for _, cell in ipairs(cells) do
+		if not cell.empty and cell.name then seen[cell.name] = true end
+	end
+	for _, name in ipairs(names) do
+		if seen[name] then table.insert(order, name) end
+	end
+	table.sort(order, function(a,b)
+		local x,y = tonumber(ranks[a]) or 99, tonumber(ranks[b]) or 99
+		if x == y then return a < b end
+		return x < y
+	end)
+	return order
+end
+function E.beeList(api, sc, y, a, names, ranks)
+	local w, settings = api.window, api.env.config.rbc
+	local cells = api.env.hive()
+	local order = E.beeOrder(names, cells, ranks)
+	local faces = {}
+	for _, cell in ipairs(cells) do
+		if not cell.empty then faces[cell.name] = cell end
+	end
+	local hints = beeHints[settings.preset] or {}
+	local info = settings.preset == "Blue" and "Before R10 focus on Vicious and four Focus sources. Letters show later picks." or
+		settings.preset == "Red" and "Guide numbers suggest a pick order for Glitched runs." or "Top rows have priority."
+	local label = w:label(sc, "Drag ≡ to reorder. " .. info, 6, y, a-12, 56, "Description")
+	label.TextWrapped = true
+	if #order == 0 then
+		label.Text = "Waiting for hive data. Reopen this tab after claiming a hive."
+		return 58
+	end
+	local O = UDim2.fromOffset
+	local cards, numbers = {}, {}
+	local function layout()
+		for i,name in ipairs(order) do
+			cards[name].Position = O(0, y+56+(i-1)*52)
+			numbers[name].Text = tostring(i)
+		end
+	end
+	local function place(from, to)
+		if from == to then return end
+		table.insert(order, to, table.remove(order, from))
+		layout()
+	end
+	local function save()
+		local old = table.clone(ranks)
+		local nextRank = #order
+		for i,name in ipairs(order) do ranks[name] = i end
+		for _,name in ipairs(names) do
+			if not cards[name] then nextRank += 1 ranks[name] = nextRank end
+		end
+		if not pcall(api.env.save) then
+			for _,name in ipairs(names) do ranks[name] = old[name] end
+			order = E.beeOrder(names, cells, ranks)
+			layout()
+			w:Notify("Could not save priorities")
+		end
+	end
+	for _,name in ipairs(table.clone(order)) do
+		local card = w:box(sc, 0, 0, a, 47, 11, "Surface", 0.48)
+		cards[name] = card
+		w:RowHover(card)
+		numbers[name] = w:label(card,"", 3,0,31,47,"Body","Accent","Center")
+		w:label(card,"≡",34,0,26,47,"SectionTitle","Muted","Center")
+		local face = faces[name]
+		local tint = face.tint or api.env.beeColor and api.env.beeColor(name)
+		if face.color then
+			local tile = w:box(card,63,5,37,37,9)
+			tile.BackgroundTransparency = 0
+			tile.BackgroundColor3 = face.color
+		end
+		w:Thumbnail(card,api.env.image("bee",name),66,8,31,name:sub(1,1),tint)
+		w:label(card,name,110,0,a-190,47,"Body")
+		w:label(card,hints[name] or "",a-81,0,73,47,"Caption","Accent","Right")
+		local hit = w:button(card,64,0,a-64,47,function()
+			local function read() return { min = (settings.beepriorityrounds or {})[name] or 1 } end
+			form(api,name .. " Bee",read,function(t)
+				settings.beepriorityrounds = settings.beepriorityrounds or {}
+				local before = settings.beepriorityrounds[name]
+				settings.beepriorityrounds[name] = t.min
+				return function() settings.beepriorityrounds[name] = before end
+			end,function(f,t)
+				f.slider("First priority round", t, "min", 1, 24)
+			end)
+		end, 10, true)
+		w:Tooltip(hit, "Edit first priority round. Drag the left handle to move this bee.")
+		local handle = w:box(card,0,0,62,47)
+		w:dragOn(handle, function(start)
+			local original = table.find(order, name)
+			local initialScroll = sc.CanvasPosition.Y
+			sc.ScrollingEnabled = false
+			card.ZIndex = 5
+			card.BackgroundTransparency = 0.05
+			w.afterDrag = function()
+				if not card.Parent then return end
+				sc.ScrollingEnabled = true
+				card.ZIndex = 1
+				card.BackgroundTransparency = 0.48
+				layout()
+				if original ~= table.find(order,name) then save() end
+			end
+			return function(pos)
+				local offset = pos.Y - sc.AbsolutePosition.Y
+				if offset < 26 or offset > sc.AbsoluteSize.Y - 26 then
+					sc.CanvasPosition = Vector2.new(0, math.clamp(sc.CanvasPosition.Y + (offset < 26 and -16 or 16),
+						0, math.max(0, sc.AbsoluteCanvasSize.Y-sc.AbsoluteSize.Y)))
+				end
+				local dy = (pos.Y - start.Y + sc.CanvasPosition.Y - initialScroll) / w.scale.Scale
+				local nextIndex = math.clamp(original+math.round(dy/52),1,#order)
+				place(table.find(order,name), nextIndex)
+				card.Position = O(0,y+56+math.clamp((original-1)*52+dy,0,(#order-1)*52))
+			end
+		end)
+	end
+	layout()
+	return 56 + #order*52
+end
+
 local namesByKind = {
 	["BQs To Buy"] = { "misc", "bqbuyconf" },
 	["BQs To Delete"] = { "misc", "bqdelconf" },
@@ -252,6 +483,9 @@ function E.groups(api, names)
 			form(api, id, read, write, function(f, t)
 				if group then f.toggle("Delete group and its rules", t, "remove") end
 				f.section("Available rounds")
+				if f.rounds then
+					return f.rounds(t.rounds, false, function(k) return owner(k,id) end)
+				end
 				for i = 1, 25 do
 					local k = "Round " .. i
 					if not owner(k, id) then f.toggle(k, t.rounds, k) end
@@ -289,7 +523,7 @@ function E.items(api, kind, names, info, groupId)
 		if groupId and not entry and type(base[key]) == "table" then entry = base[key][n] end
 		if kind == "RBC Drives" and not entry then
 			local color = string.match(n, "^(%a+) Drive$")
-			local enabled = type(cfg.usedrives) == "table" and cfg.usedrives[color] == true
+			local enabled = type(base.usedrives) == "table" and base.usedrives[color] == true
 			return { enabled, 0, {}, {}, true, true, false }
 		end
 		return entry or false
@@ -303,14 +537,37 @@ function E.items(api, kind, names, info, groupId)
 			image = api.env.image("item", n),
 		}
 	end
+	if kind == "RBC Upgrades" then
+		local grades = upgradeGrades[base.preset] or {}
+		local colors = {S="57D8AE",A="82B9FF",B="E9C974",C="F59470",D="DF829E"}
+		for _,row in ipairs(list) do
+			row.grade = grades[row.id]
+			row.color = row.grade and Color3.fromHex(colors[row.grade])
+			row.tip = effects[row.id]
+			if base.preset == "Blue" and blueHints[row.id] then row.tip ..= " · " .. blueHints[row.id] end
+		end
+		if base.preset ~= "White" then
+			table.sort(list,function(a,b)
+				local x,y = gradeOrder[a.grade] or 6,gradeOrder[b.grade] or 6
+				if x == y then return a.id < b.id end
+				return x < y
+			end)
+		end
+	end
 	api.window:ImageDropdown(list, function(row)
 		local n = row.id
 		local stinger = n == "Stinger"
 		local spec = info and info[n]
+		local color = not groupId and kind == "RBC Drives" and n:match("^(%a+) Drive$")
 		local function read()
-			return { item = getItem(n), inherit = groupId and not override(n) or false }
+			return { item = getItem(n), buy = color and (base.buydrives or {})[color] == true or false, inherit = groupId and not override(n) or false }
 		end
 		local function write(t)
+			local purchases = base.buydrives
+			if color then
+				base.buydrives = table.clone(purchases or {})
+				base.buydrives[color] = t.buy or nil
+			end
 			local before = cfg[key]
 			local item = before and before[n]
 			cfg[key] = before or {}
@@ -320,6 +577,7 @@ function E.items(api, kind, names, info, groupId)
 					before[n] = item
 				end
 				cfg[key] = before
+				if color then base.buydrives = purchases end
 			end
 		end
 		form(api, groupId and (groupId .. " / " .. n) or spec and spec[1] or n, read, write, function(f, t)
@@ -328,7 +586,7 @@ function E.items(api, kind, names, info, groupId)
 				["BQs To Delete"] = { false, 1, false },
 				Mutations = { false, spec and spec[2] },
 				Materials = { false, 15, false, false, false, false, if stinger then false else nil },
-				["RBC Materials"] = stinger and { false, 15, {}, {}, false } or { false, 15, {} },
+				["RBC Materials"] = stinger and { false, 15, {}, {}, false } or { false, n == "Super Smoothie" and 20 or 15, {} },
 				["RBC Upgrades"] = { false, false, 100, false },
 			}
 			t.item = t.item or defaults[kind]
@@ -337,7 +595,8 @@ function E.items(api, kind, names, info, groupId)
 				f.toggle("Use default rule (ignore settings below)", t, "inherit")
 				v[3] = {}
 			end
-			f.toggle("Enabled", v, 1)
+			if color then f.toggle("Buy with cogs", t, "buy") end
+			f.toggle(kind == "RBC Drives" and "Use during a round" or "Enabled", v, 1)
 			if spec then
 				f.slider("Minimum", v, 2, spec[2], spec[3], spec[2] < 1 and 0.01 or 1)
 			elseif kind == "BQs To Buy" then
@@ -367,8 +626,8 @@ function E.items(api, kind, names, info, groupId)
 					v[3], v[4] = v[3] or {}, v[4] or {}
 					if not stinger then
 						if v[5] == nil then v[5] = true end
-						f.toggle("Use after interval without an aura", v, 5)
-						f.section("Otherwise require any selected aura")
+						f.toggle("Use without a Passive", v, 5)
+						f.section("Otherwise require any selected Passive")
 						for i, label in { "Pop Star", "Scorching Star", "Gummy Star" } do
 							v[i + 5] = v[i + 5] == true
 							f.toggle(label, v, i + 5)
@@ -405,6 +664,12 @@ function E.items(api, kind, names, info, groupId)
 					allowed(4, { "Honey", "Blue Pollen", "Red Pollen", "White Pollen", "Goo" })
 				end
 				if groupId then return end
+				if f.rounds then
+					f.section("Active rounds")
+					local idx = upgrade and 4 or 3
+					v[idx] = v[idx] or {}
+					return f.rounds(v[idx], true)
+				end
 				local rounds = {}
 				for i = 1, 25 do
 					rounds[i] = "Round " .. i
@@ -431,20 +696,51 @@ local function suffix(desc, op)
 	end
 	return op == "Mul" and "x" or "+"
 end
-function E.amulet(api, title, key, fixed)
+function E.cogList(api, sc, y, a)
+	local w, cfg = api.window, api.env.config.amulet
+	local colors = {"D1936E","B7CAD6","F3C750","65D7FD","B79AF5"}
+	for i,tier in ipairs({"Bronze","Silver","Gold","Diamond","Supreme"}) do
+		local row = w:box(sc,0,y+(i-1)*59,a,53,12,"Surface",0.38)
+		w:RowHover(row)
+		local icon = w:label(row,"⚙",5,0,41,53,"SectionTitle","Accent","Center")
+		icon.TextColor3 = Color3.fromHex(colors[i])
+		icon.TextSize = 28
+		w:label(row,tier,52,0,a-162,53,"Body")
+		w:label(row,"Stats ›",a-133,0,64,53,"Caption","Accent")
+		w:button(row,0,0,a-68,53,function() E.amulet(api,"Cog Amulet","rbc",nil,tier) end,10,true)
+		w:Toggle(row,a-57,13,function()
+			return (cfg.cogtiers or {})[tier] == true
+		end,function(value)
+			local before = cfg.cogtiers
+			cfg.cogtiers = table.clone(before or {})
+			cfg.cogtiers[tier] = value
+			if not pcall(api.env.save) then cfg.cogtiers = before w:Notify("Could not save tier") end
+		end)
+	end
+	return 295
+end
+function E.amulet(api, title, key, fixed, selected)
 	local cfg = api.env.config.amulet
 	local tk, pk = key .. "3", key .. "4"
 	local function read()
+		if selected then return {tier=selected, pools=(cfg.cogpools or {})[selected] or {}} end
 		return { tier = cfg[tk] or "Bronze", pools = cfg[pk] or {} }
 	end
 	local w = api.window
 	local function open(tier)
-		local data = api.env.amulets()[fixed and title or tier .. " " .. title]
+		local ok, pools = pcall(api.env.amulets)
+		local data = ok and type(pools) == "table" and pools[fixed and title or tier .. " " .. title]
 		if not data then
 			w:Notify("No data for " .. title)
 			return
 		end
 		form(api, fixed and title or tier .. " " .. title, read, function(t)
+			if selected then
+				local previous = cfg.cogpools
+				cfg.cogpools = table.clone(previous or {})
+				cfg.cogpools[selected] = t.pools
+				return function() cfg.cogpools = previous end
+			end
 			local tierBefore, poolsBefore = cfg[tk], cfg[pk]
 			cfg[tk] = t.tier
 			cfg[pk] = t.pools
@@ -453,6 +749,11 @@ function E.amulet(api, title, key, fixed)
 				cfg[pk] = poolsBefore
 			end
 		end, function(f, t)
+			if selected and api.env.config.rbc.preset == "Red" then
+				f.section("Red · Mark pollen, pollen, super-crit power, bee attack")
+			elseif selected and api.env.config.rbc.preset == "Blue" then
+				f.section("Blue · Blue pollen and bubble pollen")
+			end
 			if tier ~= t.tier then
 				f.section("Apply replaces previous pools")
 				t.tier = tier
@@ -477,6 +778,10 @@ function E.amulet(api, title, key, fixed)
 							t.pools[k] = saved
 						end,
 					})
+					if selected and not passive then
+						f.stat(name, proxy, lo, entry.Value[2] or lo, entry.Resolution or 0.01, hasChance or (pool.Select or 1)>1)
+						continue
+					end
 					f.toggle(name, proxy, 1)
 					if hasChance or (pool.Select or 1) > 1 then
 						f.toggle(
@@ -492,7 +797,8 @@ function E.amulet(api, title, key, fixed)
 			end
 		end)
 	end
-	if fixed then
+	if selected then open(selected)
+	elseif fixed then
 		open(read().tier)
 	else
 		local tiers = { "Bronze", "Silver", "Gold", "Diamond" }

@@ -20,6 +20,10 @@ const stepEnd = source.indexOf("\n\tlocal function findPartyMob(", stepStart);
 if (stepStart < 0 || stepEnd <= stepStart) throw new Error("Missing RBC controller");
 const controller = source.slice(stepStart, stepEnd);
 const editors = readFileSync(new URL("../KartaUI/integration/Editors.luau", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+for (const name of ["integration/Views", "integration/Bridge", "dist/KartaUI"]) {
+    const code = readFileSync(new URL("../KartaUI/" + name + ".luau", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+    if (!source.includes(code)) throw new Error("Stale release module: " + name);
+}
 if (!source.includes(editors)) throw new Error("Embedded KartaUI editors are stale");
 // Protect the release against controls disappearing during KartaUI integration.
 const defaults = source.match(/^\trbc = \{\n([\s\S]*?)^\t\},/m)?.[1];
@@ -30,7 +34,7 @@ const uiBlock = source.slice(uiStart, uiEnd);
 const keys = new Set([...defaults.matchAll(/^\t\t(\w+) = /gm)].map(m => m[1]));
 const bound = new Set([...uiBlock.matchAll(/"rbc", "(\w+)"/g)].map(m => m[1]));
 for (const key of bound) if (!keys.has(key)) throw new Error("Unknown RBC control: " + key);
-const special = new Set(["beepriorities", "beepriorityrounds", "usedrives", "driverules", "materials", "materialgroups", "upgrades"]);
+const special = new Set(["beepriorities", "beepriorityrounds", "usedrives", "buydrives", "driverules", "materials", "materialgroups", "upgrades"]);
 for (const key of keys) {
     if (!bound.has(key) && !special.has(key)) throw new Error("Unbound RBC setting: " + key);
 }
@@ -40,8 +44,8 @@ for (const key of special) {
 if (!bound.has("preset") || !uiBlock.includes('AddDropdown("Preset", { "Blue", "Red", "White" }'))
     throw new Error("Missing RBC preset selector");
 console.log(keys.size + " RBC settings checked (" + bound.size + " direct bindings)");
-const editorStart = editors.indexOf("local namesByKind = {");
-const editorEnd = editors.indexOf("local function suffix(", editorStart);
+const editorStart = editors.indexOf("local effects = {");
+const editorEnd = editors.lastIndexOf("return E");
 if (editorStart < 0 || editorEnd <= editorStart) throw new Error("Missing item editor");
 const priorityEnd = editors.indexOf("function E.hive(");
 if (priorityEnd < 0) throw new Error("Missing priority editor");
@@ -53,6 +57,10 @@ const stackTo = source.indexOf("\n\t\tlocal function discardStickers()", stackFr
 if (outsideFrom < 0 || outsideTo <= outsideFrom || stackFrom < 0 || stackTo <= stackFrom)
     throw new Error("Missing RBC toy helpers");
 const toys = source.slice(outsideFrom, outsideTo) + "\n" + source.slice(stackFrom, stackTo);
+const cog = source.slice(source.indexOf("local function cogStats("),source.indexOf("handleAmuletPopup = function(blockingGui)"));
+const upgradeNames = uiBlock.match(/AddModal\("Configure Upgrades", (\{[\s\S]*?\}), 135, "RBC Upgrades"\)/)?.[1];
+if (!upgradeNames || (upgradeNames.match(/"/g) || []).length < 120) throw new Error("Upgrade list incomplete");
+const stubs = "local UDim2={fromOffset=function(x,y) return {x=x,y=y} end}\nlocal Color3={fromHex=function(x) return x end}\nlocal upgradeNames="+upgradeNames+"\n";
 const vm = await LuauState.createAsync();
 try {
     vm.loadstring(source, "ReleaseCompileOnly", true);
@@ -61,7 +69,7 @@ try {
     const run = vm.loadstring(
         "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\n" + toys + "\nrbc = {\n" +
         helpers + "\n" + handlers + "\n}\n" +
-        controller + "\n" + itemEditor + "\n" + fixtures,
+        controller + "\n" + cog + "\n" + stubs + itemEditor + "\n" + fixtures,
         "ReleaseMenuSynthetic", true);
     const [count] = await run();
     console.log(count + " release menu assertions passed");

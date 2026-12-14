@@ -361,8 +361,36 @@ function V.page(api, w, v, f)
 	local b = panel(w, v.host, 0, 0, v.width, v.height)
 	local sc = w:Scroll(b, 14, 7, v.width - 28, v.height - 14)
 	local a, y = v.width - 34, 0
+	local folded = false
 	for _, row in rows do
-		if row.d then
+		if row.group then
+			folded = row.collapsed
+			y += 7
+			local bar = w:box(sc, 0, y, a, 38, 10, "Surface", 0.3)
+			w:label(bar, row.group, 12, 0, a - 54, 38, "Body", "Accent")
+			w:label(bar, folded and "+" or "−", a - 38, 0, 32, 38, "SectionTitle", "Accent", "Center")
+			w:button(bar, 0, 0, a, 38, function()
+				row.collapsed = not row.collapsed
+				f.Refresh()
+			end)
+			y += 42
+		elseif folded then
+			if row.d then
+				v.reveal = v.reveal or function(id)
+					local group
+					for _, candidate in rows do
+						if candidate.group then group = candidate end
+						if candidate.d and candidate.d.id == id and group then
+							group.collapsed = false
+							w:Invalidate(f.tab, f.section)
+							return
+						end
+					end
+				end
+			end
+		elseif row.inline then
+			y += row.inline(sc, y, a)
+		elseif row.d then
 			local id = row.d.id
 			v.rows[id] = w:Setting(sc, id, 0, y, a, function()
 				inspect(id)
@@ -379,8 +407,9 @@ function V.page(api, w, v, f)
 		elseif row.space then
 			y += row.space
 		elseif row.activate then
-			v.rows[row.command.id] = w:Action(sc, row.title, 4, y + 4, math.min(a - 8, 380), row.activate).Parent
-			y += 48
+			local width = math.min(a - 8, 380)
+			v.rows[row.command.id] = w:Action(sc, row.title, (a - width) / 2, y + 10, width, row.activate).Parent
+			y += 56
 		end
 	end
 	sc.CanvasSize = UDim2.fromOffset(0, y + 3)

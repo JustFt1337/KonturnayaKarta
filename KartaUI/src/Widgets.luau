@@ -38,11 +38,16 @@ return function(w, make, S)
 		return img, l
 	end
 	function w:Close()
+		if self.hideTip then self.hideTip() end
 		local old = self.popup
 		if not old then
 			return
 		end
 		self.popup = nil
+		for obj, previous in pairs(self.modalPeers or {}) do
+			if obj.Parent then obj.Interactable = previous end
+		end
+		self.modalPeers = nil
 		old.Interactable = false
 		if self.onDismiss then
 			local f = self.onDismiss
@@ -65,6 +70,14 @@ return function(w, make, S)
 		layer.GroupTransparency = 1
 		layer.ZIndex = 30
 		w.popup = layer
+		layer.Active = true
+		w.modalPeers = {}
+		for _, child in ipairs(w.root:GetChildren()) do
+			if child ~= layer and child:IsA("GuiObject") then
+				w.modalPeers[child] = child.Interactable
+				child.Interactable = false
+			end
+		end
 		local close = make(
 			"TextButton",
 			layer,
@@ -174,8 +187,13 @@ return function(w, make, S)
 					if not first then
 						first = pick
 					end
-					w:button(sc, 0, y, a - (command and 86 or 29), step, pick, 11)
-					if n >= 60 then
+					local hit = w:button(sc, 0, y, a - (command and 86 or 28), step, pick, 11)
+					if d.tip then w:Tooltip(hit, d.tip) end
+					if d.grade then
+						local mark = w:label(sc, d.grade, a - 72, y, 38, step, "ControlLabel", "Accent", "Center")
+						mark.TextColor3 = d.color
+					end
+					if n >= 60 and title ~= "RBC Upgrades" then
 						if i < #list then
 							w:Action(sc, "More results", 5, n * step, a - 44, function()
 								start = i + 1
@@ -227,6 +245,7 @@ return function(w, make, S)
 			end
 			if v.reveal and not v.rows[d.id] then
 				v.reveal(d.id)
+				if v ~= w.current then v = w.current task.defer(focus) return end
 			end
 			local node = v.rows[d.id]
 			if not node then
@@ -313,10 +332,11 @@ return function(w, make, S)
 		w:gradient(active, "Accent", "Secondary")
 		local knob = w:box(base, 3, 3, 20, 20, 10, "White")
 		local function render(v, init)
+			init = init == "initial"
 			w:animate(active, { BackgroundTransparency = v and 0 or 1 }, init and 0 or "Fast")
 			w:animate(knob, { Position = O(v and 26 or 3, 3) }, init and 0 or "Spring")
 		end
-		render(get(), true)
+		render(get(), "initial")
 		w:button(base, -6, -9, 61, 44, function()
 			set(not get())
 			render(get())
@@ -328,6 +348,7 @@ return function(w, make, S)
 		local tip
 		local function hide()
 			ticket += 1
+			if w.hideTip == hide then w.hideTip = nil end
 			if tip then
 				tip:Destroy()
 				tip = nil
@@ -337,43 +358,54 @@ return function(w, make, S)
 		obj.Destroying:Once(hide)
 		obj.MouseEnter:Connect(function()
 			hide()
+			if w.hideTip then w.hideTip() end
+			w.hideTip = hide
 			local stamp = ticket
 			local page = w.current
 			task.delay(0.36, function()
-				if w.dead or not obj.Parent or ticket ~= stamp or w.current ~= page or w.popup then
+				if w.dead or not obj.Parent or ticket ~= stamp or w.current ~= page or w.popup and not obj:IsDescendantOf(w.popup) then
 					return
 				end
 				local pos = (obj.AbsolutePosition - w.root.AbsolutePosition) / w.scale.Scale
 				local width = math.min(340, w.W - 24)
+				local height = math.max(52, 16 + 22 * math.ceil(#message * 8.7 / (width - 24)))
+				local top = pos.Y - height - 6
+				if top < 6 then top = pos.Y + obj.AbsoluteSize.Y / w.scale.Scale + 6 end
 				tip = w:glass(
 					w.root,
 					math.clamp(pos.X, 12, w.W - 12 - width),
-					math.max(7, pos.Y - 58),
+					math.clamp(top, 4, math.max(4, w.H - height - 4)),
 					width,
-					55,
+					height,
 					14,
 					"Glass",
 					"Panel",
 					0
 				)
-				tip.ZIndex = 26
-				local l = w:label(tip, message, 12, 0, width - 24, 55, "Description", "Text")
+				tip.ZIndex = 40
+				tip.Active = false
+				local l = w:label(tip, message, 12, 0, width - 24, height, "Description", "Text")
 				l.TextWrapped = true
 				l.TextTransparency = 1
 				w:animate(l, { TextTransparency = 0 }, "Fast")
-				task.delay(2, function()
-					if stamp == ticket then
-						hide()
-					end
-				end)
+
 			end)
 		end)
+	end
+	function w:RowHover(b)
+		local shade = self:box(b, 0, 0, b.Size.X.Offset, b.Size.Y.Offset, 9, "Accent", 1)
+		shade.Active = false
+		b.MouseEnter:Connect(function()
+			if not w.popup or b:IsDescendantOf(w.popup) then w:animate(shade, {BackgroundTransparency=0.91}, "Fast") end
+		end)
+		b.MouseLeave:Connect(function() w:animate(shade, {BackgroundTransparency=1}, "Fast") end)
 	end
 	function w:Setting(p, id, x, y, a, focus)
 		local d = reg.defs[id]
 		local h = w.compact and 44 or 48
 		local b = w:box(p, x, y, a, h)
 		b.Name = id
+		w:RowHover(b)
 		w:box(b, 0, h - 1, a, 1, nil, "Muted", 0.84)
 		local function get()
 			return reg:Get(id)
@@ -388,12 +420,13 @@ return function(w, make, S)
 				w:Notify(msg)
 			end
 		end
-		local cut = d.kind == "T" and 72 or math.min(a * 0.51, 218)
+		local cut = d.kind == "T" and 72 or math.min(a * 0.49, 218)
 		local l = w:label(b, d.name, 5, 0, a - cut - 10, h, "ControlLabel", function(t)
 			return reg:Enabled(id) and t.Text or t.Muted
 		end)
+		l.TextWrapped = true
 		if focus then
-			w:button(b, 0, 0, a - cut, h, focus)
+			w:button(b, 0, 0, a - cut, h, focus, 7, true)
 		end
 		local render
 		if d.kind == "T" then
@@ -461,9 +494,9 @@ return function(w, make, S)
 			end
 		end
 		if d.description or l.TextBounds.X > l.AbsoluteSize.X and l.AbsoluteSize.X > 0 then
-			w:Tooltip(l, d.description or d.name)
+			w:Tooltip(b, d.description or d.name)
 		end
-		w:Watch(b, id, render)
+		w:Watch(b, id, function(value) render(value) end)
 		for dep in d.depends or {} do
 			w:Watch(b, dep, function()
 				b.Interactable = reg:Enabled(id)

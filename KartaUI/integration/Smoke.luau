@@ -128,11 +128,9 @@ return function(api)
 		names[i] = "Entry " .. i
 		values[names[i]] = i
 	end
-	E.priority(api, names, values)
-	rank({ id = names[1] }, "2")
-	rank({ id = names[3] }, "99")
-	assert(values[names[1]] == 2 and values[names[2]] == 2 and values[names[3]] == 46)
-	w:Close()
+	local hiveRows = {{name=names[2]}, {name=names[1]}, {name=names[2]}, {name=names[3],empty=true}}
+	local order = E.beeOrder(names, hiveRows, values)
+	assert(#order == 2 and order[1] == names[1] and order[2] == names[2])
 	for _, size in { Vector2.new(390, 844), Vector2.new(844, 390), Vector2.new(1440, 900) } do
 		w:SetViewport(size)
 		w:Show(6, 1)

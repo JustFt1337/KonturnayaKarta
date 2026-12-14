@@ -199,6 +199,10 @@ return function(w, make, o)
 			end
 		end
 		local view = w.cache[key]
+		if view and sub.dynamic then
+			discard(view)
+			view = nil
+		end
 		if not view then
 			local frame = w:box(body, 0, w.top, w.bw, w.bh - w.top, nil, nil, nil, "CanvasGroup")
 			frame.Name = key

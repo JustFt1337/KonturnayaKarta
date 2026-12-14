@@ -614,9 +614,18 @@ eq(rbc.rerollbeesround,nil)
 eq(rbc.rerollupground,nil)
 eq(rbc.quitRound,nil)
 eq(rbc.driveState,nil)
-local gold={goldcogmowers=true,goldcogmax=6}
-eq(rbc.GoldAllowed(gold,5),true)
-eq(rbc.GoldAllowed(gold,6),false)
+local gold={goldcogmowers=true,goldwindows={Early=true}}
+eq(rbc.GoldAllowed(gold,5),false)
+eq(rbc.GoldAllowed(gold,3),true)
+eq(rbc.GoldAllowed(gold,14),false)
+gold.goldwindows.Middle=true
+eq(rbc.GoldAllowed(gold,"Round 14"),true)
+eq(rbc.GoldAllowed(gold,15),false)
+eq(rbc.GoldAllowed(gold,22),false)
+gold.goldwindows.Late=true
+eq(rbc.GoldAllowed(gold,22),true)
+eq(rbc.GoldAllowed(gold,25),false)
+eq(rbc.GoldAllowed(gold,6),true)
 eq(rbc.GoldAllowed(gold,20),false)
 gold.goldcogmowers=false
 eq(rbc.GoldAllowed(gold,1),false)
@@ -737,6 +746,14 @@ do
 	reportStatus=function() end
 	inventory.Has=function(_,items) return items.Ticket==25 end
 	goTo=function() trips+=1 round.Round=21 end
+	rbc.StackerStep(20)
+	eq(trips,0)
+	rbc.challenge.Visible=false
+	round.RoundState="Menu"
+	gameApi.Cache=function(_,path)
+		if path then return round end
+		return {RoboChallenges={ActiveChallenge=round}}
+	end
 	mods={{Start=os.time(),Dur=300}}
 	rbc.StackerStep(20)
 	eq(trips,0)
@@ -767,6 +784,8 @@ do
 	rbc.StackerStep(20)
 	eq(#payments,2)
 
+	rbc.challenge.Visible=true
+	round.RoundState="Running"
 	-- Candidate filtering and R6 tie-breaking, including fallback to Homepage.
 	local function tile(text) return {Text={Text=text}} end
 	buffs.Fields={["Bamboo Field"]=tile("x2"),["Pine Tree Forest"]=tile("x2"),
@@ -815,7 +834,7 @@ do
 	local allowed = {["Loaded Dice"]=true,["Field Dice"]=true}
 	local history, budget = {}, {dice=0}
 	local function pick(combo)
-		return rbc.BoostItem(field,combo,3,2,true,allowed,owned,history,budget,2000,900)
+		return rbc.BoostItem(field,combo,3,allowed,true,owned,history,budget,2000,900)
 	end
 	eq(pick(3),nil)
 	eq(pick(4),nil)
@@ -834,8 +853,13 @@ do
 	history.usedice=1995
 	eq(pick(2),"Glitter")
 	budget.glitter=true
-	budget.dice=2
+	budget.dice=250
 	eq(pick(2),nil)
+	history.dice1field=nil
+	eq(pick(2),"Field Dice")
+	allowed["Field Dice"]=nil
+	eq(pick(2),nil)
+	allowed["Field Dice"]=true
 	local originalInventory,originalCache,originalField=inventory,cache,getFieldAt
 	local requests={}
 	inventory={Fetch=function() return owned end,Use=function(_,name) table.insert(requests,name) return true end}
@@ -854,7 +878,7 @@ do
 		return rbc.BoostInventory(20,field)
 	end
 	eq(attempt(),nil)
-	cfg.rbc.dicelimit=1
+	cfg.rbc.dice=allowed
 	cfg.rbc.useglitter=true
 	cfg.boosters.fieldsblacklist[field]=true
 	eq(attempt(),nil)
@@ -886,12 +910,13 @@ do
 	eq(#requests,2)
 	rbc.boostBudget.last=nil
 	cache.Materials={}
-	eq(attempt(),nil)
+	eq(attempt(),"Loaded Dice")
+	cache.Materials={}
 	round.Round=21
 	owned["Loaded Dice"]=0
 	cfg.rbc.useglitter=false
 	eq(rbc.BoostInventory(21,field),"Field Dice")
-	eq(#requests,3)
+	eq(#requests,4)
 	localPlayer=originalPlayer
 	inventory,cache,getFieldAt=originalInventory,originalCache,originalField
 end
@@ -991,48 +1016,28 @@ do
 	cells.x1.y1.Type="Basic"
 	cells.x1.y2.Type="Cool"
 	profile.beeprioritiesenabled=true
-	local columns,rows,writes=nil,nil,0
-	local window={W=500,H=440,Overlay=function() return {} end,label=function() end,Action=function() end}
-	window.DataTable=function(_,_,_,_,_,_,model,options)
-		columns=options.columns
-		rows=model.source.map
-	end
-	local api={window=window,env={config=cfg,save=function() writes+=1 end,image=function() end},
-		UI={EntitySource={new=function(list)
-			local map={}
-			for _,row in ipairs(list) do map[row.id]=row end
-			return {map=map,Update=function(_,id,patch)
-				for key,value in pairs(patch) do map[id][key]=value end
-			end}
-		end},CollectionModel={new=function(source) return {source=source} end}}}
-	E.priority(api,{"Basic","Cool","Digital"},profile.beepriorities)
-	eq(rows.Digital,nil)
-	eq(rows.Basic.first,1)
-	eq(#columns,3)
-	columns[3].edit(rows.Basic,"6")
-	eq(profile.beepriorityrounds.Basic,6)
+	local types={"Basic","Cool","Digital","Bear"}
+	local hiveRows={{name="Cool"},{name="Basic"},{name="Cool"},{empty=true,name="Bear"}}
+	eq(table.concat(E.beeOrder(types,hiveRows,profile.beepriorities),","),"Basic,Cool")
+	profile.beepriorityrounds={Basic=6}
 	eq(rbc.BeeChoice(offer,data).index,2)
 	offer.Round=6
 	eq(rbc.BeeChoice(offer,data).index,1)
-	columns[3].edit(rows.Basic,"bad")
-	eq(writes,1)
-	columns[3].edit(rows.Basic,"999")
-	eq(profile.beepriorityrounds.Basic,24)
-	columns[3].edit(rows.Basic,"0")
-	eq(profile.beepriorityrounds.Basic,1)
-	columns[2].edit(rows.Basic,"3")
-	eq(profile.beepriorities.Basic,3)
+	profile.beepriorities.Basic=3
 	eq(rbc.BeeChoice(offer,data).index,2)
-	E.priority(api,{"Basic","Cool","Digital"},profile.beepriorities)
-	eq(columns[1].image,true)
-	window.W=346
-	E.priority(api,{"Basic","Cool","Digital"},profile.beepriorities)
-	eq(columns[1].image,false)
-	eq(columns[2].title,"Rank")
-	eq(columns[3].title,"Min rd")
-	eq(rows.Basic.rank,3)
-	eq(rows.Basic.first,1)
-	eq(writes,4)
+	eq(table.concat(E.beeOrder(types,hiveRows,profile.beepriorities),","),"Cool,Basic")
+	cells.x1.y1.Type="Cool"
+	cells.x1.y1.Mutas={Movespeed=2}
+	cells.x1.y2.Mutas={AbilityRate=1.05}
+	eq(rbc.BeeChoice(offer,data).index,1)
+	cells.x1.y2.Mutas={Movespeed=6}
+	eq(rbc.BeeChoice(offer,data).index,2)
+	cells.x1.y1.Equips={"Hat"}
+	eq(rbc.BeeChoice(offer,data).index,1)
+	cells.x1.y2.Traits={"Gifted"}
+	eq(rbc.BeeChoice(offer,data).index,2)
+	cells.x1.y1={Type="Basic",Lvl=5}
+	cells.x1.y2={Type="Cool",Lvl=10}
 	offer.ActiveBeeOptions={[1]={1,1},[3]={1,3}}
 	eq(rbc.BeeChoice(offer,data),nil)
 	eq(rbc.ValidList({[1]=true,[2]=true,[4]=true,[6]=true}),false)
@@ -1059,6 +1064,7 @@ do
 	eq(roll,false)
 
 	-- An actual menu reroll yields Digital. Do not spend a second reroll.
+	profile.beeprioritiesenabled=false
 	rbc.ResetChallenge()
 	popup.Visible=false
 	menu.EndScreen.Visible=false
@@ -1137,7 +1143,7 @@ do
 	eq(fields["Round 1"],nil)
 	fields["Use default rule (ignore settings below)"](false)
 	fields["Interval (minutes)"](2)
-	fields["Use after interval without an aura"](false)
+	fields["Use without a Passive"](false)
 	fields["Pop Star"](true)
 	apply()
 	local group=rbc.RoundGroup(profile,1)
@@ -1150,7 +1156,7 @@ do
 	eq(profile.materials.Oil[3]["Round 1"],true)
 	open("Group 1","drives","Blue Drive")
 	fields["Use default rule (ignore settings below)"](false)
-	fields.Enabled(true)
+	fields["Use during a round"](true)
 	apply()
 	eq(rbc.DriveRule(profile,"Blue",1)[1],true)
 	open("Group 1","rounds")
@@ -1168,5 +1174,125 @@ do
 	eq(rbc.RoundGroup(profile,25),nil)
 	rollback()
 	eq(rbc.DriveRule(profile,"Blue",25)[1],true)
+end
+do
+	local rules={P1={["+% Pollen"]={true,true,0.05}}}
+	local function better(old,new)
+		return cogBetter(old,new,rules,{{Select=1}})
+	end
+	eq(better("+10% Pollen","+11% Pollen"),true)
+	eq(better("+11% Pollen","+10% Pollen"),false)
+	eq(better("+10% Pollen","+10% Pollen"),false)
+	eq(better("+8% Pollen\n+1 Bee Attack","+9% Pollen"),false)
+	eq(better("+8% Pollen\n+1 Bee Attack","+9% Pollen\n+1 Bee Attack"),true)
+	eq(better("unknown","+10% Pollen"),false)
+	eq(better("+1% Pollen","+4% Pollen"),false)
+	eq(better("+5% Pollen","+5% Pollen\n+1 Bee Attack"),true)
+	local profile={preset="Blue",demonrounds={["Round 5"]=true,["Round 10"]=true}}
+	local tasks={cogs={},mech={},mega={}}
+	eq(rbc.CombatMask(profile,10,tasks),"Diamond Mask")
+	tasks.cogs={1}
+	eq(rbc.CombatMask(profile,10,tasks),"Demon Mask")
+	tasks.cogs,tasks.mech={},{1}
+	eq(rbc.CombatMask(profile,5,tasks),"Demon Mask")
+	eq(rbc.CombatMask(profile,15,tasks),nil)
+	profile.preset="Red"
+	eq(rbc.CombatMask(profile,10,tasks),nil)
+end
+do
+	-- Simulate physical drags at 75% UI scale. Exercise the live card callbacks.
+	local drags, buttons, saved, failed = {}, {}, 0, false
+	local names={"Bear","Cool","Basic","Digital"}
+	local config={preset="Blue",beepriorities={Basic=1,Bear=2,Cool=3,Digital=4}}
+	local w={scale={Scale=0.75},label=function() return {} end,box=function(_,p) return {Parent=p} end,
+		Thumbnail=function() end,RowHover=function() end,Tooltip=function() end,Notify=function() end,
+		dragOn=function(_,_,start) table.insert(drags,start) end,
+		button=function(_,_,_,_,_,_,fn) table.insert(buttons,fn) return {} end}
+	local sc={AbsolutePosition={Y=0},AbsoluteSize={Y=300},CanvasPosition={Y=0}}
+	local api={window=w,env={config={rbc=config},image=function() end,
+		hive=function() return {{name="Basic"},{name="Cool"},{name="Cool"},{name="Digital"}} end,
+		save=function() if failed then error("storage") end saved+=1 end}}
+	eq(E.beeList(api,sc,0,430,names,config.beepriorities),212)
+	eq(#drags,3)
+	eq(saved,0)
+	local move=drags[3]({Y=130})
+	move({Y=52})
+	w.afterDrag()
+	eq(saved,1)
+	eq(config.beepriorities.Digital,1)
+	eq(config.beepriorities.Cool,3)
+	eq(config.beepriorities.Basic,2)
+	eq(config.beepriorities.Bear,4)
+	eq(sc.ScrollingEnabled,true)
+	failed=true
+	drags[3]({Y=52})({Y=130})
+	w.afterDrag()
+	eq(config.beepriorities.Digital,1)
+	local backup=form
+	form=function(_,title,read,write)
+		eq(title,"Digital Bee")
+		local item=read()
+		item.min=9
+		write(item)
+	end
+	buttons[3]()
+	eq(config.beepriorityrounds.Digital,9)
+	eq(config.beepriorityrounds.Basic,nil)
+	form=backup
+	local list
+	w.ImageDropdown=function(_,rows) list=rows end
+	for _,preset in ipairs({"Red","Blue","White"}) do
+		config.preset=preset
+		E.items(api,"RBC Upgrades",upgradeNames)
+		eq(#list,#upgradeNames)
+		for _,row in ipairs(list) do
+			eq(type(row.tip),"string")
+			if preset=="White" then eq(row.grade,nil) end
+		end
+		if preset~="White" then eq(list[1].grade,"S") end
+	end
+	local rule={true,1,{}, {},true}
+	local ctx={round=6,quests={Honey=true},buffs={Materials={SuperSmoothie=true}}}
+	eq(rbc.MaterialDue("Super Smoothie",rule,ctx,0,600),false)
+	ctx.buffs.Materials={}
+	eq(rbc.MaterialDue("Super Smoothie",rule,ctx,0,600),true)
+end
+do
+	local amulet={cogpools={},cogtiers={}}
+	local data={}
+	local tiers={"Bronze","Silver","Gold","Diamond","Supreme"}
+	for _,tier in ipairs(tiers) do
+		data[tier.." Cog Amulet"]={{Select=1,Pool={{Desc="+5% Pollen",Value={0.01,0.12},Resolution=0.01}}}}
+	end
+	local actions,toggles={},{}
+	local w={box=function() return {} end,RowHover=function() end,label=function() return {} end,
+		button=function(_,_,_,_,_,_,fn) table.insert(actions,fn) end,
+		Toggle=function(_,_,_,_,get,set) table.insert(toggles,set) end}
+	local api={window=w,env={config={rbc={preset="Blue"},amulet=amulet},save=function() end,amulets=function() return data end}}
+	eq(E.cogList(api,{},0,430),295)
+	eq(#actions,5)
+	eq(#toggles,5)
+	toggles[4](true)
+	eq(amulet.cogtiers.Diamond,true)
+	eq(amulet.cogtiers.Bronze,nil)
+	local backup=form
+	local minimum=0.06
+	form=function(_,title,read,write,build)
+		local t=read()
+		build({section=function() end,stat=function(name,v)
+			eq(name,"+% Pollen")
+			v[1]=true
+			v[3]=minimum
+		end},t)
+		write(t)
+	end
+	actions[4]()
+	minimum=0.09
+	actions[5]()
+	form=backup
+	eq(amulet.cogpools.Diamond.P1["+% Pollen"][3],0.06)
+	eq(amulet.cogpools.Supreme.P1["+% Pollen"][3],0.09)
+	eq(cogBetter("+6% Pollen","+8% Pollen",amulet.cogpools.Diamond,data["Diamond Cog Amulet"]),true)
+	eq(cogBetter("+6% Pollen","+8% Pollen",amulet.cogpools.Supreme,data["Supreme Cog Amulet"]),false)
 end
 return count

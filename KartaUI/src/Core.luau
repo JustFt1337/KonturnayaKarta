@@ -95,12 +95,12 @@ function Core.new(themes, options, motion)
 		end
 		return obj
 	end
-	function w:button(parent, x, y, width, height, fn, radius)
+	function w:button(parent, x, y, width, height, fn, radius, quiet)
 		local b = self:box(parent, x, y, width, height, radius or 7, "Accent", 1, "TextButton")
 		b.AutoButtonColor = false
 		b.Text = ""
 		local function tint(a)
-			if b.Interactable then
+			if b.Interactable and not quiet then
 				self:animate(b, { BackgroundTransparency = a })
 			end
 		end
@@ -122,7 +122,10 @@ function Core.new(themes, options, motion)
 		b.SelectionLost:Connect(function()
 			tint(1)
 		end)
-		b.Activated:Connect(fn)
+		b.Activated:Connect(function(...)
+			if not b.Parent or self.popup and not b:IsDescendantOf(self.popup) then return end
+			fn(...)
+		end)
 		return b
 	end
 	function w:listen(event, fn)
@@ -132,6 +135,7 @@ function Core.new(themes, options, motion)
 		obj.Active = true
 		obj.InputBegan:Connect(function(input)
 			local touch = input.UserInputType == Enum.UserInputType.Touch
+			if self.popup and not obj:IsDescendantOf(self.popup) then return end
 			if not self.drag and (touch or input.UserInputType == Enum.UserInputType.MouseButton1) then
 				self.drag = { obj = obj, input = input, touch = touch, move = start(input.Position) }
 			end
