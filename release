@@ -2422,26 +2422,32 @@ local Icons = (function()
 			p:SetControlPoints(points)
 			w:color(p, "Color3", token)
 		end
+		function w:isTabSticker(name)
+			return name == "RBC" or (self.assets and self.assets.tabStickers and self.assets.tabStickers[name])
+		end
 		function w:icon(parent, name, x, y, size, token)
-			if name == "RBC" then
-				-- Enlarge both the sticker and its vector fallback around the same center.
+			local key = "tab/" .. tostring(name)
+			local sticker = self.assets and self.assets.manifest[key]
+			if self:isTabSticker(name) then
 				local side = math.round(size * 1.5)
 				x, y, size = x + (size-side)/2, y + (size-side)/2, side
 			end
 			local holder = self:box(parent, x, y, size, size)
-			local fallback = holder
-			if name == "RBC" and self.assets and self.assets.manifest["tab/RBC"] then
-				fallback = self:box(holder,0,0,size,size)
-				local image = self:box(holder,0,0,size,size,nil,nil,nil,"ImageLabel")
-				image.ScaleType = Enum.ScaleType.Fit
-				self.assets:Bind(image,"tab/RBC",fallback,nil,true)
+			if self:isTabSticker(name) then
+				if sticker then
+					local image = self:box(holder,0,0,size,size,nil,nil,nil,"ImageLabel")
+					image.ScaleType = Enum.ScaleType.Fit
+					self.assets:Bind(image,key,nil,nil,true)
+				end
+				return holder
 			end
+			if name == "All" then name = "Dashboard" end
 			for _, line in string.split(shapes[name] or shapes.Dashboard, ";") do
 				local points = {}
 				for a, b in line:gmatch("(%d+) (%d+)") do
 					table.insert(points, Path2DControlPoint.new(UDim2.fromScale(tonumber(a) / 20, tonumber(b) / 20)))
 				end
-				path(fallback, points, token or "Accent", size >= 18 and 1.65 or 1.1)
+				path(holder, points, token or "Accent", size >= 18 and 1.65 or 1.1)
 			end
 			return holder
 		end
@@ -4510,7 +4516,7 @@ local Workspace = (function()
 				table.insert(items, { i, p, weight })
 			end
 			if #items < #w.pages then
-				table.insert(items, { 0, { name = "All", icon = "Dashboard" }, 76 })
+				table.insert(items, { 0, { name = "All", icon = "All" }, 76 })
 				total += 76
 			end
 			local x = math.max(7, (w.W - 32 - math.min(w.W - 46, #items * 140)) / 2)
@@ -4518,15 +4524,15 @@ local Workspace = (function()
 				local i, p, weight = unpack(entry)
 				local a = math.min(140, math.floor((w.W - 46) * weight / total))
 				local slot = w:box(dock, x, 5, a, 54)
-				local isRBC = (p.icon or p.name) == "RBC"
-				local s = { a = a, x = x, centerY = isRBC and 15 or 17, activeY = isRBC and 15 or 14 }
+				local isSticker = i ~= 0 and w:isTabSticker(p.icon or p.name)
+				local s = { a = a, x = x, centerY = isSticker and 15 or 17, activeY = isSticker and 15 or 14 }
 				slots[i] = s
 				s.icon = w:icon(slot, p.icon or p.name, 0, 0, 22, function(t)
 					return s.on and t.Accent or t.Muted
 				end)
 				s.icon.AnchorPoint = Vector2.new(0.5, 0.5)
 				s.icon.Position = O(a / 2, s.centerY)
-				s.name = w:label(slot, p.name, 0, isRBC and 32 or 27, a, isRBC and 16 or 20, "NavigationLabel", function(t)
+				s.name = w:label(slot, p.name, 0, isSticker and 32 or 27, a, isSticker and 16 or 20, "NavigationLabel", function(t)
 					return s.on and t.Text or t.Muted
 				end, "Center")
 				local b = w:button(slot, 0, 0, a, 54, function()
@@ -4953,13 +4959,13 @@ local Widgets = (function()
 					if string.find(d.index or S.fold(d.name), q, 1, true) then
 						local y = n * step
 						n += 1
-						local rbc = list == w.pages and (d.icon or d.name) == "RBC"
-						if rbc then
-							w:icon(sc, "RBC", 14, y + 11, 24)
+						local sticker = list == w.pages and w:isTabSticker(d.icon or d.name)
+						if sticker then
+							w:icon(sc, d.icon or d.name, 14, y + 11, 24)
 						elseif d.image or d.slot then
 							w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1))
 						end
-						local x = (rbc or d.image or d.slot) and 56 or 12
+						local x = (sticker or d.image or d.slot) and 56 or 12
 						w:label(sc, d.name, x, y, a - x - (multiple and 34 or 88), command and 30 or step, "ControlLabel")
 						if command then
 							w:label(sc, d.path, x, y + 26, a - x - 88, 25, "Caption")
@@ -6201,6 +6207,7 @@ return function(UI, env, editors, views)
 		UI = UI,
 		editors = editors,
 	}
+	api.assets.tabStickers = env.tabStickers
 	function api.Import(target, source)
 		if env.store then return env.store.import(target, source) end
 		for k, v in pairs(source) do
@@ -6256,7 +6263,7 @@ return function(UI, env, editors, views)
 	end
 	api.Notify = notify
 	function api.AddTab(name)
-		local tab = { name = name, icon = name == "Farming" and "Sprout" or name, sections = {}, idx = #api.pages + 1 }
+		local tab = { name = name, icon = name, sections = {}, idx = #api.pages + 1 }
 		table.insert(api.pages, tab)
 		function tab.AddFolder(label)
 			local f =
@@ -8739,16 +8746,31 @@ if okItems and type(items)=="table" then
         end
     end
 end
--- Optional metadata varies by client. Keep the vector icon if the sticker is unavailable.
+-- The client catalog supplies the texture IDs. Keep missing stickers blank.
+local tabStickers = {
+    Home = "Cyan Star", Farming = "Auryn", Combat = "Tabby Scratch",
+    Quests = "Chef Hat Polar Bear", Planters = "Prismatic Mushroom",
+    Toys = "Shocked Hive Slot", RBC = "Party Robo Bear",
+    Stats = "Left Gold Swirl Fleuron", Dashboard = "Right Gold Swirl Fleuron",
+    Config = "Moai", Debug = "Prehistoric Boar",
+}
 pcall(function()
-    local stickers=secureCall(require(ReplicatedStorage.Stickers.StickerTypes).GetTypes)
-    for id,entry in pairs(stickers) do
-        local name=type(entry)=="table" and (entry.DisplayName or entry.Name or id) or id
-        if tostring(name):lower():gsub("[^a-z]","")=="partyrobobear" then
-            register("tab","RBC",iconOf(entry))
+    local function normalize(name)
+        return (tostring(name):lower():gsub("[^a-z]", ""):gsub("sticker$", ""))
+    end
+    local tabs = {prismaticpuffshroom = "Planters"}
+    for tab, name in pairs(tabStickers) do tabs[normalize(name)] = tab end
+    local stickers = secureCall(require(ReplicatedStorage.Stickers.StickerTypes).GetTypes)
+    for id, entry in pairs(stickers) do
+        if type(entry) == "table" then
+            local tab = tabs[normalize(id)] or tabs[normalize(entry.DisplayName)] or tabs[normalize(entry.Name)]
+            if tab then register("tab", tab, iconOf(entry)) end
         end
     end
 end)
+for tab, name in pairs(tabStickers) do
+    if not manifest["tab/" .. tab] then warn("[KartaUI] Missing sticker: " .. name) end
+end
 pcall(function()
     local amulets=require(ReplicatedStorage.Amulets)
     if type(amulets.GetTypes)~="function" then return end
@@ -8885,7 +8907,7 @@ end
 ui=Bridge(UI,{store=K,screen=ScreenGui,config=cfg,save=saveConfig,image=image,hive=hive,stats=stats,beeColor=function(name) return faceColors[name] end,
     upgradeText={},upgradeScreen=function() return state.rbc.frame.MainFrame.Box.UpgradeSelectScreen end,
     incomeUpgrades=function() return state.rbc.cogupgrades end,
-    manifest=manifest,format=formatNumber,amulets=amulets,prepareAmulets=prepareAmulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
+    manifest=manifest,tabStickers=tabStickers,format=formatNumber,amulets=amulets,prepareAmulets=prepareAmulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
 Host(ui,logger)
 		local now = os.clock()
 		local pendingLogs = {}
@@ -8993,17 +9015,17 @@ end
 	end))
 end
 	controls = {
-		home = ui.AddTab("Home", "rbxassetid://10723415903", nil, true),
-		farming = ui.AddTab("Farming", "rbxassetid://10723407389", true),
-		combat = ui.AddTab("Combat", "rbxassetid://10734975692", true),
-		quests = ui.AddTab("Quests", "rbxassetid://10709781824", true),
-		planters = ui.AddTab("Planters", "rbxassetid://10747362748", true),
-		toys = ui.AddTab("Toys", "rbxassetid://10747361919", true),
-		stats = ui.AddTab("Stats", "rbxassetid://10709782845", true),
-		rbc = ui.AddTab("RBC", "rbxassetid://17047440768", true),
-		webhook = ui.AddTab("Dashboard", "rbxassetid://10723426722", true),
-		config = ui.AddTab("Config", "rbxassetid://10734950309", true),
-		debug = ui.AddTab("Debug", "rbxassetid://10709782845", true),
+		home = ui.AddTab("Home", nil, nil, true),
+		farming = ui.AddTab("Farming", nil, true),
+		combat = ui.AddTab("Combat", nil, true),
+		quests = ui.AddTab("Quests", nil, true),
+		planters = ui.AddTab("Planters", nil, true),
+		toys = ui.AddTab("Toys", nil, true),
+		rbc = ui.AddTab("RBC", nil, true),
+		stats = ui.AddTab("Stats", nil, true),
+		webhook = ui.AddTab("Dashboard", nil, true),
+		config = ui.AddTab("Config", nil, true),
+		debug = ui.AddTab("Debug", nil, true),
 	}
 
 	currentField = nil

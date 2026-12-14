@@ -175,13 +175,13 @@ return function(w, make, S)
 				if string.find(d.index or S.fold(d.name), q, 1, true) then
 					local y = n * step
 					n += 1
-					local rbc = list == w.pages and (d.icon or d.name) == "RBC"
-					if rbc then
-						w:icon(sc, "RBC", 14, y + 11, 24)
+					local sticker = list == w.pages and w:isTabSticker(d.icon or d.name)
+					if sticker then
+						w:icon(sc, d.icon or d.name, 14, y + 11, 24)
 					elseif d.image or d.slot then
 						w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1))
 					end
-					local x = (rbc or d.image or d.slot) and 56 or 12
+					local x = (sticker or d.image or d.slot) and 56 or 12
 					w:label(sc, d.name, x, y, a - x - (multiple and 34 or 88), command and 30 or step, "ControlLabel")
 					if command then
 						w:label(sc, d.path, x, y + 26, a - x - 88, 25, "Caption")
