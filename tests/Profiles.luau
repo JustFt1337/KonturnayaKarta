@@ -57,3 +57,12 @@ assert(Profiles.trySave(function() return true end))
 assert(not Profiles.trySave(function() return false end))
 assert(not Profiles.trySave(error))
 print("Editor save contract OK")
+
+local current = {misc = {anonymous = true, dapperslots = 5}, toys = {route = false}, rbc = {beepriorities = {a = 1}}}
+local stored = {rbc = {beepriorities = {a = 2}}, toys = {route = {"private"}}, extra = {key = "hidden"}}
+local paths = Profiles.diff(Settings.Registry, current, stored, Settings.copy)
+assert(table.concat(paths, ",") == "misc.anonymous,rbc.beepriorities,toys.route")
+assert(#Profiles.diff(Settings.Registry, current, current, Settings.copy) == 0)
+assert(current.rbc.beepriorities.a == 1 and not next(schema.rbc.beepriorities))
+assert(stored.rbc.beepriorities.a == 2 and not stored.misc)
+print("Read-only profile comparison OK")

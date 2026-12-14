@@ -1286,6 +1286,38 @@ function Profiles.trySave(save)
 	if result == false then return false, "Profile not saved" end
 	return true
 end
+function Profiles.merge(target, source)
+	for k, v in pairs(source) do
+		if type(v) == "table" and type(target[k]) == "table" then
+			Profiles.merge(target[k], v)
+		else
+			target[k] = v
+		end
+	end
+end
+
+-- Compare the effective stored profile to the live settings. Only schema paths leave this function.
+function Profiles.diff(registry, current, stored, copyDefaults)
+	local candidate = copyDefaults(Profiles.defaults)
+	Profiles.merge(candidate, stored)
+	local r, patch, paths = registry.new(), {}, {}
+	for section, defaults in pairs(Profiles.defaults) do
+		for key in pairs(defaults) do
+			local id = section .. "." .. key
+			local live = current[section] and current[section][key]
+			if live == nil then
+				table.insert(paths, id)
+			else
+				r:Register({id = id, default = live})
+				patch[id] = candidate[section][key]
+			end
+		end
+	end
+	for id in pairs(r:Diff(patch)) do table.insert(paths, id) end
+	r:Destroy()
+	table.sort(paths)
+	return paths
+end
 -- END PROFILE DATA
 
 function Profiles.encode(values)
@@ -5692,15 +5724,7 @@ return function(UI, env, editors, views)
 		UI = UI,
 		editors = editors,
 	}
-	function api.Import(target, source)
-		for k, v in pairs(source) do
-			if type(v) == "table" and type(target[k]) == "table" then
-				api.Import(target[k], v)
-			else
-				target[k] = v
-			end
-		end
-	end
+	api.Import = Profiles.merge
 	local shared = {}
 	local serial = {}
 	local connections = {}
@@ -6285,6 +6309,19 @@ local function panel(api, title, width, height)
 		w:Close()
 	end)
 	return w, p, a, h
+end
+function E.profileDiff(api, name, paths)
+	local w, p, a, h = panel(api, "Profile differences (" .. #paths .. ")", 520, 510)
+	local subtitle = w:label(p, "Current vs " .. name, 19, 53, a - 38, 32, "Description")
+	subtitle.TextTruncate = Enum.TextTruncate.AtEnd
+	if #paths == 0 then
+		w:EmptyState(p, "All known settings match", 16, 95, a - 32)
+		return
+	end
+	local list = w:Scroll(p, 16, 92, a - 32, h - 110, #paths * 34)
+	for i, path in ipairs(paths) do
+		w:label(list, path, 4, (i - 1) * 34, a - 56, 34, "Body")
+	end
 end
 function E.hive(api, config, key)
 	local w, p, a, h = panel(api, "Select position", 362, 556)
@@ -70140,6 +70177,13 @@ which bees and get all 3 targets if
 						ui.Notify("Config", "Renamed config to " .. config3)
 					end
 				end, nil, nil, { Clear = true, Size = 200 })
+
+				Settings.AddButton("Compare with Current", function()
+					local stored = Profiles.load(config2)
+					if not stored then return end
+					local paths = Profiles.diff(ui.UI.SettingsRegistry, cfg, stored, deepCopy)
+					ui.editors.profileDiff(ui, config2, paths)
+				end)
 
 				Settings.AddButton("Export Config To Clipboard", function()
 					if not isfile("atlas/" .. config2 .. ".json") then

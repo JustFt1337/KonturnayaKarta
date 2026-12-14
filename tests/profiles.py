@@ -11,6 +11,7 @@ source = (root / "release").read_text(encoding="utf-8")
 body = source.split("-- BEGIN PROFILE DATA\n", 1)[1].split("-- END PROFILE DATA", 1)[0]
 diagnostics = (root / "KartaCore/src/Diagnostics.luau").read_text(encoding="utf-8").strip()
 assert diagnostics in body, "Refresh the embedded KartaCore Diagnostics module"
+settings = (root / "KartaUI/src/Settings.luau").read_text(encoding="utf-8")
 spec = (root / "tests/Profiles.luau").read_text(encoding="utf-8")
 # Data literals only. Never execute the source of a preset.
 def literal(value):
@@ -26,6 +27,6 @@ assert len(presets) >= 12
 cases = "\n".join("assert(Profiles.validate(cfg," + literal(json.loads(raw)) + "))" for raw in presets)
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "profiles.luau"
-    path.write_text(body + "\n" + spec + "\n" + defaults + cases, encoding="utf-8")
+    path.write_text(body + "\nlocal Settings = (function()\n" + settings + "\nend)()\n" + spec + "\n" + defaults + cases, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
     print(len(presets), "built-in presets OK")
