@@ -8,7 +8,7 @@ function section(start,end) {
     return source.slice(i,j);
 }
 const settings=section("local cfg = {","local cache = {}");
-const store=section("-- KartaConfig V1.0","local function waitForLanding");
+const store=section("-- BEGIN PROFILE DATA","local function waitForLanding");
 const registry=section("local S = (function()\n\tlocal function copy(t)","local Typography =");
 const bridge=section("local Bridge = (function()","local Editors = (function()");
 const presets=section("local builtinConfigs = {","local Movement = config.AddFolder");
@@ -144,7 +144,7 @@ local prior=files[file]
 for _,mode in ipairs({"error","truncate"}) do
 	c.vars.walkspeed=55
 	if mode=="error" then fail=file else truncate=file end
-	assert(not pcall(k.flush,true) and files[file]==prior and k.status=="Save failed")
+	assert(not pcall(k.commit) and files[file]==prior and k.status=="Save failed")
 	fail=nil
 end
 k.flush(true)
@@ -174,6 +174,19 @@ newer.bind(loaded.vars,"late","T",function(v) return v==true end)
 assert(loaded.vars.late==true)
 ${registry}
 ${bridge}
+k.create("Diff check",k.current())
+local diffFile="KK/configs/Diff check.json"
+local priorWrites=writes[diffFile]
+assert(#k.compare("Diff check",S.Registry)==0)
+local original=c.misc.anonymous
+c.misc.anonymous=not original
+local changes,details=k.compare("Diff check",S.Registry)
+assert(#changes==1 and changes[1]=="misc.anonymous" and details[changes[1]])
+assert(writes[diffFile]==priorWrites and c.misc.anonymous~=original and s.config=="One")
+assert(not pcall(k.parse,'{"misc":{"anonymous":true},"vars":{"walkspeed":"bad"}}'))
+assert(not pcall(k.delete,"one"))
+c.misc.anonymous=original
+k.delete("Diff check")
 local ui=Bridge({SettingsRegistry=S.Registry,AssetProvider={new=function() return {} end}},
 	{config=c,store=k,save=save},{},{})
 local folder=ui.AddTab("Config").AddFolder("Spec")

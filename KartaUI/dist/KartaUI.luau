@@ -1763,10 +1763,13 @@ local S = (function()
 		end
 		return true
 	end
-	function R:Validate(patch, origin)
+	local function validate(self, patch, origin)
 		local view = table.clone(self.values)
 		for id, v in patch do
 			local d = self.defs[id]
+			if type(id) ~= "string" then
+				return false, "Invalid setting ID"
+			end
 			if not d or typeof(v) ~= d.type then
 				return false, "Invalid type: " .. id
 			end
@@ -1790,21 +1793,47 @@ local S = (function()
 			if check then
 				local ok, valid, err = pcall(check, copy(view[key]), copy(view))
 				if not ok or not valid then
-					return false, err or "Invalid: " .. key
+					return false, if ok and type(err) == "string" then err else "Invalid: " .. key
 				end
 			end
 		end
 		return true
 	end
-	function R:Batch(patch, origin, expected)
-		if self.dead or self.busy or expected and expected ~= self.revision then
-			return false, "Revision conflict"
+	local function prepare(self, patch, origin)
+		if type(patch) ~= "table" then
+			return false, "Invalid patch"
 		end
-		local ok, err = self:Validate(patch, origin)
+		local snapshot = copy(patch)
+		local ok, err = validate(self, snapshot, origin)
 		if not ok then
 			return false, err
 		end
-		local delta = self:Diff(patch)
+		return true, nil, self:Diff(snapshot)
+	end
+	local function check(self, patch, origin, expected)
+		if self.dead or self.busy or expected and expected ~= self.revision then
+			return false, "Revision conflict"
+		end
+		self.busy = true
+		local ran, ok, err, delta = pcall(prepare, self, patch, origin)
+		self.busy = false
+		if not ran then
+			return false, "Invalid patch"
+		end
+		if self.dead then
+			return false, "Revision conflict"
+		end
+		return ok, err, delta
+	end
+	function R:Validate(patch, origin)
+		local ok, err = check(self, patch, origin)
+		return ok, err
+	end
+	function R:Batch(patch, origin, expected)
+		local ok, err, delta = check(self, patch, origin, expected)
+		if not ok then
+			return false, err
+		end
 		if not next(delta) then
 			return true
 		end
@@ -3375,26 +3404,35 @@ local Widgets = (function()
 			local list = w:Scroll(p, x, y, a, h)
 			w:Watch(list, id, function(items)
 				list:ClearAllChildren()
-				local function save()
-					reg:Set(id, items, "user")
+				local function save(candidate)
+					local ok, err = reg:Set(id, candidate, "user")
+					if not ok then
+						w:Notify(err)
+					end
+					return ok
 				end
 				for i, s in items do
 					local yy = (i - 1) * 47
 					local field = w:label(list, s, 8, yy, a - 72, 42, "Body", "Text", nil, true)
 					field.FocusLost:Connect(function()
 						if field.Parent and s ~= field.Text then
-							items[i] = field.Text
-							save()
+							local candidate = table.clone(items)
+							candidate[i] = field.Text
+							if not save(candidate) and field.Parent then
+								field.Text = s
+							end
 						end
 					end)
 					w:Action(list, "−", a - 54, yy, 43, function()
-						table.remove(items, i)
-						save()
+						local candidate = table.clone(items)
+						table.remove(candidate, i)
+						save(candidate)
 					end)
 				end
 				w:Action(list, "Add", 0, #items * 47, 90, function()
-					table.insert(items, "")
-					save()
+					local candidate = table.clone(items)
+					table.insert(candidate, "")
+					save(candidate)
 				end, true)
 				list.CanvasSize = O(0, (#items + 1) * 47)
 			end)

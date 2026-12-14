@@ -1133,6 +1133,286 @@ gameApi.CanBuy = function(api, item, costs, v29)
 	return true
 end
 
+-- BEGIN PROFILE DATA
+local Profiles = {}
+
+function Profiles.name(path)
+	local name = string.match(path, "^atlas/(.+)%.json$")
+	if name and not name:find("[/\\]") and name:lower() ~= "default" then return name end
+end
+
+function Profiles.renameAllowed(old, name)
+	return #name > 0 and #name <= 50 and not name:find('[%c/\\:*?"<>|]')
+		and not name:match("^%s") and not name:match("[%.%s]$")
+		and name:lower() ~= "default" and name:lower() ~= old:lower()
+end
+
+function Profiles.nextFile(exists)
+	local i = 1
+	while exists("atlas/Preset " .. i .. ".json") do i += 1 end
+	return "Preset " .. i .. ".json"
+end
+
+function Profiles.confirmation()
+	local pending, untilTime
+	return function(name, time)
+		if name and name == pending and time < untilTime then
+			pending = nil
+			return true
+		end
+		pending, untilTime = name, time and time + 5
+		return false
+	end
+end
+-- False is also the empty selection for legacy dropdowns and editors.
+local selections = {}
+for key in string.gmatch([[
+	patternblacklist guidingfieldblacklist prioritytokens dupedtokens badgebl claim2 allowedplanters
+	rjbl gummybeacon3 partymobsbl2 allowed allowedBlue allowedRed allowedWhite fieldsblacklist required
+	instantType dmwhitelist wlstingers wlstarsaw rares mutas3 beetypes rjbeetypes rjrarity blacklist
+	custompatterns followfieldblacklist bqbuyconf bqdelconf blacklistedfields swirledwaxp causticwaxp
+	priorityfields buydrives usedrives driverules dicerules upgrades materials rarity3 intwhitelist route
+	windsblacklist materials2 stackselect discardselect printereggs nectars treats
+]], "%S+") do selections[key] = true end
+local optional = {
+	["misc.follow"] = "string", bestbluefield = "string", bestredfield = "string", bestwhitefield = "string",
+	farmposition = "string", oldtool = "string", lastfield = "string",
+	lastcycle = "number", started = "number", ["hive.bee"] = "string", ["sprouts.amount"] = "number",
+}
+-- Integer ranges exposed by the profile controls. Reject before a widget clamps
+-- its displayed value independently of the stored value.
+local limits = {
+	["hive.amount"] = {1, 200}, ["misc.dapperslots"] = {1, 5},
+	["autofarm.fieldinterval"] = {1, 60}, ["autoBlender.count"] = {1, 10000},
+	["rbc.maxround"] = {4, 25}, ["rbc.passcooldown"] = {0, 15},
+	["rbc.boostersround"] = {1, 25}, ["rbc.stackerround"] = {1, 25},
+	["rbc.precisemin"] = {1, 15}, ["rbc.highestcogmax"] = {1, 15},
+	["rbc.rerollmin"] = {4, 25}, ["rbc.rerollupgmax"] = {0, 5},
+	["rbc.rerollbeesmax"] = {0, 5},
+}
+
+local function inspect(schema, values, path, depth)
+	if depth > 32 then return "Profile nesting exceeds 32 levels" end
+	for key, value in pairs(values) do
+		local id = if path == "" then tostring(key) else path .. "." .. tostring(key)
+		local default = schema[key]
+		local kind = type(value)
+		if depth == 0 and (type(key) ~= "string" or kind ~= "table") then
+			return "Invalid section: " .. id
+		end
+		if depth == 1 and type(key) ~= "string" and next(schema) then
+			return "Expected named settings: " .. path
+		end
+		if id == "rbc.preset" and not table.find({"Blue", "Red", "White"}, value) then
+			return "Unknown preset: " .. id
+		end
+		if default ~= nil and type(default) ~= kind then
+			local legacy = default == false and (kind == (optional[id] or optional[key])
+				or kind == "table" and (selections[key] or path == "amulet"))
+			if not legacy then return "Invalid type: " .. id end
+		end
+		if kind == "number" then
+			local range = limits[id]
+			if value ~= value or math.abs(value) == math.huge or range and (value % 1 ~= 0 or value < range[1] or value > range[2]) then
+				return "Outside limits: " .. id
+			end
+		elseif kind == "table" then
+			local err = inspect(if type(default) == "table" then default else {}, value, id, depth + 1)
+			if err then return err end
+		end
+	end
+end
+
+function Profiles.validate(schema, values)
+	if type(values) ~= "table" or not next(values) then return false, "Expected a profile object" end
+	local err = inspect(schema, values, "", 0)
+	if err then return false, err end
+	for section in pairs(values) do
+		if schema[section] then return true end
+	end
+	return false, "No known sections"
+end
+
+function Profiles.decode(schema, decode, raw)
+	if type(raw) ~= "string" or not raw:match("^%s*{") then return nil, "Expected JSON object" end
+	local ok, values = pcall(decode, raw)
+	if not ok then return nil, "Invalid JSON" end
+	local valid, err = Profiles.validate(schema, values)
+	if not valid then return nil, err end
+	return values
+end
+
+function Profiles.read(schema, read, decode, name)
+	local ok, raw = pcall(read, "atlas/" .. name .. ".json")
+	if not ok then return nil, "Cannot read file" end
+	return Profiles.decode(schema, decode, raw)
+end
+-- Embedded from KartaCore/src/Diagnostics.luau for the single-file distribution.
+Profiles.Diagnostics = (function()
+local function new(capacity)
+    assert(type(capacity) == "number" and capacity >= 1 and capacity % 1 == 0)
+    local counts = {Completed = 0, Skipped = 0, Cancelled = 0, Timeout = 0, Failed = 0}
+    local ring, sequence = {}, 0
+
+    local function record(name, outcome, at, detail, waitTime, duration)
+        assert(type(name) == "string" and counts[outcome] ~= nil)
+        assert(type(at) == "number" and math.abs(at) < math.huge)
+        assert(detail == nil or type(detail) == "string")
+        assert(waitTime == nil or (type(waitTime) == "number" and waitTime >= 0))
+        assert(duration == nil or (type(duration) == "number" and duration >= 0))
+        local slot = sequence % capacity + 1
+        sequence += 1
+        counts[outcome] += 1
+        ring[slot] = table.freeze({
+            id = sequence, name = name, outcome = outcome, at = at, detail = detail,
+            waitTime = waitTime, duration = duration,
+        })
+        return ring[slot]
+    end
+
+    local function snapshot()
+        local events = {}
+        for i = math.max(0, sequence - capacity), sequence - 1 do
+            table.insert(events, ring[i % capacity + 1])
+        end
+        return {total = sequence, counts = table.clone(counts), events = events}
+    end
+
+    return table.freeze({record = record, snapshot = snapshot})
+end
+
+return table.freeze({new = new})
+end)()
+
+Profiles.log = Profiles.Diagnostics.new(40)
+Profiles.errors = Profiles.Diagnostics.new(10)
+function Profiles.record(action, name, err)
+	local source = action .. " · " .. tostring(name)
+	local at = os.clock()
+	Profiles.log.record(source, err and "Failed" or "Completed", at, err)
+	if err then
+		Profiles.errors.record(source, "Failed", at, err)
+		if Profiles.notify then Profiles.notify("Config Error", source .. " · " .. err) end
+	end
+	return err == nil
+end
+
+function Profiles.save(name, values, encode, write)
+	if not Profiles.defaults or not name then return Profiles.record("Save", name, "Profile not ready") end
+	local valid, reason = Profiles.validate(Profiles.defaults, values)
+	if not valid then return Profiles.record("Save", name, reason) end
+	local ok, raw = pcall(encode, values)
+	if not ok or type(raw) ~= "string" then return Profiles.record("Save", name, "Encoding failed") end
+	local written, result = pcall(write, "atlas/" .. name .. ".json", raw)
+	if not written or result == false then return Profiles.record("Save", name, "Write failed") end
+	return Profiles.record("Save", name)
+end
+
+-- A rename can fail after copying. Never remove the source until the copy
+-- is verified and the active profile pointer (if any) has been committed.
+function Profiles.rename(old, new, read, write, activate, remove)
+	if not Profiles.renameAllowed(old, new) then
+		return Profiles.record("Rename", old, "Invalid destination")
+	end
+	local ok, bytes = pcall(read, old)
+	if not ok or type(bytes) ~= "string" then
+		return Profiles.record("Rename", old, "Read failed")
+	end
+	local copied, result = pcall(write, new, bytes)
+	if not copied or result == false then
+		return Profiles.record("Rename", old, "Copy failed")
+	end
+	local checked, saved = pcall(read, new)
+	if not checked or saved ~= bytes then
+		return Profiles.record("Rename", old, "Copy verification failed")
+	end
+	if activate then
+		local updated, active = pcall(activate, new)
+		if not updated or active == false then
+			return Profiles.record("Rename", old, "Pointer update failed; original retained")
+		end
+	end
+	return true, Profiles.remove(old, remove, "Rename")
+end
+
+function Profiles.remove(name, remove, action)
+	local ok, result = pcall(remove, name)
+	local message = nil
+	if not ok or result == false then
+		message = action == "Rename" and "Copy ready; original retained" or "Delete failed"
+	end
+	return Profiles.record(action or "Delete", name, message)
+end
+
+function Profiles.status()
+	local stats = Profiles.log.snapshot()
+	return string.format("Profiles · %d OK · %d failed", stats.counts.Completed, stats.counts.Failed)
+end
+-- Legacy writers return nil on success and raise on failure.
+function Profiles.trySave(save)
+	local ok, result = pcall(save)
+	if not ok then return false, result end
+	if result == false then return false, "Profile not saved" end
+	return true
+end
+function Profiles.merge(target, source)
+	for k, v in pairs(source) do
+		if type(v) == "table" and type(target[k]) == "table" then
+			Profiles.merge(target[k], v)
+		else
+			target[k] = v
+		end
+	end
+end
+
+-- Never put free text, credentials, or collection contents into a preview.
+local function preview(value)
+	if value == nil then return "Unset" end
+	if type(value) == "boolean" then return value and "On" or "Off" end
+	if type(value) == "number" then return tostring(value) end
+	if type(value) == "table" then
+		local count = 0
+		for _ in pairs(value) do count += 1 end
+		return tostring(count) .. " entries"
+	end
+	return "Text"
+end
+
+-- Keep the sorted path list as the first return for existing consumers.
+function Profiles.diff(registry, current, stored, copyDefaults, schema)
+	local defaults = schema or Profiles.defaults
+	local candidate = stored
+	if not schema then
+		candidate = copyDefaults(defaults)
+		Profiles.merge(candidate, stored)
+	end
+	local r, patch, paths = registry.new(), {}, {}
+	for section, defaults in pairs(defaults) do
+		for key in pairs(defaults) do
+			local id = section .. "." .. key
+			local live = current[section] and current[section][key]
+			if live == nil then
+				if candidate[section] and candidate[section][key] ~= nil then table.insert(paths, id) end
+			else
+				r:Register({id = id, default = live})
+				patch[id] = candidate[section][key]
+			end
+		end
+	end
+	for id in pairs(r:Diff(patch)) do table.insert(paths, id) end
+	r:Destroy()
+	table.sort(paths)
+	local details = {}
+	for _, path in ipairs(paths) do
+		local section, key = path:match("^([^.]+)%.(.+)$")
+		local before = preview(current[section] and current[section][key])
+		local after = preview(candidate[section][key])
+		details[path] = if before == after then before .. " · changed" else before .. " → " .. after
+	end
+	return paths, details
+end
+-- END PROFILE DATA
+
 -- KartaConfig V1.0. Only fixed records are merged. Editor collections are snapshots.
 local K = (function()
 	local K = { refresh = {}, status = "Loading", ready = false }
@@ -1400,6 +1680,9 @@ local K = (function()
 			src = data.settings
 		end
 		assert(type(src) == "table","Missing settings")
+		-- Reject invalid scalar edits before switching, including partial imports.
+		local validProfile, reason = Profiles.validate(defaults, src)
+		assert(validProfile, reason)
 		for key in pairs(defaults) do
 			if type(src[key]) == "table" then return src end
 		end
@@ -1603,6 +1886,7 @@ local K = (function()
 	function K.start(notify)
 		K.notify,K.prefs,K.account,K.timers,K.legacy = notify,{},{},{},{}
 		local ok,err = pcall(init)
+		Profiles.record("Startup",state.config or "Session",not ok and "Cannot load settings" or nil)
 		if not ok then report(err) end
 	end
 	local pending = {}
@@ -1631,6 +1915,7 @@ local K = (function()
 				K.account = copy
 			end
 			write(profile(state.config),data)
+			Profiles.record("Save",state.config)
 			pending.profile = nil
 		end
 		status("Saved")
@@ -1641,7 +1926,16 @@ local K = (function()
 			pending.profile = true
 		end
 		local ok,err = pcall(flush)
-		if not ok then report(err) error(err) end
+		if not ok then
+			Profiles.record("Flush",state.config,"Write failed")
+			report(err)
+			error(err)
+		end
+	end
+	function K.commit()
+		-- An editor with rollback needs the verified write result before it returns.
+		assert(K.ready, "Settings not ready")
+		K.flush(true)
 	end
 	function K.queue(kind)
 		if not K.ready or kind == "profile" and not state.config then return end
@@ -1698,8 +1992,14 @@ local K = (function()
 		K.create(new,load(name))
 	end
 	function K.delete(name)
-		assert(name ~= state.config,"Load another profile before deleting this one")
+		assert(not state.config or name:lower() ~= state.config:lower(),"Load another profile before deleting this one")
 		remap(name,nil)
+	end
+	function K.compare(name, registry)
+		-- Peek without flushing the active session or recovering a file on disk.
+		local file = profile(name)
+		local stored = K.snapshot(unpackProfile(decode(readfile(file))))
+		return Profiles.diff(registry, K.current(), stored, nil, defaults)
 	end
 	function K.switch(name,mode)
 		K.flush()
@@ -3846,10 +4146,13 @@ local S = (function()
 		end
 		return true
 	end
-	function R:Validate(patch, origin)
+	local function validate(self, patch, origin)
 		local view = table.clone(self.values)
 		for id, v in patch do
 			local d = self.defs[id]
+			if type(id) ~= "string" then
+				return false, "Invalid setting ID"
+			end
 			if not d or typeof(v) ~= d.type then
 				return false, "Invalid type: " .. id
 			end
@@ -3873,21 +4176,47 @@ local S = (function()
 			if check then
 				local ok, valid, err = pcall(check, copy(view[key]), copy(view))
 				if not ok or not valid then
-					return false, err or "Invalid: " .. key
+					return false, if ok and type(err) == "string" then err else "Invalid: " .. key
 				end
 			end
 		end
 		return true
 	end
-	function R:Batch(patch, origin, expected)
-		if self.dead or self.busy or expected and expected ~= self.revision then
-			return false, "Revision conflict"
+	local function prepare(self, patch, origin)
+		if type(patch) ~= "table" then
+			return false, "Invalid patch"
 		end
-		local ok, err = self:Validate(patch, origin)
+		local snapshot = copy(patch)
+		local ok, err = validate(self, snapshot, origin)
 		if not ok then
 			return false, err
 		end
-		local delta = self:Diff(patch)
+		return true, nil, self:Diff(snapshot)
+	end
+	local function check(self, patch, origin, expected)
+		if self.dead or self.busy or expected and expected ~= self.revision then
+			return false, "Revision conflict"
+		end
+		self.busy = true
+		local ran, ok, err, delta = pcall(prepare, self, patch, origin)
+		self.busy = false
+		if not ran then
+			return false, "Invalid patch"
+		end
+		if self.dead then
+			return false, "Revision conflict"
+		end
+		return ok, err, delta
+	end
+	function R:Validate(patch, origin)
+		local ok, err = check(self, patch, origin)
+		return ok, err
+	end
+	function R:Batch(patch, origin, expected)
+		local ok, err, delta = check(self, patch, origin, expected)
+		if not ok then
+			return false, err
+		end
 		if not next(delta) then
 			return true
 		end
@@ -5458,26 +5787,35 @@ local Widgets = (function()
 			local list = w:Scroll(p, x, y, a, h)
 			w:Watch(list, id, function(items)
 				list:ClearAllChildren()
-				local function save()
-					reg:Set(id, items, "user")
+				local function save(candidate)
+					local ok, err = reg:Set(id, candidate, "user")
+					if not ok then
+						w:Notify(err)
+					end
+					return ok
 				end
 				for i, s in items do
 					local yy = (i - 1) * 47
 					local field = w:label(list, s, 8, yy, a - 72, 42, "Body", "Text", nil, true)
 					field.FocusLost:Connect(function()
 						if field.Parent and s ~= field.Text then
-							items[i] = field.Text
-							save()
+							local candidate = table.clone(items)
+							candidate[i] = field.Text
+							if not save(candidate) and field.Parent then
+								field.Text = s
+							end
 						end
 					end)
 					w:Action(list, "−", a - 54, yy, 43, function()
-						table.remove(items, i)
-						save()
+						local candidate = table.clone(items)
+						table.remove(candidate, i)
+						save(candidate)
 					end)
 				end
 				w:Action(list, "Add", 0, #items * 47, 90, function()
-					table.insert(items, "")
-					save()
+					local candidate = table.clone(items)
+					table.insert(candidate, "")
+					save(candidate)
 				end, true)
 				list.CanvasSize = O(0, (#items + 1) * 47)
 			end)
@@ -6224,17 +6562,13 @@ return function(UI, env, editors, views)
 		serial[key] = (serial[key] or 0) + 1
 		return serial[key] == 1 and key or key .. "#" .. serial[key]
 	end
+	-- BEGIN BRIDGE DIRTY
 	local function dirty(folder)
 		local w = api.window
-		if not w or w.dead or folder.queued then
-			return
-		end
-		folder.queued = true
-		task.defer(function()
-			folder.queued = false
-			if w.dead then
-				return
-			end
+		if not w or w.dead then return end
+		local key = folder.tab .. "/" .. folder.section
+		local handle, reason, token = api.services.invalidate(key, function()
+			if w.dead or w ~= api.window then return "Skipped", "Window changed" end
 			if folder.navDirty and w.tab == folder.tab then
 				folder.navDirty = nil
 				local old = w.current
@@ -6248,8 +6582,28 @@ return function(UI, env, editors, views)
 			if api.pinned and w.current.section == api.pinned and w.tab == 1 then
 				w:Invalidate(1, api.pinned)
 			end
+			return "Completed"
 		end)
+		folder.retryLayout = token
+		if not handle and reason ~= "Full" then warn("Bridge.dirty " .. key .. ": " .. reason) end
 	end
+
+	-- Only existing section records carry demand; never retain an extra queue of callbacks.
+	function api.retryDirty(slots, token)
+		local restored = 0
+		for _, page in ipairs(api.pages) do
+			for _, folder in ipairs(page.sections) do
+				if folder.retryLayout == token then
+					if restored == slots then return true, restored end
+					folder.retryLayout = nil
+					dirty(folder)
+					restored += 1
+				end
+			end
+		end
+		return false, restored
+	end
+	-- END BRIDGE DIRTY
 	local function notify(title, detail)
 		local message = tostring(title) .. " · " .. tostring(detail)
 		if env.log then
@@ -6519,7 +6873,7 @@ return function(UI, env, editors, views)
 					end
 					if bound then
 						source[key] = value
-						local success, err = pcall(env.save)
+						local success, err = (env.profiles and env.profiles.trySave or pcall)(env.save)
 						if not success then
 							source[key] = old
 							reflect(old)
@@ -6782,6 +7136,7 @@ return function(UI, env, editors, views)
 			Assets = api.assets,
 			Pages = api.pages,
 			Cleanup = function()
+				if api.services then api.services.destroy() end
 				if env.store then pcall(env.store.flush) end
 				for _, off in connections do
 					off()
@@ -6792,6 +7147,8 @@ return function(UI, env, editors, views)
 		})
 		api.window = w
 		w.commands = api.commands
+		local started, reason = api.services.start()
+		if not started then w:Notify("Local services: " .. reason) end
 		views.attach(api)
 		if api.pending[1] then
 			w:Notify(api.pending[1])
@@ -6804,6 +7161,10 @@ end
 end)()
 local Editors = (function()
 local E = {}
+local function saveEdit(api)
+	local env = api.env
+	return (env.profiles and env.profiles.trySave or pcall)(env.store and env.store.commit or env.save)
+end
 local function model(api, rows)
 	return api.UI.CollectionModel.new(api.UI.EntitySource.new(rows), false)
 end
@@ -6818,6 +7179,48 @@ local function panel(api, title, width, height)
 	end)
 	return w, p, a, h
 end
+-- BEGIN PROFILE VIEWS
+local function profileRows(api, title, subtitle, empty, rows)
+	local w, p, a, h = panel(api, title, 540, 510)
+	local function line(parent, value, x, y, width, style)
+		local label = w:label(parent, value, x, y, width, 25, style)
+		label.TextTruncate = Enum.TextTruncate.AtEnd
+		label.RichText = false
+		w:Tooltip(label, value)
+	end
+	line(p, subtitle, 19, 53, a - 38, "Description")
+	if #rows == 0 then
+		w:EmptyState(p, empty, 16, 95, a - 32)
+		return
+	end
+	local list = w:Scroll(p, 16, 88, a - 32, h - 106, #rows * 56)
+	for i, row in ipairs(rows) do
+		local y = (i - 1) * 56
+		line(list, row[1], 4, y, a - 56, "Body")
+		line(list, row[2], 4, y + 24, a - 56, "Description")
+	end
+end
+
+function E.profileDiff(api, name, paths, details)
+	local rows = {}
+	for i, path in ipairs(paths) do rows[i] = {path, details[path]} end
+	profileRows(api, "Differences (" .. #paths .. ")", "Current → " .. name,
+		"All known settings match", rows)
+end
+
+function E.profileHistory(api, failedOnly)
+	local Profiles = api.env.profiles
+	local snapshot = (failedOnly and Profiles.errors or Profiles.log).snapshot()
+	local rows = {}
+	for i = #snapshot.events, 1, -1 do
+		local event = snapshot.events[i]
+		table.insert(rows, {"#" .. event.id .. "   " .. event.name,
+			event.outcome .. (event.detail and " · " .. event.detail or "")})
+	end
+	profileRows(api, failedOnly and "Profile errors" or "Profile activity",
+		Profiles.status() .. " · Last " .. #rows, "No events", rows)
+end
+-- END PROFILE VIEWS
 function E.hive(api, config, key)
 	local w, p, a, h = panel(api, "Select position", 362, 556)
 	local m = model(api, api.env.hive())
@@ -6828,8 +7231,13 @@ function E.hive(api, config, key)
 		m:Select(config[key])
 	end
 	w:GridSelector(p, 8, 56, a - 16, h - 72, m, 5, 10, function(row)
+		local previous = config[key]
 		config[key] = row.id
-		api.env.save()
+		if not saveEdit(api) then
+			config[key] = previous
+			w:Notify("Could not save position")
+			return
+		end
 		w:Close()
 	end)
 end
@@ -6951,7 +7359,7 @@ local function form(api, title, read, write, build, validate)
 			return
 		end
 		local restore = write(r:Get("fragment"))
-		local saved = pcall(api.env.save)
+		local saved = saveEdit(api)
 		if not saved then
 			restore()
 			w:Close()
@@ -7129,7 +7537,7 @@ function E.starOrder(api, parent, y, width)
 				card.BackgroundTransparency=0.48
 				if first~=before then
 					settings.scorchfirst=first
-					if not pcall(api.env.save) then
+					if not saveEdit(api) then
 						first=before
 						settings.scorchfirst=before
 						w:Notify("Could not save passive priority")
@@ -7186,7 +7594,7 @@ function E.beeList(api, sc, y, a, names, ranks)
 		for _,name in ipairs(names) do
 			if not cards[name] then nextRank += 1 ranks[name] = nextRank end
 		end
-		if not pcall(api.env.save) then
+		if not saveEdit(api) then
 			for _,name in ipairs(names) do ranks[name] = old[name] end
 			order = E.beeOrder(names, cells, ranks)
 			layout()
@@ -7228,7 +7636,7 @@ function E.beeList(api, sc, y, a, names, ranks)
 				local n = math.clamp(current()+delta,1,25)
 				if n == current() then return end
 				rounds[name] = n
-				if not pcall(api.env.save) then
+				if not saveEdit(api) then
 					rounds[name] = before
 					w:Notify("Could not save the first round")
 				end
@@ -7551,7 +7959,7 @@ local function catalog(api,names,kind)
 				if handle then handle.Set(value) return end
 				local previous=cfg[key]
 				cfg[key]=value
-				if not pcall(api.env.save) then cfg[key]=previous w:Notify("Could not save dice settings") end
+				if not saveEdit(api) then cfg[key]=previous w:Notify("Could not save dice settings") end
 			end)
 			offset+=42
 		end
@@ -7583,7 +7991,7 @@ local function catalog(api,names,kind)
 			local old = cfg.buydrives
 			cfg.buydrives = table.clone(old or {})
 			cfg.buydrives[row.id:match("^(%a+)")] = value
-			if not pcall(api.env.save) then cfg.buydrives=old w:Notify("Could not save purchase rule") end
+			if not saveEdit(api) then cfg.buydrives=old w:Notify("Could not save purchase rule") end
 			return
 		end
 		local old = cfg[field]
@@ -7593,7 +8001,7 @@ local function catalog(api,names,kind)
 		nextRules[row.id] = item
 		if row.id == "Refactor" and nextRules.Refractor then nextRules.Refractor = item end
 		cfg[field] = nextRules
-		if not pcall(api.env.save) then
+		if not saveEdit(api) then
 			cfg[field] = old
 			w:Notify("Save failed. Previous settings restored.")
 		end
@@ -7857,7 +8265,7 @@ function E.cogHeader(api,bar,width,tier,i)
 		local old = cfg.cogtiers
 		cfg.cogtiers = table.clone(old or {})
 		cfg.cogtiers[tier] = value
-		if not pcall(api.env.save) then cfg.cogtiers = old w:Notify("Could not save tier") end
+		if not saveEdit(api) then cfg.cogtiers = old w:Notify("Could not save tier") end
 	end)
 	return 68
 end
@@ -7924,7 +8332,7 @@ function E.cogStats(api,sc,y,a,tier)
 				group[c.key]=value
 			end
 			t[id],nextPools[tier],cfg.cogpools=group,t,nextPools
-			if pcall(api.env.save) then return true end
+			if saveEdit(api) then return true end
 			cfg.cogpools=before
 			w:Notify("Could not save priorities")
 			return false
@@ -7952,7 +8360,7 @@ function E.cogStats(api,sc,y,a,tier)
 				v[2] = false
 				group[key],t[id],nextPools[tier] = v,group,t
 				cfg.cogpools = nextPools
-				if not pcall(api.env.save) then
+				if not saveEdit(api) then
 					cfg.cogpools = before
 					w:Notify("Could not save stat")
 				end
@@ -8326,20 +8734,11 @@ local function overview(api, w, v, f, stats, data)
 			bottom += 31
 		end
 	end
-	v.resume = function()
-		v.refreshId = (v.refreshId or 0) + 1
-		local token = v.refreshId
-		local function refresh()
-			if w.dead or v.disposed or w.current ~= v or token ~= v.refreshId then
-				return
-			end
-			for _, tick in tickers do
-				tick()
-			end
-			task.delay(0.5, refresh)
-		end
-		refresh()
+	v.refreshName, v.refreshPeriod = "Overview", 0.5
+	v.refreshLocal = function()
+		for _, tick in tickers do tick() end
 	end
+	v.resume = v.refreshLocal
 end
 function V.page(api, w, v, f)
 	local rows, ids = {}, {}
@@ -8419,35 +8818,26 @@ function V.page(api, w, v, f)
 		v.host.Destroying:Once(function()
 			m.source:Destroy()
 		end)
-		v.resume = function()
-			v.generation = (v.generation or 0) + 1
-			local token = v.generation
-			local function draw()
-				if w.dead or v.disposed or w.current ~= v or token ~= v.generation then
-					return
-				end
-				local summary, list = api.env.stats()
-				total.Text = summary
-				if #list ~= #m.source.order then
-					m.source:Replace(list)
-					task.delay(1, draw)
-					return
-				end
-				for i, r in list do
-					local old = m.source.map[r.id]
-					if not old or m.source.order[i] ~= r.id then
-						m.source:Replace(list)
-						task.delay(1, draw)
-						return
-					end
-					if old.pollen ~= r.pollen or old.conversion ~= r.conversion or old.tokens ~= r.tokens then
-						m.source:Update(r.id, { pollen = r.pollen, conversion = r.conversion, tokens = r.tokens })
-					end
-				end
-				task.delay(1, draw)
+		v.refreshName, v.refreshPeriod = "FieldStats", 1
+		v.refreshLocal = function()
+			local summary, list = api.env.stats()
+			total.Text = summary
+			if #list ~= #m.source.order then
+				m.source:Replace(list)
+				return
 			end
-			draw()
+			for i, r in list do
+				local old = m.source.map[r.id]
+				if not old or m.source.order[i] ~= r.id then
+					m.source:Replace(list)
+					return
+				end
+				if old.pollen ~= r.pollen or old.conversion ~= r.conversion or old.tokens ~= r.tokens then
+					m.source:Update(r.id, { pollen = r.pollen, conversion = r.conversion, tokens = r.tokens })
+				end
+			end
 		end
+		v.resume = v.refreshLocal
 		return
 	end
 	local R = api.registry
@@ -8581,6 +8971,728 @@ end
 return V
 
 end)()
+-- BEGIN LOCAL SERVICES
+local newLocalServices = (function(Diagnostics)
+local Registry = (function()
+-- One owner per key. A lease identifies a registration, never just a name.
+local function new()
+    local live, count, closed, failures = {}, 0, false, 0
+    local serial = 0
+
+    local function retire(key, id, reason)
+        local entry = live[key]
+        if not entry or entry.id ~= id then return false end
+        live[key] = nil
+        count -= 1
+        entry.token.retire = nil
+        entry.token.open = nil
+        if reason then
+            local ok, err = pcall(entry.dispose, reason)
+            if not ok then
+                failures += 1
+                return true, type(err) == "string" and err or "non-string cleanup error"
+            end
+        end
+        return true
+    end
+
+    local function isOpen() return not closed end
+
+    local function add(key, dispose)
+        if closed then return nil, "Closed" end
+        assert(type(key) == "string" and key ~= "" and type(dispose) == "function")
+        if live[key] then return nil, "Duplicate" end
+        serial += 1
+        local id = serial
+        -- A retired lease must not keep the owner or sibling disposers alive.
+        local token = {retire = retire, open = isOpen}
+        live[key] = {id = id, dispose = dispose, token = token}
+        count += 1
+        local function active()
+            return token.open ~= nil and token.open()
+        end
+        return table.freeze({
+            active = active,
+            finish = function()
+                if not active() then return false end
+                return token.retire(key, id, nil)
+            end,
+            cancel = function()
+                if not active() then return false end
+                return token.retire(key, id, "Cancelled")
+            end,
+        })
+    end
+
+    local function close()
+        local errors = {}
+        if closed then return errors end
+        closed = true
+        local keys = {}
+        for key in pairs(live) do table.insert(keys, key) end
+        table.sort(keys, function(a, b) return live[a].id > live[b].id end)
+        for _, key in ipairs(keys) do
+            local _, err = retire(key, live[key].id, "Closed")
+            if err then table.insert(errors, {key = key, message = err}) end
+        end
+        return errors
+    end
+
+    return table.freeze({
+        add = add, close = close,
+        snapshot = function()
+            return {closed = closed, live = count, failures = failures}
+        end,
+    })
+end
+
+return table.freeze({new = new})
+end)()
+local Lifecycle = (function()
+local function new(init)
+    assert(type(init) == "function")
+    local state, run, scope = "Idle", 0, nil
+    local depth, target = 0, nil
+
+    -- A closing resource can still have a synchronous call on the stack.
+    local function hold()
+        depth += 1
+        local released = false
+        return function()
+            if released then return end
+            released = true
+            depth -= 1
+            if depth == 0 and target then
+                state, target = target, nil
+            end
+        end
+    end
+
+    local function drain(destination)
+        state, target = "Stopping", destination
+        local release = hold()
+        local errors = scope.close()
+        scope = nil
+        release()
+        return errors
+    end
+
+    local function shutdown(destination)
+        if state == "Starting" or state == "Stopping" then return false, "Busy" end
+        if state == "Destroyed" then return destination == "Destroyed", "Destroyed" end
+        if not scope then
+            state = destination
+            return true
+        end
+        local errors = drain(destination)
+        if #errors > 0 then return false, "CleanupFailed", errors end
+        return true
+    end
+
+    local function start()
+        if state ~= "Idle" then return false, state end
+        state = "Starting"
+        run += 1
+        scope = Registry.new()
+        local register = scope.add
+        local function add(key, dispose)
+            assert(type(dispose) == "function")
+            return register(key, function(reason)
+                local release = hold()
+                local open = true
+                local ok, err = pcall(dispose, reason, function()
+                    assert(open, "outside cleanup")
+                    return hold()
+                end)
+                open = false
+                release()
+                if not ok then error(err, 0) end
+            end)
+        end
+        local ok, err = pcall(init, add, run)
+        if not ok then
+            local errors = drain("Idle")
+            return false, "InitFailed", errors, err
+        end
+        state = "Running"
+        return true
+    end
+
+    return table.freeze({
+        start = start,
+        stop = function() return shutdown("Idle") end,
+        destroy = function() return shutdown("Destroyed") end,
+        snapshot = function()
+            return {state = state, run = run, live = scope and scope.snapshot().live or 0}
+        end,
+    })
+end
+
+return table.freeze({new = new})
+end)()
+local Scheduler = (function()
+local function finite(n)
+    return type(n) == "number" and math.abs(n) < math.huge
+end
+
+local function new(capacity, options)
+    local opts = options or {}
+    local limit, steps = opts.maxJobs or math.huge, opts.maxSteps or 8
+    local seconds, fairEvery = opts.maxSeconds or math.huge, opts.fairEvery or 4
+    local clock = opts.clock or os.clock
+    assert(not opts.maxJobs or (finite(limit) and limit >= 1 and limit % 1 == 0))
+    assert(finite(steps) and steps >= 1 and steps % 1 == 0)
+    assert(finite(fairEvery) and fairEvery >= 1 and fairEvery % 1 == 0)
+    assert(type(clock) == "function" and seconds > 0)
+    local log = Diagnostics.new(capacity)
+    local jobs, order, now = {}, 0, 0
+    local running, closed = nil, false
+
+    local size, turns = 0, 0
+    local metrics = {steps = 0, coalesced = 0, rejected = 0, peak = 0,
+        duration = 0, maxWait = 0, timeStops = 0, stepStops = 0, overruns = 0}
+
+    -- Keep ready jobs in two indexed heaps. Cancelling removes both references.
+    local function older(a, b) return a.turn < b.turn end
+    local function earlier(a, b)
+        if a.priority ~= b.priority then return a.priority > b.priority end
+        return a.turn < b.turn
+    end
+
+    local function heap(key, before)
+        local list = {}
+        local function place(i, job)
+            list[i], job[key] = job, i
+        end
+        local function insertAt(i, job)
+            while i > 1 do
+                local parent = math.floor(i / 2)
+                if not before(job, list[parent]) then break end
+                place(i, list[parent])
+                i = parent
+            end
+            place(i, job)
+        end
+        local function remove(job)
+            local i = job[key]
+            if not i then return end
+            job[key] = nil
+            local tail = table.remove(list)
+            if job == tail then return end
+            while i * 2 <= #list do
+                local child = i * 2
+                if list[child+1] and before(list[child+1], list[child]) then child += 1 end
+                if not before(list[child], tail) then break end
+                place(i, list[child])
+                i = child
+            end
+            insertAt(i, tail)
+        end
+        return {
+            add = function(job) insertAt(#list + 1, job) end,
+            remove = remove, first = function() return list[1] end,
+        }
+    end
+
+    local maxTimers = opts.maxTimers or 64
+    assert(finite(maxTimers) and maxTimers >= 2 and maxTimers % 1 == 0)
+    local timers = heap("timerIndex", function(a, b)
+        if a.due ~= b.due then return a.due < b.due end
+        return older(a, b)
+    end)
+    local deadlines = heap("expiryIndex", function(a, b)
+        if a.deadline ~= b.deadline then return a.deadline < b.deadline end
+        return earlier(a, b)
+    end)
+    metrics.timerStops, metrics.serviced = 0, 0
+    local priority, age = heap("rank", earlier), heap("age", older)
+    local function admit(job)
+        priority.add(job)
+        age.add(job)
+    end
+    local function detach(job)
+        priority.remove(job)
+        age.remove(job)
+    end
+
+    -- Per-queue FIFO reservations. No handler can extend its set while holding it.
+    local tails, events = {}, {}
+    metrics.conflicts, metrics.maxBlocked = 0, 0
+    metrics.retries, metrics.exhausted = 0, 0
+    local function woke(job)
+        if job.blockedAt then
+            metrics.maxBlocked = math.max(metrics.maxBlocked, now - job.blockedAt)
+            job.blockedAt = nil
+        end
+    end
+
+    local function activate(job)
+        if job.event or (job.deadline and job.deadline <= now) then return end
+        if job.keys and not job.links then
+            job.links, job.blockers = {}, 0
+            for _, key in ipairs(job.keys) do
+                local prev = tails[key]
+                local link = {job=job, prev=prev}
+                job.links[key], tails[key] = link, link
+                if prev then
+                    prev.next = link
+                    job.blockers += 1
+                end
+            end
+            if job.blockers > 0 then
+                metrics.conflicts += 1
+                job.blockedAt = now
+                return
+            end
+        end
+        admit(job)
+    end
+
+    local function release(job)
+        woke(job)
+        if job.event then
+            local set = events[job.event]
+            set[job] = nil
+            if not next(set) then events[job.event] = nil end
+            job.event = nil
+        end
+        if not job.links then return end
+        for key, link in pairs(job.links) do
+            local prev, after = link.prev, link.next
+            if prev then prev.next = after end
+            if not after then
+                tails[key] = prev
+            else
+                after.prev = prev
+                if not prev then
+                    local waiter = after.job
+                    waiter.blockers -= 1
+                    if waiter.blockers == 0 and not closed and (not waiter.deadline or waiter.deadline > now) then
+                        woke(waiter)
+                        admit(waiter)
+                    end
+                end
+            end
+        end
+        job.links, job.blockers = nil, nil
+    end
+
+    -- One-shot broadcast to existing registrations only. No polling and no buffered signals.
+    local function signal(name)
+        assert(type(name) == "string" and name ~= "")
+        local set = events[name]
+        if closed or not set then return 0 end
+        local list = {}
+        for job in pairs(set) do
+            -- A bounded frame can leave expired subscriptions awaiting cleanup.
+            if not job.deadline or job.deadline > now then
+                set[job] = nil
+                table.insert(list, job)
+            end
+        end
+        if not next(set) then events[name] = nil end
+        table.sort(list, older)
+        for _, job in ipairs(list) do
+            job.event = nil
+            woke(job)
+            if not job.timerIndex then
+                if running then timers.add(job) else activate(job) end
+            end
+        end
+        return #list
+    end
+
+    local function report(job, outcome, detail)
+        return log.record(job.name, outcome, now, detail, math.max(0, now - job.due), job.duration)
+    end
+
+    local function finish(job, outcome, detail)
+        if job.timerIndex then timers.remove(job) end
+        if job.deadline then deadlines.remove(job) end
+        detach(job)
+        if job.keys or job.event then release(job) end
+        job.registration, job.execution, job.keys = nil, nil, nil
+        size -= 1
+        jobs[job.name] = nil
+        job.step, job.cancel, job.handle = nil, nil, nil
+        local event = report(job, outcome, detail)
+        if job.releases then
+            for _, release in ipairs(job.releases) do release() end
+            job.releases = nil
+        end
+        return event
+    end
+
+    local function cancel(job, reason)
+        if job.cancelled then return false end
+        job.cancelled = true
+        job.reason = type(reason) == "string" and reason or "Requested"
+        if running ~= job then finish(job, "Cancelled", job.reason) end
+        return true
+    end
+
+    local function reject(reason)
+        metrics.rejected += 1
+        metrics.lastRejection = reason
+        return nil, reason
+    end
+
+    local function enqueue(name, priority, deadline, step, policy)
+        if closed then return reject("Closed") end
+        assert(type(name) == "string" and name ~= "" and type(step) == "function")
+        assert(finite(priority) and (deadline == nil or finite(deadline)))
+        local p = policy or {}
+        local delay, interval = p.delay or 0, p.interval
+        assert(p.coalesce == nil or type(p.coalesce) == "boolean")
+        assert(finite(delay) and delay >= 0 and finite(now + delay))
+        assert(interval == nil or (finite(interval) and interval > 0))
+        assert(p.group == nil or type(p.group) == "string")
+        assert(p.waitFor == nil or (type(p.waitFor) == "string" and p.waitFor ~= ""))
+        assert(p.context == nil or type(p.context) == "boolean")
+        if p.maxRetries ~= nil then
+            assert(finite(p.maxRetries) and p.maxRetries >= 0 and p.maxRetries % 1 == 0)
+        end
+        assert(p.retryDelay == nil or (finite(p.retryDelay) and p.retryDelay > 0))
+        local keys
+        if p.resources then
+            assert(type(p.resources) == "table")
+            local seen = {}
+            keys = {}
+            for i, key in pairs(p.resources) do
+                assert(type(i) == "number" and i >= 1 and i % 1 == 0)
+                assert(type(key) == "string" and key ~= "" and not seen[key])
+                seen[key] = true
+                table.insert(keys, key)
+            end
+            for i=1,#keys do assert(p.resources[i] ~= nil) end
+            assert(#keys > 0)
+        end
+        local old = jobs[name]
+        if old then
+            if p.coalesce and old.merge and old.group == p.group and not old.cancelled
+                and (not old.deadline or old.deadline > now) then
+                metrics.coalesced += 1
+                if old == running then old.again = true end
+                return old.handle, "Coalesced"
+            end
+            return reject("Duplicate")
+        end
+        if size >= limit then return reject("Full") end
+        order += 1
+        size += 1
+        metrics.peak = math.max(metrics.peak, size)
+        local job = {
+            name = name, turn = order, priority = priority, due = now + delay,
+            group = p.group, interval = interval, merge = p.coalesce == true,
+            deadline = deadline, step = step, cancelled = false, cancel = cancel,
+        }
+        jobs[name] = job
+        if interval or p.maxRetries then
+            job.maxRetries = p.maxRetries or 2
+            job.retryDelay = p.retryDelay or interval or 1
+        end
+        if p.context then job.registration = {} end
+        if keys then job.keys = keys end
+        if p.waitFor then
+            local set = events[p.waitFor] or {}
+            events[p.waitFor], set[job] = set, true
+            job.event, job.blockedAt = p.waitFor, now
+        end
+        if not running and delay == 0 then activate(job) else timers.add(job) end
+        if deadline then deadlines.add(job) end
+        job.handle = function(reason)
+            if not job.cancel then return false end
+            return job.cancel(job, reason)
+        end
+        return job.handle
+    end
+
+    local function ordered()
+        local queue = {}
+        for _, job in pairs(jobs) do table.insert(queue, job) end
+        table.sort(queue, earlier)
+        return queue
+    end
+
+    local function cancelGroup(group, reason)
+        assert(type(group) == "string")
+        local count = 0
+        for _, job in ipairs(ordered()) do
+            if job.group == group and cancel(job, reason or "Group") then count += 1 end
+        end
+        return count
+    end
+
+    local function run(job, stopAt)
+        detach(job)
+        running = job
+        local started = clock()
+        local function cancelled() return job.cancelled end
+        local ok, status, detail
+        local context
+        if job.registration then
+            job.execution = job.execution or {}
+            context = table.freeze({registration=job.registration, execution=job.execution, step={}})
+        end
+        if stopAt then
+            local open = true
+            local function shouldYield()
+                return not open or job.cancelled or clock() >= stopAt
+            end
+            if context then
+                ok, status, detail = pcall(job.step, now, cancelled, shouldYield, context)
+            else
+                ok, status, detail = pcall(job.step, now, cancelled, shouldYield)
+            end
+            open = false
+        elseif context then
+            ok, status, detail = pcall(job.step, now, cancelled, nil, context)
+        else
+            ok, status, detail = pcall(job.step, now, cancelled)
+        end
+        local ended = clock()
+        job.duration = ended - started
+        if stopAt and ended > stopAt then metrics.overruns += 1 end
+        running = nil
+        metrics.steps += 1
+        metrics.duration += job.duration
+        metrics.maxWait = math.max(metrics.maxWait, now - job.due)
+        if not ok then
+            detail = type(status) == "string" and status or "non-string exception"
+            status = "Failed"
+        elseif job.cancelled then
+            return finish(job, "Cancelled", job.reason)
+        elseif status == "Pending" and detail == nil then
+            order += 1
+            job.turn, job.due, job.again, job.duration = order, now, nil, nil
+            timers.add(job)
+            return nil, "Pending"
+        elseif (status ~= "Completed" and status ~= "Skipped")
+            or (detail ~= nil and type(detail) ~= "string") then
+            status, detail = "Failed", "invalid step result"
+        end
+        local nextDelay = job.interval
+        if status == "Failed" and not job.cancelled then
+            if not job.maxRetries then return finish(job, status, detail) end
+            job.failures = (job.failures or 0) + 1
+            if job.failures > job.maxRetries then
+                metrics.exhausted += 1
+                metrics.lastExhausted = job.name
+                return finish(job, status, detail)
+            end
+            metrics.retries += 1
+            nextDelay = job.retryDelay
+        elseif job.failures then
+            job.failures = nil
+        end
+        if not job.cancelled and (nextDelay or job.again) then
+            if job.keys then release(job) end
+            if job.registration then job.execution = nil end
+            local event = report(job, status, detail)
+            order += 1
+            job.turn, job.due = order, now + (nextDelay or 0)
+            job.again, job.duration = nil, nil
+            timers.add(job)
+            return event
+        end
+        return finish(job, status, detail)
+    end
+
+    -- Only promote at the boundary. Pending, recurring and nested jobs wait for the next call.
+    local function ready(time, start)
+        assert(finite(time) and time >= now, "expected monotonic time")
+        now = time
+        local expired = {}
+        local count = 0
+        -- Alternate expiry and promotion. Legacy tick still settles all timeouts first.
+        while true do
+            local d, t = deadlines.first(), timers.first()
+            if (not d or d.deadline > now) and (not t or t.due > now) then break end
+            if start and (count + 2 > maxTimers or (count > 0 and clock() - start >= seconds / 4)) then
+                metrics.timerStops += 1
+                break
+            end
+            if d and d.deadline <= now then
+                deadlines.remove(d)
+                if d.timerIndex then timers.remove(d) end
+                detach(d)
+                table.insert(expired, d)
+                count += 1
+            end
+            t = timers.first()
+            if t and t.due <= now then
+                timers.remove(t)
+                if not t.deadline or t.deadline > now then activate(t) end
+                count += 1
+            end
+        end
+        metrics.serviced += count
+        if not start then table.sort(expired, earlier) end
+        for _, job in ipairs(expired) do finish(job, "Timeout") end
+    end
+
+    local function tick(time)
+        if running then return nil, "Busy" end
+        if closed then return nil, "Closed" end
+        ready(time)
+        local job = priority.first()
+        if not job then return nil, "Idle" end
+        return run(job)
+    end
+
+    local function frame(time)
+        if running then return nil, "Busy" end
+        if closed then return nil, "Closed" end
+        local start = clock()
+        ready(time, start)
+        local count = 0
+        while not closed do
+            local job = if (turns + 1) % fairEvery == 0 then age.first() else priority.first()
+            if not job then break end
+            if job.deadline and job.deadline <= now then return count, "Timers" end
+            if count >= steps then
+                metrics.stepStops += 1
+                return count, "Steps"
+            end
+            if clock() - start >= seconds then
+                metrics.timeStops += 1
+                return count, "Time"
+            end
+            turns += 1
+            count += 1
+            run(job, start + seconds)
+        end
+        return count, closed and "Closed" or "Idle"
+    end
+
+    local function close(_, hold)
+        -- Even a manually closed queue can still be unwinding its last step.
+        if running and hold then
+            running.releases = running.releases or {}
+            table.insert(running.releases, hold())
+        end
+        if closed then return false end
+        closed = true
+        for _, job in ipairs(ordered()) do cancel(job, "Closed") end
+        return true
+    end
+
+    local function snapshot()
+        local names, owners, waiting = {}, {}, {}
+        for _, job in ipairs(ordered()) do
+            table.insert(names, job.name)
+            if job.links and job.blockers == 0 then
+                for key in pairs(job.links) do owners[key] = job.name end
+            end
+            if job.blockedAt then
+                local behind = {}
+                for key, link in pairs(job.links or {}) do
+                    if link.prev then behind[key] = link.prev.job.name end
+                end
+                waiting[job.name] = {seconds=now-job.blockedAt, event=job.event, behind=behind}
+            end
+        end
+        return {
+            owners = owners, waiting = waiting,
+            closed = closed, now = now, active = names, size = size, metrics = table.clone(metrics),
+            running = running and running.name, log = log.snapshot(),
+        }
+    end
+
+    return table.freeze({enqueue = enqueue, tick = tick, frame = frame, signal = signal, cancelGroup = cancelGroup,
+        available = function() return closed and 0 or limit - size end,
+        close = close, snapshot = snapshot})
+end
+
+return table.freeze({new = new})
+end)()
+local function newLocalServices(heartbeat, status, current, clock, recover)
+	local queue, generation, overflow, recovered
+	local lifecycle = Lifecycle.new(function(add)
+		local q = Scheduler.new(32, {
+			maxJobs = 256, maxSteps = 8, maxSeconds = 0.002, fairEvery = 4, clock = clock,
+		})
+		queue, generation, overflow, recovered = q, {}, false, 0
+		assert(add("queue", q.close))
+		local time, sampled, frames = 0, 0, 0
+		assert(q.enqueue("UIStatus", 2, nil, function(now)
+			local fps = math.floor(frames / (now - sampled) + 0.5)
+			frames, sampled = 0, now
+			status(fps)
+			return "Completed"
+		end, {delay = 1, interval = 1, group = "host", maxRetries = 2, retryDelay = 2}))
+
+		local connection, pageLease, view, ticket
+		local lease = assert(add("heartbeat", function()
+			if connection then connection:Disconnect() end
+		end))
+		local function bindPage(active)
+			if pageLease then
+				pageLease.cancel()
+				pageLease = nil
+			end
+			view, ticket = nil, nil
+			if not active then return end
+			local stamp = active.ticket
+			local cancel, reason = q.enqueue(active.refreshName, 1, nil, function()
+				if current() ~= active or active.disposed or active.ticket ~= stamp then
+					return "Skipped", "View changed"
+				end
+				active.refreshLocal()
+				return "Completed"
+			end, {delay = active.refreshPeriod, interval = active.refreshPeriod, group = "view", maxRetries = 2, retryDelay = 1})
+			if not cancel then
+				-- Retry on the next heartbeat after the queue has drained.
+				if reason ~= "Full" then warn("Page registration: " .. reason) end
+				return
+			end
+			pageLease = assert(add("page", function(reason)
+				q.cancelGroup("view", reason == "Closed" and "Shutdown" or "View changed")
+			end))
+			view, ticket = active, stamp
+		end
+		connection = heartbeat:Connect(function(dt)
+			if not lease.active() then return end
+			time += dt
+			frames += 1
+			local active = current and current()
+			if active and (active.disposed or not active.refreshLocal) then active = nil end
+			if active ~= view or (active and active.ticket ~= ticket) then bindPage(active) end
+			q.frame(time)
+			if overflow and lease.active() and q.available() > 0 then
+				local pending, count = recover(math.min(8, q.available()), generation)
+				overflow, recovered = pending, recovered + count
+			end
+		end)
+	end)
+	return table.freeze({
+		start = lifecycle.start, stop = lifecycle.stop, destroy = lifecycle.destroy,
+		invalidate = function(key, step)
+			if not queue then return nil, "NotStarted" end
+			local handle, reason = queue.enqueue("Layout:" .. key, 0, nil, step, {group = "layout", coalesce = true})
+			if reason == "Full" and recover then
+				overflow = true
+				return nil, reason, generation
+			end
+			return handle, reason
+		end,
+		restart = function()
+			if queue and queue.snapshot().running then return false, "Busy" end
+			local ok, reason = lifecycle.stop()
+			if not ok then return false, reason end
+			return lifecycle.start()
+		end,
+		snapshot = function()
+			local state = lifecycle.snapshot()
+			state.queue = queue and queue.snapshot()
+			state.recovered = recovered or 0
+			return state
+		end,
+	})
+end
+return newLocalServices
+end)(Profiles.Diagnostics)
+-- END LOCAL SERVICES
 local Host = (function()
 -- App host. All data services come from release, no profile IO in the renderer.
 return function(api, logger)
@@ -8638,6 +9750,16 @@ return function(api, logger)
 		end
 		return Vector2.zero, Vector2.zero
 	end
+	-- BEGIN SERVICE BINDING
+	api.services = newLocalServices(RunService.Heartbeat, function(fps)
+		local ok, ping = pcall(function() return localPlayer:GetNetworkPing() end)
+		local location = currentFieldName and ("  |  " .. currentFieldName) or ""
+		api.status = string.format("   Konturnaya Karta%s    ·    %d FPS    ·    %s", location, fps, ok and (math.floor(ping * 1000 + 0.5) .. " ms") or "—")
+	end, function()
+		local w = api.window
+		return w and not w.dead and w.current or nil
+	end, nil, api.retryDirty)
+	-- END SERVICE BINDING
 	local mount = api.Mount
 	function api.Mount()
 		local w = mount()
@@ -8894,7 +10016,7 @@ end
 local function prepareAmulets()
     if not state.amulets and not fetchingAmulets then task.defer(amulets) end
 end
-ui=Bridge(UI,{store=K,screen=ScreenGui,config=cfg,save=saveConfig,image=image,hive=hive,stats=stats,beeColor=function(name) return faceColors[name] end,
+ui=Bridge(UI,{store=K,profiles=Profiles,screen=ScreenGui,config=cfg,save=saveConfig,image=image,hive=hive,stats=stats,beeColor=function(name) return faceColors[name] end,
     upgradeText={},upgradeScreen=function() return state.rbc.frame.MainFrame.Box.UpgradeSelectScreen end,
     incomeUpgrades=function() return state.rbc.cogupgrades end,
     manifest=manifest,tabStickers=tabStickers,format=formatNumber,amulets=amulets,prepareAmulets=prepareAmulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
@@ -8992,17 +10114,6 @@ end
 	logger.table = function(...)
 		logger.print("Table", Color3.fromRGB(255, 255, 255), ...)
 	end
-	local frameCount, elapsed = 0, 0
-	connections:Add("UIStatus", RunService.Heartbeat:Connect(function(dt)
-		frameCount += 1
-		elapsed += dt
-		if elapsed < 1 then return end
-		local fps = math.floor(frameCount / elapsed + 0.5)
-		local ok, ping = pcall(function() return localPlayer:GetNetworkPing() end)
-		local location = currentFieldName and ("  |  " .. currentFieldName) or ""
-		ui.status = string.format("   Konturnaya Karta%s    ·    %d FPS    ·    %s", location, fps, ok and (math.floor(ping * 1000 + 0.5) .. " ms") or "—")
-		frameCount, elapsed = 0, 0
-	end))
 end
 	controls = {
 		home = ui.AddTab("Home", nil, nil, true),
@@ -68239,6 +69350,7 @@ do
 end
 
 ScreenGui.Destroying:Connect(function()
+	if ui and ui.services then ui.services.destroy() end
 	stopMovement()
 	connections:CancelAll()
 	threads:CancelAll()
@@ -70437,7 +71549,7 @@ which bees and get all 3 targets if
 
 				local previousRoute = cfg.toys.route
 				cfg.toys.route = route
-				local saved, saveError = pcall(saveConfig)
+				local saved, saveError = Profiles.trySave(K.commit)
 				if not saved then
 					cfg.toys.route = previousRoute
 					warn(saveError)
@@ -70465,13 +71577,15 @@ which bees and get all 3 targets if
 			end, 95)
 
 			Progression.AddButton("Reset Route", function()
+				local previous = cfg.toys.route
 				cfg.toys.route = false
-				remoteData.time = nil
-				local ok, saveError = pcall(saveConfig)
+				local ok, saveError = Profiles.trySave(K.commit)
 				if not ok then
+					cfg.toys.route = previous
 					warn(saveError)
 					ui.Notify("Auto Progression", "Could not save route reset")
 				else
+					remoteData.time = nil
 					ui.Notify("Auto Progression", "Default route restored")
 				end
 			end, 90)
@@ -71320,8 +72434,10 @@ which bees and get all 3 targets if
 					dropdown.Set(selected or "")
 					accountLabel.Text = "Autoload · "..(K.account.profile or "Off")
 				end
-				local function run(fn)
+				local function run(fn, title)
+					local name = selected or "Session"
 					local ok,message = pcall(fn)
+					if title then Profiles.record(title,name,not ok and "Operation failed" or nil) end
 					if not ok then ui.Notify("Config error",tostring(message)) return end
 					if message then ui.Notify("Config",message) end
 				end
@@ -71334,11 +72450,15 @@ which bees and get all 3 targets if
 							return
 						end
 						confirm = nil
-						run(fn)
+						run(fn, title)
 					end,180)
 				end
-				dropdown = Settings.AddDropdown("Selected Config",nil,nil,function(n) selected = n end)
+				dropdown = Settings.AddDropdown("Selected Config",nil,nil,function(n) confirm = nil selected = n end)
 				run(function() refresh(state.config) end)
+				action("Compare with Current",function()
+					local paths, details = K.compare(selected, ui.UI.SettingsRegistry)
+					ui.editors.profileDiff(ui, selected, paths, details)
+				end)
 				action("Load",function()
 					K.switch(selected)
 					return "Loaded "..selected..". Restart manually to reinitialize running features."
@@ -71368,7 +72488,7 @@ which bees and get all 3 targets if
 				end)
 				Settings.Group("Import and recovery")
 				Settings.AddTextBox("Import JSON as named",function(raw)
-					run(function() return create(K.parse(raw),proposed) end)
+					run(function() return create(K.parse(raw),proposed) end,"Import")
 				end,nil,true,{Clear=true,Size=200})
 				action("Export selected",function()
 					assert(setclipboard(K.export(selected)) ~= false,"Clipboard unavailable")
@@ -71397,7 +72517,7 @@ which bees and get all 3 targets if
 						local preset = K.parse(builtinConfigs[aliases[configName] or configName])
 						local name = proposed ~= "" and proposed or configName
 						return create(preset,name)
-					end)
+					end,"Built-in")
 				end
 				BlueHive.AddButton("Blue",function() loadBuiltinConfig("Blue") end,180)
 				RedHive.AddButton("Red",function() loadBuiltinConfig("Red") end,180)
@@ -71440,6 +72560,57 @@ which bees and get all 3 targets if
 			do
 				local debug_ = controls.debug
 				local Debug = debug_.AddFolder("Debug")
+				-- BEGIN SERVICE DEBUG
+				local services = ui.services
+				Debug.AddButton("Scheduler Status", function()
+					local state = services.snapshot()
+					local q = state.queue
+					if not q then ui.Notify("Scheduler", state.state) return end
+					local counts = q.log.counts
+					ui.Notify(string.format("%s #%d · %d resources · %d registered", state.state, state.run, state.live, #q.active),
+						string.format("%d OK · %d failed · %d timeout · %d cancelled · %d skipped",
+							counts.Completed, counts.Failed, counts.Timeout, counts.Cancelled, counts.Skipped))
+				end)
+				Debug.AddButton("Scheduler Budget", function()
+					local q = services.snapshot().queue
+					if not q then return end
+					local m = q.metrics
+					ui.Notify(string.format("Peak %d · %d merged · %d rejected (%s)", m.peak, m.coalesced,
+						m.rejected, m.lastRejection or "none"),
+						string.format("%.2f ms total · %.1f ms max wait · %d time / %d step stops · %d overruns",
+							m.duration * 1000, m.maxWait * 1000, m.timeStops, m.stepStops, m.overruns))
+				end)
+				Debug.AddButton("Scheduler Recovery", function()
+					local state = services.snapshot()
+					if not state.queue then return end
+					local m = state.queue.metrics
+					ui.Notify(string.format("%d restored · %d retries · %d exhausted", state.recovered, m.retries, m.exhausted),
+						string.format("Last exhausted: %s · timer stops: %d", m.lastExhausted or "none", m.timerStops))
+				end)
+				Debug.AddButton("Last Scheduler Issue", function()
+					local q = services.snapshot().queue
+					local events = q and q.log.events or {}
+					for i = #events, 1, -1 do
+						local event = events[i]
+						if event.outcome == "Failed" or event.outcome == "Timeout" then
+							ui.Notify(event.name .. " · " .. event.outcome,
+								string.format("%.1fs · %s", event.at, string.sub(event.detail or "Deadline reached", 1, 84)))
+							return
+						end
+					end
+					ui.Notify("Scheduler", "No errors or timeouts in recent events")
+				end)
+				Debug.AddButton("Restart Local Services", function()
+					local ok, reason = services.restart()
+					ui.Notify("Scheduler", ok and "Local services restarted" or reason)
+				end)
+				-- END SERVICE DEBUG
+				Debug.AddButton("Profile Status", function()
+					ui.editors.profileHistory(ui, false)
+				end)
+				Debug.AddButton("Profile Error History", function()
+					ui.editors.profileHistory(ui, true)
+				end)
 				local antiLagFolder = debug_.AddFolder("Anti Lag", true)
 				local antiLagSwitches = {}
 				local originalAntiLagAddSwitch = antiLagFolder.AddSwitch

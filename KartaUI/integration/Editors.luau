@@ -1,4 +1,8 @@
 local E = {}
+local function saveEdit(api)
+	local env = api.env
+	return (env.profiles and env.profiles.trySave or pcall)(env.store and env.store.commit or env.save)
+end
 local function model(api, rows)
 	return api.UI.CollectionModel.new(api.UI.EntitySource.new(rows), false)
 end
@@ -13,6 +17,48 @@ local function panel(api, title, width, height)
 	end)
 	return w, p, a, h
 end
+-- BEGIN PROFILE VIEWS
+local function profileRows(api, title, subtitle, empty, rows)
+	local w, p, a, h = panel(api, title, 540, 510)
+	local function line(parent, value, x, y, width, style)
+		local label = w:label(parent, value, x, y, width, 25, style)
+		label.TextTruncate = Enum.TextTruncate.AtEnd
+		label.RichText = false
+		w:Tooltip(label, value)
+	end
+	line(p, subtitle, 19, 53, a - 38, "Description")
+	if #rows == 0 then
+		w:EmptyState(p, empty, 16, 95, a - 32)
+		return
+	end
+	local list = w:Scroll(p, 16, 88, a - 32, h - 106, #rows * 56)
+	for i, row in ipairs(rows) do
+		local y = (i - 1) * 56
+		line(list, row[1], 4, y, a - 56, "Body")
+		line(list, row[2], 4, y + 24, a - 56, "Description")
+	end
+end
+
+function E.profileDiff(api, name, paths, details)
+	local rows = {}
+	for i, path in ipairs(paths) do rows[i] = {path, details[path]} end
+	profileRows(api, "Differences (" .. #paths .. ")", "Current → " .. name,
+		"All known settings match", rows)
+end
+
+function E.profileHistory(api, failedOnly)
+	local Profiles = api.env.profiles
+	local snapshot = (failedOnly and Profiles.errors or Profiles.log).snapshot()
+	local rows = {}
+	for i = #snapshot.events, 1, -1 do
+		local event = snapshot.events[i]
+		table.insert(rows, {"#" .. event.id .. "   " .. event.name,
+			event.outcome .. (event.detail and " · " .. event.detail or "")})
+	end
+	profileRows(api, failedOnly and "Profile errors" or "Profile activity",
+		Profiles.status() .. " · Last " .. #rows, "No events", rows)
+end
+-- END PROFILE VIEWS
 function E.hive(api, config, key)
 	local w, p, a, h = panel(api, "Select position", 362, 556)
 	local m = model(api, api.env.hive())
@@ -23,8 +69,13 @@ function E.hive(api, config, key)
 		m:Select(config[key])
 	end
 	w:GridSelector(p, 8, 56, a - 16, h - 72, m, 5, 10, function(row)
+		local previous = config[key]
 		config[key] = row.id
-		api.env.save()
+		if not saveEdit(api) then
+			config[key] = previous
+			w:Notify("Could not save position")
+			return
+		end
 		w:Close()
 	end)
 end
@@ -146,7 +197,7 @@ local function form(api, title, read, write, build, validate)
 			return
 		end
 		local restore = write(r:Get("fragment"))
-		local saved = pcall(api.env.save)
+		local saved = saveEdit(api)
 		if not saved then
 			restore()
 			w:Close()
@@ -324,7 +375,7 @@ function E.starOrder(api, parent, y, width)
 				card.BackgroundTransparency=0.48
 				if first~=before then
 					settings.scorchfirst=first
-					if not pcall(api.env.save) then
+					if not saveEdit(api) then
 						first=before
 						settings.scorchfirst=before
 						w:Notify("Could not save passive priority")
@@ -381,7 +432,7 @@ function E.beeList(api, sc, y, a, names, ranks)
 		for _,name in ipairs(names) do
 			if not cards[name] then nextRank += 1 ranks[name] = nextRank end
 		end
-		if not pcall(api.env.save) then
+		if not saveEdit(api) then
 			for _,name in ipairs(names) do ranks[name] = old[name] end
 			order = E.beeOrder(names, cells, ranks)
 			layout()
@@ -423,7 +474,7 @@ function E.beeList(api, sc, y, a, names, ranks)
 				local n = math.clamp(current()+delta,1,25)
 				if n == current() then return end
 				rounds[name] = n
-				if not pcall(api.env.save) then
+				if not saveEdit(api) then
 					rounds[name] = before
 					w:Notify("Could not save the first round")
 				end
@@ -746,7 +797,7 @@ local function catalog(api,names,kind)
 				if handle then handle.Set(value) return end
 				local previous=cfg[key]
 				cfg[key]=value
-				if not pcall(api.env.save) then cfg[key]=previous w:Notify("Could not save dice settings") end
+				if not saveEdit(api) then cfg[key]=previous w:Notify("Could not save dice settings") end
 			end)
 			offset+=42
 		end
@@ -778,7 +829,7 @@ local function catalog(api,names,kind)
 			local old = cfg.buydrives
 			cfg.buydrives = table.clone(old or {})
 			cfg.buydrives[row.id:match("^(%a+)")] = value
-			if not pcall(api.env.save) then cfg.buydrives=old w:Notify("Could not save purchase rule") end
+			if not saveEdit(api) then cfg.buydrives=old w:Notify("Could not save purchase rule") end
 			return
 		end
 		local old = cfg[field]
@@ -788,7 +839,7 @@ local function catalog(api,names,kind)
 		nextRules[row.id] = item
 		if row.id == "Refactor" and nextRules.Refractor then nextRules.Refractor = item end
 		cfg[field] = nextRules
-		if not pcall(api.env.save) then
+		if not saveEdit(api) then
 			cfg[field] = old
 			w:Notify("Save failed. Previous settings restored.")
 		end
@@ -1052,7 +1103,7 @@ function E.cogHeader(api,bar,width,tier,i)
 		local old = cfg.cogtiers
 		cfg.cogtiers = table.clone(old or {})
 		cfg.cogtiers[tier] = value
-		if not pcall(api.env.save) then cfg.cogtiers = old w:Notify("Could not save tier") end
+		if not saveEdit(api) then cfg.cogtiers = old w:Notify("Could not save tier") end
 	end)
 	return 68
 end
@@ -1119,7 +1170,7 @@ function E.cogStats(api,sc,y,a,tier)
 				group[c.key]=value
 			end
 			t[id],nextPools[tier],cfg.cogpools=group,t,nextPools
-			if pcall(api.env.save) then return true end
+			if saveEdit(api) then return true end
 			cfg.cogpools=before
 			w:Notify("Could not save priorities")
 			return false
@@ -1147,7 +1198,7 @@ function E.cogStats(api,sc,y,a,tier)
 				v[2] = false
 				group[key],t[id],nextPools[tier] = v,group,t
 				cfg.cogpools = nextPools
-				if not pcall(api.env.save) then
+				if not saveEdit(api) then
 					cfg.cogpools = before
 					w:Notify("Could not save stat")
 				end
