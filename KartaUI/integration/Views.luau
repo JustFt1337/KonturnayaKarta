@@ -246,7 +246,8 @@ function V.page(api, w, v, f)
 	if stats and data then
 		return overview(api, w, v, f, stats, data)
 	end
-	if f.tab == 7 and api.env.stats then
+	local page = api.pages and api.pages[f.tab]
+	if page and page.name == "Stats" and api.env.stats then
 		local m = api.UI.CollectionModel.new(api.UI.EntitySource.new({}), false)
 		for _, row in rows do
 			if row.activate then
