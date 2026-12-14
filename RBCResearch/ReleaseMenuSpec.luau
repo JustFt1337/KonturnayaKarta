@@ -536,7 +536,7 @@ eq(used["Blue Drive"],3)
 local limits={enabled=true,disableroundend=true,stoproundend=true,maxround=15}
 local liveRound={Round=15,RoundState="Running",FinishedRound=14}
 cfg.rbc=limits
-gameApi.Cache=function() return {RoboChallenges={ActiveChallenge=liveRound}} end
+gameApi.Cache=function() return {RoboChallenges={ActiveChallenge=liveRound},Honeycomb={x1={y1={Type="Precise"}}}} end
 eq(rbc.RoundAction(limits,liveRound,15),"play")
 eq(rbc.RoundAction(limits,liveRound,16),"disable")
 eq(rbc.BetweenRoundsAction(),"wait")
@@ -627,22 +627,15 @@ gameApi.Event=function(_,event)
 end
 do
 	local oldTask,oldSecure,oldClose,oldBuff=task,secureCall,gameApi.RoboBearGuiClose,gameApi.BuffInfo
-	local oldPrepare=rbc.CanPrepare
 	limits.precise,limits.precisemin=true,15
 	task={wait=function() end}
 	secureCall=function(f,...) return f(...) end
 	gameApi.BuffInfo=function() return os.time(),9 end
-	gameApi.RoboBearGuiClose=function() rbc.frame.Visible=false end
-	rbc.CanPrepare=function() return not rbc.frame.Visible end
+	gameApi.RoboBearGuiClose=function() error("must not close selection to farm Precision") end
 	eq(rbcStep(),true)
-	eq(#sentEvents,1)
-	eq(rbc.frame.Visible,false)
-	rbc.frame.Visible=true
-	gameApi.BuffInfo=function() return os.time(),10 end
-	eq(rbcStep(),true)
+	eq(#sentEvents,2)
 	limits.precise,limits.precisemin=nil,nil
 	task,secureCall,gameApi.RoboBearGuiClose,gameApi.BuffInfo=oldTask,oldSecure,oldClose,oldBuff
-	rbc.CanPrepare=oldPrepare
 end
 eq(sentEvents[2],"RoboBearRoundStart")
 liveRound.RoundState="Complete"
@@ -917,7 +910,7 @@ do
 	inventory,cache,getFieldAt=originalInventory,originalCache,originalField
 end
 do
-	local data={Eggs={Ticket=50,Cog=100},RoboChallenges={}}
+	local data={Eggs={Ticket=50,Cog=100},RoboChallenges={},Honeycomb={x1={y1={Type="Basic"}}}}
 	gameApi.Cache=function() return data end
 	cfg.rbc={enabled=true,buypass=true,passcooldown=10,precise=true,precisemin=5}
 	state.bees=30
@@ -962,7 +955,19 @@ do
 	eq(rbc.BuyPass(),false)
 	eq(attempts,2)
 	gameApi.BuffInfo=function() return os.time()-10,10 end
+	eq(rbc.HasPrecise(),false)
 	eq(rbc.NeedsPrecision(5),false)
+	data.Honeycomb.x2={y3={Type="Precise",Traits={"Gifted"}}}
+	eq(rbc.HasPrecise(),true)
+	eq(rbc.NeedsPrecision(5),false)
+	local nextRound, selecting=rbc.PreparationRound({Round=4,FinishedRound=4,RoundState="Menu"})
+	eq(nextRound,5)
+	eq(selecting,false)
+	nextRound,selecting=rbc.PreparationRound({Round=5,FinishedRound=4,RoundState="Menu"})
+	eq(nextRound,5)
+	eq(selecting,true)
+	eq(rbc.PreparationRound(nil),1)
+	eq(rbc.PreparationRound({Round=4,RoundState="Running"}),nil)
 	gameApi.BuffInfo=function() return os.time()-40,10 end
 	eq(rbc.NeedsPrecision(5),true)
 	eq(rbc.NeedsPrecision(4),false)
@@ -1995,7 +2000,7 @@ do
 	local oldPrepare,oldEntry = rbc.CanPrepare,rbc.EntryStatus
 	cfg={rbc={enabled=true,prepareshower=true,showerthreshold=30,showerround=4,preset="Blue",bestbluefield="Bamboo Field"},convert={}}
 	state={passivesgrid=grid}
-	gameApi.Cache=function() return {Round=4} end
+	gameApi.Cache=function() return {Round=3,FinishedRound=3,RoundState="Menu"} end
 	rbc.EntryStatus=function() return "resume" end
 	rbc.CanPrepare=function() return cfg.rbc.enabled end
 	availableFields={["Bamboo Field"]=true}
@@ -2016,24 +2021,34 @@ do
 	local s=cfg.rbc
 	s.preparescorch,s.scorchround,s.scorchthreshold=true,4,25
 	eq(rbc.ChoosePassive(s,3,grid),nil)
-	eq(rbc.ChoosePassive(s,4,grid),"shower")
+	eq(rbc.ChoosePassive(s,4,grid),"scorch")
 	s.scorchfirst=true
 	eq(rbc.ChoosePassive(s,4,grid),"scorch")
 	eq(rbc.PrepToken("scorch","2499540966"),false)
 	eq(rbc.PrepToken("shower","2499540966"),true)
 	eq(rbc.PrepToken("scorch","1442863423"),true)
 	scorch.Text.Text="2s"
-	eq(rbc.ChoosePassive(s,4,grid),"shower")
+	eq(rbc.ChoosePassive(s,4,grid),"cooldown")
 	bg.Text.Text="12s"
 	eq(rbc.ChoosePassive(s,4,grid),"cooldown")
 	scorch.Text.Text="24"
 	bg.Text.Text="15"
-	farmStep=function(o) eq(o.showerPrep,"scorch") steps+=1 scorch.Text.Text="25" end
-	rbc.PrepareShower("resume")
-	eq(steps,2)
-	rbc.PrepareShower("resume")
-	eq(steps,2)
-	eq(bg.Text.Text,"15")
+	farmStep=function(o)
+		steps+=1
+		if steps==2 then eq(o.showerPrep,"scorch") scorch.Text.Text="25"
+		else eq(o.showerPrep,"shower") bg.Text.Text="30" end
+	end
+	eq(rbc.PrepareShower("resume"),true)
+	eq(steps,3)
+	eq(rbc.PrepareShower("resume"),true)
+	eq(steps,3)
+	eq(bg.Text.Text,"30")
+	eq(rbc.PreparationReady(4),true)
+	bg.Text.Text="2s"
+	eq(rbc.PreparationReady(4),false)
+	bg.Text.Text="invalid"
+	eq(rbc.ChoosePassive(s,4,grid),"unavailable")
+	eq(rbc.PreparationReady(4),false)
 	s.preparescorch=false
 	do
 		local original=rbc.NeedsPrecision
@@ -2055,8 +2070,8 @@ do
 	end
 	bg.Text.Text="28"
 	goToField=function() cfg.rbc.enabled=false end
-	rbc.PrepareShower("resume")
-	eq(steps,2)
+	eq(rbc.PrepareShower("resume"),false)
+	eq(steps,3)
 	cfg,state,task,RunService,gameApi.Cache=oldCfg,oldState,oldTask,oldRun,oldCache
 	availableFields,reportStatus,setField,goToField,farmStep=oldFields,oldStatus,oldSet,oldGo,oldFarm
 	rbc.CanPrepare,rbc.EntryStatus=oldPrepare,oldEntry
