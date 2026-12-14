@@ -8718,7 +8718,6 @@ for n,id in planterImages do register("planter",n,id) end
 -- Standalone images verified in Studio. Client metadata can override these defaults.
 -- ImageLabel uses the texture of decal 122093858860307.
 register("button","Restore","rbxassetid://125707477959809")
-register("tab","RBC","rbxassetid://17047440768")
 for tier,id in pairs({Bronze=11783082821,Silver=11783084597,Gold=11783085716,
     Diamond=11783087177,Supreme=11783088577}) do
     register("amulet",tier.." Cog Amulet","rbxassetid://"..id)
@@ -8746,31 +8745,21 @@ if okItems and type(items)=="table" then
         end
     end
 end
--- The client catalog supplies the texture IDs. Keep missing stickers blank.
+-- StickerTypes.Image IDs from Studio. No runtime catalog lookup.
 local tabStickers = {
-    Home = "Cyan Star", Farming = "Auryn", Combat = "Tabby Scratch",
-    Quests = "Chef Hat Polar Bear", Planters = "Prismatic Mushroom",
-    Toys = "Shocked Hive Slot", RBC = "Party Robo Bear",
-    Stats = "Left Gold Swirl Fleuron", Dashboard = "Right Gold Swirl Fleuron",
-    Config = "Moai", Debug = "Prehistoric Boar",
+    Home = "rbxassetid://15529633649",
+    Farming = "rbxassetid://15742511120",
+    Combat = "rbxassetid://15460474326",
+    Quests = "rbxassetid://15460484053",
+    Planters = "rbxassetid://15742510461",
+    Toys = "rbxassetid://15482490715",
+    RBC = "rbxassetid://17047440768",
+    Stats = "rbxassetid://15460478724",
+    Dashboard = "rbxassetid://15460476313",
+    Config = "rbxassetid://15460478123",
+    Debug = "rbxassetid://15482935014",
 }
-pcall(function()
-    local function normalize(name)
-        return (tostring(name):lower():gsub("[^a-z]", ""):gsub("sticker$", ""))
-    end
-    local tabs = {prismaticpuffshroom = "Planters"}
-    for tab, name in pairs(tabStickers) do tabs[normalize(name)] = tab end
-    local stickers = secureCall(require(ReplicatedStorage.Stickers.StickerTypes).GetTypes)
-    for id, entry in pairs(stickers) do
-        if type(entry) == "table" then
-            local tab = tabs[normalize(id)] or tabs[normalize(entry.DisplayName)] or tabs[normalize(entry.Name)]
-            if tab then register("tab", tab, iconOf(entry)) end
-        end
-    end
-end)
-for tab, name in pairs(tabStickers) do
-    if not manifest["tab/" .. tab] then warn("[KartaUI] Missing sticker: " .. name) end
-end
+for tab, image in pairs(tabStickers) do register("tab", tab, image) end
 pcall(function()
     local amulets=require(ReplicatedStorage.Amulets)
     if type(amulets.GetTypes)~="function" then return end
