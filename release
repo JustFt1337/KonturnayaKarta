@@ -1150,6 +1150,73 @@ function Profiles.confirmation()
 		return false
 	end
 end
+-- False is also the empty selection for legacy dropdowns and editors.
+local selections = {}
+for key in string.gmatch([[
+	patternblacklist guidingfieldblacklist prioritytokens dupedtokens badgebl claim2 allowedplanters
+	rjbl gummybeacon3 partymobsbl2 allowed allowedBlue allowedRed allowedWhite fieldsblacklist required
+	instantType dmwhitelist wlstingers wlstarsaw rares mutas3 beetypes rjbeetypes rjrarity blacklist
+	custompatterns followfieldblacklist bqbuyconf bqdelconf blacklistedfields swirledwaxp causticwaxp
+	priorityfields buydrives usedrives driverules upgrades materials rarity3 intwhitelist route
+	windsblacklist materials2 stackselect discardselect printereggs nectars treats
+]], "%S+") do selections[key] = true end
+local optional = {
+	bestbluefield = "string", bestredfield = "string", bestwhitefield = "string",
+	farmposition = "string", oldtool = "string", lastfield = "string",
+	lastcycle = "number", started = "number", ["hive.bee"] = "string", ["sprouts.amount"] = "number",
+}
+local limits = { ["hive.amount"] = {1, 200}, ["misc.dapperslots"] = {1, 5} }
+
+local function inspect(schema, values, path, depth)
+	if depth > 32 then return "Profile nesting exceeds 32 levels" end
+	for key, value in pairs(values) do
+		local id = if path == "" then tostring(key) else path .. "." .. tostring(key)
+		local default = schema[key]
+		local kind = type(value)
+		if depth == 0 and (type(key) ~= "string" or kind ~= "table") then
+			return "Invalid section: " .. id
+		end
+		if default ~= nil and type(default) ~= kind then
+			local legacy = default == false and (kind == (optional[id] or optional[key])
+				or kind == "table" and (selections[key] or path == "amulet"))
+			if not legacy then return "Invalid type: " .. id end
+		end
+		if kind == "number" then
+			local range = limits[id]
+			if value ~= value or math.abs(value) == math.huge or range and (value < range[1] or value > range[2]) then
+				return "Outside limits: " .. id
+			end
+		elseif kind == "table" then
+			local err = inspect(if type(default) == "table" then default else {}, value, id, depth + 1)
+			if err then return err end
+		end
+	end
+end
+
+function Profiles.validate(schema, values)
+	if type(values) ~= "table" or not next(values) then return false, "Expected a profile object" end
+	local err = inspect(schema, values, "", 0)
+	if err then return false, err end
+	for section in pairs(values) do
+		if schema[section] then return true end
+	end
+	return false, "No known sections"
+end
+
+function Profiles.decode(schema, decode, raw)
+	if type(raw) ~= "string" or not raw:match("^%s*{") then return nil, "Expected JSON object" end
+	local ok, values = pcall(decode, raw)
+	if not ok then return nil, "Invalid JSON" end
+	local valid, err = Profiles.validate(schema, values)
+	if not valid then return nil, err end
+	return values
+end
+
+function Profiles.read(schema, read, decode, name)
+	local ok, raw = pcall(read, "atlas/" .. name .. ".json")
+	if not ok then return nil, "Cannot read file" end
+	return Profiles.decode(schema, decode, raw)
+end
 -- END PROFILE DATA
 
 local function saveConfig(cacheOnly)
@@ -67245,36 +67312,42 @@ end
 
 writefile("atlas/default.json", HttpService:JSONEncode(cfg))
 
-if isfile("atlas-" .. localPlayer.Name .. ".json") then
-	local lastConfigName = readfile("atlas-" .. localPlayer.Name .. ".json")
-
-	if isfile("atlas/" .. lastConfigName) then
-		local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("atlas/" .. lastConfigName))
-
-		if not ok then
-			warn(result)
-			ui.Notify("Config Error", "Failed to load config")
-		else
-			state.config = string.gsub(lastConfigName, ".json", "")
-			ui.Import(cfg, result)
-		end
+Profiles.defaults = deepCopy(cfg)
+function Profiles.json(raw)
+	return HttpService:JSONDecode(raw)
+end
+function Profiles.load(name)
+	local values, err = Profiles.read(Profiles.defaults, readfile, Profiles.json, name)
+	if not values then
+		ui.Notify("Config Error", name .. " · " .. err)
 	end
+	return values
 end
 
-if not state.config then
-	state.config = "Preset 1"
-
-	if not isfile("atlas/Preset 1.json") then
-		saveConfig()
+do
+	local pointer = "atlas-" .. localPlayer.Name .. ".json"
+	local name
+	if isfile(pointer) then
+		local ok, file = pcall(readfile, pointer)
+		if ok and type(file) == "string" then name = Profiles.name("atlas/" .. file) end
+		if not name then ui.Notify("Config Error", "Invalid autoload file") end
+	end
+	name = name or "Preset 1"
+	local values
+	if isfile("atlas/" .. name .. ".json") then
+		values = Profiles.load(name)
+	elseif name ~= "Preset 1" then
+		ui.Notify("Config Error", name .. " not found")
+		name = "Preset 1"
+		if isfile("atlas/Preset 1.json") then values = Profiles.load(name) end
+	end
+	if values then
+		ui.Import(cfg, values)
+		state.config = name
 	else
-		local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("atlas/Preset 1.json"))
-
-		if not ok then
-			warn(result)
-			ui.Notify("Config Error", "Failed to load config")
-		else
-			ui.Import(cfg, result)
-		end
+		-- Never let subsequent autosaves overwrite an unreadable profile.
+		state.config = Profiles.name("atlas/" .. Profiles.nextFile(isfile))
+		saveConfig()
 	end
 end
 
@@ -69994,14 +70067,11 @@ which bees and get all 3 targets if
 					if not isfile("atlas/" .. config2 .. ".json") then
 						ui.Notify("Config", "Config not found")
 					else
-						local ok, result = pcall(HttpService.JSONDecode, HttpService, readfile("atlas/" .. config2 .. ".json"))
-
-						if not ok then
-							warn(result)
-							ui.Notify("Config Error", "Failed to load config")
-						else
+						local result = Profiles.load(config2)
+						if result then
 							result.webhook = {}
 							result.detected = {}
+							result.toys = result.toys or {}
 							result.toys.stackselect = false
 							result.toys.discardselect = false
 							setclipboard(HttpService:JSONEncode(result))
@@ -70032,7 +70102,7 @@ which bees and get all 3 targets if
 				Settings.AddButton("Load Config", function()
 					if not isfile("atlas/" .. config2 .. ".json") then
 						ui.Notify("Config", "Config not found")
-					else
+					elseif Profiles.load(config2) then
 						writefile("atlas-" .. localPlayer.Name .. ".json", config2 .. ".json")
 						task.wait(0.1)
 						loadstring(game:HttpGet("https://raw.githubusercontent.com/JustFt1337/KonturnayaKarta/main/testrealm-v2"))()
@@ -70064,11 +70134,9 @@ which bees and get all 3 targets if
 					if configJson == "" or not string.find(configJson, "{") or not string.find(configJson, "}") then
 						ui.Notify("Config", "Invalid config data")
 					else
-						local ok, result = pcall(HttpService.JSONDecode, HttpService, configJson)
-
-						if not ok then
-							warn(result)
-							ui.Notify("Config Error", "Failed to import config")
+						local result, err = Profiles.decode(Profiles.defaults, Profiles.json, configJson)
+						if not result then
+							ui.Notify("Config Error", err)
 							return
 						end
 
@@ -70079,12 +70147,11 @@ which bees and get all 3 targets if
 
 						if result.toys then
 							result.toys.stackselect = nil
-						end
-
-						if result.toys then
 							result.toys.discardselect = nil
 						end
 
+						local valid, reason = Profiles.validate(Profiles.defaults, result)
+						if not valid then ui.Notify("Config Error", reason) return end
 						writefile("atlas/" .. fileName, HttpService:JSONEncode(result))
 						local baseName = Profiles.name("atlas/" .. fileName)
 						configDropdown.Add(baseName)
@@ -70105,11 +70172,9 @@ which bees and get all 3 targets if
 						return
 					end
 
-					local ok, result = pcall(HttpService.JSONDecode, HttpService, configJson)
-
-					if not ok then
-						warn(result)
-						ui.Notify("Config Error", "Failed to decode built-in config " .. configName)
+					local result, err = Profiles.decode(Profiles.defaults, Profiles.json, configJson)
+					if not result then
+						ui.Notify("Config Error", configName .. " · " .. err)
 						return
 					end
 

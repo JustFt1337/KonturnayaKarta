@@ -18,3 +18,17 @@ assert(confirm("B",2) and not confirm("B",3))
 confirm()
 assert(not confirm("B",4) and not confirm("B",9))
 print("Profile selection OK")
+
+local schema = {misc = {anonymous = false, dapperslots = 5}, toys = {route = false}, rbc = {beepriorities = {}}}
+local function decode(t) return Profiles.decode(schema, function() return t end, "{}") end
+for _, bad in {false, {}, {{misc = {}}}, {unknown = {}}, {misc = 1},
+	{misc = {anonymous = true}, toys = "bad"}, {misc = {dapperslots = 6}},
+	{misc = {anonymous = "false"}}, {rbc = {beepriorities = {x = math.huge}}}} do
+	assert(not decode(bad))
+end
+assert(not Profiles.decode(schema, error, "{"))
+assert(not Profiles.read(schema, error, error, "broken"))
+assert(not Profiles.decode(schema, function() return schema end, "[]"))
+assert(decode({misc = {anonymous = false}, toys = {route = {"a"}}}))
+assert(not schema.misc.anonymous and schema.toys.route == false)
+print("Profile validation OK")
