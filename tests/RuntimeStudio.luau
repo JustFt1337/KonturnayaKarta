@@ -1,4 +1,27 @@
 -- Run only in an empty Studio Play session. No application bootstrap or network.
+local function checkThreads()
+    local threads={list={}}
+    -- INSERT THREAD MANAGER
+    local hb=game:GetService("RunService").Heartbeat
+    local started,finished,late=0,0,0
+    local function waitFrame()
+        started+=1
+        hb:Wait()
+        finished+=1
+    end
+    for i=1,100 do threads:Add("same",waitFrame) end
+    hb:Wait()
+    hb:Wait()
+    assert(started==100 and finished==1 and not threads:Get("same"))
+    threads:Add("stop",waitFrame)
+    threads:Add(1,waitFrame)
+    threads:CancelAll()
+    threads:Add("late",function() late+=1 end)
+    hb:Wait()
+    hb:Wait()
+    assert(started==102 and finished==1 and late==0 and not next(threads.list))
+    return {started=started,finished=finished,late=late}
+end
 local function smoke()
 local hb=game:GetService("RunService").Heartbeat
 local count, launches, writes, frames=0,0,0,0
@@ -67,4 +90,4 @@ end
 local result=smoke()
 assert(result.starts==1 and result.writes==1 and result.samples>0)
 assert(result.remaining==0 and result.stale==0 and result.expired)
-return {smoke=result,comparison=compare()}
+return {threads=checkThreads(),smoke=result,comparison=compare()}

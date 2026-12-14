@@ -19,7 +19,9 @@ for module in ("Diagnostics", "Registry", "Lifecycle", "Scheduler"):
     if module == "Registry":
         prefix += "local Registry = (function()\n" + code + "\nend)()\n"
 if "--studio" in sys.argv[1:]:
-    print(prefix + body + "\n" + (root / "tests/RuntimeStudio.luau").read_text(encoding="utf-8"))
+    studio = (root / "tests/RuntimeStudio.luau").read_text(encoding="utf-8")
+    manager = source[source.index("threads.Add = function"):source.index("connections.Add = function")]
+    print(prefix + body + "\n" + studio.replace("-- INSERT THREAD MANAGER", manager))
     sys.exit(0)
 for section in ("BINDING", "DEBUG"):
     code = source.split(f"-- BEGIN SERVICE {section}\n", 1)[1].split(f"-- END SERVICE {section}", 1)[0]
