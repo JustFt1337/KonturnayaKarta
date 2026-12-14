@@ -1774,6 +1774,13 @@ local function combatScenario(round, mode)
 			if mode=="missing" or mode=="invalid" then data["Defeat Monsters"]=6 end
 			if mode=="change" then live.Round+=1 end
 			if mode=="disable" then cfg.rbc.enabled=false end
+			if mode=="restart" then
+				cfg.rbc.enabled=false
+				cfg.beesmas={roboparty=true}
+				watchRbcMobs(false)
+				cfg.rbc.enabled=true
+				watchRbcMobs(true)
+			end
 			if mode=="stale" then data["Defeat Monsters"]=8 end
 		end
 		if tick==3 and mode=="late" then connections.rbcmobs(mob) end
@@ -1786,7 +1793,7 @@ local function combatScenario(round, mode)
 	eq(fields,targets)
 	eq(conversions,if mode=="convert" then 1 else 0)
 	eq(warnings,if mode=="late" then 1 else 0)
-	if mode=="change" or mode=="disable" or mode=="travel" then
+	if mode=="change" or mode=="disable" or mode=="restart" or mode=="travel" then
 		eq(ok,false)
 		eq(result,"return")
 	else
@@ -1800,7 +1807,7 @@ local function combatScenario(round, mode)
 	eq(tracked.cogs[mob],nil)
 end
 for _,round in ipairs({7,10,20}) do
-	for _,mode in ipairs({"active","done","missing","invalid","stale","change","disable","late","mixed","convert","travel"}) do
+	for _,mode in ipairs({"active","done","missing","invalid","stale","change","disable","restart","late","mixed","convert","travel"}) do
 		combatScenario(round,mode)
 	end
 end
