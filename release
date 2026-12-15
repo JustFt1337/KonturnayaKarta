@@ -53133,6 +53133,10 @@ do
 				local bestPoint, bestCount, bestDistance
 				for x = position.X-halfX, position.X+halfX, 3 do
 					for z = position.Z-halfZ, position.Z+halfZ, 3 do
+						if opts.range and opts.origin then
+							local dx,dz = opts.origin.X-x,opts.origin.Z-z
+							if dx*dx+dz*dz > opts.range*opts.range then continue end
+						end
 						local count, distance = 0, 0
 						for _, p in ipairs(points) do
 							local dx, dz = p.X-x, p.Z-z
@@ -53564,20 +53568,24 @@ do
 				if opts.showerPrep then return end
 			end
 			local autofarm = cfg.autofarm
-			local lineupReady = not opts.loot and autofarm.autoxflame and state.passivesgrid
-				and not (opts.rbc or opts.nowait or opts.avoid or opts.petals
-				or opts.dupedtokens or opts.ignorefield or opts.range or opts.origin)
+			-- A user field position is a movement bound, not a separate job.
+			-- Keep explicit quest/loot ranges isolated and never recenter a side.
 			local free = not (opts.rbc or opts.rbcPrep or opts.precisionPrep or opts.showerPrep or opts.nowait
-				or opts.avoid or opts.petals or opts.dupedtokens or opts.ignorefield or opts.range or opts.origin
-				or opts.loot)
+				or opts.avoid or opts.petals or opts.dupedtokens or opts.ignorefield or opts.loot
+				or (opts.range or opts.origin) and not opts.fieldPosition)
+			local lineupReady = free and autofarm.autoxflame and state.passivesgrid
+				and (not opts.fieldPosition or opts.fieldPosition == "Center")
 			local range = lineupReady and state.lineupRange(autofarm,state.passivesgrid,buffs["Scorching Star Aura"])
 			if range then
-				opts.origin,opts.range,opts.xflame = position,range,true
+				opts.origin,opts.range,opts.xflame = position,math.min(range,opts.range or range),true
 			end
 			local window = autofarm.autoxflame and state.xflameActive and state.xflameActive()
 			if free and (window or range) then
 				local kind,item = state.precisionMaintainTarget(opts)
 				if kind then return kind,item end
+			end
+			if window and state.farmTrace then
+				state.farmCount(free and "X-Flame eligible" or "X-Flame constrained")
 			end
 			if free and window then
 				local kind,item = state.xflameTarget(opts)
@@ -67013,6 +67021,7 @@ end
 						end
 
 						options.origin = origin
+						options.fieldPosition = farmposition or "Center"
 						options.range = 40
 						farmStep(options)
 					end

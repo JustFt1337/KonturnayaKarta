@@ -47,6 +47,8 @@ do
  local pickTarget,collectTarget,farmStep,collectObject
  ${section("-- BEGIN FARM TRACE","-- BEGIN TOKEN INDEX")}
  ${section("-- BEGIN FARM ENGINE","collectObject = function(")}
+ local walked
+ local function walkTo(point) walked=point end
  local heartbeat
  local RunService={Heartbeat={Wait=function() now+=0.1 if heartbeat then heartbeat() end return true end}}
  ${section("local function walkOnto(targetObject", "local function collectToken(token,options)")}
@@ -81,6 +83,35 @@ do
  af.scorchingscore=50
  state.observeLocalFX("X-Flame",{Action="Use"})
  expect("X-Flame")
+ -- Enter through the actual Farm Near Position branch and drive a complete pass.
+ local function positionPass(side)
+  local autofarm,options=af,{ignoreflower=true}
+  local function getRootPart() return {Position=position} end
+  af.farmposenabled,af.farmposition=true,side
+  walked=nil
+  ${section("if not autofarm.farmposenabled then","\n\t\t\t\telse\n\t\t\t\t\twalkPattern()")}
+  return options
+ end
+ tracked.dupedsmiley=views.smiley
+ local centered=positionPass("Center")
+ assert(walked and state.targetStage=="X-Flame","Center suppressed the active X-Flame window")
+ assert(centered.range==40 and not centered.xflame,"pass mutated caller")
+ expect("Duped Smiley",{range=40,origin=position})
+ expect(nil,{loot=true,fieldPosition="Center",range=40,origin=position})
+ for _,side in ipairs({"Left","Right"}) do
+  local options=positionPass(side)
+  assert(walked and (options.origin-walked).magnitude<=40)
+ end
+ state.clearAbilityWindows()
+ heartbeat=function() views.smiley[12]=nil end
+ centered=positionPass("Center")
+ heartbeat=nil
+ views.smiley[12]=smile
+ centered.stepOwned=true
+ expect("Duped Smiley",centered)
+ assert(centered.xflame and centered.range==30,"no center line-up")
+ af.farmposenabled=false
+ state.observeLocalFX("X-Flame",{Action="Use"})
  aura.Text="50"
  expect("X-Flame")
  aura.Text="51"
