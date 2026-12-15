@@ -94,6 +94,14 @@ af.precisemin = 30
 assert(not state.canUsePreciseMark({}, af, bar))
 bar.Percent.Size.Y.Scale = 0.51
 assert(state.canUsePreciseMark({}, af, bar))
+bar.Percent.Size.Y.Scale = 1.01
+assert(not state.canUsePreciseMark({}, af, bar))
+bar.Percent.Size.Y.Scale = 0.3333333432674408
+assert(not state.canUsePreciseMark({}, {farmprecisemark=true,precisemin=20}, bar))
+bar.Percent.Size.Y.Scale = 0.34
+assert(state.canUsePreciseMark({}, {farmprecisemark=true,precisemin=20}, bar))
+bar.Percent.Size.Y.Scale = 1
+assert(not state.canUsePreciseMark({}, {farmprecisemark=true,precisemin=60}, bar))
 bar.Text.Text = "x9"
 assert(not state.canUsePreciseMark({}, af, bar))
 
@@ -706,6 +714,28 @@ do
 		assert(pickTarget({}) == "Precise")
 		take(workspace.Particles,mark)
 		tracked.precise[mark]=nil
+		do
+			state.precise = true
+			af.farmprecisemark = true
+			bar.Text.Text, buffs.Precision = "x10",bar
+			local function target(id, purple)
+				return {Name=true,ID=id,Mark=purple,Position=point(id,A)}
+			end
+			tracked.precise2 = {target(1,true),target(2,false),target(3,true)}
+			tracked.precisegroup = {11,11,22}
+			assert(pickTarget({}) ~= "Precise2Purple")
+			tracked.precisegroup[3] = 11
+			tracked.precise2[3].Mark = false
+			assert(pickTarget({}) == "Precise2Purple")
+			tracked.precise2[2].Touched = true
+			assert(pickTarget({}) == "Precise2All")
+			tracked.precise2[2],tracked.precise2[3] = nil,nil
+			assert(pickTarget({precisionPrep=true,nowait=true}) == "Precise2")
+			buffs.Precision = nil
+			assert(pickTarget({}) == "Precise2")
+			state.precise,af.farmprecisemark = nil,false
+			tracked.precise2,tracked.precisegroup = {},{}
+		end
 		af.farmprecise,af.farmshowers = false,false
 		local combo = {Name=true,Points=5,Position=point(5,A)}
 		tracked.combococonuts[combo]=true

@@ -285,7 +285,11 @@ do
 	local precisionFull = buffChild("rbxassetid://8172818074", "x5", "255,228,81")
 	grid.ChildAdded:fire(precisionFull)
 	assert(buffs.Precision and buffs.Precision.Text == precisionFull.BG.Text, "full table buff")
+	local refreshed = buffChild("rbxassetid://8172818074", "x10", "255,228,81")
+	grid.ChildAdded:fire(refreshed)
 	grid.ChildRemoved:fire(precisionFull)
+	assert(buffs.Precision.Text == refreshed.BG.Text)
+	grid.ChildRemoved:fire(refreshed)
 	assert(buffs.Precision == nil, "table buff removal")
 	print("Unknown, normalized and removed buff icons OK")
 end

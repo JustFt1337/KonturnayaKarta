@@ -46793,7 +46793,7 @@ do
 						buffs.Graph.babylove = child.BG.Text
 					elseif iconId == "8172818074" then
 						if text and bar then
-							buffs.Precision = { Text = text, Percent = bar }
+							buffs.Precision = { Text = text, Percent = bar, Tile = child }
 							buffs.Graph.precision = text
 						end
 					elseif iconId == "15460474729" then
@@ -46863,8 +46863,10 @@ do
 						buffs["Pop Star Aura"] = nil
 						buffs.Graph.popstar = nil
 					elseif iconId == "5101329167" then
-						buffs["Scorching Star Aura"] = nil
-						buffs.Graph.scorchingstar = nil
+						if buffs["Scorching Star Aura"] == text then
+							buffs["Scorching Star Aura"] = nil
+							buffs.Graph.scorchingstar = nil
+						end
 					elseif iconId == "5101329457" then
 						buffs["Gummy Star Aura"] = nil
 						buffs.Graph.gummystar = nil
@@ -46872,8 +46874,10 @@ do
 						buffs.BabyLove = nil
 						buffs.Graph.babylove = nil
 					elseif iconId == "8172818074" then
-						buffs.Precision = nil
-						buffs.Graph.precision = nil
+						if buffs.Precision and buffs.Precision.Tile == child then
+							buffs.Precision = nil
+							buffs.Graph.precision = nil
+						end
 					elseif iconId == "15460474729" then
 						buffs.PuffBlessing = nil
 					elseif iconId == "6299503651" then
@@ -46947,7 +46951,7 @@ do
 						buffs.Graph.babylove = child.BG.Text
 					elseif iconId == "8172818074" then
 						if text and bar then
-							buffs.Precision = { Text = text, Percent = bar }
+							buffs.Precision = { Text = text, Percent = bar, Tile = child }
 							buffs.Graph.precision = text
 						end
 					elseif iconId == "15460474729" then
@@ -48360,20 +48364,18 @@ do
 					end
 				end
 			else
-				tracked.precise2[effectData.ID] = { Name = true, ID = effectData.ID, Position = effectData.Pos, Mark = effectData.Mark }
-				tracked.precisegroup[effectData.ID] = effectData.FEID
+				local id = effectData.ID
+				local entry = { Name = true, ID = id, Position = effectData.Pos, Mark = effectData.Mark }
+				tracked.precise2[id] = entry
+				tracked.precisegroup[id] = effectData.FEID
 				threadCount += 1
 
 				threads:Launch(threadCount, 2.5, function()
-					if tracked then
-						tracked.precise2[effectData.ID] = nil
-						tracked.precisegroup[effectData.ID] = nil
+					if tracked and tracked.precise2[id] == entry then
+						tracked.precise2[id] = nil
+						tracked.precisegroup[id] = nil
 					end
 				end)
-
-				if not legacySuppression then
-					return true
-				end
 			end
 		end,
 		ClientCall = function(callName, callArg)
@@ -51531,10 +51533,14 @@ do
 			if opts.precisionPrep or not autofarm.farmprecisemark or not precision or not precision.Text or not precision.Percent or precision.Text.Text ~= "x10" then
 				return false
 			end
-			-- 60 is the UI normalization scale, not a measured buff duration.
-			-- RBC keeps the legacy half-bar comparison.
-			local minimum = (opts.rbc or opts.rbcPrep) and 30 or math.clamp(tonumber(autofarm.precisemin) or 30, 0, 60)
-			return precision.Percent.Size.Y.Scale * 60 > minimum
+			-- Allow for float32 rounding on the 60s bar (at most 60 * 2^-25 seconds).
+			local scale = precision.Percent.Size.Y.Scale
+			if opts.rbc or opts.rbcPrep then return scale > 0.5 end
+			if precision.Tile and (precision.Tile.Parent ~= state.boostsgrid
+				or not precision.Text:IsDescendantOf(precision.Tile)
+				or not precision.Percent:IsDescendantOf(precision.Tile)) then return false end
+			local minimum = math.clamp(tonumber(autofarm.precisemin) or 30, 0, 60)
+			return scale >= 0 and scale <= 1 and scale * 60 > minimum + 0.000002
 		end
 -- END FARM PRECISION
 		-- BEGIN TOKEN INDEX
@@ -51851,7 +51857,7 @@ do
 				local scorchingStarAura = autofarm.autoscorchingstar and buffs["Scorching Star Aura"]
 				local standInPrecise = not opts.precisionPrep and cfg.convert.standInPrecise and localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100 >= cfg.convert.standInPreciseAt
 				local precision, preciseMarkActive, preciseMarkCount, name, isPurpleMark, preciseKind, preciseDistance
-				local precise2Kind, ownGroup, otherMark, sameGroupMark, precise2Distance
+				local precise2Kind, precise2Distance
 				if opts.precisionPrep or not (not standInPrecise and not autofarm.farmprecise and not autofarm.farmprecisemark) then
 					precision = buffs.Precision
 					preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)
@@ -51897,60 +51903,47 @@ do
 							end
 						end
 					else
-						for k, preciseMark in pairs(tracked.precise2) do
+						-- Finish avoidance before evaluating paths, independent of pairs order.
+						local purple = preciseMarkActive and not scorchingStarAura and not standInPrecise
+						local groups = {}
+						if purple then
+							for id, item in pairs(tracked.precise2) do
+								local key = tracked.precisegroup[id]
+								if key ~= nil then
+									local group = groups[key] or {count=0}
+									groups[key] = group
+									group.count += 1
+									if item.Touched and not item.Mark then group.collect = true end
+								end
+							end
+							for id, item in pairs(tracked.precise2) do
+								local group = groups[tracked.precisegroup[id]]
+								if not item.Touched and not touchedMarks[item] and not (group and
+									(group.collect or item.Mark and group.count == 3)) then
+									opts.avoid = opts.avoid or {}
+									opts.avoid[item] = 7
+								end
+							end
+						end
+						for id, item in pairs(tracked.precise2) do
 							preciseCount += 1
-
-							if not preciseMark.Touched and not touchedMarks[preciseMark] then
-								precise2Kind = standInPrecise and "Precise2Convert" or preciseMark.Mark and preciseMarkActive and not scorchingStarAura and "Precise2Purple" or (not preciseMarkActive or scorchingStarAura) and "Precise2"
-
-								if precise2Kind ~= "Precise2Convert" then
-									ownGroup = tracked.precisegroup[k]
-
-									for k2, groupValue in pairs(tracked.precisegroup) do
-										if ownGroup ~= groupValue then
-											if not (not preciseMarkActive or scorchingStarAura) then
-												otherMark = tracked.precise2[k2]
-
-												if not (not otherMark or not (not otherMark.Mark and not otherMark.Touched and not touchedMarks[otherMark])) then
-													if not opts.avoid then
-														opts.avoid = {}
-													end
-
-													opts.avoid[otherMark] = 7
-												end
-											end
-										else
-											sameGroupMark = tracked.precise2[k2]
-
-											if not (not sameGroupMark or not (not sameGroupMark.Mark and sameGroupMark.Touched)) then
-												precise2Kind = "Precise2All"
-											end
-										end
-									end
-								end
-
-								if (not precise2Kind or precise2Kind == "Precise2") and not preciseMark.Mark and not (not preciseMarkActive or scorchingStarAura) then
-									if not opts.avoid then
-										opts.avoid = {}
-									end
-
-									opts.avoid[preciseMark] = 7
-								end
-
-								if precise2Kind then
-									if not ((not opts.ignorefield or getFieldAt(preciseMark.Position)) and not (not opts.ignorefield and getFieldAt(preciseMark.Position) == currentField) or not (not opts.avoid or not isPathClear(preciseMark.Position, opts.avoid))) then
-										precise2Distance = distanceTo(preciseMark.Position, true)
-
-										if not bestPrecise or precise2Distance < bestPrecise.d then
-											bestPrecise = { name = precise2Kind, d = precise2Distance, v = preciseMark }
-										end
-									end
+							if item.Touched or touchedMarks[item] then continue end
+							local group = groups[tracked.precisegroup[id]]
+							precise2Kind = standInPrecise and "Precise2Convert"
+								or not purple and "Precise2"
+								or group and group.collect and "Precise2All"
+								or group and group.count == 3 and item.Mark and "Precise2Purple"
+							if precise2Kind and eligible(opts,item.Position) then
+								precise2Distance = distanceTo(item.Position,true)
+								if not bestPrecise or precise2Distance < bestPrecise.d then
+									bestPrecise = {name=precise2Kind,d=precise2Distance,v=item}
 								end
 							end
 						end
 					end
 				end
-				if bestPrecise and (bestPrecise.name == "Precise" or preciseCount > 2) then
+				if bestPrecise and (bestPrecise.name == "Precise" or bestPrecise.name == "Precise2"
+					or bestPrecise.name == "Precise2All" or preciseCount > 2) then
 					return bestPrecise.name,bestPrecise.v
 				end
 			end
