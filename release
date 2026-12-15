@@ -1707,6 +1707,12 @@ local K = (function()
 	local function check(file,raw)
 		local data = decode(raw)
 		if file:find("^KK/configs/") then unpackProfile(data) end
+		if file:find("^KK/accounts/") then
+			-- An empty Luau table may round-trip as [] or {}.
+			for key in pairs(data) do assert(type(key) == "string","Invalid account record") end
+			assert(data.profile == nil or valid(data.profile),"Invalid account profile")
+			assert(data.key == nil or type(data.key) == "string","Invalid account key")
+		end
 		return data
 	end
 	local function verified(file,raw)
@@ -1733,9 +1739,11 @@ local K = (function()
 			local ok,data = pcall(check,file,raw)
 			if ok then return data end
 		end
+		local foundBackup = false
 		for i=1,3 do
 			local copy = backup(file,i)
 			if isfile(copy) then
+				foundBackup = true
 				local raw = readfile(copy)
 				local ok,data = pcall(check,file,raw)
 				if ok then
@@ -1744,7 +1752,7 @@ local K = (function()
 				end
 			end
 		end
-		if restore or isfile(file) then error("No valid copy of "..file) end
+		if restore or isfile(file) or (foundBackup and file:find("^KK/accounts/")) then error("No valid copy of "..file) end
 	end
 	local function equivalent(a,b)
 		if a == b then return true end
@@ -1753,7 +1761,9 @@ local K = (function()
 		for k in pairs(b) do if a[k] == nil then return false end end
 		return true
 	end
+	local accountReadable = false
 	local function write(file,data)
+		if file:find("^KK/accounts/") then assert(accountReadable,"Account unavailable. Write blocked.") end
 		local raw = encode(data)
 		check(file,raw)
 		local old
@@ -1763,6 +1773,7 @@ local K = (function()
 			local ok,parsed = pcall(check,file,old)
 			if ok and equivalent(parsed,data) then return end
 			if ok then archive(file,old)
+			elseif file:find("^KK/accounts/") then error("Invalid account. Original file preserved.")
 			elseif file:find("^KK/configs/") then error("Invalid profile. Restore a backup first.") end
 		end
 		local ok,err = pcall(verified,file,raw)
@@ -1862,8 +1873,15 @@ local K = (function()
 		end
 		K.prefs = get(settings)
 		if not isfile(settings) then write(settings,K.prefs) end
-		K.account = get(account)
-		if not isfile(account) then write(account,K.account) end
+		-- Keep account writes locked if startup could not read the record.
+		local ok,record = pcall(read,account)
+		accountReadable = ok
+		if ok then
+			K.account = record or {}
+			if not isfile(account) then write(account,K.account) end
+		else
+			report(record)
+		end
 		local name = K.account.profile
 		if not valid(name) then name = "Preset 1" end
 		if not isfile(profile(name)) and not isfile(backup(profile(name),1)) then
