@@ -1,7 +1,6 @@
 """Exercise only the pure data block. Never run release."""
 from pathlib import Path
 import json
-import re
 import subprocess
 import sys
 import tempfile
@@ -24,11 +23,11 @@ def literal(value):
     return json.dumps(value, ensure_ascii=False)
 
 defaults = "local cfg = {" + source.split("local cfg = {", 1)[1].split("local cache = {}", 1)[0]
-presets = re.findall(r'^\s*\["[^"]+"\] = \[\[(\{.*?\})\]\]', source, re.M)
+presets = json.loads((root / "tests/fixtures/legacy-presets.json").read_text(encoding="utf-8"))
 assert len(presets) >= 12
-cases = "\n".join("assert(Profiles.validate(cfg," + literal(json.loads(raw)) + "))" for raw in presets)
+cases = "\n".join("assert(Profiles.validate(cfg," + literal(raw) + "))" for raw in presets.values())
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "profiles.luau"
     path.write_text(body + "\nlocal Settings = (function()\n" + settings + "\nend)()\n" + spec_views + spec + "\n" + defaults + cases, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
-    print(len(presets), "built-in presets OK")
+    print(len(presets), "legacy profile fixtures OK")
