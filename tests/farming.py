@@ -76,3 +76,6 @@ with tempfile.TemporaryDirectory() as tmp:
         spec = spec.replace("-- INSERT FLAME", section("FLAME REFRESH"))
         path.write_text(spec.replace("-- INSERT RELEASE", section(name.upper())))
         subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
+
+subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau",
+                str(root / "tests/PuffForecastResearch.luau")], check=True, timeout=10)
