@@ -391,6 +391,46 @@ local fresh = node("new flower",flowers,"MeshPart")
 assert(fresh.LocalTransparencyModifier==1 and c.snapshot().scans==scans)
 toggle("flowers",false)
 for _, flower in ipairs(flowers.children) do assert(flower.LocalTransparencyModifier==0) end
+-- Profile switching: cfg is replaced, then K.refresh sync and the ordinary
+-- control Sync calls are the only operations K.switch performs for Anti Lag.
+do
+	reset()
+	local function applyProfile(values)
+		table.clear(cfg.antilag)
+		for k,v in pairs(values) do cfg.antilag[k]=v end
+		K.refresh[1]()
+		for _,h in pairs(entries) do if h.Sync then h.Sync() end end
+	end
+	local bright = { tokens=true, bees=true, players=true, main=true }
+	local textures = { textures=true, flowers=true }
+	applyProfile(bright)
+	local brightConnections = connections
+	assert(targets.tokens.LocalTransparencyModifier==1 and targets.bees.LocalTransparencyModifier==1,"profile tokens/bees")
+	assert(body.LocalTransparencyModifier==1,"profile players")
+	assert(not light.GlobalShadows and light.Brightness==0 and water.WaterWaveSize==0 and quality.QualityLevel==1,"profile main")
+	assert(c.snapshot().errors==0,"profile bright errors")
+	applyProfile(bright)
+	assert(connections==brightConnections and c.snapshot().errors==0,"profile bright repeat")
+	applyProfile(textures)
+	local textureConnections = connections
+	assert(targets.tokens.LocalTransparencyModifier==0 and targets.bees.LocalTransparencyModifier==0,"profile restore targets")
+	assert(body.LocalTransparencyModifier==0,"profile restore players")
+	assert(light.GlobalShadows and light.Brightness==3 and water.WaterWaveSize==1 and quality.QualityLevel==7,"profile restore main")
+	assert(not mesh.CastShadow and targets.flowers.LocalTransparencyModifier==1,"profile textures/flowers")
+	assert(c.snapshot().errors==0,"profile textures errors")
+	local cheap = { bees=true }
+	applyProfile(cheap)
+	local cheapConnections = connections
+	for i=1,50 do
+		applyProfile(i%2==0 and bright or cheap)
+		assert(targets.bees.LocalTransparencyModifier==1,"cycle bees "..i)
+		assert((targets.tokens.LocalTransparencyModifier==1) == (i%2==0),"cycle tokens "..i)
+		assert((body.LocalTransparencyModifier==1) == (i%2==0),"cycle players "..i)
+		assert(connections==(i%2==0 and brightConnections or cheapConnections),"cycle connections "..i)
+		assert(c.snapshot().errors==0,"cycle errors "..i)
+	end
+	reset()
+end
 toggle("norender",true)
 toggle("flowers",true)
 assert(services.destroy())

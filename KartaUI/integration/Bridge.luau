@@ -394,6 +394,9 @@ return function(UI, env, editors, views)
 						cb(v,v)
 					end)
 				end
+				if bound and cb and env.store and env.store.onApply then
+					env.store.onApply(source,key,kind,cb,o)
+				end
 				function h.SetTitle(s)
 					if d.name == s then
 						return
