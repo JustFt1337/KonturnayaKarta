@@ -186,6 +186,7 @@ local cfg = {
 	antilag = {
 		tokens = false,
 		honeytokens = false,
+		hiddenparticles = {["Precise Targets"]=true, ["Combo Coconuts"]=true, Coconuts=true, Bubbles=true, Showers=true, ["Star Saw"]=true, ["Other Effects"]=true},
 		blooms = false,
 		particles = false,
 		precise = false,
@@ -1461,7 +1462,7 @@ local K = (function()
 		fieldsblacklistRed fieldsblacklistWhite instantType dmwhitelist wlstingers wlstarsaw beetypes rjbeetypes
 		rjrarity blacklist followfieldblacklist blacklistedfields swirledwaxp causticwaxp priorityfields buydrives
 		usedrives goldwindows demonrounds rejoinrounds rarity3 intwhitelist windsblacklist stackselect discardselect printereggs
-		nectars rares cogtiers
+		nectars rares cogtiers hiddenparticles
 	]], "%S+") do sets[key] = true end
 	for key in string.gmatch("farmposition bestbluefield bestredfield bestwhitefield follow bee ant3 kb3 moon3 rbc3 sb3 snail3 star3", "%S+") do optional[key] = true end
 	for key in string.gmatch("beepriorities beepriorityrounds upgrades driverules dicerules materials materials2 bqbuyconf bqdelconf mutas3 custompatterns route cogpools ant4 kb4 moon4 rbc4 sb4 snail4 star4", "%S+") do collections[key] = true end
@@ -1600,6 +1601,13 @@ local K = (function()
 	function K.snapshot(src)
 		assert(type(src) == "table","Expected profile object")
 		local result = project(defaults,src,"cfg")
+		local visual = result.antilag
+		-- Preserve active legacy profiles exactly, including precise-only mode.
+		if type(src.antilag) == "table" and src.antilag.hiddenparticles == nil and (visual.particles or visual.precise) then
+			visual.hiddenparticles = {["Precise Targets"]=visual.precise, ["Other Effects"]=visual.particles}
+			visual.particles = true
+		end
+		visual.precise = visual.particles and visual.hiddenparticles["Precise Targets"] == true
 		local ranks = result.rbc.beepriorities
 		local order = table.clone(bees)
 		table.sort(order,function(a,b)
@@ -6628,6 +6636,7 @@ return function(UI, env, editors, views)
 				views.page(api, w, v, f)
 			end
 			table.insert(tab.sections, f)
+			local byHandle = {}
 			local function add(row)
 				row.folder = f
 				table.insert(f.rows, row)
@@ -6768,6 +6777,11 @@ return function(UI, env, editors, views)
 				if bound then
 					initial = source[key]
 				end
+				local parent
+				if o.ParentSwitch then
+					parent = byHandle[o.ParentSwitch]
+					assert(parent and parent.d.kind == "T", "ParentSwitch must be an earlier switch in this folder")
+				end
 				local row = add({})
 				local h = {}
 				if kind == "D" and type(initial) == "table" then
@@ -6817,6 +6831,7 @@ return function(UI, env, editors, views)
 				h.id = d.id
 				row.d = d
 				row.handle = h
+				if kind == "T" then byHandle[h] = row end
 				api.bindings[d.id] = h
 				local display
 				local function reflect(value)
@@ -6930,13 +6945,26 @@ return function(UI, env, editors, views)
 					d.index = string.lower(f.path .. " " .. s)
 					dirty(f)
 				end
-				function h.SetVisible(on)
-					if (not row.hidden) == on then
-						return
+				local function updateVisibility()
+					local hidden = row.manualHidden or (parent and (parent.hidden or not R:Get(parent.d.id))) or false
+					if (not not row.hidden) == hidden then return end
+					row.hidden = hidden
+					d.hidden = hidden or f.hidden
+					if row.children then
+						for _, update in row.children do update() end
 					end
-					row.hidden = not on
-					d.hidden = row.hidden or f.hidden
 					dirty(f)
+				end
+				if parent then
+					row.depth = (parent.depth or 0) + 1
+					parent.children = parent.children or {}
+					table.insert(parent.children, updateVisibility)
+					table.insert(connections, R:Subscribe(parent.d.id, updateVisibility))
+					updateVisibility()
+				end
+				function h.SetVisible(on)
+					row.manualHidden = not on
+					updateVisibility()
 				end
 				function h.IsVisible()
 					return not row.hidden
@@ -8744,6 +8772,7 @@ local function overview(api, w, v, f, stats, data)
 end
 function V.page(api, w, v, f)
 	local rows, ids = {}, {}
+	local nested = false
 	local stats, data
 	for _, row in f.rows do
 		if not row.hidden then
@@ -8753,6 +8782,7 @@ function V.page(api, w, v, f)
 			elseif row.cards then
 				data = row
 			elseif row.d then
+				if row.depth then nested = true end
 				table.insert(ids, row.d.id)
 			end
 		end
@@ -8860,7 +8890,7 @@ function V.page(api, w, v, f)
 			w:Close()
 		end)
 	end
-	if #ids == #rows and #ids > 0 then
+	if not nested and #ids == #rows and #ids > 0 then
 		w:RuleGroup(v, ids, inspect)
 		return
 	end
@@ -8932,7 +8962,12 @@ function V.page(api, w, v, f)
 		elseif row.d then
 			local id = row.d.id
 			owners[id] = group
-			v.rows[id] = w:Setting(parent, id, 0, y, a, function()
+			local inset = math.min((row.depth or 0) * 24, math.max(0, a - 180))
+			if inset >= 16 then
+				w:box(parent, inset - 15, y + 11, 2, 12, 1, "Accent")
+				w:box(parent, inset - 15, y + 21, 10, 2, 1, "Accent")
+			end
+			v.rows[id] = w:Setting(parent, id, inset, y, a - inset, function()
 				inspect(id)
 			end)
 			y += w.compact and 44 or 48
@@ -9654,7 +9689,7 @@ local function newLocalServices(heartbeat, status, current, clock, recover)
 			end))
 			view, ticket = active, stamp
 		end
-		if visualInit then visualInit(Registry, q, add) end
+		if visualInit then visualInit(Registry, add) end
 		connection = heartbeat:Connect(function(dt)
 			if not lease.active() then return end
 			time += dt
@@ -72878,14 +72913,15 @@ Are you sure you want to enable it?]])
 				Debug.Toggle(true)
 
 				-- BEGIN ANTILAG CONTROLLER
-				local function AntiLagController(env, Registry, queue)
-					local active, retired, work = {}, {}, {}
-					local job, closed, writing
-					local metrics = {visited=0, peak=0, steps=0, errors=0, changed=0}
+				local particleOptions = {"Precise Targets", "Combo Coconuts", "Coconuts", "Bubbles", "Showers", "Star Saw", "Other Effects"}
+				local function AntiLagController(env, Registry)
+					local active = {}
+					local closed, writing
+					local metrics = {visited=0, peak=0, scans=0, errors=0, changed=0}
 					local paths = {
 						tokens={"Collectibles"}, bees={"Bees"}, flowers={"Flowers"},
 						balloons={"Balloons/FieldBalloons"}, dupedtokens={"Camera/DupedTokens"},
-						stations={"Stations", "Particles"}, precise={"Particles"},
+						stations={"Stations", "Particles"},
 						blooms={"Happenings/PoppablePlants"}, textures={"Map", "Decorations", "FieldDecos"},
 						particles={"Particles", "Bees", "Flowers", "Decorations", "FieldDecos"},
 					}
@@ -72898,7 +72934,7 @@ Are you sure you want to enable it?]])
 						metrics.errors += 1
 						pcall(env.error, k, tostring(err))
 					end
-					-- A dense array supports bounded rollback. Swap-delete also handles streaming removals.
+					-- Swap-delete keeps removal constant-time when objects stream out.
 					local function restore(s, obj)
 						local row = s.index[obj]
 						if not row then return end
@@ -72941,25 +72977,13 @@ Are you sure you want to enable it?]])
 						if not s then return end
 						active[k] = nil
 						for _, e in ipairs(s.scope.close()) do report(k, e.message) end
-						s.stack, s.pending, s.roots = {}, {}, {}
-						if s.queued then
-							local index = table.find(work, s)
-							if index then table.remove(work, index) end
-						end
-						if paths[k] or k == "players" then
-							if #s.rows > 0 then table.insert(retired, s) end
-						else
-							while #s.rows > 0 do restore(s, s.rows[#s.rows][1]) end
-						end
+						while #s.rows > 0 do restore(s, s.rows[#s.rows][1]) end
 					end
-					local schedule
 					local function fail(s, err)
 						if active[s.key] ~= s then return end
 						stop(s.key)
 						report(s.key, err)
 						pcall(env.reject, s.key)
-						if job then return end
-						if #retired > 0 then schedule() end
 					end
 					local function listen(s, name, signal, fn)
 						assert(active[s.key] == s, "Inactive visual session")
@@ -72975,8 +72999,37 @@ Are you sure you want to enable it?]])
 						return lease
 					end
 
+					local categories = {
+						Crosshair="Precise Targets", ComboCoconut="Combo Coconuts", Coconut="Coconuts",
+						Bubble="Bubbles", StarShowerMarker="Showers", FallingStar="Showers", StarSaw="Star Saw",
+					}
+					local function category(first)
+						if first.Name == "Star" then
+							if first:IsA("MeshPart") then
+								local id = string.match(first.MeshId, "%d+$")
+								if id == "120647846" then return "Star Saw" end
+								if id == "516032652" then return "Showers" end
+							end
+							return false
+						end
+						-- Shared with hostile effects. Leave unrecognized warning disks visible.
+						if first.Name == "WarningDisk" then
+							if not first:IsA("BasePart") then return false end
+							local width, color = first.Size.X, first.Color
+							if color == Color3.fromRGB(50,255,50) then
+								if width == 8 then return "Showers" end
+								if width >= 18 and width <= 38 then return "Coconuts" end
+							elseif color == Color3.fromRGB(135,255,99) and width >= 18 and width <= 38 then
+								return "Combo Coconuts"
+							elseif (color == Color3.fromRGB(11,61,0) or color == Color3.fromRGB(2,78,255)) and width <= 19 then
+								return "Combo Coconuts"
+							end
+							return false
+						end
+						return categories[first.Name]
+					end
 					local function relevant(k, obj)
-						if k == "particles" then return obj:IsA("ParticleEmitter") or obj:IsA("Trail") end
+						if k == "particles" and (obj:IsA("Light") or obj:IsA("Sparkles")) then return true end
 						if obj:IsA("BasePart") or obj:IsA("Decal") then return true end
 						return k ~= "textures" and (obj:IsA("BillboardGui") or obj:IsA("SurfaceGui")
 							or obj:IsA("Beam") or obj:IsA("Trail") or obj:IsA("ParticleEmitter"))
@@ -72984,21 +73037,33 @@ Are you sure you want to enable it?]])
 					local function inspect(s, obj, root)
 						local k = s.key
 						if obj ~= root and not obj:IsDescendantOf(root) then return false end
-						if root.Name == "Particles" and (k == "stations" or k == "precise") then
+						if root.Name == "Particles" and k == "stations" then
 							if obj == root then return true end
 							local first = obj
 							while first.Parent ~= root do first = first.Parent end
-							if first.Name ~= (k == "stations" and "AreaRing" or "Crosshair") then return false end
+							if first.Name ~= "AreaRing" then return false end
 						end
 						if k == "textures" or k == "particles" then
-							local node = obj
+							local node, first = obj, obj
 							while node and node ~= root do
-								if protected[node.Name] or node == env.hive() or (node:IsA("BasePart") and node.CollisionGroup == "BoostBallBarrier") or node.Name == "Crosshair"
+								if protected[node.Name] or node == env.hive() or (node:IsA("BasePart") and node.CollisionGroup == "BoostBallBarrier") or (k == "textures" and node.Name == "Crosshair")
 									or node.Name == "AreaRing" or node.Name == "Particles" then return false end
-								node = node.Parent
+								first, node = node, node.Parent
 							end
 							if k == "particles" then
-								if obj:IsA("ParticleEmitter") or obj:IsA("Trail") then set(s, obj, "Enabled", false) end
+								local group
+								if root.Name == "Particles" then group = category(first) end
+								if group == nil then
+									if s.filters["Other Effects"] and (obj:IsA("ParticleEmitter") or obj:IsA("Trail")) then
+										set(s, obj, "Enabled", false)
+									end
+								elseif group and s.filters[group] then
+									if obj:IsA("BasePart") or obj:IsA("Decal") then
+										set(s, obj, "LocalTransparencyModifier", 1)
+									else
+										set(s, obj, "Enabled", false)
+									end
+								end
 							elseif obj:IsA("BasePart") then
 								-- Material can change physical properties. Only touch visual fields.
 								set(s, obj, "CastShadow", false)
@@ -73024,83 +73089,20 @@ Are you sure you want to enable it?]])
 						return true
 					end
 
-					-- Each cursor holds one sibling list. No Workspace-wide descendant array.
-					local function visit(s)
-						local stack = s.stack
-						local frame = stack[#stack]
-						local obj = frame.items[frame.i]
-						frame.i += 1
-						if frame.i > #frame.items then table.remove(stack) end
-						if s.roots[frame.root] ~= frame.ticket then return end
-						if not frame.deep then s.pending[obj] = nil end
-						metrics.visited += 1
-						if inspect(s, obj, frame.root) and frame.deep then
-							local children = obj:GetChildren()
-							if #children > 0 then
-								table.insert(stack, {items=children, i=1, deep=true, root=frame.root, ticket=frame.ticket})
-							end
+					-- One synchronous pass over this specific visual container, never the entire world.
+					-- Subscribe first so objects created after the snapshot are also covered.
+					local function scan(s, root, container)
+						local started = os.clock()
+						if relevant(s.key, container) then inspect(s, container, root) end
+						if active[s.key] ~= s then return end
+						local descendants = container:GetDescendants()
+						metrics.scans += 1
+						metrics.visited += #descendants
+						for _, obj in ipairs(descendants) do
+							if active[s.key] ~= s then break end
+							if relevant(s.key, obj) then inspect(s, obj, root) end
 						end
-					end
-					local function one()
-						local old = retired[#retired]
-						if old then
-							restore(old, old.rows[#old.rows][1])
-							if #old.rows == 0 then table.remove(retired) end
-							return true
-						end
-						local s = work[1]
-						if not s then return false end
-						if active[s.key] ~= s or #s.stack == 0 then
-							table.remove(work, 1)
-							s.queued = false
-						else
-							local ok, err = pcall(visit, s)
-							if not ok then fail(s, err) end
-							if work[1] == s and #work > 1 then table.insert(work, table.remove(work, 1)) end
-						end
-						return true
-					end
-					local function step(_, cancelled, shouldYield)
-						local start = os.clock()
-						for _ = 1, 128 do
-							if closed or cancelled() or not one() then break end
-							if os.clock()-start >= 0.001 or (shouldYield and shouldYield()) then break end
-						end
-						metrics.steps += 1
-						metrics.peak = math.max(metrics.peak, os.clock()-start)
-						if not closed and (#retired > 0 or #work > 0) then return "Pending" end
-						job = nil
-						if not closed then pcall(env.status, false, metrics) end
-						return "Completed"
-					end
-					schedule = function()
-						if closed or job or (#work == 0 and #retired == 0) then return end
-						local cancel, reason = queue.enqueue("AntiLag", 0, nil, step, {group="visual"})
-						if not cancel then
-							-- A saturated scheduler cannot own a partial change.
-							job = function() end
-							local failed = work
-							work = {}
-							for _, s in ipairs(failed) do fail(s, reason) end
-							while #retired > 0 do one() end
-							job = nil
-							return
-						end
-						job = cancel
-						pcall(env.status, true, metrics)
-					end
-					local function push(s, root, obj, deep)
-						if active[s.key] ~= s or not s.roots[root] then return end
-						if not deep then
-							if s.pending[obj] then return end
-							s.pending[obj] = true
-						end
-						table.insert(s.stack, {items={obj}, i=1, root=root, ticket=s.roots[root], deep=deep})
-						if not s.queued then
-							s.queued = true
-							table.insert(work, s)
-						end
-						schedule()
+						metrics.peak = math.max(metrics.peak, os.clock()-started)
 					end
 
 					local apply
@@ -73109,23 +73111,34 @@ Are you sure you want to enable it?]])
 						s.serial += 1
 						local id = tostring(s.serial)
 						s.roots[root] = id
+						local function added(obj)
+							if not obj:IsDescendantOf(root) then return end
+							if s.honey and obj.Name == "FrontDecal" and obj.Parent and obj.Parent ~= root then
+								scan(s, root, obj.Parent)
+							else
+								metrics.visited += 1
+								inspect(s, obj, root)
+							end
+						end
 						listen(s, "added"..id, root.DescendantAdded, function(obj)
 							if not relevant(s.key, obj) then return end
-							if s.honey and obj.Name == "FrontDecal" and obj.Parent then
-								push(s, root, obj.Parent, true)
-							else
-								push(s, root, obj, false)
-							end
+							if s.key ~= "textures" and not s.honey and not (s.key == "particles" and root.Name == "Particles") then return added(obj) end
+							-- A new object's collision group or decal ID can be assigned just after parenting.
+							env.defer(function()
+								if active[s.key] ~= s then return end
+								local ok, err = pcall(added, obj)
+								if not ok then fail(s, err) end
+							end)
 						end)
 						listen(s, "removed"..id, root.DescendantRemoving, function(obj)
 							restore(s, obj)
 						end)
-						push(s, root, root, true)
+						scan(s, root, root)
 					end
 					local function rebuild(s)
 						if active[s.key] ~= s then return end
 						stop(s.key)
-						apply(s.key, true, s.honey)
+						apply(s.key, true, s.honey, s.filters)
 					end
 					local function watch(s, parent, path)
 						local name, rest = string.match(path, "^([^/]+)/?(.*)$")
@@ -73145,7 +73158,12 @@ Are you sure you want to enable it?]])
 					local function start(s)
 						local k = s.key
 						if paths[k] then
-							for _, path in ipairs(paths[k]) do watch(s, env.world, path) end
+							if k == "particles" and not next(s.filters) then return end
+							for _, path in ipairs(paths[k]) do
+								if k ~= "particles" or path == "Particles" or s.filters["Other Effects"] then
+									watch(s, env.world, path)
+								end
+							end
 						elseif k == "players" then
 							local function player(p)
 								if p == env.me then return end
@@ -73205,52 +73223,54 @@ Are you sure you want to enable it?]])
 							error("Unknown visual setting")
 						end
 					end
-					apply = function(k, enabled, honey)
+					apply = function(k, enabled, honey, selection)
 						if closed then return false end
 						local s = active[k]
-						if s and enabled and (k ~= "tokens" or s.honey == honey) then return true end
+						local filters, same = nil, true
+						if enabled and k == "particles" then
+							filters = {}
+							for _, name in ipairs(particleOptions) do
+								if not selection or selection[name] == true then filters[name] = true end
+								if s and filters[name] ~= s.filters[name] then same = false end
+							end
+						end
+						if s and enabled and same and (k ~= "tokens" or s.honey == honey) then return true end
 						stop(k)
 						if enabled then
-							s = {key=k, scope=Registry.new(), rows={}, index={}, stack={}, pending={}, roots={},
-								serial=0, honey=k == "tokens" and honey or false}
+							s = {key=k, scope=Registry.new(), rows={}, index={}, roots={},
+								serial=0, filters=filters, honey=k == "tokens" and honey or false}
 							active[k] = s
 							local ok, err = pcall(start, s)
 							if not ok then fail(s, err) end
 						end
-						schedule()
 						return not enabled or active[k] == s
 					end
 					local function destroy()
 						if closed then return end
 						closed = true
-						if job then job("Shutdown") job = nil end
 						for k in pairs(active) do stop(k) end
-						work = {}
-						while #retired > 0 do one() end
 					end
 					local function snapshot()
 						local stats = table.clone(metrics)
-						stats.busy, stats.live, stats.saved, stats.waiting = job ~= nil, 0, 0, 0
+						stats.live, stats.saved, stats.waiting = 0, 0, 0
 						for _, s in pairs(active) do
 							stats.live += s.scope.snapshot().live
 							stats.saved += #s.rows
-							if paths[s.key] and not next(s.roots) then stats.waiting += 1 end
+							if paths[s.key] and not next(s.roots) and (not s.filters or next(s.filters)) then stats.waiting += 1 end
 						end
-						for _, s in ipairs(retired) do stats.saved += #s.rows end
 						return stats
 					end
 					return {apply=apply, destroy=destroy, snapshot=snapshot}
 				end
 				-- END ANTILAG CONTROLLER
+				local enableRecommended, showVisualStatus
 				do
 					local controller
 					local switches = {}
-					local status = antiLagFolder.AddLabel("Visuals · starting")
 					local settingsOrder = {
 						{"tokens","Hide Tokens","Only hides local geometry. Token tracking stays active."},
 						{"honeytokens","Only Hide Honey Tokens","Limits Hide Tokens to honey. Requires Hide Tokens."},
-						{"particles","Hide Particles","Cosmetic emitters and trails only. Preserves targets and spores."},
-						{"precise","Hide Precise Targets","Hide Crosshair objects, keeping target tracking intact."},
+						{"particles","Hide Particles","Choose which local effects to hide. Tracking stays active."},
 						{"dupedtokens","Hide Duped Tokens"},
 						{"blooms","Hide Blooms","Hide PoppablePlants locally."},
 						{"stations","Hide Marks"},
@@ -73266,29 +73286,29 @@ Are you sure you want to enable it?]])
 					local function refresh(k)
 						if not controller then return end
 						if k == "honeytokens" then k = "tokens" end
-						return controller.apply(k, cfg.antilag[k] == true, cfg.antilag.honeytokens == true)
+						return controller.apply(k, cfg.antilag[k] == true, cfg.antilag.honeytokens == true, cfg.antilag.hiddenparticles)
 					end
 					local function sync()
 						for _, entry in ipairs(settingsOrder) do
 							if entry[1] ~= "honeytokens" then refresh(entry[1]) end
 						end
 					end
-					local function show()
-						if not controller then return end
-						local m = controller.snapshot()
-						local message = string.format("%s · %d saved · %d waiting · %d errors",
-							m.busy and "Applying" or "Ready", m.saved, m.waiting, m.errors)
-						if status.Text ~= message then status.Text = message end
-					end
 					for _, entry in ipairs(settingsOrder) do
 						local key = entry[1]
 						switches[key] = antiLagFolder.AddSwitch(entry[2], function()
 							refresh(key)
-							show()
-						end, "antilag", key, {Tooltip=entry[3]})
+						end, "antilag", key, {Tooltip=entry[3], ParentSwitch=key == "honeytokens" and switches.tokens or nil})
+						if key == "particles" then
+							antiLagFolder.AddDropdown("Hidden Particles", particleOptions, nil, function()
+								refresh("particles")
+							end, "antilag", "hiddenparticles", {
+								Multiple=true, ParentSwitch=switches.particles,
+								Tooltip="Checked effects are hidden. Other Effects covers cosmetic emitters and trails.",
+							})
+						end
 					end
-					table.insert(K.refresh, function() sync() show() end)
-					services.bindVisuals(function(Registry, queue, add)
+					table.insert(K.refresh, sync)
+					services.bindVisuals(function(Registry, add)
 						controller = AntiLagController({
 							world=workspace, light=Lighting, me=localPlayer, screen=ScreenGui,
 							players=game.Players, defer=task.defer,
@@ -73304,7 +73324,6 @@ Are you sure you want to enable it?]])
 								frame.Parent = ScreenGui
 							end,
 							render=function(enabled) RunService:Set3dRenderingEnabled(enabled) end,
-							status=function() show() end,
 							error=function(k, err)
 								warn("Anti Lag / " .. k .. " · " .. err)
 								ui.Notify("Anti Lag / " .. k, string.sub(err,1,120))
@@ -73312,19 +73331,17 @@ Are you sure you want to enable it?]])
 							reject=function(k)
 								cfg.antilag[k] = false
 								switches[k].Sync()
-								show()
 								saveConfig()
 							end,
-						}, Registry, queue)
+						}, Registry)
 						assert(add("visuals", function()
 							local owner = controller
 							controller = nil
 							owner.destroy()
 						end))
 						sync()
-						show()
 					end)
-					antiLagFolder.AddButton("Enable Recommended", function()
+					enableRecommended = function()
 						if not controller then return end
 						local failures = {}
 						for _, k in ipairs({"main","textures","particles","bees","flowers"}) do
@@ -73336,15 +73353,14 @@ Are you sure you want to enable it?]])
 								end
 							end
 						end
-						show()
 						if #failures > 0 then ui.Notify("Anti Lag", "Failed · "..table.concat(failures,", ")) end
-					end, 180)
-					antiLagFolder.AddButton("Visual Status", function()
+					end
+					showVisualStatus = function()
 						if not controller then return end
-						show()
 						local m = controller.snapshot()
-						ui.Notify(status.Text, string.format("%d visits · %d resources · peak %.2f ms", m.visited, m.live, m.peak*1000))
-					end)
+						ui.Notify(string.format("%d saved · %d waiting · %d errors", m.saved, m.waiting, m.errors),
+							string.format("%d visits · %d resources · peak scan %.2f ms", m.visited, m.live, m.peak*1000))
+					end
 				end
 
 				antiLagFolder.AddSwitch("Destroy Decorations", function(n)
@@ -73653,6 +73669,7 @@ Are you sure you want to enable it?]])
 						end
 					end
 				end, "antilag", "decorations")
+				antiLagFolder.AddButton("Enable Recommended", enableRecommended, 180)
 				antiLagFolder.Toggle(true, true)
 				detectedFolder.AddLabel("Use this at your own risk")
 				local now2 = nil
@@ -73909,6 +73926,7 @@ Are you sure you want to enable it?]])
 					ui.Notify("Scheduler", ok and "Local services restarted" or reason)
 				end)
 				-- END SERVICE DEBUG
+				Diagnostics.AddButton("Visual Status", showVisualStatus)
 				Diagnostics.AddButton("Profile Status", function()
 					ui.editors.profileHistory(ui, false)
 				end)

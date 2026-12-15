@@ -41,6 +41,16 @@ local function remove(obj)
 end
 local methods = {}
 function methods:GetChildren() return table.clone(self.children) end
+function methods:GetDescendants()
+	assert(self.Name ~= "Workspace", "unscoped traversal")
+	local result = self:GetChildren()
+	local i = 1
+	while i <= #result do
+		for _, child in ipairs(result[i].children) do table.insert(result, child) end
+		i += 1
+	end
+	return result
+end
 function methods:FindFirstChild(name)
 	for _, child in ipairs(self.children) do if child.Name == name then return child end end
 end
@@ -60,7 +70,7 @@ local mt = {__index=methods}
 local function node(name, parent, class)
 	local n = setmetatable({Name=name, ClassName=class or "Folder", children={}, Material="Grass", CastShadow=true,
 		Reflectance=0.25, LocalTransparencyModifier=0, Enabled=true, Texture="asset://123"}, mt)
-	if not class or class=="Part" then
+	if not class or class=="Part" or class=="MeshPart" then
 		n.ChildAdded, n.ChildRemoved = signal(), signal()
 		n.DescendantAdded, n.DescendantRemoving = signal(), signal()
 	end
@@ -88,10 +98,16 @@ local function render(on)
 	if failRender and not on then error("injected rendering failure") end
 end
 local cfg = {antilag={stations=true, textures=true}}
-local K, entries, buttons, label = {refresh={}}, {}, {}, {}
+local K, entries, buttons = {refresh={}}, {}, {}
+local selectEffects
 local antiLagFolder = {
-	AddLabel=function() return label end,
-	AddSwitch=function(_, cb, src, k)
+	AddDropdown=function(title, items, _, cb, src, key, opt)
+		assert(title=="Hidden Particles" and #items==7 and opt.Multiple and opt.ParentSwitch==entries.particles)
+		selectEffects=function(value) cfg[src][key]=value cb(value) end
+	end,
+	AddLabel=function() error("unexpected live counter") end,
+	AddSwitch=function(_, cb, src, k, opt)
+		if k=="honeytokens" then assert(opt.ParentSwitch==entries.tokens) end
 		assert(src=="antilag")
 		local api = {}
 		api.Sync = function() api.value = cfg.antilag[k] end
@@ -110,7 +126,13 @@ local heartbeat = signal()
 local services = newLocalServices(heartbeat, function() end)
 local noop = function() end
 local game, localPlayer, Lighting, ScreenGui = {Players=players}, me, light, foreign
-local task, Enum = {defer=function(f) f() end}, {Material={Plastic="Plastic"},QualityLevel={Level01=1}}
+local deferred = {}
+local function flushNew()
+	local pending = deferred
+	deferred = {}
+	for _, fn in ipairs(pending) do fn() end
+end
+local task, Enum = {defer=function(f) table.insert(deferred, f) end}, {Material={Plastic="Plastic"},QualityLevel={Level01=1}}
 local settings = function() return {Rendering=quality} end
 local Instance, UDim2, Color3 = {new=frame}, {fromScale=noop}, {new=noop}
 local RunService = {Set3dRenderingEnabled=function(_, v) render(v) end}
@@ -120,23 +142,18 @@ AntiLagController = function(...)
 	c = actual(...)
 	return c
 end
+local Diagnostics = {AddButton=function(name, fn) buttons["Diagnostics/"..name]=fn end}
 -- BIND VISUALS
-local function tick() heartbeat:fire(1/60) end
-local function drain()
-	for _ = 1, 2000 do
-		if not c.snapshot().busy then return end
-		tick()
-	end
-	error("did not drain")
-end
+-- No heartbeat is advanced in this test. All changes must be visible on return.
 local function toggle(k,v) entries[k].Set(v) end
 local function reset()
 	table.clear(cfg.antilag)
 	K.refresh[1]()
-	drain()
-	assert(c.snapshot().saved==0 and connections==1, label.Text)
+
+	assert(c.snapshot().saved==0 and connections==1)
 end
 assert(services.start())
+buttons["Diagnostics/Visual Status"]()
 assert(c.snapshot().waiting==2)
 local stations = node("Stations",workspace)
 local mark = node("Mark",stations,"Part")
@@ -147,10 +164,14 @@ local protected = node("Toys",map)
 local toy = node("Mesh",protected,"MeshPart")
 local barrier = node("Barrier",map,"Part")
 barrier.CollisionGroup = "BoostBallBarrier"
-drain()
+flushNew()
+
 assert(mark.LocalTransparencyModifier==1 and not mesh.CastShadow and mesh.Material=="Grass" and decal.LocalTransparencyModifier==1)
 assert(toy.CastShadow and barrier.CastShadow)
+local late = node("Late",map,"MeshPart")
 reset()
+flushNew()
+assert(late.CastShadow)
 assert(mark.LocalTransparencyModifier==0 and mesh.Material=="Grass" and mesh.Reflectance==0.25)
 local bees = node("Bees",workspace)
 local particles = node("Particles",workspace)
@@ -172,15 +193,15 @@ local targets = {
 toggle("players",true)
 other.Character=avatar
 other.CharacterAdded:fire(avatar)
-drain()
+
 assert(body.LocalTransparencyModifier==1)
 reset()
 for k in pairs(entries) do
 	toggle(k,true)
-	drain()
+
 	local live = connections
 	toggle(k,true)
-	drain()
+
 	assert(connections==live and c.snapshot().errors==0,k)
 	if targets[k] then assert(targets[k].LocalTransparencyModifier==1,k) end
 	if k=="main" then
@@ -195,7 +216,7 @@ for k in pairs(entries) do
 	elseif k=="norender" then assert(not rendering and frames==1)
 	elseif k=="textures" then assert(not mesh.CastShadow) end
 	toggle(k,false)
-	drain()
+
 	if targets[k] then assert(targets[k].LocalTransparencyModifier==0,k) end
 	assert(light.Brightness==3 and light.GlobalShadows and quality.QualityLevel==7 and water.WaterWaveSize==1)
 	assert(bss.Enabled and rendering and foreign.alive and frames==0 and emitter.Enabled)
@@ -203,8 +224,67 @@ for k in pairs(entries) do
 end
 toggle("tokens",true)
 toggle("honeytokens",true)
-drain()
+
 assert(honey.LocalTransparencyModifier==1 and plain.LocalTransparencyModifier==0)
+local addedHoney = node("New",tokens,"Part")
+node("FrontDecal",addedHoney,"Decal").Texture="rbxassetid://1472135114"
+flushNew()
+assert(addedHoney.LocalTransparencyModifier==1)
+toggle("honeytokens",false)
+assert(plain.LocalTransparencyModifier==1)
+reset()
+toggle("honeytokens",true)
+assert(honey.LocalTransparencyModifier==0 and connections==1)
+local second = node("Second",tokens,"Part")
+node("FrontDecal",second,"Decal").Texture="asset://2028574353"
+toggle("tokens",true)
+assert(second.LocalTransparencyModifier==1 and plain.LocalTransparencyModifier==0)
+toggle("tokens",false)
+assert(second.LocalTransparencyModifier==0 and honey.LocalTransparencyModifier==0)
+reset()
+
+local effects = {
+	["Precise Targets"]=targets.precise, ["Combo Coconuts"]=node("ComboCoconut",particles,"Part"),
+	Coconuts=node("Coconut",particles,"Part"), Bubbles=node("Bubble",particles,"Part"),
+	Showers=node("Star",particles,"MeshPart"), ["Star Saw"]=node("Star",particles,"MeshPart"),
+}
+effects.Showers.MeshId="rbxassetid://516032652"
+effects["Star Saw"].MeshId="http://www.roblox.com/asset/?id=120647846"
+local unknown=node("Star",particles,"MeshPart")
+unknown.MeshId="asset://123"
+local trail=node("Trail",effects.Bubbles,"Trail")
+local sparkle=node("Sparkles",effects.Showers,"Sparkles")
+local marker=node("StarShowerMarker",particles,"Part")
+local hostile=node("WarningDisk",particles,"Part")
+hostile.Size, hostile.Color={X=18},"red"
+toggle("particles",true)
+for name in pairs(effects) do
+	selectEffects({[name]=true})
+	local scans=c.snapshot().scans
+	selectEffects({[name]=true})
+	assert(scans==c.snapshot().scans)
+	for key,obj in pairs(effects) do
+		assert(obj.LocalTransparencyModifier==(key==name and 1 or 0),key)
+	end
+	assert(hostile.LocalTransparencyModifier==0 and unknown.LocalTransparencyModifier==0 and emitter.Enabled)
+	assert(trail.Enabled==(name~="Bubbles") and sparkle.Enabled==(name~="Showers"))
+	assert(marker.LocalTransparencyModifier==(name=="Showers" and 1 or 0))
+end
+selectEffects({["Other Effects"]=true})
+assert(not emitter.Enabled and trail.Enabled)
+selectEffects({})
+assert(connections==1 and c.snapshot().waiting==0 and emitter.Enabled)
+selectEffects({Bubbles=true})
+local late=node("Bubble",particles,"Part")
+selectEffects({Coconuts=true})
+local friendly=node("WarningDisk",particles,"Part")
+friendly.Size, friendly.Color={X=18},"50,255,50"
+flushNew()
+assert(late.LocalTransparencyModifier==0 and friendly.LocalTransparencyModifier==1)
+selectEffects({Bubbles=true})
+assert(late.LocalTransparencyModifier==1 and friendly.LocalTransparencyModifier==0)
+remove(late)
+assert(late.LocalTransparencyModifier==0)
 reset()
 for _=1,100 do
 	toggle("main",true)
@@ -212,17 +292,17 @@ for _=1,100 do
 	toggle("bees",true)
 	toggle("bees",false)
 	toggle("bees",true)
-	drain()
+
 	local bee = node("Late",bees,"Part")
-	drain()
+
 	assert(bee.LocalTransparencyModifier==1)
 	remove(bee)
 	assert(bee.LocalTransparencyModifier==0)
 	toggle("bees",false)
-	drain()
+
 	light.Changed.last("Brightness")
 	bees.DescendantAdded.last(bee)
-	assert(light.Brightness==3 and connections==1 and not c.snapshot().busy)
+	assert(light.Brightness==3 and connections==1)
 end
 light.Changed.fail=true
 toggle("main",true)
@@ -239,23 +319,23 @@ bees.DescendantRemoving.fail=false
 remove(bees)
 toggle("bees",true)
 add(workspace, bees)
-drain()
+
 assert(targets.bees.LocalTransparencyModifier==1)
 remove(bees)
-drain()
+
 assert(targets.bees.LocalTransparencyModifier==0)
 add(workspace, bees)
-drain()
+
 assert(targets.bees.LocalTransparencyModifier==1)
 reset()
 local recommended = buttons["Enable Recommended"]
 recommended()
-drain()
+
 local live = connections
 recommended()
-assert(not c.snapshot().busy and connections==live and not cfg.antilag.decorations)
+assert(connections==live and not cfg.antilag.decorations)
 assert(services.restart())
-drain()
+
 assert(connections==live and not emitter.Enabled)
 reset()
 print("Visual controls, presets, rollback, stale callbacks, 100 cycles OK")
@@ -282,29 +362,74 @@ local function run()
 	local before = c.snapshot()
 	local t, mem = os.clock(), gcinfo()
 	toggle("textures",true)
-	drain()
+
 	local m = c.snapshot()
-	print(string.format("10k mixed apply %.3f ms, visits %d, peak %.3f ms, resources %d, heap delta %.1f KiB, steps %d",
-		(os.clock()-t)*1000,m.visited-before.visited,m.peak*1000,m.live,gcinfo()-mem,m.steps-before.steps))
+	print(string.format("10k mixed apply %.3f ms, visits %d, peak %.3f ms, resources %d, heap delta %.1f KiB, scans %d",
+		(os.clock()-t)*1000,m.visited-before.visited,m.peak*1000,m.live,gcinfo()-mem,m.scans-before.scans))
 	for _, obj in ipairs(batch) do assert(not obj.CastShadow and obj.Material=="Grass") end
 	reset()
 end
 run()
-toggle("textures",true)
-tick()
-assert(c.snapshot().busy)
-toggle("textures",false)
-toggle("textures",true)
-tick()
-toggle("textures",false)
-drain()
-for _, n in ipairs(batch) do assert(n.CastShadow and n.Material=="Grass") end
+for _=1,2 do
+	toggle("textures",true)
+	assert(not batch[#batch].CastShadow)
+	toggle("textures",false)
+	assert(batch[#batch].CastShadow)
+end
+local flowers = targets.flowers.Parent
+for i=2,30673 do node("F",flowers,"MeshPart") end
+local start = os.clock()
+recommended()
+local elapsed = (os.clock()-start)*1000
+for _, flower in ipairs(flowers.children) do assert(flower.LocalTransparencyModifier==1) end
+assert(not batch[#batch].CastShadow)
+print(string.format("Recommended: 30673 flowers + 10000 parts in %.3f ms, no heartbeat",elapsed))
+local scans = c.snapshot().scans
+recommended()
+assert(c.snapshot().scans == scans)
+local fresh = node("new flower",flowers,"MeshPart")
+assert(fresh.LocalTransparencyModifier==1 and c.snapshot().scans==scans)
+toggle("flowers",false)
+for _, flower in ipairs(flowers.children) do assert(flower.LocalTransparencyModifier==0) end
 toggle("norender",true)
-toggle("main",true)
-toggle("textures",true)
-tick()
-assert(c.snapshot().busy)
+toggle("flowers",true)
 assert(services.destroy())
+for _, flower in ipairs(flowers.children) do assert(flower.LocalTransparencyModifier==0) end
 for _, n in ipairs(batch) do assert(n.CastShadow and n.Material=="Grass") end
 assert(rendering and frames==0 and connections==0 and c.snapshot().saved==0 and light.Brightness==3)
-print("Interrupted batch, destroy, zero residual resources OK")
+print("Immediate apply, rollback, destroy, zero residual resources OK")
+
+do
+	local old=migrate({particles=false,precise=true})
+	assert(old.particles and old.hiddenparticles["Precise Targets"] and not old.hiddenparticles["Other Effects"])
+	local cosmetic=migrate({particles=true,precise=false})
+	assert(cosmetic.hiddenparticles["Other Effects"] and not cosmetic.hiddenparticles["Precise Targets"])
+	assert(not next(migrate({particles=true,precise=true,hiddenparticles={}}).hiddenparticles))
+	local source = {enabled=false, child=true, items={A=true}}
+	local api=Bridge({SettingsRegistry=Settings.Registry, AssetProvider={new=function() return {} end}}, {save=noop}, {}, Views)
+	local folder=api.AddTab("Debug").AddFolder("Anti Lag")
+	local main=folder.AddSwitch("Main",nil,source,"enabled")
+	local child=folder.AddSwitch("Child",nil,source,"child",{ParentSwitch=main})
+	local list=folder.AddDropdown("List",{"A"},nil,nil,source,"items",{Multiple=true,ParentSwitch=child})
+	assert(not child.IsVisible() and not list.IsVisible())
+	main.Set(true)
+	assert(list.IsVisible() and folder.rows[3].depth==2)
+	local view={rows={},width=500,height=300}
+	folder.build({glass=noop,Scroll=function() return {} end,box=noop,
+		Setting=function(_,_,id,x,y,width)
+			assert(x+width==466)
+			return {x=x,y=y}
+		end}, view)
+	assert(view.rows[main.id].x==0 and view.rows[child.id].x==24 and view.rows[list.id].x==48)
+	child.SetVisible(false)
+	main.Set(false)
+	main.Set(true)
+	assert(not list.IsVisible())
+	child.SetVisible(true)
+	assert(list.IsVisible() and list.Get().A)
+	source.enabled=false
+	main.Sync()
+	assert(not list.IsVisible() and api.registry.defs[list.id].hidden)
+	assert(not pcall(folder.AddSwitch,"Invalid",nil,nil,nil,{ParentSwitch=list}))
+	print("Nested switches, multiselect, profile migration and category isolation OK")
+end
