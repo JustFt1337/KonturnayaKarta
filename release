@@ -11621,11 +11621,20 @@ end
 			blooms={"Happenings","PoppablePlants"}, puffs={"Happenings","Puffshrooms"},
 			stations={"Stations"}, particles={"Particles"}, flames={"PlayerFlames"}, dupes={"Camera","DupedTokens"},
 		}
-		local groups = {Bubble="bubbles", AreaRing="marks", Crosshair="precise", ["Guiding Star"]="stars"}
+		function tracked.clearDisk(item)
+			for _, name in ipairs({"showers","showerClock","meteors","crabcoconuts","combococonuts","coconuts"}) do
+				if tracked[name] then tracked[name][item] = nil end
+			end
+		end
+		local groups = {DustBunnyInstance="fuzzbombs",Triangle="triangulate",PetalPart="petals",Bubble="bubbles", AreaRing="marks", Crosshair="precise", ["Guiding Star"]="stars"}
 		local function release(key)
 			local old = slots[key]
 			slots[key] = nil
 			if old then
+				if old.disks then
+					for item in pairs(old.disks) do tracked.clearDisk(item) end
+					table.clear(old.disks)
+				end
 				local ok, why = old.feed.destroy()
 				if not ok then warn(key, why) end
 			end
@@ -11648,7 +11657,7 @@ end
 			if slot and slot.root ~= root then release(key) slot = nil end
 			if not root then return empty end
 			if not slot then
-				slot = {root=root, serial=0, order={}, born={}}
+				slot = {root=root, disks=key == "particles" and {} or nil, serial=0, order={}, born={}}
 				local function accept(item)
 					if key == "particles" and not groups[item.Name] then return false end
 					if not slot.order[item] then
@@ -11667,14 +11676,15 @@ end
 						bind("add",root.ChildAdded,function(item)
 							if slots[key] ~= slot or item.Parent ~= root then return end
 							if accept(item) then emit(item,true)
-							elseif key == "particles" then tracked.otherParticleAdded(item) end
+							elseif key == "particles" then tracked.otherParticleAdded(item,slot) end
 						end)
 						bind("remove",root.ChildRemoved,function(item)
 							if slots[key] ~= slot or item.Parent == root then return end
 							if slot.order[item] then
 								slot.order[item], slot.born[item], skipped[item] = nil, nil, nil
+								slot.previous,slot.views,slot.view = nil,nil,nil
 								emit(item,false)
-							elseif key == "particles" then tracked.otherParticleRemoved(item) end
+							elseif key == "particles" then tracked.otherParticleRemoved(item,slot) end
 						end)
 						if root.AncestryChanged then
 							bind("root",root.AncestryChanged,function()
@@ -11687,7 +11697,12 @@ end
 				end,function()
 					local list = {}
 					for _, item in ipairs(root:GetChildren()) do
-						if item.Parent == root and accept(item) then table.insert(list,item) end
+						if item.Parent ~= root then continue end
+						if accept(item) then table.insert(list,item)
+						elseif slot.disks and item.Name == "WarningDisk" and item.Size.X < 10 then
+							slot.disks[item] = {}
+							tracked.showers[item],tracked.showerClock[item] = os.time(),os.clock()
+						end
 					end
 					return list
 				end)
@@ -11708,7 +11723,7 @@ end
 			local members, slot = tracked.world("particles")
 			if not slot then return empty end
 			if members ~= slot.previous then
-				local views = {marks={},bubbles={},precise={},stars={}}
+				local views = {fuzzbombs={},triangulate={},petals={},marks={},bubbles={},precise={},stars={}}
 				for item in pairs(members) do
 					local name = groups[item.Name]
 					if name then views[name][item] = true end
@@ -12280,19 +12295,25 @@ end
 		TeleportService:Teleport(game.PlaceId, localPlayer)
 	end))
 
-	function tracked.otherParticleAdded(n)
+	-- BEGIN PARTICLE EVENTS
+	function tracked.otherParticleAdded(n, owner)
 		local L = n.Name
 
 		if L == "WarningDisk" then
-			local appeared=os.clock()
-			if cfg.autofarm.farmmeteorshowers and RunService.Heartbeat:Wait() and n.BrickColor.Name == "Royal purple" then
-				tracked.meteors[n] = true
+			local ticket = {}
+			owner.disks[n] = ticket
+			local function live()
+				return tracked and owner.disks[n] == ticket and n.Parent == owner.root
 			end
-
-			if n.Size.X < 10 and cfg.autofarm.farmshowers then
-				tracked.showers[n] = os.time()
-				tracked.showerClock[n] = appeared
-			elseif n.Size.X > 38 then
+			if n.Size.X < 10 then
+				tracked.showers[n],tracked.showerClock[n] = os.time(),os.clock()
+			end
+			if cfg.autofarm.farmmeteorshowers then
+				RunService.Heartbeat:Wait()
+				if not live() then return end
+				if n.BrickColor.Name == "Royal purple" then tracked.meteors[n] = true end
+			end
+			if n.Size.X > 38 then
 				tracked.crabcoconuts[n] = os.time()
 
 				if state.coconuts then
@@ -12306,7 +12327,7 @@ end
 					local P
 
 					P = n.ChildAdded:Connect(function(l)
-						if l.Name == "GuiAttach" then
+						if live() and l.Name == "GuiAttach" then
 							tracked.coconuts[n] = nil
 							tracked.combococonuts[n] = true
 							P:Disconnect()
@@ -12322,12 +12343,8 @@ end
 			elseif n.Size.X == 10 and cfg.combat.killvicious then
 				tracked.avoid[n] = 8
 			end
-		elseif L == "DustBunnyInstance" and cfg.autofarm.farmfuzzbombs then
-			tracked.fuzzbombs[n] = true
 		elseif L == "Grenade" and (cfg.combat.killcommando or cfg.combat.commandohelp) then
 			tracked.grenades[n] = true
-		elseif L == "Triangle" and cfg.autofarm.farmtriangulate then
-			tracked.triangulate[n] = true
 		elseif L == "Spinner" and cfg.stickbug.enabled then
 			if n:FindFirstChild("Part") then
 				tracked.avoid[n.Part] = 20
@@ -12353,38 +12370,24 @@ end
 			tracked.stickbugtext[n] = true
 		elseif (L == "Gust" or L == "TornadoInstance") and cfg.combat.killwindy then
 			tracked.avoid[n] = 22
-		elseif L == "PetalPart" and (cfg.autofarm.farmpetals or cfg.autoquest.blooms) then
-			tracked.petals[n] = true
 		end
 	end
-	function tracked.otherParticleRemoved(n)
+	function tracked.otherParticleRemoved(n, owner)
 		local H = n.Name
 
 		if H == "WarningDisk" then
-			if n.BrickColor.Name == "Royal purple" then
-				tracked.meteors[n] = nil
-			end
-
-			if n.Size.X < 10 then
-				tracked.showers[n] = nil
-			elseif n.Size.X > 38 then
-				tracked.crabcoconuts[n] = nil
-			elseif n.Size.X > 20 and n.Size.X < 40 then
-				tracked.combococonuts[n] = nil
-				tracked.coconuts[n] = nil
-			elseif n.Size.X == 10 then
+			local ticket = owner.disks[n]
+			owner.disks[n] = nil
+			tracked.clearDisk(n)
+			if ticket and n.Size.X == 10 then
 				task.wait(2)
 
-				if tracked then
+				if tracked and not owner.disks[n] and not n.Parent then
 					tracked.avoid[n] = nil
 				end
 			end
-		elseif H == "DustBunnyInstance" then
-			tracked.fuzzbombs[n] = nil
 		elseif H == "Grenade" then
 			tracked.grenades[n] = nil
-		elseif H == "Triangle" then
-			tracked.triangulate[n] = nil
 		elseif H == "Spinner" then
 			tracked.avoid[n.Part] = nil
 		elseif H == "StickBugTotem" then
@@ -12393,10 +12396,9 @@ end
 			tracked.stickbugtext[n] = nil
 		elseif H == "Gust" or H == "TornadoInstance" then
 			tracked.avoid[n] = nil
-		elseif H == "PetalPart" then
-			tracked.petals[n] = nil
 		end
 	end
+	-- END PARTICLE EVENTS
 	tracked.world("particles")
 	connections:Add("particleSource", workspace.ChildAdded:Connect(function(child)
 		if tracked and child.Name == "Particles" and child.Parent == workspace then tracked.world("particles") end
@@ -51660,7 +51662,7 @@ do
 				local objects
 				if group == "Cloud" then objects = tracked.world("clouds")
 				elseif group == "Bubble" then objects = tracked.particles("bubbles")
-				elseif group == "Fuzz" then objects = tracked.fuzzbombs
+				elseif group == "Fuzz" then objects = tracked.particles("fuzzbombs")
 				else objects = tracked.leaves end
 				local best, distance
 				for key, value in pairs(objects) do
@@ -51701,7 +51703,7 @@ do
 				if best then return "Flame",best.item end
 			end
 			local function triangle(opts)
-				for item in pairs(tracked.triangulate) do
+				for item in pairs(tracked.particles("triangulate")) do
 					if allowed(opts,item.Position,true) then return "Triangulate" end
 				end
 			end
@@ -51991,7 +51993,8 @@ do
 			local function petals(opts)
 				local autofarm,bestTarget,petalDistance = cfg.autofarm
 				if not (not autofarm.farmblooms and not autofarm.farmpetals and not opts.petals) then
-					for k in pairs(tracked.petals) do
+					for k in pairs(tracked.particles("petals")) do
+						if tracked.cooling(k) then continue end
 						if not touchedMarks[k] then
 							if (not opts.ignorefield or getFieldAt(k.Position)) and (k.Name ~= true or k.ZoneName ~= currentFieldName) then
 								if k.Name == true or not (not opts.ignorefield and getFieldAt(k.Position) == currentField) then
@@ -52188,7 +52191,7 @@ do
 				task.delay(3, function()
 					touchedMarks[object] = nil
 				end)
-			elseif (trackedKey == "precise" or trackedKey == "bubbles") and object.Name ~= true then
+			elseif (trackedKey == "precise" or trackedKey == "bubbles" or trackedKey == "fuzzbombs" or trackedKey == "petals") and object.Name ~= true then
 				tracked.deferTarget(object)
 			elseif trackedKey ~= "flames" then
 				tracked[trackedKey][object.Name == true and hasId and object.ID or object] = nil
@@ -52666,7 +52669,7 @@ do
 				task.wait(0.2)
 				triangulating = nil
 
-				for k in pairs(tracked.triangulate) do
+				for k in pairs(tracked.particles("triangulate")) do
 					triangulating = true
 				end
 			end

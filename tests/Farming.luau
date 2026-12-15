@@ -119,6 +119,33 @@ local function take(root,item)
 	item.Parent = nil
 	root.ChildRemoved:fire(item)
 end
+-- INSERT PARTICLE EVENTS
+tracked.showers,tracked.showerClock,tracked.meteors = {},{},{}
+do
+	local source = workspace.Particles
+	local disk = folder("WarningDisk")
+	disk.Size,disk.BrickColor = {X=5},{Name="Royal purple"}
+	put(source,disk)
+	tracked.world("particles")
+	assert(tracked.showerClock[disk] == now)
+	disk.Size.X = 14
+	take(source,disk)
+	assert(not tracked.showers[disk] and not tracked.showerClock[disk])
+	disk.Size.X = 5
+	af.farmmeteorshowers = true
+	local co = coroutine.create(function() put(source,disk) end)
+	run(co)
+	take(source,disk)
+	run(co)
+	assert(not tracked.meteors[disk] and not tracked.showers[disk])
+	af.farmmeteorshowers = false
+	put(source,disk)
+	local original = tracked.particles("bubbles")
+	assert(original == tracked.particles("bubbles"))
+	workspace.Particles = folder("Particles")
+	tracked.world("particles")
+	assert(not tracked.showers[disk] and not next(source.ChildAdded.live))
+end
 do
 	local source = workspace.Particles
 	local star = put(source,folder("Guiding Star"))
@@ -126,7 +153,7 @@ do
 	local stars = tracked.particles("stars")
 	assert(stars[star] and table.isfrozen(stars))
 	local stale = source.ChildAdded.last
-	for name, group in pairs({Bubble="bubbles",AreaRing="marks",Crosshair="precise"}) do
+	for name, group in pairs({DustBunnyInstance="fuzzbombs",PetalPart="petals",Triangle="triangulate",Bubble="bubbles",AreaRing="marks",Crosshair="precise"}) do
 		local item = put(source,folder(name))
 		assert(tracked.particles(group)[item])
 		take(source,item)

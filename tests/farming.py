@@ -39,7 +39,7 @@ assert 'setField(sproutField.Name, "Sprouts")' in src
 assert 'setField(bestCandidate.field, "Boosters")' in src
 
 spec = (root / "tests/Farming.luau").read_text(encoding="utf-8")
-for name in ("LOCAL SERVICES", "FARM WORLD", "PRECISE HOLD", "FARM OVERLAP", "TOKEN SOURCE", "TOKEN INDEX", "FARM ENGINE", "FARM SPECIAL", "PUFF DECISION", "PUFF RUN", "FARM OWNERS", "FARM FIELD", "FARM PRECISION",
+for name in ("LOCAL SERVICES", "FARM WORLD", "PARTICLE EVENTS", "PRECISE HOLD", "FARM OVERLAP", "TOKEN SOURCE", "TOKEN INDEX", "FARM ENGINE", "FARM SPECIAL", "PUFF DECISION", "PUFF RUN", "FARM OWNERS", "FARM FIELD", "FARM PRECISION",
              "FARM SPRINKLERS", "FARM WALK", "SPROUT ADAPTER", "FARM OVERRIDES"):
     marker = "-- INSERT " + name + "\n"
     assert spec.count(marker) == 1
