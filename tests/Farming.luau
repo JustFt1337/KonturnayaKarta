@@ -1,5 +1,6 @@
 -- Fragments below come directly from release (see farming.py).
 -- INSERT LOCAL SERVICES
+local cpu = os.clock
 local now, pending = 0, {}
 local os = {clock=function() return now end}
 local function run(co, ...)
@@ -483,6 +484,106 @@ do
 	put(root,x)
 	stopDuringWait(function() workspace.Happenings.Puffshrooms = folder("replacement") end)
 	assert(not next(root.ChildAdded.live) and loot == 1)
+do
+	local tokenPriority = {autofarm={},sprout={}}
+	local buffNames, buffs = {}, {}
+	local buffIconIds, treatIconIds = {Focus="123"}, {Treat="234"}
+	local priority = -- INSERT PRIORITY
+	local reads = 0
+	local function getFieldAt(pos) reads += 1 return pos.field end
+	local function distanceTo(pos) return pos.X end
+	local function isPathClear() return false end
+	tracked.tokens,tracked.tokenlink = {},{}
+	-- INSERT TOKEN SOURCE
+	-- INSERT TOKEN INDEX
+	-- INSERT FARM ENGINE
+	local pickTarget = function(opts)
+	-- INSERT PICK
+	af.farmmarks,af.farmballoons2 = false,false
+	currentField = A
+	local root = folder("Collectibles")
+	workspace.Collectibles = root
+	local function make(x,field,icon)
+		local item = folder("C")
+		item.Position = point(x,field)
+		if icon then item.FrontDecal = {Texture="rbxassetid://"..icon} end
+		return put(root,item)
+	end
+	local a = make(9,A,123)
+	local b = make(4,A,234)
+	local c = make(1,B,123)
+	local late = make(2,A)
+	local function expect(want,mode,options)
+		local kind,item = pickTarget(options or {loot=true})
+		assert(item == want and (not want or kind == "Token") and state.targetStage == mode, tostring(state.targetStage))
+	end
+	priority(nil)
+	expect(b,"Fallback")
+	priority({Treat=true})
+	expect(b,"Priority")
+	priority({Focus=true})
+	expect(b,"Fallback")
+	local normal, chosen = state.commonTarget({})
+	assert(normal == "Token" and chosen == a and state.targetStage == "Priority")
+	currentField = B
+	expect(c,"Fallback")
+	currentField = A
+	c.Position = point(1,A)
+	expect(c,"Fallback")
+	take(root,c)
+	late.FrontDecal = {Texture="rbxassetid://1629547638"}
+	priority({Link=true})
+	expect(late,"Link")
+	priority({})
+	expect(b,"Fallback")
+	late.FrontDecal.Texture = "rbxassetid://234"
+	expect(late,"Fallback")
+	tracked.deferTarget(late)
+	assert(tracked.tokens[late])
+	expect(b,"Fallback")
+	now += 2
+	expect(late,"Fallback")
+	late.Position = point(2,nil)
+	expect(late,"Fallback",{loot=true,ignorefield=true})
+	local stale = root.ChildAdded.last
+	root = folder("Collectibles")
+	workspace.Collectibles = root
+	expect(nil,"Idle")
+	stale(a)
+	assert(not tracked.tokens[a])
+	local fuzz = folder("fuzz")
+	fuzz.Plane = {Position=point(12,A)}
+	tracked.fuzzbombs = {[fuzz]=true}
+	af.farmclouds,af.farmfuzzbombs = true,true
+	workspace.Clouds = folder("Clouds")
+	put(workspace.Clouds,{Name="malformed"})
+	local kind,obj = state.commonTarget({})
+	assert(kind == "Fuzz" and obj == fuzz.Plane and state.targetFailure:find("Cloud"))
+	af.farmclouds,af.farmfuzzbombs = false,false
+	local fields = {A,B,C}
+	for i=4,12 do fields[i] = {Name=tostring(i)} end
+	for i=1,1200 do make(i,fields[(i-1)%12+1],123) end
+	local function trial(indexed)
+		changeProfile()
+		reads = 0
+		local total, start = 0, cpu()
+		for pass=1,120 do
+			local field = fields[(pass-1)%12+1]
+			local nearest = math.huge
+			local list = indexed and tracked.fieldTokens(field,false) or tracked.tokens
+			for item in pairs(list) do
+				if indexed or getFieldAt(item.Position) == field then nearest = math.min(nearest,item.Position.X) end
+			end
+			total += nearest
+		end
+		return total,reads,(cpu()-start)*1000
+	end
+	local old,count,ms = trial(false)
+	local new,indexed,elapsed = trial(true)
+	assert(old == 780 and new == old and count == 144000 and indexed == 1200)
+	print(string.format("Farming: benchmark full=%d/%.3fms indexed=%d/%.3fms checksum=%d",count,ms,indexed,elapsed,new))
+	connections:CancelAll()
+end
 	tracked.closeWorld()
 	assert(not next(workspace.Particles.ChildRemoved.live))
 	print("Farming: live world feeds, puff ordering, rebind, loot and cancellation passed")
