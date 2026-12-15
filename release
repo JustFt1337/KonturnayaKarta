@@ -53081,7 +53081,7 @@ do
 				local af, aura = cfg.autofarm, state.liveScorchingAura(buffs["Scorching Star Aura"])
 				if not aura then return end
 				local score = tonumber(aura.Text and aura.Text:match("%d+") or nil)
-				if af.scorchingscore ~= 0 and (not score or score < af.scorchingscore) then return end
+				if af.scorchingscore ~= 0 and (not score or score > af.scorchingscore) then return end
 				local points = {}
 				for key, value in pairs(tracked.fireView()) do
 					local cached = type(value) ~= "number"
@@ -53179,7 +53179,7 @@ do
 							if not tokenPriority.duped[icon:match("%d+")] then continue end
 						end
 						local pos = item.Position-Vector3.new(0,10,0)
-						if allowed(opts,pos,false) then
+						if allowed(opts,pos,opts.xflame) then
 							local d = distanceTo(pos,true)
 							if not best or d < distance then best,distance = item,d end
 						end
@@ -53405,7 +53405,7 @@ do
 				if not (not autofarm.farmblooms and not autofarm.farmpetals and not opts.petals) then
 					for k in pairs(tracked.particles("petals")) do
 						if tracked.cooling(k) then continue end
-						if not touchedMarks[k] then
+						if not touchedMarks[k] and (not opts.xflame or eligible(opts,k.Position)) then
 							if (not opts.ignorefield or getFieldAt(k.Position)) and (k.Name ~= true or k.ZoneName ~= currentFieldName) then
 								if k.Name == true or not (not opts.ignorefield and getFieldAt(k.Position) == currentField) then
 									continue
@@ -53431,7 +53431,7 @@ do
 				local autofarm = cfg.autofarm
 				if not (not autofarm.farmpuppyball or not (not buffs.ReindeerFetch or buffs.ReindeerFetch.Text.Text ~= "x10" or buffs.ReindeerFetch.Percent.Size.Y.Scale < 0.5)) then
 					for k in pairs(tracked.puppyball) do
-						if not touchedMarks[k] and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
+						if not touchedMarks[k] and (not opts.xflame or eligible(opts,k.Position)) and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
 							return "Puppy Ball", k
 						end
 					end
@@ -53445,7 +53445,7 @@ do
 						start6 = k.Name == true and (k.End or (k.Start + 2.4)) or (os.clock() + math.max(0, coconut + 2.4 - os.time()))
 						coconutArrival = os.clock() + coconutWalkTime
 						-- Start approaching earlier so more tracked coconuts are reached before they disappear.
-						if coconutArrival >= start6 - 0.20 then
+						if coconutArrival >= start6 - 0.20 and (not opts.xflame or eligible(opts,k.Position)) then
 							coconutScore = math.abs(coconutArrival - start6)
 							if (not bestTarget or coconutScore < bestTarget.score) and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
 								bestTarget = { v = k, score = coconutScore }
@@ -53525,9 +53525,8 @@ do
 				if token then return "Token",token end
 				if opts.showerPrep then return end
 			end
-			local flameOverride = nil
 			local autofarm = cfg.autofarm
-			local lineupReady = autofarm.autoxflame and state.passivesgrid
+			local lineupReady = not opts.loot and autofarm.autoxflame and state.passivesgrid
 				and not (opts.rbc or opts.nowait or opts.avoid or opts.petals
 				or opts.dupedtokens or opts.ignorefield or opts.range or opts.origin)
 			local free = not (opts.rbc or opts.rbcPrep or opts.precisionPrep or opts.showerPrep or opts.nowait
@@ -53536,7 +53535,6 @@ do
 			local range = lineupReady and state.lineupRange(autofarm,state.passivesgrid,buffs["Scorching Star Aura"])
 			if range then
 				opts.origin,opts.range,opts.xflame = position,range,true
-				flameOverride = true
 			end
 			local window = autofarm.autoxflame and state.xflameActive and state.xflameActive()
 			if free and (window or range) then
@@ -53547,7 +53545,8 @@ do
 				local kind,item = state.xflameTarget(opts)
 				if kind then return kind,item end
 			end
-			return state.specialTarget(opts,flameOverride or opts.loot)
+			-- Line-up constrains position. Only loot visits skip special tasks.
+			return state.specialTarget(opts,opts.loot)
 		end
 
 		collectObject = function(object, trackedKey, reachDistance, longTimeout, keepMoving, useTween, cloudMode, hasId, interruptForStar)

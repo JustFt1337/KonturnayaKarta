@@ -1,3 +1,4 @@
+import {farmingRuntime} from "./FarmingRuntime.mjs";
 // Atlas 1.2 Rewrite R6 import compatibility. No application startup.
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -333,6 +334,7 @@ local off=importedFarm({dupedtokens=false,dupedtokens2={Focus=true},xflame=true,
 assert(not off.farmsmiley and not off.farmdupedtokens and off.dupedtokens.Focus and off.xflametokens==0)
 local nativeFarm=importedFarm({farmdupedtokens=true,farmsmiley=false,dupedtokens={Focus=true},xflametokens=12})
 assert(nativeFarm.dupedtokens.Focus and not nativeFarm.farmsmiley and nativeFarm.xflametokens==12)
+${farmingRuntime(section)}
 print("Atlas import checks passed")
 `);
     await test();
