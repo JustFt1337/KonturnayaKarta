@@ -2245,6 +2245,7 @@ local K = (function()
 		state.farmEpoch = (state.farmEpoch or 0) + 1
 		state.rotation, state.badge, state.combofield, state.combococonut = nil, nil, nil, nil
 		if state.cancelWalk then state.cancelWalk() end
+		state.fullBag = nil
 		local ok,err = pcall(function()
 			K.import(cfg,data.settings)
 			runtimeValues(cfg,{},defaults)
@@ -13298,6 +13299,7 @@ do
 	end
 	threads.retire = function(worker)
 		if active and active.owner == worker then retire(active, true) end
+		if state and state.retireConvert then state.retireConvert(worker) end
 		if state and state.passOwner == worker then state.passOwner = nil end
 	end
 	function state.walk(target, timeout, range)
@@ -53216,7 +53218,7 @@ do
 			end
 		end
 
-		equipAccessory = function(label, skipRespawn)
+		equipAccessory = function(label, skipRespawn, current)
 			local isOwned = nil
 
 			for _, ownedItem in ipairs(gameApi:Cache("Accessories")) do
@@ -53268,6 +53270,7 @@ do
 			end
 
 			task.wait(0.25)
+			if current and not current() then error("return",0) end
 			gameApi:Event("ItemPackageEvent", "Equip", { Type = label, Category = "Accessory" })
 
 			if not skipRespawn and label == "Gummy Mask" then
@@ -55310,7 +55313,7 @@ do
 					return true
 				end
 
-				if not (name ~= "Honey Wreath" or not cfg.convert.autoHoneyMask or not cfg.beesmas.honeymaskforwreath) then
+				if name == "Honey Wreath" and not stillValid and cfg.beesmas.honeymaskforwreath then
 					local character = localPlayer.Character
 
 					if not character:FindFirstChild("Honey Mask") then
@@ -55742,7 +55745,7 @@ do
 						return true
 					end
 
-					if not (name ~= "Honey Wreath" or not cfg.convert.autoHoneyMask or not cfg.beesmas.honeymaskforwreath) then
+					if name == "Honey Wreath" and not stillValid and cfg.beesmas.honeymaskforwreath then
 						if not localPlayer.Character:FindFirstChild("Honey Mask") then
 							equipAccessory("Honey Mask")
 						end
@@ -56358,702 +56361,321 @@ do
 	end
 
 	do
-		local function instantConvert()
-			if cfg.convert.instantType["Honey Wreath"] then
-				if (not gameGui.RBChallenge.Visible or gameGui.RBChallenge.Position.X.Scale > 0.9) and not (not toyUse:Do("Honey Wreath", true) or not (not cfg.convert.convertField or not ((not currentField or getFieldAt(getRootPart().Position) ~= currentField) and not (distanceTo(workspace.Toys["Honey Wreath"].Platform.Position) < 20)))) then
-					local v123 = toyUse:Do("Honey Wreath")
-
-					if v123 ~= "error" then
-						if v123 then
-							return true
-						end
-					else
-						cfg.convert.instantType["Honey Wreath"] = nil
-						controls["Instant Convert Type"].Set(cfg.convert.instantType)
-					end
-				end
-			end
-
-			if not cfg.convert.instantType["Micro Converter"] or not currentField or getFieldAt(getRootPart().Position) ~= currentField or not inventory:Use("Micro-Converter", true) then
-				if not cfg.convert.instantType["Ticket Converters"] or not inventory:Has({ Ticket = 1 }) or (not toyUse:Do("Instant Converter", true) or not ((not cfg.convert.convertField or not ((not currentField or getFieldAt(getRootPart().Position) ~= currentField) and not (distanceTo(workspace.Toys["Instant Converter"].Platform.Position) < 20))) and toyUse:Do("Instant Converter"))) and not (not not (state.bees >= 10) and not (not toyUse:Do("Instant Converter B", true) or not ((not cfg.convert.convertField or not ((not currentField or getFieldAt(getRootPart().Position) ~= currentField) and not (distanceTo(workspace.Toys["Instant Converter B"].Platform.Position) < 20))) and toyUse:Do("Instant Converter B"))) or not not (state.bees >= 25) and not (not toyUse:Do("Instant Converter C", true) or not ((not cfg.convert.convertField or not ((not currentField or getFieldAt(getRootPart().Position) ~= currentField) and not (distanceTo(workspace.Toys["Instant Converter C"].Platform.Position) < 20))) and toyUse:Do("Instant Converter C")))) then
-					return
-				end
-				return true
-			end
-
-			cache.Materials.microconverter = os.time()
-			return true
+		-- BEGIN CONVERT
+		local function alive(character)
+			local hum = character and character:FindFirstChild("Humanoid")
+			return hum and hum.Health > 0 and character:FindFirstChild("HumanoidRootPart")
 		end
 
 		bagPercent = function()
-			local bagFillPercent = localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100
-
-			if cfg.convert.waitBeforeConverting then
-				if not state.lastfullbag and cfg.convert.convertHoneyAt <= bagFillPercent then
-					state.lastfullbag = os.clock()
-				elseif bagFillPercent < cfg.convert.convertHoneyAt then
-					state.lastfullbag = nil
-				end
+			local stats = localPlayer.CoreStats
+			local capacity = stats.Capacity.Value
+			if capacity <= 0 then state.fullBag = nil return 0 end
+			local fill = stats.Pollen.Value / capacity * 100
+			local c, timer = cfg.convert, state.fullBag
+			if not c.waitBeforeConverting or fill < c.convertHoneyAt then
+				state.fullBag = nil
+			elseif not timer or timer.epoch ~= state.farmEpoch or timer.character ~= localPlayer.Character
+				or timer.threshold ~= c.convertHoneyAt or timer.delay ~= c.timeToWait then
+				state.fullBag = {epoch=state.farmEpoch, character=localPlayer.Character,
+					threshold=c.convertHoneyAt, delay=c.timeToWait, start=os.clock()}
 			end
-
-			return bagFillPercent
+			return fill
 		end
 
 		local function getHiveBalloon()
 			for _, child in ipairs(workspace.Balloons.HiveBalloons:GetChildren()) do
-				local BalloonRoot = child:FindFirstChild("BalloonRoot")
-				if not BalloonRoot then
-					continue
-				end
-
-				if BalloonRoot.Position.X ~= localPlayer.SpawnPos.Value.Position.X then
-					continue
-				end
-				return true
+				local root = child:FindFirstChild("BalloonRoot")
+				if root and root.Position.X == localPlayer.SpawnPos.Value.Position.X then return child end
 			end
 		end
 
-		shouldConvert = function(v124, v125)
-			local bagFill = bagPercent()
+		local function ready(key, seconds)
+			local last = cache.Materials[key]
+			return not last or os.time() - last >= seconds
+		end
 
-			if not (not v124 or not cfg.convert.convertHoney or not (not buffs.FestiveBlessing and not not (cfg.convert.convertHoneyAt <= bagFill))) then
-				local ok25 = not cache.Materials.coconut
+		local function blocked()
+			local a = cfg.autofarm
+			return buffs.FestiveBlessing or a.autopopstar and (buffs["Pop Star Aura"] or buffs["Tidal Surge"])
+				or a.autoscorchingstar and buffs["Scorching Star Aura"] or a.autogummystar and buffs["Gummy Star Aura"]
+		end
 
-				if not ok25 then
-					local coconut = cache.Materials.coconut
-					ok25 = not not (os.time() - coconut > 10)
-				end
-
-				if ok25 then
-					local ok24 = not cache.Materials.microconverter
-
-					if not ok24 then
-						local microconverter = cache.Materials.microconverter
-						ok24 = not not (os.time() - microconverter > 5)
-					end
-
-					if ok24 then
-						if not (not cfg.beesmas.snowflake or not (not buffs.CoolBreeze and not not (cfg.beesmas.snowflakeAt <= bagFill))) then
-							local ok23 = not cache.Materials.snowflake
-
-							if not ok23 then
-								local snowflake = cache.Materials.snowflake
-								ok23 = not not (os.time() - snowflake > 3)
-							end
-
-							if ok23 then
-								if not (not currentField or getFieldAt(getRootPart().Position) ~= currentField or not inventory:Use("Snowflake", true)) then
-									cache.Materials.snowflake = os.time()
-									return
-								end
-							end
-						end
-
-						if not (not cfg.convert.coconut or not (cfg.convert.coconutAt <= bagFill)) then
-							local ok22 = not cache.Materials.coconut
-
-							if not ok22 then
-								local coconut = cache.Materials.coconut
-								ok22 = not not (os.time() - coconut > 10)
-							end
-
-							if ok22 then
-								if not (not currentField or getFieldAt(getRootPart().Position) ~= currentField or not inventory:Use("Coconut", true)) then
-									cache.Materials.coconut = os.time()
-									return
-								end
-							end
-						end
-					end
+		local function decide(c, fill, inField, balloon)
+			if blocked() or not ready("coconut",10) or not ready("microconverter",5) then return end
+			if balloon and (not buffs.Balloon or buffs.Balloon.Percent.Size.Y.Scale * 60 <= c.convertHiveBalloonAt) then
+				return "blessing"
+			end
+			if fill < c.convertHoneyAt or c.convertField and not inField then return end
+			if c.waitBeforeConverting and (not state.fullBag or os.clock()-state.fullBag.start < c.timeToWait) then return end
+			if balloon then
+				if c.alwaysConvertBalloon then return "balloon-bag" end
+				if c.convert6xBubbleBloat and buffs.BubbleBloat and buffs.BubbleBloat.Size.Y.Scale > 0.8 then
+					return "balloon-bloat"
 				end
 			end
+			if c.convertHoney then return "honey" end
+		end
 
-			local ok19, coconut, ok18, microconverter, v127, ok15, whirligig, lastfullbag, character, ok16, whirligig2, lastfullbag2
-
-			if not v124 then
-				if not (not v124 or not cfg.convert.convertHoney or not cfg.convert.instantToggle or not cfg.convert.instantType or not (not buffs.FestiveBlessing and not not (cfg.convert.convertHoneyAt <= bagFill))) then
-					ok19 = not cache.Materials.coconut
-
-					if not ok19 then
-						coconut = cache.Materials.coconut
-						ok19 = not not (os.time() - coconut > 10)
-					end
-
-					if ok19 then
-						ok18 = not cache.Materials.microconverter
-
-						if not ok18 then
-							microconverter = cache.Materials.microconverter
-							ok18 = not not (os.time() - microconverter > 5)
-						end
-
-						if ok18 then
-							v127 = instantConvert()
-							if v127 then
-								return shouldConvert(true)
-							end
-
-							if v127 == "continue" then
-								return
-							end
-						end
-					end
-				end
-
-				if not (not v125 or not (bagFill > 0 or not (not cfg.convert.convertHiveBalloon or not getHiveBalloon() or not cfg.convert.alwaysConvertBalloon and (not cfg.convert.convert6xBubbleBloat or not buffs.BubbleBloat or not (buffs.BubbleBloat.Size.Y.Scale > 0.8))))) then
-					return true
-				end
-
-				if not (not cfg.convert.convertHiveBalloon or not getHiveBalloon()) then
-					local balloonPercent = buffs.Balloon and buffs.Balloon.Percent.Size.Y.Scale * 60 or 0
-
-					if balloonPercent <= cfg.convert.convertHiveBalloonAt then
-						if not (not cfg.convert.resetWhenConverting or not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9)) then
-							getHumanoid().Health = 0
-							localPlayer.CharacterAdded:Wait()
-							task.wait(1)
-							return true
-						end
-
-						if not (not v124 or not cfg.convert.autoHoneyMask) then
-							local character2 = localPlayer.Character
-
-							if not character2:FindFirstChild("Honey Mask") then
-								equipAccessory("Honey Mask")
-							end
-						end
-
-						if not (not v124 or not cfg.convert.instantToggle or not cfg.convert.instantType) then
-							if cfg.convert.instantType.Whirligig then
-								ok15 = not cache.Materials.whirligig
-
-								if not ok15 then
-									whirligig = cache.Materials.whirligig
-									ok15 = not not (os.time() - whirligig > 180)
-								end
-
-								if ok15 then
-									if distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9 and inventory:Use("Whirligig") then
-										cache.Materials.whirligig = os.time()
-										task.wait(1)
-									end
-								end
-							end
-						end
-
-						return true
-					end
-				end
-
-				if not (not cfg.convert.convertHiveBalloon or not getHiveBalloon() or not (cfg.convert.convertHoneyAt <= bagFill)) then
-					if not cfg.convert.convertField then
-						if not (not cfg.convert.alwaysConvertBalloon and (not cfg.convert.convert6xBubbleBloat or not buffs.BubbleBloat or not (buffs.BubbleBloat.Size.Y.Scale > 0.8))) then
-							if cfg.convert.waitBeforeConverting then
-								lastfullbag = state.lastfullbag
-								if os.clock() - lastfullbag < cfg.convert.timeToWait then
-									return
-								end
-							end
-
-							if not (not cfg.convert.resetWhenConverting or not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9)) then
-								getHumanoid().Health = 0
-								localPlayer.CharacterAdded:Wait()
-								task.wait(1)
-								return true
-							end
-
-							if not (not v124 or not cfg.convert.autoHoneyMask) then
-								character = localPlayer.Character
-
-								if not character:FindFirstChild("Honey Mask") then
-									equipAccessory("Honey Mask")
-								end
-							end
-
-							if not (not v124 or not cfg.convert.instantToggle or not cfg.convert.instantType or not cfg.convert.instantType.Whirligig) then
-								ok16 = not cache.Materials.whirligig
-
-								if not ok16 then
-									whirligig2 = cache.Materials.whirligig
-									ok16 = not not (os.time() - whirligig2 > 180)
-								end
-
-								if ok16 then
-									if distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9 and inventory:Use("Whirligig") then
-										cache.Materials.whirligig = os.time()
-										task.wait(1)
-									end
-								end
-							end
-
-							return true
-						end
-					else
-						local ok17 = not currentField or getFieldAt(getRootPart().Position) ~= currentField
-
-						if ok17 then
-							if distanceTo(locations.Ace) < 20 then
-								if not (not cfg.convert.alwaysConvertBalloon and (not cfg.convert.convert6xBubbleBloat or not buffs.BubbleBloat or not (buffs.BubbleBloat.Size.Y.Scale > 0.8))) then
-									if cfg.convert.waitBeforeConverting then
-										lastfullbag = state.lastfullbag
-										if os.clock() - lastfullbag < cfg.convert.timeToWait then
-											return
-										end
-									end
-
-									if not (not cfg.convert.resetWhenConverting or not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9)) then
-										getHumanoid().Health = 0
-										localPlayer.CharacterAdded:Wait()
-										task.wait(1)
-										return true
-									end
-
-									if not (not v124 or not cfg.convert.autoHoneyMask) then
-										character = localPlayer.Character
-
-										if not character:FindFirstChild("Honey Mask") then
-											equipAccessory("Honey Mask")
-										end
-									end
-
-									if not (not v124 or not cfg.convert.instantToggle or not cfg.convert.instantType or not cfg.convert.instantType.Whirligig) then
-										ok16 = not cache.Materials.whirligig
-
-										if not ok16 then
-											whirligig2 = cache.Materials.whirligig
-											ok16 = not not (os.time() - whirligig2 > 180)
-										end
-
-										if ok16 then
-											if distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9 and inventory:Use("Whirligig") then
-												cache.Materials.whirligig = os.time()
-												task.wait(1)
-											end
-										end
-									end
-
-									return true
-								end
-							end
-						elseif not (not cfg.convert.alwaysConvertBalloon and (not cfg.convert.convert6xBubbleBloat or not buffs.BubbleBloat or not (buffs.BubbleBloat.Size.Y.Scale > 0.8))) then
-							if cfg.convert.waitBeforeConverting then
-								lastfullbag = state.lastfullbag
-								if os.clock() - lastfullbag < cfg.convert.timeToWait then
-									return
-								end
-							end
-
-							if not (not cfg.convert.resetWhenConverting or not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9)) then
-								getHumanoid().Health = 0
-								localPlayer.CharacterAdded:Wait()
-								task.wait(1)
-								return true
-							end
-
-							if not (not v124 or not cfg.convert.autoHoneyMask) then
-								character = localPlayer.Character
-
-								if not character:FindFirstChild("Honey Mask") then
-									equipAccessory("Honey Mask")
-								end
-							end
-
-							if not (not v124 or not cfg.convert.instantToggle or not cfg.convert.instantType or not cfg.convert.instantType.Whirligig) then
-								ok16 = not cache.Materials.whirligig
-
-								if not ok16 then
-									whirligig2 = cache.Materials.whirligig
-									ok16 = not not (os.time() - whirligig2 > 180)
-								end
-
-								if ok16 then
-									if distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9 and inventory:Use("Whirligig") then
-										cache.Materials.whirligig = os.time()
-										task.wait(1)
-									end
-								end
-							end
-
-							return true
-						end
-					end
-				end
-
-				if not (not cfg.convert.convertHoney or not (not not (cfg.convert.convertHoneyAt <= bagFill) and not buffs.FestiveBlessing)) then
-					if not cfg.convert.convertField or not ((not currentField or getFieldAt(getRootPart().Position) ~= currentField) and not (distanceTo(locations.Ace) < 20)) then
-						if cfg.convert.waitBeforeConverting then
-							lastfullbag2 = state.lastfullbag
-							if os.clock() - lastfullbag2 < cfg.convert.timeToWait then
-								return
-							end
-						end
-
-						if not cfg.convert.resetWhenConverting or not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9) then
-							return true
-						end
-						getHumanoid().Health = 0
-						localPlayer.CharacterAdded:Wait()
-						task.wait(1)
-						return
-					end
-				end
-
-				return
+		local function valid(run)
+			if state.convertRun ~= run or state.stop or not cfg.autofarm.enabled or run.epoch ~= state.farmEpoch
+				or run.character ~= localPlayer.Character or not alive(run.character) then return false end
+			if run.challenge and not gameGui.RBChallenge.Visible then return false end
+			if run.reason == "rbc" then return cfg.rbc.enabled and gameGui.RBChallenge.Visible end
+			for key,value in pairs(run.settings) do
+				if cfg.convert[key] ~= value then return false end
 			end
+			return true
+		end
 
-			local ok21 = not cache.Materials.coconut
+		local function restoreOwned(run)
+			if not run.mask or localPlayer.Character ~= run.character or not alive(run.character)
+				or not run.character:FindFirstChild("Honey Mask") then return end
+			if state.convertRun or state.maskOwner ~= run then return end
+			local target = run.epoch == state.farmEpoch and run.mask or cfg.convert.defaultMask
+			local ok, err = pcall(equipAccessory, target, true, function()
+				return localPlayer.Character == run.character and alive(run.character)
+					and run.character:FindFirstChild("Honey Mask") and not state.convertRun and state.maskOwner == run
+			end)
+			if not ok then logger.warn("Convert restore",err) end
+		end
 
-			if not ok21 then
-				local coconut2 = cache.Materials.coconut
-				ok21 = not (os.time() - coconut2 < 10)
-			end
+		local function restore(run)
+			restoreOwned(run)
+			if state.maskOwner == run then state.maskOwner = nil end
+		end
 
-			if ok21 then
-				local ok20 = not cache.Materials.microconverter
-
-				if not ok20 then
-					local microconverter2 = cache.Materials.microconverter
-					ok20 = not (os.time() - microconverter2 < 5)
-				end
-
-				if ok20 then
-					if not buffs.FestiveBlessing and (not cfg.autofarm.autopopstar or not buffs["Pop Star Aura"] and not buffs["Tidal Surge"]) then
-						if (not cfg.autofarm.autoscorchingstar or not buffs["Scorching Star Aura"]) and (not cfg.autofarm.autogummystar or not buffs["Gummy Star Aura"]) then
-							if not (not v124 or not cfg.convert.convertHoney or not cfg.convert.instantToggle or not cfg.convert.instantType or not (not buffs.FestiveBlessing and not not (cfg.convert.convertHoneyAt <= bagFill))) then
-								ok19 = not cache.Materials.coconut
-
-								if not ok19 then
-									coconut = cache.Materials.coconut
-									ok19 = not not (os.time() - coconut > 10)
-								end
-
-								if ok19 then
-									ok18 = not cache.Materials.microconverter
-
-									if not ok18 then
-										microconverter = cache.Materials.microconverter
-										ok18 = not not (os.time() - microconverter > 5)
-									end
-
-									if ok18 then
-										v127 = instantConvert()
-										if v127 then
-											return shouldConvert(true)
-										end
-
-										if v127 == "continue" then
-											return
-										end
-									end
-								end
-							end
-
-							if not (not v125 or not (bagFill > 0 or not (not cfg.convert.convertHiveBalloon or not getHiveBalloon() or not cfg.convert.alwaysConvertBalloon and (not cfg.convert.convert6xBubbleBloat or not buffs.BubbleBloat or not (buffs.BubbleBloat.Size.Y.Scale > 0.8))))) then
-								return true
-							end
-
-							if not (not cfg.convert.convertHiveBalloon or not getHiveBalloon()) then
-								if (buffs.Balloon and buffs.Balloon.Percent.Size.Y.Scale * 60 or 0) <= cfg.convert.convertHiveBalloonAt then
-									if not (not cfg.convert.resetWhenConverting or not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9)) then
-										getHumanoid().Health = 0
-										localPlayer.CharacterAdded:Wait()
-										task.wait(1)
-										return true
-									end
-
-									if not (not v124 or not cfg.convert.autoHoneyMask) then
-										if not localPlayer.Character:FindFirstChild("Honey Mask") then
-											equipAccessory("Honey Mask")
-										end
-									end
-
-									if not (not v124 or not cfg.convert.instantToggle or not cfg.convert.instantType) then
-										if cfg.convert.instantType.Whirligig then
-											ok15 = not cache.Materials.whirligig
-
-											if not ok15 then
-												whirligig = cache.Materials.whirligig
-												ok15 = not not (os.time() - whirligig > 180)
-											end
-
-											if ok15 then
-												if distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9 and inventory:Use("Whirligig") then
-													cache.Materials.whirligig = os.time()
-													task.wait(1)
-												end
-											end
-										end
-									end
-
-									return true
-								end
-							end
-
-							if not (not cfg.convert.convertHiveBalloon or not getHiveBalloon() or not (cfg.convert.convertHoneyAt <= bagFill)) then
-								if not cfg.convert.convertField then
-									if not (not cfg.convert.alwaysConvertBalloon and (not cfg.convert.convert6xBubbleBloat or not buffs.BubbleBloat or not (buffs.BubbleBloat.Size.Y.Scale > 0.8))) then
-										if cfg.convert.waitBeforeConverting then
-											lastfullbag = state.lastfullbag
-											if os.clock() - lastfullbag < cfg.convert.timeToWait then
-												return
-											end
-										end
-
-										if not (not cfg.convert.resetWhenConverting or not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9)) then
-											getHumanoid().Health = 0
-											localPlayer.CharacterAdded:Wait()
-											task.wait(1)
-											return true
-										end
-
-										if not (not v124 or not cfg.convert.autoHoneyMask) then
-											character = localPlayer.Character
-
-											if not character:FindFirstChild("Honey Mask") then
-												equipAccessory("Honey Mask")
-											end
-										end
-
-										if not (not v124 or not cfg.convert.instantToggle or not cfg.convert.instantType or not cfg.convert.instantType.Whirligig) then
-											ok16 = not cache.Materials.whirligig
-
-											if not ok16 then
-												whirligig2 = cache.Materials.whirligig
-												ok16 = not not (os.time() - whirligig2 > 180)
-											end
-
-											if ok16 then
-												if distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9 and inventory:Use("Whirligig") then
-													cache.Materials.whirligig = os.time()
-													task.wait(1)
-												end
-											end
-										end
-
-										return true
-									end
-								elseif not currentField or getFieldAt(getRootPart().Position) ~= currentField then
-									if distanceTo(locations.Ace) < 20 then
-										if not (not cfg.convert.alwaysConvertBalloon and (not cfg.convert.convert6xBubbleBloat or not buffs.BubbleBloat or not (buffs.BubbleBloat.Size.Y.Scale > 0.8))) then
-											if cfg.convert.waitBeforeConverting then
-												lastfullbag = state.lastfullbag
-												if os.clock() - lastfullbag < cfg.convert.timeToWait then
-													return
-												end
-											end
-
-											if not (not cfg.convert.resetWhenConverting or not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9)) then
-												getHumanoid().Health = 0
-												localPlayer.CharacterAdded:Wait()
-												task.wait(1)
-												return true
-											end
-
-											if not (not v124 or not cfg.convert.autoHoneyMask) then
-												character = localPlayer.Character
-
-												if not character:FindFirstChild("Honey Mask") then
-													equipAccessory("Honey Mask")
-												end
-											end
-
-											if not (not v124 or not cfg.convert.instantToggle or not cfg.convert.instantType or not cfg.convert.instantType.Whirligig) then
-												ok16 = not cache.Materials.whirligig
-
-												if not ok16 then
-													whirligig2 = cache.Materials.whirligig
-													ok16 = not not (os.time() - whirligig2 > 180)
-												end
-
-												if ok16 then
-													if distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9 and inventory:Use("Whirligig") then
-														cache.Materials.whirligig = os.time()
-														task.wait(1)
-													end
-												end
-											end
-
-											return true
-										end
-									end
-								elseif not (not cfg.convert.alwaysConvertBalloon and (not cfg.convert.convert6xBubbleBloat or not buffs.BubbleBloat or not (buffs.BubbleBloat.Size.Y.Scale > 0.8))) then
-									if cfg.convert.waitBeforeConverting then
-										lastfullbag = state.lastfullbag
-										if os.clock() - lastfullbag < cfg.convert.timeToWait then
-											return
-										end
-									end
-
-									if not (not cfg.convert.resetWhenConverting or not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9)) then
-										getHumanoid().Health = 0
-										localPlayer.CharacterAdded:Wait()
-										task.wait(1)
-										return true
-									end
-
-									if not (not v124 or not cfg.convert.autoHoneyMask) then
-										if not localPlayer.Character:FindFirstChild("Honey Mask") then
-											equipAccessory("Honey Mask")
-										end
-									end
-
-									if not (not v124 or not cfg.convert.instantToggle or not cfg.convert.instantType or not cfg.convert.instantType.Whirligig) then
-										ok16 = not cache.Materials.whirligig
-
-										if not ok16 then
-											whirligig2 = cache.Materials.whirligig
-											ok16 = not not (os.time() - whirligig2 > 180)
-										end
-
-										if ok16 then
-											if distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9 and inventory:Use("Whirligig") then
-												cache.Materials.whirligig = os.time()
-												task.wait(1)
-											end
-										end
-									end
-
-									return true
-								end
-							end
-
-							if not (not cfg.convert.convertHoney or not (not not (cfg.convert.convertHoneyAt <= bagFill) and not buffs.FestiveBlessing)) then
-								if not cfg.convert.convertField or not ((not currentField or getFieldAt(getRootPart().Position) ~= currentField) and not (distanceTo(locations.Ace) < 20)) then
-									if cfg.convert.waitBeforeConverting then
-										lastfullbag2 = state.lastfullbag
-										if os.clock() - lastfullbag2 < cfg.convert.timeToWait then
-											return
-										end
-									end
-
-									if not cfg.convert.resetWhenConverting or not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9) then
-										return true
-									end
-									getHumanoid().Health = 0
-									localPlayer.CharacterAdded:Wait()
-									task.wait(1)
-									return
-								end
-							end
-
-							return
-						end
-					end
-				end
+		local function finish(run, reason, retired)
+			if state.convertRun ~= run then return end
+			state.convertRun = nil
+			if reason == "unavailable" then restore(run) return end
+			state.fullBag = nil
+			state.lastConvert = {start=run.reason, finish=reason}
+			logger.log("Convert",run.reason,reason)
+			if run.mask then
+				if retired then task.defer(restore,run) else restore(run) end
 			end
 		end
 
-		convertHoney = function()
-			local ok = not cfg.convert.convertHiveBalloon or not getHiveBalloon()
+		function state.retireConvert(worker)
+			local run = state.convertRun
+			if run and run.owner == worker then finish(run,"retired",true) end
+		end
 
-			if ok then
-				logger.log("Converting honey")
-			elseif not cfg.convert.alwaysConvertBalloon then
-				if (buffs.Balloon and buffs.Balloon.Percent.Size.Y.Scale * 60 or 0) <= cfg.convert.convertHiveBalloonAt or not (not cfg.convert.convert6xBubbleBloat or not buffs.BubbleBloat or not (buffs.BubbleBloat.Size.Y.Scale > 0.8)) then
-					logger.log("Converting hive balloon")
-				else
-					logger.log("Converting honey")
+		local function honeyMask(run)
+			if run.character:FindFirstChild("Honey Mask") then return end
+			state.maskOwner = run
+			run.mask = cfg.convert.defaultMask
+			for _, item in ipairs(run.character:GetChildren()) do
+				if string.match(item.Name," Mask$") then run.mask = item.Name break end
+			end
+			equipAccessory("Honey Mask",true,function() return valid(run) end)
+		end
+
+		local function consume(run, name, key)
+			if valid(run) and inventory:Use(name,true) then
+				cache.Materials[key] = os.time()
+				return name
+			end
+		end
+
+		local function instant(run, fill, inField)
+			local c, season = cfg.convert, cfg.beesmas
+			local function toy(name)
+				local function current() return valid(run) and c.instantToggle end
+				if not current() or toyUse:Do(name,true,current) ~= true or not current() then return end
+				if name == "Honey Wreath" and season.honeymaskforwreath then honeyMask(run) end
+				if current() and toyUse:Do(name,false,current) == true then return name end
+			end
+			if inField and state.beesmas and season.snowflake and not buffs.CoolBreeze
+				and fill >= season.snowflakeAt and ready("snowflake",3) and consume(run,"Snowflake","snowflake") then return "Snowflake" end
+			if inField and c.coconut and fill >= c.coconutAt and consume(run,"Coconut","coconut") then return "Coconut" end
+			local types = c.instantToggle and c.instantType
+			if not types or blocked() or c.convertField and not inField then return end
+			if state.beesmas and types["Honey Wreath"] and not run.challenge and toy("Honey Wreath") then return "Honey Wreath" end
+			if inField and types["Micro Converter"] and consume(run,"Micro-Converter","microconverter") then return "Micro-Converter" end
+			if types["Ticket Converters"] and inventory:Has({Ticket=1}) then
+				return toy("Instant Converter") or state.bees >= 10 and toy("Instant Converter B")
+					or state.bees >= 25 and toy("Instant Converter C") or nil
+			end
+		end
+
+		local function selectMode(tryItems)
+			local character = localPlayer.Character
+			local root = alive(character)
+			if not root or state.stop or state.convertRun or not cfg.autofarm.enabled then return end
+			state.checkFarmPass()
+			local c, fill = cfg.convert, bagPercent()
+			local inField = currentField and getFieldAt(root.Position) == currentField
+			local balloon = c.convertHiveBalloon and getHiveBalloon()
+			local reason = decide(c,fill,inField,balloon)
+			if tryItems and c.convertHoney and fill >= c.convertHoneyAt and not buffs.FestiveBlessing
+				and ready("coconut",10) and ready("microconverter",5)
+				and (inField and (c.coconut or state.beesmas and cfg.beesmas.snowflake)
+					or c.instantToggle and c.instantType and not blocked() and (inField or not c.convertField)) then
+				local run = {owner=coroutine.running(),epoch=state.farmEpoch,character=character,settings=table.clone(c),
+					reason="instant",challenge=gameGui.RBChallenge.Visible and gameGui.RBChallenge.Position.X.Scale <= 0.9}
+				state.convertRun = run
+				local ok, result = pcall(instant,run,fill,inField)
+				local active = valid(run)
+				finish(run,not ok and "error" or not active and "cancelled" or result or "unavailable")
+				if not ok then error(result,0) end
+				if not active or result then return end
+				return reason, balloon
+			end
+			return reason, balloon
+		end
+
+		shouldConvert = function(tryItems)
+			return selectMode(tryItems) ~= nil
+		end
+
+		local function prepare(run)
+			local c = cfg.convert
+			local function away() return distanceTo(localPlayer.SpawnPos.Value.Position,true) > 9 end
+			if c.resetWhenConverting and away() then
+				getHumanoid().Health = 0
+				local deadline = os.clock()+15
+				repeat
+					RunService.Heartbeat:Wait()
+					if state.stop or not cfg.autofarm.enabled or run.epoch ~= state.farmEpoch
+						or os.clock() >= deadline then return false end
+				until localPlayer.Character ~= run.character and alive(localPlayer.Character)
+				run.character = localPlayer.Character
+			end
+			if not valid(run) then return false end
+			if run.balloon and c.autoHoneyMask then honeyMask(run) end
+			if valid(run) and run.balloon and c.instantToggle and c.instantType and c.instantType.Whirligig
+				and ready("whirligig",180) and away() and consume(run,"Whirligig","whirligig") then
+				local deadline = os.clock()+4
+				while valid(run) and away() and os.clock()<deadline do RunService.Heartbeat:Wait() end
+			end
+			return valid(run)
+		end
+
+		local function hiveStep(run)
+			closePopups()
+
+			if not (not cfg.toys.enabled or not cfg.boosters.enabled2 or not cfg.boosters.allowed) then
+				pickBoostedField(nil, true)
+			end
+
+			if not valid(run) then return "cancelled" end
+			if distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9 then
+				goTo(localPlayer.SpawnPos.Value.Position + Vector3.new(0, 0, cfg.vars.movement == "Tween" and 8 or 0), "Hive")
+
+				if valid(run) and not (cfg.vars.movement ~= "Tween" or not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9)) then
+					getHumanoid():MoveTo(localPlayer.SpawnPos.Value.Position + Vector3.new(0, 0, 8))
+					task.wait(0.5)
+				end
+			end
+
+			if not valid(run) then return "cancelled" end
+			if run.balloon and cfg.convert.useEnzymesBalloon and getHiveBalloon() == run.balloon then
+				useItems({ Skip = true, Enzymes = true })
+			end
+
+			if not valid(run) then return "cancelled" end
+			if state.beesmas and cfg.beesmas.coolbreeze and not buffs.CoolBreeze then
+				local ok = not cache.Materials.snowflake
+
+				if not ok then
+					local snowflake = cache.Materials.snowflake
+					ok = not not (os.time() - snowflake > 3)
+				end
+
+				if ok then
+					if inventory:Use("Snowflake", true) then
+						cache.Materials.snowflake = os.time()
+					end
+				end
+			end
+
+			if not valid(run) then return "cancelled" end
+			reportStatus(2)
+			local activateResult = input:pressActivateButton()
+
+			if activateResult == "To Make Honey, Collect Pollen From Flower Fields" then
+				return "empty"
+			elseif activateResult == "Stop Making Honey" then
+				if cfg.convert.festivegift then
+					for k in pairs(tracked.tokens) do
+						if not ((k.Name ~= true or k.Icon ~= "rbxassetid://2652424740") and (k.Name == true or not k:FindFirstChild("FrontDecal") or k.FrontDecal.Texture ~= "rbxassetid://2652424740") or not ((localPlayer.SpawnPos.Value.Position - k.Position).magnitude < 25)) then
+							farmFor({
+								ignoreflower = true,
+								ignorefield = true,
+								ignoreprio = true,
+								origin = localPlayer.SpawnPos.Value.Position,
+								range = 25,
+								loot2 = true,
+								loot = true,
+							}, 12)
+
+							break
+						end
+					end
 				end
 			else
-				logger.log("Converting hive balloon")
-			end
+				secureCall(gameApi.Hives, localPlayer, state.hive.Platform.Value)
+				local now = os.clock()
 
-			while not (not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(nil, true)) do
-				if not RunService.Heartbeat:Wait() then
-					break
+				while valid(run) and not (input:pressActivateButton() == "Stop Making Honey" or not (os.clock() - now < 2)) do
+					RunService.Heartbeat:Wait()
 				end
-				local v124 = false
 
-				local ok2, result = pcall(function()
-					closePopups()
-
-					if not (not cfg.toys.enabled or not cfg.boosters.enabled2 or not cfg.boosters.allowed) then
-						pickBoostedField(nil, true)
-					end
-
-					if distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9 then
-						goTo(localPlayer.SpawnPos.Value.Position + Vector3.new(0, 0, cfg.vars.movement == "Tween" and 8 or 0), "Hive")
-
-						if not (cfg.vars.movement ~= "Tween" or not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9)) then
-							getHumanoid():MoveTo(localPlayer.SpawnPos.Value.Position + Vector3.new(0, 0, 8))
-							task.wait(0.5)
-						end
-					end
-
-					if not (not cfg.convert.convertHiveBalloon or not cfg.convert.useEnzymesBalloon or not getHiveBalloon()) then
-						useItems({ Skip = true, Enzymes = true })
-					end
-
-					if not (not cfg.beesmas.coolbreeze or buffs.CoolBreeze) then
-						local ok = not cache.Materials.snowflake
-
-						if not ok then
-							local snowflake = cache.Materials.snowflake
-							ok = not not (os.time() - snowflake > 3)
-						end
-
-						if ok then
-							if inventory:Use("Snowflake", true) then
-								cache.Materials.snowflake = os.time()
-							end
-						end
-					end
-
-					reportStatus(2)
-					local activateResult = input:pressActivateButton()
-
-					if activateResult == "To Make Honey, Collect Pollen From Flower Fields" then
-						v124 = true
-					elseif activateResult == "Stop Making Honey" then
-						if cfg.convert.festivegift then
-							for k in pairs(tracked.tokens) do
-								if not ((k.Name ~= true or k.Icon ~= "rbxassetid://2652424740") and (k.Name == true or not k:FindFirstChild("FrontDecal") or k.FrontDecal.Texture ~= "rbxassetid://2652424740") or not ((localPlayer.SpawnPos.Value.Position - k.Position).magnitude < 25)) then
-									farmFor({
-										ignoreflower = true,
-										ignorefield = true,
-										ignoreprio = true,
-										origin = localPlayer.SpawnPos.Value.Position,
-										range = 25,
-										loot2 = true,
-										loot = true,
-									}, 12)
-
-									break
-								end
-							end
-						end
-					else
-						secureCall(gameApi.Hives, localPlayer, state.hive.Platform.Value)
-						local now = os.clock()
-
-						while not (input:pressActivateButton() == "Stop Making Honey" or not (os.clock() - now < 2)) do
-							RunService.Heartbeat:Wait()
-						end
-
-						if input:pressActivateButton() ~= "Stop Making Honey" then
-							logger.warn("Failed to press convert button")
-							logger.warn("Debug:", input:pressActivateButton())
-						end
-					end
-				end)
-
-				if not ok2 and not (result == "return" or string.find(result, "invalid key to 'next'", 1, true)) then
-					task.wait()
-					logger.warn(result)
-					task.wait(1)
-					task.wait(1)
-					reportStatus(2)
-				elseif not v124 then
-					task.wait(1)
-					reportStatus(2)
-				else
-					break
+				if not valid(run) then return "cancelled" end
+				if input:pressActivateButton() ~= "Stop Making Honey" then
+					logger.warn("Failed to press convert button")
+					error("hive activation failed",0)
 				end
 			end
-
-			task.wait(5)
-			state.conversions = state.conversions + 1
 		end
+
+		local function execute(run)
+			if not valid(run) or not prepare(run) then return "cancelled" end
+			local failures = 0
+			while valid(run) do
+				RunService.Heartbeat:Wait()
+				if not valid(run) then break end
+				if run.reason ~= "rbc" and blocked() then return "buff" end
+				if localPlayer.CoreStats.Pollen.Value <= 0 and not (run.balloon and getHiveBalloon() == run.balloon) then return "drained" end
+				local ok, result = pcall(hiveStep,run)
+				if not ok then
+					if result == "return" then return "cancelled" end
+					logger.warn(result)
+					failures += 1
+					if failures >= 3 then return "error" end
+				elseif result then return result
+				else failures = 0 end
+				task.wait(1)
+			end
+			return "cancelled"
+		end
+
+		convertHoney = function(force)
+			if state.convertRun then return end
+			local reason, balloon
+			if force then
+				if not cfg.rbc.enabled or not gameGui.RBChallenge.Visible then return end
+				reason = "rbc"
+			else
+				reason, balloon = selectMode(false)
+				if not reason then return end
+			end
+			local run = {reason=reason,balloon=reason ~= "honey" and balloon,settings=table.clone(cfg.convert),
+				owner=coroutine.running(),epoch=state.farmEpoch,character=localPlayer.Character,
+				challenge=gameGui.RBChallenge.Visible and gameGui.RBChallenge.Position.X.Scale <= 0.9}
+			state.convertRun = run
+			logger.log("Convert start",reason)
+			local ok, result = pcall(execute,run)
+			finish(run,ok and result or "error")
+			if not ok then error(result,0) end
+			if result == "drained" or result == "empty" then
+				state.conversions += 1
+				task.wait(5)
+			end
+		end
+		-- END CONVERT
 	end
 
 	local function findFirefly(recentlySeen)
@@ -63901,7 +63523,7 @@ end
 						for _, convertTask in ipairs(groups.convert) do
 							local value = localPlayer.CoreStats.Pollen.Value
 							if value >= convertTask.remaining or bagPercent() > (cfg.rbc.preset == "Blue" and 50 or 25) then
-								convertHoney()
+								convertHoney(true)
 								if not activeSession() or not rbc.challenge.Visible then error("return", 0) end
 								live, data, liveRound = rbc.RunningSnapshot(currentRound)
 								if not live or liveRound ~= currentRound then error("return", 0) end
@@ -66669,7 +66291,7 @@ which bees and get all 3 targets if
 				end, "autofarm", "dupedtokens", { Multiple = true })
 
 				convertFolder.AddSwitch("Convert Honey", nil, "convert", "convertHoney")
-				convertFolder.AddSlider("Convert Honey At", nil, 1, 100, "convert", "convertHoneyAt")
+				convertFolder.AddSlider("Bag Threshold (%)", nil, 1, 100, "convert", "convertHoneyAt")
 				convertFolder.AddSwitch("Convert Hive Balloon", nil, "convert", "convertHiveBalloon")
 				convertFolder.AddSlider("Convert Balloon At (blessing minutes)", nil, 5, 55, "convert", "convertHiveBalloonAt")
 				convertFolder.AddSwitch("Wait Before Converting", nil, "convert", "waitBeforeConverting")
@@ -66692,10 +66314,6 @@ which bees and get all 3 targets if
 				local instantConvertTypes = { "Honey Wreath", "Micro Converter", "Ticket Converters", "Whirligig" }
 
 				if not state.beesmas then
-					if cfg.convert.instantType then
-						cfg.convert.instantType["Honey Wreath"] = nil
-					end
-
 					table.remove(instantConvertTypes, 1)
 				end
 
@@ -66708,9 +66326,9 @@ which bees and get all 3 targets if
 				end
 
 				convertFolder.AddSwitch("Collect Festive Blessing", nil, "convert", "festivegift")
-				convertFolder.AddSwitch("Convert Only When In Field", nil, "convert", "convertField")
-				convertFolder.AddSwitch("Convert Balloon When Bag Full", nil, "convert", "alwaysConvertBalloon")
-				convertFolder.AddSwitch("Convert Balloon When Bag Full + 6x Bubble Bloat", nil, "convert", "convert6xBubbleBloat")
+				convertFolder.AddSwitch("Field Only (Bag Triggers)", nil, "convert", "convertField")
+				convertFolder.AddSwitch("Convert Balloon At Bag Threshold (Any Bloat)", nil, "convert", "alwaysConvertBalloon")
+				convertFolder.AddSwitch("Convert Balloon At Bag Threshold With Bloat > 80%", nil, "convert", "convert6xBubbleBloat")
 
 				if state.beesmas then
 					convertFolder.AddSwitch("Maintain Cool Breeze When Converting", nil, "beesmas", "coolbreeze")

@@ -68,3 +68,8 @@ with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "farming.luau"
     path.write_text("local Profiles = {Diagnostics=(function()\n" + diag + "\nend)()}\n" + spec, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
+
+    for name in ("Convert",):
+        spec = (root / "tests" / (name + ".luau")).read_text()
+        path.write_text(spec.replace("-- INSERT RELEASE", section(name.upper())))
+        subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
