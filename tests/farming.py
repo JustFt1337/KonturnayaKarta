@@ -29,6 +29,7 @@ assert "pickBoostedField, tokenFilter" not in src
 assert 'Minimum Time Left To Farm Precise (secs)", nil, 0, 60, "autofarm", "precisemin"' in src
 assert src.count("preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)") == 1
 assert 'local minimum = cfg.rbc.precisemin' in src
+assert 'Minimum Scorching Tokens To Line Up", nil, 0, 29, "autofarm", "xflametokens"' in src
 assert "tracked.sprouts" not in src and "state.followfield" not in src
 assert 'connections:Add("movetofinished"' not in src
 assert "threads.list[threadCount]" not in src
@@ -39,7 +40,7 @@ assert 'setField(sproutField.Name, "Sprouts")' in src
 assert 'setField(bestCandidate.field, "Boosters")' in src
 
 spec = (root / "tests/Farming.luau").read_text(encoding="utf-8")
-for name in ("LOCAL SERVICES", "FARM WORLD", "PARTICLE EVENTS", "PRECISE HOLD", "FARM OVERLAP", "TOKEN SOURCE", "TOKEN INDEX", "FARM ENGINE", "FARM SPECIAL", "PUFF DECISION", "PUFF RUN", "FARM OWNERS", "FARM FIELD", "FARM PRECISION",
+for name in ("LOCAL SERVICES", "FARM WORLD", "PARTICLE EVENTS", "PRECISE HOLD", "FARM OVERLAP", "TOKEN SOURCE", "TOKEN INDEX", "FARM ENGINE", "FARM SPECIAL", "PUFF DECISION", "PUFF RUN", "FARM OWNERS", "FARM FIELD", "FARM PRECISION", "FARM LINEUP",
              "FARM SPRINKLERS", "FARM WALK", "SPROUT ADAPTER", "FARM OVERRIDES"):
     marker = "-- INSERT " + name + "\n"
     assert spec.count(marker) == 1
@@ -50,6 +51,7 @@ assert 'tracked.flames[k] = nil' not in src and "tracked.puffshrooms[" not in sr
 for key in ("smileyboosts", "smileymorph", "smileylove", "smileyfocus", "smileyredboost",
             "smileyblueboost", "smileyinspire", "smileymarks", "smileyduped", "precisemarkstand"):
     assert f'"autofarm", "{key}"' in src and f'{key} = ' in src
+spec = spec.replace("-- INSERT EXPIRY", section("PRECISE EXPIRY"))
 spec = spec.replace("-- INSERT PRIORITY", between('farmFolder.AddDropdown("Priority Tokens", combinedIconIds, true, ', ', "autofarm", "prioritytokens", { Multiple = true })'))
 spec = spec.replace("-- INSERT PICK", between("\t\tpickTarget = function(opts)", "\t\tcollectObject = function("))
 # Frozen pickTarget body from feb6110d14a0d14bfa875652b1e010c31eb18a8b, LF.

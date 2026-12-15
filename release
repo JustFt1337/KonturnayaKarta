@@ -98,6 +98,7 @@ local cfg = {
 		autopopstar = true,
 		autogummystar = true,
 		autoxflame = false,
+		xflametokens = 0,
 		autoscorchingstar = true,
 		scorchingscore = 0,
 		autoguidingstar = false,
@@ -48364,6 +48365,7 @@ do
 					end
 				end
 			else
+				-- BEGIN PRECISE EXPIRY
 				local id = effectData.ID
 				local entry = { Name = true, ID = id, Position = effectData.Pos, Mark = effectData.Mark }
 				tracked.precise2[id] = entry
@@ -48376,6 +48378,7 @@ do
 						tracked.precisegroup[id] = nil
 					end
 				end)
+				-- END PRECISE EXPIRY
 			end
 		end,
 		ClientCall = function(callName, callArg)
@@ -51543,6 +51546,42 @@ do
 			return scale >= 0 and scale <= 1 and scale * 60 > minimum + 0.000002
 		end
 -- END FARM PRECISION
+		-- BEGIN FARM LINEUP
+		-- A snapshot is valid for this decision only. Never carry charge across a missing tile.
+		function state.lineupRange(settings, grid, aura)
+			if not grid or not grid.Parent then return end
+			local minimum = tonumber(settings.xflametokens) or 0
+			local x, scorch, seenX, seenScorch
+			for _, tile in ipairs(grid:GetChildren()) do
+				local bg = tile:FindFirstChild("BG")
+				local icon = bg and bg:FindFirstChild("Icon")
+				local id = icon and icon.Image:match("%d+")
+				if id ~= "2594637519" and id ~= "5101327864" then continue end
+				local label = bg:FindFirstChild("Text")
+				local count
+				if label and icon.ImageTransparency == 0 and icon.Visible and label.Visible
+					and bg.Visible and tile.Visible then
+					local raw = label.Text
+					local value, total = raw:match("^%s*(%d+)%s*/%s*(%d+)%s*$")
+					if not total or tonumber(total) == (id == "2594637519" and 25 or 30) then
+						count = tonumber(value or raw:match("^%s*[xX]?(%d+)%s*$"))
+					end
+				end
+				if id == "2594637519" then
+					if seenX then return end
+					x, seenX = count, true
+				else
+					if not seenScorch then scorch = count else scorch = nil end
+					seenScorch = true
+				end
+			end
+			if not x or x < 18 or x >= 25 then return end
+			if minimum > 0 and not (aura and state.boostsgrid and state.boostsgrid.Parent
+				and aura:IsDescendantOf(state.boostsgrid) and aura.Visible)
+				and not (scorch and scorch >= minimum and scorch < 30) then return end
+			return x >= 22 and 30 or 40
+		end
+		-- END FARM LINEUP
 		-- BEGIN TOKEN INDEX
 		do
 			local buckets, reverse, outside, empty = {}, {}, {}, table.freeze({})
@@ -52101,18 +52140,10 @@ do
 
 			if autofarm.autoxflame and state.passivesgrid and not (opts.rbc or opts.nowait or opts.avoid or opts.petals
 				or opts.dupedtokens or opts.ignorefield or opts.range or opts.origin) then
-				for _, child in ipairs(state.passivesgrid:GetChildren()) do
-					local bg = child:FindFirstChild("BG")
-					local icon = bg and bg:FindFirstChild("Icon")
-					if icon and icon.Image == "rbxassetid://2594637519" and icon.ImageTransparency == 0 then
-						local label = bg:FindFirstChild("Text")
-						local count = label and tonumber(label.Text:match("%d+"))
-						if count and count >= 18 then
-							opts.origin,opts.range = position,count >= 22 and 30 or 40
-							flameOverride = true
-						end
-						break
-					end
+				local range = state.lineupRange(autofarm,state.passivesgrid,buffs["Scorching Star Aura"])
+				if range then
+					opts.origin,opts.range = position,range
+					flameOverride = true
 				end
 			end
 
@@ -65946,6 +65977,7 @@ do
 
 				farmFolder.AddSlider("Maximum Scorching Score", nil, 0, 250, "autofarm", "scorchingscore", { Left = true })
 				farmFolder.AddSwitch("Auto Line Up X-Flame", nil, "autofarm", "autoxflame")
+				farmFolder.AddSlider("Minimum Scorching Tokens To Line Up", nil, 0, 29, "autofarm", "xflametokens", { Left = true, Tooltip = "0 keeps X-Flame only. Otherwise require this charge or an active Scorching Star Aura." })
 				farmFolder.AddSwitch("Auto Gummy Star", nil, "autofarm", "autogummystar")
 
 				farmFolder.AddSwitch("Farm Blooms", function(n)

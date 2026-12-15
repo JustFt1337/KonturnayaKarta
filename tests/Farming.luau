@@ -55,8 +55,66 @@ end
 -- INSERT FARM OWNERS
 -- INSERT FARM FIELD
 -- INSERT FARM PRECISION
+-- INSERT FARM LINEUP
 -- INSERT FARM WALK
 
+do
+	local grid = folder("Passives")
+	grid.Parent = {}
+	local function passive(id, value)
+		local tile, bg = folder("Tile"), folder("BG")
+		tile.Visible, bg.Visible, tile.BG = true,true,bg
+		bg.Icon = {Image="rbxassetid://"..id,ImageTransparency=0,Visible=true}
+		bg.Text = {Text=value,Visible=true}
+		table.insert(grid.list,tile)
+		return bg
+	end
+	local x = passive("2594637519","17")
+	local s = passive("5101327864","24/30")
+	local profile = {xflametokens=25}
+	local function range(aura) return state.lineupRange(profile,grid,aura) end
+	assert(not range())
+	x.Text.Text = "18"
+	assert(not range() and state.lineupRange({},grid)==40)
+	s.Text.Text = "25/30"
+	assert(range()==40)
+	x.Text.Text = "x22"
+	assert(range()==30)
+	for _,value in ipairs({"25s","0:25","","25/40","30","0"}) do
+		s.Text.Text = value
+		assert(not range())
+	end
+	s.Text.Text,s.Icon.ImageTransparency = "25",0.7
+	assert(not range())
+	table.remove(grid.list)
+	state.boostsgrid = {Parent={}}
+	local aura = {Visible=true,IsDescendantOf=function(_,g) return g==state.boostsgrid end}
+	assert(range(aura)==30 and not range())
+	profile = {xflametokens=0}
+	assert(range()==30)
+	x.Text.Text = "22s"
+	assert(not range(aura))
+	x.Text.Text,grid.Parent = "22",nil
+	assert(not range())
+	state.boostsgrid = nil
+end
+do
+	local tracked = {precise2={},precisegroup={}}
+	local threadCount, timers = 0, {}
+	local threads = {Launch=function(_,i,seconds,fn)
+		assert(seconds==2.5)
+		timers[i] = fn
+	end}
+	local function add(effectData)
+		-- INSERT EXPIRY
+	end
+	add({ID=7,FEID=1})
+	add({ID=7,FEID=2,Mark=true})
+	timers[1]()
+	assert(tracked.precise2[7].Mark and tracked.precisegroup[7]==2)
+	timers[2]()
+	assert(not next(tracked.precise2) and not next(tracked.precisegroup))
+end
 local launch = task.spawn
 task.spawn = function() error("scheduler refused") end
 assert(not pcall(threads.Add, threads, "rejected", function() end))
