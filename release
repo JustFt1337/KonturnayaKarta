@@ -1615,11 +1615,6 @@ local K = (function()
 	function K.snapshot(src)
 		assert(type(src) == "table","Expected profile object")
 		local result = project(defaults,src,"cfg")
-		if type(src.rbc)~="table" or src.rbc.fieldboosters==nil then
-			for _,key in ipairs({"Field Booster","Blue Field Booster","Red Field Booster"}) do
-				if result.boosters.allowed and result.boosters.allowed[key] then result.rbc.fieldboosters[key]=true end
-			end
-		end
 		local visual = result.antilag
 		-- Preserve active legacy profiles exactly, including precise-only mode.
 		if type(src.antilag) == "table" and src.antilag.hiddenparticles == nil and (visual.particles or visual.precise) then
@@ -1628,6 +1623,11 @@ local K = (function()
 		end
 		visual.precise = visual.particles and visual.hiddenparticles["Precise Targets"] == true
 		local ranks = result.rbc.beepriorities
+		if type(src.rbc)~="table" or src.rbc.fieldboosters==nil then
+			for _,key in ipairs({"Field Booster","Blue Field Booster","Red Field Booster"}) do
+				if result.boosters.allowed and result.boosters.allowed[key] then result.rbc.fieldboosters[key]=true end
+			end
+		end
 		local order = table.clone(bees)
 		table.sort(order,function(a,b)
 			local x,y = ranks[a] or defaults.rbc.beepriorities[a],ranks[b] or defaults.rbc.beepriorities[b]
