@@ -325,6 +325,121 @@ do
 	print("RBC rejoin rejected teleport call fallback OK")
 end
 
+local function makeSharedFlow(behaviour)
+	behaviour=behaviour or {}
+	local env={now=0,timeline={},calls={},cancels=0}
+	function env.schedule(delay,fn)
+		env.timeline[#env.timeline+1]={at=env.now+delay,fn=fn}
+	end
+	local function runDue()
+		while true do
+			local bestIndex,best
+			for i,item in ipairs(env.timeline) do
+				if item.at<=env.now and (not best or item.at<best.at) then bestIndex,best=i,item end
+			end
+			if not best then break end
+			table.remove(env.timeline,bestIndex)
+			best.fn()
+		end
+	end
+	function env.wait(seconds)
+		env.now+=seconds
+		runDue()
+		return true
+	end
+	local game={PlaceId=1234,JobId="job-1",PrivateServerId="",PrivateServerOwnerId=0}
+	local player={Name="Sample",UserId=1}
+	local state={}
+	local states={Started="Started",WaitingForServer="WaitingForServer",InProgress="InProgress",Failed="Failed"}
+	local service={}
+	service.TeleportToPlaceInstance=function(_,place,job,target)
+		table.insert(env.calls,{kind="job",place=place,job=job,player=target})
+		if behaviour.job then behaviour.job(env,place,job,target) end
+	end
+	service.Teleport=function(_,place,target)
+		table.insert(env.calls,{kind="public",place=place,player=target})
+		if behaviour.public then behaviour.public(env,place,target) end
+	end
+	service.TeleportCancel=function() env.cancels+=1 end
+	env.active=true
+	env.flow=newTeleportFlow({
+		state=state,
+		service=service,
+		player=player,
+		game=game,
+		task={wait=env.wait},
+		clock=function() return env.now end,
+		teleportStates=states,
+		newTeleportOptions=function() return {} end,
+		config=function() return {} end,
+		transferField="serverHopTransfer",
+		active=function() return env.active end,
+		log=function() end,
+		sameTimeout=1,publicTimeout=1,retryDelay=1,waitStep=0.25,
+	})
+	env.game,env.player,env.state,env.states,env.service=game,player,state,states,service
+	return env
+end
+
+do
+	local env=makeSharedFlow({
+		job=function(h,place,job)
+			h.schedule(0.25,function() h.flow.onTeleportState(h.states.Started,place,"") end)
+		end,
+	})
+	local result=env.flow.rejoin("Server Hop",{{kind="job",place=1234,job="job-2",timeout=1,attempts=1}})
+	assert(result.status=="started" and result.route=="job")
+	assert(#env.calls==1 and env.calls[1].kind=="job" and env.calls[1].job=="job-2")
+	assert(result.request.started and env.state.serverHopTransfer==nil)
+	assert(env.state.rbcTransfer==nil,"Server Hop must not use RBC's transfer slot")
+	print("Shared teleport flow job route and separate transfer field OK")
+end
+
+do
+	local attempts=0
+	local env=makeSharedFlow({
+		job=function(h,place,job)
+			attempts+=1
+			if attempts==1 then
+				h.schedule(0.25,function() h.flow.onTeleportInitFailed(h.player,"Failure","temporary",place,nil) end)
+			else
+				h.schedule(0.25,function() h.flow.onTeleportState(h.states.Started,place,"") end)
+			end
+		end,
+	})
+	local result=env.flow.rejoin("Server Hop",{{kind="job",place=1234,job="job-2",timeout=1,attempts=2}})
+	assert(result.status=="started" and result.route=="job")
+	assert(#env.calls==2 and attempts==2 and env.calls[1].job=="job-2")
+	print("Shared teleport flow repeats a non-terminal job failure OK")
+end
+
+do
+	local env=makeSharedFlow({
+		job=function(h,place)
+			h.schedule(0.25,function() h.flow.onTeleportInitFailed(h.player,"GameFull","Server full",place,nil) end)
+		end,
+		public=function(h,place)
+			h.schedule(0.25,function() h.flow.onTeleportState(h.states.Started,place,"") end)
+		end,
+	})
+	local result=env.flow.rejoin("Server Hop",{
+		{kind="job",place=1234,job="job-2",timeout=1,attempts=2},
+		{kind="public",place=1234,timeout=1,attempts=1},
+	})
+	assert(result.status=="started" and result.route=="public")
+	assert(#env.calls==2 and env.calls[1].job=="job-2" and env.calls[2].kind=="public")
+	assert(result.attempts[1].resultName=="GameFull")
+	print("Shared teleport flow public fallback for a terminal job failure OK")
+end
+
+do
+	local env=makeSharedFlow({})
+	env.active=false
+	local result=env.flow.rejoin("Server Hop",{{kind="public",place=1234,timeout=1,attempts=1}})
+	assert(result.status=="disabled" and #env.calls==0)
+	print("Shared teleport flow respects the custom active predicate OK")
+end
+
 print("RBC Auto Rejoin checks passed")
 `,"RBCRejoin",true);
     await test();

@@ -261,6 +261,13 @@ return function(UI, env, editors, views)
 				d.section = f.section
 				d.description = o.Tooltip
 				d.secret = title == "API Key"
+				-- Optional artwork is shared by ordinary settings and the command
+				-- palette. ItemIcons remains the dropdown-specific API.
+				d.image = o.Image
+				d.icon = o.Icon
+				d.tint = o.Tint
+				d.background = o.Background
+				d.slot = o.Slot
 				local function normalize(v)
 					if kind == "S" then
 						local n = math.clamp(tonumber(v) or 0, d.min, d.max)

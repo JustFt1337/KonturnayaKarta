@@ -2,6 +2,8 @@
 
 [Все элементы, ключи и номера строк](Controls.md) · [Состояние мира](World.md) · [Дефекты и порядок работ](README.md)
 
+Отдельный эксклюзивный режим поиска серверов и событий описан в [Server Hop](ServerHop.md).
+
 ## Phase 5.4 · Precision Maintain, X-Flame и прогноз спор
 
 Срез #35. Исполнение находится в [release](../../release), а не в исследовательских копиях. Новые блоки помечены `FARM ABILITY WINDOWS`, `FARM ENGINE`, `FARM PUFF FORECAST` и `FARM PUFF RUN`.

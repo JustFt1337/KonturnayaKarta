@@ -187,8 +187,10 @@ return function(w, make, S)
 						else
 							w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1), d.tint)
 						end
+					elseif d.icon then
+						w:icon(sc, d.icon, 14, y + 11, 24)
 					end
-					local x = (sticker or d.image or d.slot) and 56 or 12
+					local x = (sticker or d.image or d.slot or d.icon) and 56 or 12
 					w:label(sc, d.name, x, y, a - x - (multiple and 34 or 88), command and 30 or step, "ControlLabel")
 					if command then
 						w:label(sc, d.path, x, y + 26, a - x - 88, 25, "Caption")
@@ -450,7 +452,29 @@ return function(w, make, S)
 			end
 		end
 		local cut = d.kind == "T" and 72 or math.min(a * 0.49, 218)
-		local l = w:label(b, d.name, 5, 0, a - cut - 10, h, "ControlLabel", function(t)
+		local labelX = 5
+		if d.image or d.icon then
+			local alt = d.icon and "" or tostring(d.name):sub(1, 1)
+			local tile
+			if d.background then
+				tile = w:box(b, 2, (h - 28) / 2, 28, 28, 5)
+				tile.BackgroundColor3 = d.background
+				tile.BackgroundTransparency = 0
+			end
+			if d.icon then
+				local parent = tile or b
+				w:icon(parent, d.icon, 2, tile and 2 or (h - 28) / 2, tile and 24 or 28, "Accent")
+			end
+			if d.image then
+				if tile then
+					w:Thumbnail(tile, d.image, 2, 2, 24, alt, d.tint)
+				else
+					w:Thumbnail(b, d.image, 2, (h - 28) / 2, 28, alt, d.tint)
+				end
+			end
+			labelX = 36
+		end
+		local l = w:label(b, d.name, labelX, 0, a - cut - labelX - 10, h, "ControlLabel", function(t)
 			return reg:Enabled(id) and t.Text or t.Muted
 		end)
 		l.TextWrapped = true

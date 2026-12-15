@@ -8,6 +8,7 @@
 
 - [World Trackers и Anti-Lag](World.md) и [индекс обращений](References.md)
 - [Матрица Farming](Farming.md) и [построчный реестр элементов](Controls.md)
+- [Server Hop: архитектура, история серверов и диагностика](ServerHop.md)
 - [Интеграция KartaCore, граф и контракты](Core.md)
 - [Независимый компонент](../src/Membership.luau), [тест жизненного цикла](../tests/Membership.luau) и [тест выборки](../tests/Projection.luau)
 

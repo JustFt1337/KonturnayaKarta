@@ -21,3 +21,7 @@
 ### Dropdown artwork
 
 Pass `ItemIcons = { [name] = { image = "group/key", background = Color3.fromHex("90ff8e"), tint = Color3.new(1,1,1) } }` in Bridge AddDropdown options. Register the asset in the host manifest with mask enabled for tint. ImageDropdown accepts the same fields on each row. Omit background for the regular thumbnail. Selection and filtering use the original item key. The 30 px tile stays fixed while the Fit image loads.
+
+### Setting artwork
+
+Pass `Image = "group/key"` to a Bridge control, with optional `Icon`, `Tint`, `Background` and `Slot`. `w:Setting` renders the manifest-backed 28 px thumbnail before the label, including in the command palette, and keeps the right-hand control geometry unchanged. `Icon` names one of the built-in vector shapes and remains visible if the manifest image is unavailable. Register the asset in the host manifest; `serverhop/*` is an example of using the game's StickerTypes artwork without bee faces.

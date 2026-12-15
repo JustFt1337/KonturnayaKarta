@@ -322,6 +322,9 @@ local Icons = (function()
 		Map = "1 4 7 1 13 4 19 1 19 16 13 19 7 16 1 19 1 4;7 1 7 16;13 4 13 19",
 		Home = "2 9 10 2 18 9 18 18 12 18 12 12 8 12 8 18 2 18 2 9",
 		Sprout = "10 19 10 10 6 10 3 8 2 5 2 2 6 2 9 4 10 7 10 14 14 14 17 12 18 9 18 7 15 7 12 8 10 11",
+		["Waxing Crescent Moon"] = "7 2 4 4 2 7 2 11 4 14 7 16 11 17 8 13 7 9 8 5 12 2 7 2",
+		Tornado = "1 3 19 3;4 7 16 7;2 11 16 11;6 15 14 15;8 18 12 18",
+		["Glowing Smile"] = "6 2 10 1 14 2 17 5 18 9 17 13 14 16 10 18 6 17 3 14 2 10 3 6 6 2;6 8 6 10;14 8 14 10;6 13 8 15 10 15 12 15 14 13",
 		Combat = "3 18 17 3 11 3;17 3 17 9;2 12 8 18",
 		Quests = "4 2 16 2 16 18 4 18 4 2;7 6 13 6;7 10 13 10;7 14 11 14",
 		Planters = "2 10 18 10 15 18 5 18 2 10;10 10 10 6 5 5 3 2 8 2 10 5 13 2 17 2 15 5 10 7",
@@ -2919,8 +2922,10 @@ local Widgets = (function()
 							else
 								w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1), d.tint)
 							end
+						elseif d.icon then
+							w:icon(sc, d.icon, 14, y + 11, 24)
 						end
-						local x = (sticker or d.image or d.slot) and 56 or 12
+						local x = (sticker or d.image or d.slot or d.icon) and 56 or 12
 						w:label(sc, d.name, x, y, a - x - (multiple and 34 or 88), command and 30 or step, "ControlLabel")
 						if command then
 							w:label(sc, d.path, x, y + 26, a - x - 88, 25, "Caption")
@@ -3182,7 +3187,29 @@ local Widgets = (function()
 				end
 			end
 			local cut = d.kind == "T" and 72 or math.min(a * 0.49, 218)
-			local l = w:label(b, d.name, 5, 0, a - cut - 10, h, "ControlLabel", function(t)
+			local labelX = 5
+			if d.image or d.icon then
+				local alt = d.icon and "" or tostring(d.name):sub(1, 1)
+				local tile
+				if d.background then
+					tile = w:box(b, 2, (h - 28) / 2, 28, 28, 5)
+					tile.BackgroundColor3 = d.background
+					tile.BackgroundTransparency = 0
+				end
+				if d.icon then
+					local parent = tile or b
+					w:icon(parent, d.icon, 2, tile and 2 or (h - 28) / 2, tile and 24 or 28, "Accent")
+				end
+				if d.image then
+					if tile then
+						w:Thumbnail(tile, d.image, 2, 2, 24, alt, d.tint)
+					else
+						w:Thumbnail(b, d.image, 2, (h - 28) / 2, 28, alt, d.tint)
+					end
+				end
+				labelX = 36
+			end
+			local l = w:label(b, d.name, labelX, 0, a - cut - labelX - 10, h, "ControlLabel", function(t)
 				return reg:Enabled(id) and t.Text or t.Muted
 			end)
 			l.TextWrapped = true
