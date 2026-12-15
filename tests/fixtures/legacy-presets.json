@@ -1,0 +1,1315 @@
+{
+  "EarlyCFG 0-25 bees": {
+    "toys": {
+      "enabled": true,
+      "progblender": false,
+      "route": [
+        {
+          "Data": [
+            "38217",
+            "BeesBuzz123",
+            "BopMaster",
+            "Connoisseur",
+            "Crawlers",
+            "Nectar",
+            "Roof",
+            "Wax"
+          ],
+          "Type": "Codes"
+        },
+        {
+          "Bees": 15,
+          "Type": "Codes",
+          "Data": "ClubBean"
+        },
+        {
+          "Data": [
+            "Dandelion Field",
+            "Bamboo Field",
+            "Pine Tree Forest"
+          ],
+          "Type": "Field"
+        },
+        {
+          "Data": [
+            "Festive",
+            "Cobalt",
+            "Tabby",
+            "Gummy",
+            "Vicious"
+          ],
+          "Type": "Event Bee"
+        },
+        {
+          "Type": "Purchase",
+          "Data": [
+            "Backpack",
+            "Canister",
+            "Vacuum",
+            "Pulsar",
+            "Compressor",
+            "Port-O-Hive",
+            "Bubble Wand",
+            "Propeller Hat",
+            "Hiking Boots",
+            "PlasticPlanter",
+            "Glider",
+            "Blue Port-O-Hive",
+            "CandyPlanter",
+            "Mondo Belt Bag",
+            "Beekeeper's Mask",
+            "Beekeeper's Boots",
+            "Blue ClayPlanter",
+            "Red ClayPlanter",
+            "Elite Blue Guard",
+            "Elite Red Guard",
+            "Porcelain Port-O-Hive",
+            "Porcelain Dipper",
+            "TackyPlanter",
+            "Bubble Mask",
+            "Cobalt Guard",
+            "PesticidePlanter",
+            "Diamond Mask",
+            "Crimson Guard",
+            "Petal Belt",
+            "Coconut Canister",
+            "Coconut Clogs"
+          ],
+          "Craft": true
+        }
+      ],
+      "prog": true
+    },
+    "vars": {
+      "walkspeedenabled": true,
+      "tweenspeed": 12,
+      "movement": "Tween",
+      "walkspeed": 60
+    },
+    "antilag": {
+      "textures": true,
+      "balloons": true,
+      "flowers": true,
+      "bssui": true,
+      "precise": true,
+      "tokens": true,
+      "main": true,
+      "bees": true,
+      "stations": true,
+      "particles": true,
+      "decorations": true
+    },
+    "rbc": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "autoquest": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "autofarm": {
+      "autoscorchingstar": false,
+      "autosprinkler": true,
+      "farmcoconuts": false,
+      "farmprecisemark": false,
+      "prioritytokens": {
+        "Blue Boost": true,
+        "Red Boost": true,
+        "Focus": true
+      },
+      "farmshowers": false,
+      "autodig": true,
+      "field1": "Pine Tree Forest",
+      "farmpuppyball": false,
+      "autogummystar": false,
+      "ignorehoneytokens": true,
+      "autopopstar": false,
+      "farmdupedtokens": false,
+      "farmprecise": false,
+      "enabled": true
+    },
+    "convert": {
+      "standInPrecise": false
+    }
+  },
+  "EarlyCFG 25-40 bees": {
+    "autoquest": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "convert": {
+      "coconutAt": 17,
+      "standInPrecise": false,
+      "timeToWait": 13
+    },
+    "toys": {
+      "enabled": true
+    },
+    "vars": {
+      "walkspeedenabled": true,
+      "tweenspeed": 12,
+      "movement": "Tween",
+      "walkspeed": 60
+    },
+    "antilag": {
+      "textures": true,
+      "balloons": true,
+      "flowers": true,
+      "bssui": true,
+      "precise": true,
+      "tokens": true,
+      "main": true,
+      "bees": true,
+      "stations": true,
+      "particles": true,
+      "decorations": true
+    },
+    "boosters": {
+      "enabled2": true,
+      "allowed": {
+        "Blue Field Booster": true
+      },
+      "fieldsblacklist": {
+        "Mountain Top Field": true,
+        "Pumpkin Patch": true,
+        "Pine Tree Forest": true,
+        "Clover Field": true,
+        "Pineapple Patch": true,
+        "Coconut Field": true,
+        "Spider Field": true,
+        "Cactus Field": true,
+        "Strawberry Field": true,
+        "Rose Field": true,
+        "Stump Field": true,
+        "Dandelion Field": true,
+        "Blue Flower Field": true,
+        "Mushroom Field": true,
+        "Sunflower Field": true,
+        "Pepper Patch": true
+      }
+    },
+    "rbc": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "autofarm": {
+      "autoscorchingstar": false,
+      "farmdupedtokens": false,
+      "farmshowers": false,
+      "autogummystar": false,
+      "ignorehoneytokens": true,
+      "farmleaves": true,
+      "autosprinkler": true,
+      "farmpuppyball": false,
+      "farmprecisemark": false,
+      "prioritytokens": {
+        "Red Boost": true,
+        "Blue Boost": true,
+        "Focus": true
+      },
+      "field1": "Bamboo Field",
+      "farmfireflies": true,
+      "autodig": true,
+      "autopopstar": false,
+      "enabled": true,
+      "farmprecise": false,
+      "farmcoconuts": false
+    },
+    "puffshrooms": {
+      "enabled": true,
+      "mintime": 39
+    }
+  },
+  "EarlyCFG 40+ bees": {
+    "planters": {
+      "method": "Nectar",
+      "nectar": {
+        "satisfying": true,
+        "comforting": true,
+        "ignorefielddeg": false,
+        "motivating": true,
+        "allowedplanters": {
+          "Tacky Planter": true,
+          "Blue Clay Planter": true,
+          "Red Clay Planter": true
+        }
+      }
+    },
+    "combat": {
+      "killvicious": true,
+      "mondochicktime": 2,
+      "babylove": true,
+      "killmondochick": true,
+      "lootmondo": true,
+      "killtunnelbear": true,
+      "killkingbeetle": true
+    },
+    "memorymatch": {
+      "night": true,
+      "basic": true,
+      "mega": true,
+      "extreme": true,
+      "blacklist": {
+        "Royal Jelly": true,
+        "Treat": true,
+        "Strawberry": true,
+        "Blueberry": true,
+        "Sunflower Seed": true,
+        "Pineapple": true
+      }
+    },
+    "rbc": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "antilag": {
+      "textures": true,
+      "balloons": true,
+      "flowers": true,
+      "bssui": true,
+      "precise": true,
+      "tokens": true,
+      "main": true,
+      "bees": true,
+      "stations": true,
+      "particles": true,
+      "decorations": true
+    },
+    "convert": {
+      "instantToggle": true,
+      "standInPrecise": false,
+      "instantType": {
+        "Micro Converter": true,
+        "Ticket Converters": true
+      }
+    },
+    "boosters": {
+      "enabled2": true,
+      "fieldsblacklist": {
+        "Bamboo Field": true,
+        "Pumpkin Patch": true,
+        "Sunflower Field": true,
+        "Mushroom Field": true,
+        "Dandelion Field": true,
+        "Blue Flower Field": true,
+        "Pineapple Patch": true,
+        "Spider Field": true,
+        "Cactus Field": true,
+        "Strawberry Field": true,
+        "Rose Field": true,
+        "Stump Field": true,
+        "Mountain Top Field": true,
+        "Clover Field": true,
+        "Pine Tree Forest": true,
+        "Coconut Field": true,
+        "Pepper Patch": true
+      }
+    },
+    "vars": {
+      "walkspeedenabled": true,
+      "tweenspeed": 12,
+      "movement": "Tween",
+      "walkspeed": 66
+    },
+    "sprouts": {
+      "enabled": true,
+      "fieldsblacklist": {
+        "Coconut Field": true,
+        "Pepper Patch": true
+      }
+    },
+    "dispensers": {
+      "glue": true
+    },
+    "toys": {
+      "enabled": true
+    },
+    "autoquest": {
+      "planters": true,
+      "feedbees": true,
+      "windshrine": true,
+      "pandabear": true,
+      "bestwhitefield": "Spider Field",
+      "bestredfield": "Rose Field",
+      "bestbluefield": "Bamboo Field",
+      "polarbear": true,
+      "tools": true,
+      "ants": true,
+      "blackbear": true,
+      "enabled": true,
+      "blooms": true,
+      "rj": true,
+      "craft": true,
+      "toys": true,
+      "claim2": {
+        "Science Bear": true,
+        "Polar Bear": true,
+        "Black Bear": true,
+        "Panda Bear": true
+      },
+      "sharebeans": true,
+      "treats": true,
+      "levelbees": true,
+      "allowedplanters": {
+        "Tacky Planter": true,
+        "Candy Planter": true,
+        "Blue Clay Planter": true,
+        "Red Clay Planter": true
+      }
+    },
+    "autofarm": {
+      "autoscorchingstar": false,
+      "autosprinkler": true,
+      "farmcoconuts": false,
+      "farmprecisemark": false,
+      "autodig": true,
+      "farmshowers": false,
+      "farmleaves": true,
+      "farmclouds": false,
+      "field1": "Bamboo Field",
+      "farmfireflies": true,
+      "autogummystar": false,
+      "farmpuppyball": false,
+      "ignorehoneytokens": true,
+      "farmdupedtokens": false,
+      "farmprecise": false,
+      "enabled": true
+    },
+    "puffshrooms": {
+      "enabled": true
+    }
+  },
+  "RedMainHoney": {
+    "planters": {
+      "enabled": true,
+      "method": "Nectar",
+      "nectar": {
+        "satisfying": true,
+        "comfortingp": 5,
+        "motivating": true,
+        "motivatingp": 3,
+        "invigoratingp": 1,
+        "comforting": true,
+        "satisfyingp": 4,
+        "ignorefielddeg": false,
+        "refreshingp": 2,
+        "invigorating": true,
+        "refreshing": true,
+        "allowedplanters": {
+          "Tacky Planter": true,
+          "Blue Clay Planter": true,
+          "Heat-Treated Planter": true,
+          "Pesticide Planter": true,
+          "Hydroponic Planter": true,
+          "Petal Planter": true,
+          "Red Clay Planter": true
+        }
+      }
+    },
+    "combat": {
+      "killvicious": true,
+      "killcrab": true,
+      "babylove": true,
+      "crabmethod": "Tween",
+      "killmondochick": true,
+      "mondoprep": true,
+      "killtunnelbear": true,
+      "lootmondo": true
+    },
+    "dispensers": {
+      "glue": true
+    },
+    "rbc": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "convert": {
+      "standInPreciseAt": 99,
+      "convertHiveBalloon": true,
+      "instantType": {
+        "Ticket Converters": true,
+        "Micro Converter": true
+      },
+      "convertHiveBalloonAt": 55,
+      "standInPrecise": false,
+      "instantToggle": true
+    },
+    "boosters": {
+      "enabled2": true,
+      "allowed": {
+        "Red Field Booster": true
+      },
+      "fieldsblacklist": {
+        "Pine Tree Forest": true,
+        "Bamboo Field": true,
+        "Dandelion Field": true,
+        "Pumpkin Patch": true,
+        "Cactus Field": true,
+        "Sunflower Field": true,
+        "Coconut Field": true,
+        "Clover Field": true,
+        "Mountain Top Field": true,
+        "Blue Flower Field": true,
+        "Stump Field": true,
+        "Spider Field": true,
+        "Pineapple Patch": true
+      }
+    },
+    "vars": {
+      "walkspeedenabled": true,
+      "tweenspeed": 12,
+      "movement": "Tween",
+      "walkspeed": 60
+    },
+    "antilag": {
+      "textures": true,
+      "balloons": true,
+      "flowers": true,
+      "bssui": true,
+      "precise": true,
+      "tokens": true,
+      "main": true,
+      "bees": true,
+      "stations": true,
+      "particles": true,
+      "decorations": true
+    },
+    "autoquest": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "toys": {
+      "enabled": true,
+      "materials2": {
+        "Oil": [
+          true,
+          10,
+          true,
+          false,
+          false,
+          false
+        ],
+        "Enzymes": [
+          false,
+          7,
+          false,
+          false,
+          false,
+          false
+        ],
+        "Red Extract": [
+          true,
+          10,
+          true,
+          false,
+          false,
+          false
+        ]
+      },
+      "materials": true
+    },
+    "autofarm": {
+      "smileytime": 0,
+      "farmshowers": false,
+      "farmfires": true,
+      "autogummystar": false,
+      "ignorehoneytokens": true,
+      "enabled": true,
+      "farmmarks": true,
+      "farmpuppyball": false,
+      "farmclouds": false,
+      "field1": "Strawberry Field",
+      "autodig": true,
+      "autosprinkler": true,
+      "farmcoconuts": false,
+      "autopopstar": false,
+      "autoxflame": true,
+      "farmprecise": false,
+      "scorchingscore": 151
+    },
+    "puffshrooms": {
+      "enabled": true,
+      "maintain": true
+    }
+  },
+  "RedMainResources": {
+    "planters": {
+      "enabled": true,
+      "method": "Nectar",
+      "nectar": {
+        "satisfying": true,
+        "motivating": true,
+        "allowedplanters": {
+          "Tacky Planter": true,
+          "Blue Clay Planter": true,
+          "Heat-Treated Planter": true,
+          "Pesticide Planter": true,
+          "Hydroponic Planter": true,
+          "Petal Planter": true,
+          "Red Clay Planter": true
+        },
+        "invigorating": true,
+        "comforting": true,
+        "satisfyingp": 4,
+        "invigoratingp": 1,
+        "refreshingp": 2,
+        "motivatingp": 3,
+        "refreshing": true,
+        "timetoharvest": 3
+      }
+    },
+    "combat": {
+      "killmondochick": true,
+      "mondoprep": true,
+      "killtunnelbear": true,
+      "killkingbeetle": true,
+      "killvicious": true,
+      "killcrab": true,
+      "babylove": true,
+      "lootmondo": true,
+      "crabmethod": "Tween",
+      "mondopreptime": 15
+    },
+    "memorymatch": {
+      "mega": true,
+      "night": true,
+      "extreme": true,
+      "blacklist": {
+        "Royal Jelly": true,
+        "Treat": true,
+        "Strawberry": true,
+        "Moon Charm": true,
+        "Blueberry": true
+      }
+    },
+    "rbc": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "convert": {
+      "coconutAt": 46,
+      "standInPrecise": false,
+      "convertHiveBalloon": true,
+      "timeToWait": 12
+    },
+    "boosters": {
+      "enabled2": true,
+      "allowed": {
+        "Red Field Booster": true
+      },
+      "fieldsblacklist": {
+        "Pineapple Patch": true,
+        "Pine Tree Forest": true,
+        "Coconut Field": true,
+        "Bamboo Field": true,
+        "Clover Field": true,
+        "Pumpkin Patch": true,
+        "Cactus Field": true,
+        "Sunflower Field": true,
+        "Mushroom Field": true,
+        "Mountain Top Field": true,
+        "Dandelion Field": true,
+        "Blue Flower Field": true,
+        "Rose Field": true,
+        "Stump Field": true,
+        "Pepper Patch": true
+      }
+    },
+    "vars": {
+      "walkspeedenabled": true,
+      "tweenspeed": 12,
+      "movement": "Tween",
+      "walkspeed": 63
+    },
+    "antilag": {
+      "textures": true,
+      "balloons": true,
+      "flowers": true,
+      "bssui": true,
+      "precise": true,
+      "tokens": true,
+      "main": true,
+      "bees": true,
+      "stations": true,
+      "particles": true,
+      "decorations": true
+    },
+    "autoquest": {
+      "planters": true,
+      "feedbees": true,
+      "windshrine": true,
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch",
+      "bestbluefield": "Pine Tree Forest",
+      "polarbear": true,
+      "tools": true,
+      "ants": true,
+      "enabled": true,
+      "blooms": true,
+      "rj": true,
+      "craft": true,
+      "toys": true,
+      "claim2": {
+        "Polar Bear": true
+      },
+      "levelbees": true,
+      "sharebeans": true,
+      "treats": true
+    },
+    "toys": {
+      "enabled": true
+    },
+    "autofarm": {
+      "smileytime": 0,
+      "farmshowers": false,
+      "farmfires": true,
+      "autogummystar": false,
+      "ignorehoneytokens": true,
+      "enabled": true,
+      "farmmarks": true,
+      "farmpuppyball": false,
+      "prioritytokens": {
+        "Red Boost": true,
+        "Focus": true
+      },
+      "autodig": true,
+      "autoxflame": true,
+      "scorchingscore": 52,
+      "field1": "Pepper Patch",
+      "farmfireflies": true,
+      "farmleaves": true,
+      "autosprinkler": true,
+      "autopopstar": false,
+      "farmcoconuts": false,
+      "farmprecise": false,
+      "farmclouds": false
+    },
+    "puffshrooms": {
+      "enabled": true
+    }
+  },
+  "BlueMainHoney": {
+    "planters": {
+      "enabled": true,
+      "method": "Nectar",
+      "nectar": {
+        "satisfying": true,
+        "comfortingp": 3,
+        "motivating": true,
+        "invigorating": true,
+        "comforting": true,
+        "satisfyingp": 1,
+        "ignorefielddeg": false,
+        "refreshing": true,
+        "allowedplanters": {
+          "Tacky Planter": true,
+          "Blue Clay Planter": true,
+          "Heat-Treated Planter": true,
+          "Pesticide Planter": true,
+          "Red Clay Planter": true,
+          "Petal Planter": true,
+          "Hydroponic Planter": true
+        }
+      }
+    },
+    "combat": {
+      "killmondochick": true,
+      "lootmondo": true
+    },
+    "dispensers": {
+      "glue": true
+    },
+    "rbc": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "face": {
+      "bubbles": true,
+      "method": "BodyGyro",
+      "center": true
+    },
+    "convert": {
+      "convertHiveBalloon": true,
+      "convertHiveBalloonAt": 51,
+      "autoHoneyMask": true,
+      "alwaysConvertBalloon": true,
+      "standInPrecise": false
+    },
+    "boosters": {
+      "enabled2": true,
+      "wanted": 4,
+      "allowed": {
+        "Blue Field Booster": true
+      },
+      "fieldsblacklist": {
+        "Coconut Field": true,
+        "Bamboo Field": true,
+        "Sunflower Field": true,
+        "Blue Flower Field": true,
+        "Pineapple Patch": true,
+        "Mountain Top Field": true,
+        "Pumpkin Patch": true,
+        "Cactus Field": true,
+        "Strawberry Field": true,
+        "Mushroom Field": true,
+        "Rose Field": true,
+        "Dandelion Field": true,
+        "Clover Field": true,
+        "Stump Field": true,
+        "Spider Field": true,
+        "Pepper Patch": true
+      }
+    },
+    "vars": {
+      "walkspeedenabled": true,
+      "tweenspeed": 12,
+      "movement": "Tween",
+      "walkspeed": 90
+    },
+    "antilag": {
+      "textures": true,
+      "balloons": true,
+      "flowers": true,
+      "bssui": true,
+      "precise": true,
+      "tokens": true,
+      "main": true,
+      "bees": true,
+      "stations": true,
+      "particles": true,
+      "decorations": true
+    },
+    "autoquest": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "toys": {
+      "enabled": true
+    },
+    "autofarm": {
+      "autoscorchingstar": false,
+      "autosprinkler": true,
+      "farmcoconuts": false,
+      "farmprecisemark": false,
+      "prioritytokens": {
+        "Focus": true,
+        "Surprise Party": true,
+        "Summon Frog": true,
+        "Inflate Balloon": true,
+        "Blue Boost": true
+      },
+      "farmballoons2": true,
+      "field1": "Pine Tree Forest",
+      "autodig": true,
+      "autogummystar": false,
+      "farmmarks": true,
+      "ignorehoneytokens": true,
+      "enabled": true,
+      "farmprecise": false,
+      "smileytime": 0
+    },
+    "puffshrooms": {
+      "enabled": true,
+      "maintain": true
+    }
+  },
+  "BlueMainResources": {
+    "planters": {
+      "enabled": true,
+      "method": "Nectar",
+      "nectar": {
+        "satisfying": true,
+        "comforting": true,
+        "satisfyingp": 1,
+        "ignorefielddeg": false,
+        "comfortingp": 3,
+        "comfortingmin2": 19,
+        "motivating": true,
+        "allowedplanters": {
+          "Tacky Planter": true,
+          "Blue Clay Planter": true,
+          "Heat-Treated Planter": true,
+          "Pesticide Planter": true,
+          "Petal Planter": true,
+          "Hydroponic Planter": true,
+          "Red Clay Planter": true
+        }
+      }
+    },
+    "combat": {
+      "mondochicktime": 1,
+      "killwindy": true,
+      "crabmethod": "Tween",
+      "killtunnelbear": true,
+      "killkingbeetle": true,
+      "killvicious": true,
+      "killcrab": true,
+      "babylove": true,
+      "lootmondo": true,
+      "killmondochick": true,
+      "killWerewolf": true,
+      "killSpider": true,
+      "windymin": 4
+    },
+    "memorymatch": {
+      "mega": true,
+      "night": true,
+      "extreme": true,
+      "blacklist": {
+        "Royal Jelly": true,
+        "Treat": true,
+        "Sunflower Seed": true,
+        "Blueberry": true
+      }
+    },
+    "rbc": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "antilag": {
+      "textures": true,
+      "balloons": true,
+      "flowers": true,
+      "bssui": true,
+      "precise": true,
+      "tokens": true,
+      "main": true,
+      "bees": true,
+      "stations": true,
+      "particles": true,
+      "decorations": true
+    },
+    "convert": {
+      "convertHiveBalloonAt": 45,
+      "autoHoneyMask": true,
+      "convertHiveBalloon": true,
+      "alwaysConvertBalloon": true
+    },
+    "boosters": {
+      "enabled2": true,
+      "wanted": 4,
+      "allowed": {
+        "Blue Field Booster": true
+      },
+      "fieldsblacklist": {
+        "Bamboo Field": true,
+        "Pumpkin Patch": true,
+        "Sunflower Field": true,
+        "Mushroom Field": true,
+        "Dandelion Field": true,
+        "Blue Flower Field": true,
+        "Pineapple Patch": true,
+        "Spider Field": true,
+        "Cactus Field": true,
+        "Strawberry Field": true,
+        "Rose Field": true,
+        "Stump Field": true,
+        "Mountain Top Field": true,
+        "Clover Field": true,
+        "Coconut Field": true,
+        "Pine Tree Forest": true,
+        "Pepper Patch": true
+      }
+    },
+    "vars": {
+      "walkspeedenabled": true,
+      "tweenspeed": 12,
+      "movement": "Tween",
+      "walkspeed": 65
+    },
+    "sprouts": {
+      "enabled": true
+    },
+    "dispensers": {
+      "glue": true
+    },
+    "toys": {
+      "enabled": true,
+      "sproutsummoner": true,
+      "meteor": true
+    },
+    "autoquest": {
+      "planters": true,
+      "feedbees": true,
+      "windshrine": true,
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch",
+      "bestbluefield": "Pine Tree Forest",
+      "polarbear": true,
+      "tools": true,
+      "ants": true,
+      "enabled": true,
+      "blooms": true,
+      "rj": true,
+      "craft": true,
+      "toys": true,
+      "claim2": {
+        "Polar Bear": true
+      },
+      "treats": true,
+      "levelbees": true,
+      "sharebeans": true,
+      "allowedplanters": {
+        "Tacky Planter": true,
+        "Pesticide Planter": true,
+        "Blue Clay Planter": true,
+        "Red Clay Planter": true
+      }
+    },
+    "autofarm": {
+      "autoscorchingstar": false,
+      "autosprinkler": true,
+      "farmcoconuts": false,
+      "farmprecisemark": false,
+      "autodig": true,
+      "farmclouds": false,
+      "field1": "Pine Tree Forest",
+      "farmfireflies": true,
+      "autogummystar": false,
+      "farmleaves": true,
+      "ignorehoneytokens": true,
+      "farmpuppyball": false,
+      "farmprecise": false,
+      "enabled": true
+    },
+    "puffshrooms": {
+      "enabled": true
+    }
+  },
+  "GuideAlt": {
+    "toys": {
+      "wealthclock": false
+    },
+    "vars": {
+      "walkspeedenabled": true,
+      "tweenspeed": 12,
+      "movement": "Tween",
+      "walkspeed": 59
+    },
+    "antilag": {
+      "textures": true,
+      "balloons": true,
+      "flowers": true,
+      "bssui": true,
+      "precise": true,
+      "tokens": true,
+      "main": true,
+      "bees": true,
+      "stations": true,
+      "particles": true,
+      "decorations": true
+    },
+    "rbc": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "autoquest": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "autofarm": {
+      "autoscorchingstar": false,
+      "autosprinkler": true,
+      "farmcoconuts": false,
+      "farmprecisemark": false,
+      "smileytime": 0,
+      "farmpetals": false,
+      "farmclouds": false,
+      "field1": "Pineapple Patch",
+      "farmpuppyball": false,
+      "autogummystar": false,
+      "ignorehoneytokens": true,
+      "autopopstar": false,
+      "farmdupedtokens": false,
+      "farmprecise": false,
+      "enabled": true
+    },
+    "convert": {
+      "instantToggle": true,
+      "standInPrecise": false,
+      "instantType": {
+        "Ticket Converters": true,
+        "Micro Converter": true
+      }
+    }
+  },
+  "Tad1Alt": {
+    "toys": {
+      "enabled": true
+    },
+    "vars": {
+      "walkspeedenabled": true,
+      "tweenspeed": 12,
+      "movement": "Tween"
+    },
+    "antilag": {
+      "textures": true,
+      "balloons": true,
+      "flowers": true,
+      "bssui": true,
+      "precise": true,
+      "tokens": true,
+      "main": true,
+      "bees": true,
+      "stations": true,
+      "particles": true,
+      "decorations": true
+    },
+    "rbc": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "autoquest": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "autofarm": {
+      "autoscorchingstar": false,
+      "farmdupedtokens": false,
+      "farmpetals": false,
+      "farmfuzzbombs": true,
+      "autogummystar": false,
+      "combofield": true,
+      "ignorehoneytokens": true,
+      "enabled": true,
+      "autosprinkler": true,
+      "farmcoconuts": false,
+      "farmprecisemark": false,
+      "prioritytokens": {
+        "Summon Frog": true
+      },
+      "farmposenabled": true,
+      "farmclouds": false,
+      "field1": "Pine Tree Forest",
+      "autodig": true,
+      "farmpuppyball": false,
+      "farmposition": "Left",
+      "autopopstar": false,
+      "farmblooms": true,
+      "farmprecise": false,
+      "farmshowers": false
+    },
+    "convert": {
+      "instantToggle": true,
+      "standInPrecise": false,
+      "instantType": {
+        "Ticket Converters": true,
+        "Micro Converter": true
+      }
+    }
+  },
+  "Tad2Alt": {
+    "toys": {
+      "enabled": true
+    },
+    "vars": {
+      "walkspeedenabled": true,
+      "tweenspeed": 12,
+      "movement": "Tween"
+    },
+    "antilag": {
+      "textures": true,
+      "balloons": true,
+      "flowers": true,
+      "bssui": true,
+      "precise": true,
+      "tokens": true,
+      "main": true,
+      "bees": true,
+      "stations": true,
+      "particles": true,
+      "decorations": true
+    },
+    "rbc": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "autoquest": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "autofarm": {
+      "autoscorchingstar": false,
+      "farmdupedtokens": false,
+      "farmpetals": false,
+      "farmfuzzbombs": true,
+      "autogummystar": false,
+      "ignorehoneytokens": true,
+      "enabled": true,
+      "autosprinkler": true,
+      "farmcoconuts": false,
+      "farmprecisemark": false,
+      "prioritytokens": {
+        "Summon Frog": true
+      },
+      "farmposenabled": true,
+      "farmclouds": false,
+      "field1": "Pine Tree Forest",
+      "autodig": true,
+      "farmpuppyball": false,
+      "farmposition": "Left",
+      "autopopstar": false,
+      "farmblooms": true,
+      "farmprecise": false,
+      "farmshowers": false
+    },
+    "convert": {
+      "instantToggle": true,
+      "standInPrecise": false,
+      "instantType": {
+        "Ticket Converters": true,
+        "Micro Converter": true
+      }
+    }
+  },
+  "FuzzyAlt": {
+    "toys": {
+      "enabled": true
+    },
+    "vars": {
+      "walkspeedenabled": true,
+      "tweenspeed": 12,
+      "movement": "Tween",
+      "walkspeed": 70
+    },
+    "antilag": {
+      "textures": true,
+      "balloons": true,
+      "flowers": true,
+      "bssui": true,
+      "precise": true,
+      "tokens": true,
+      "main": true,
+      "bees": true,
+      "stations": true,
+      "particles": true,
+      "decorations": true
+    },
+    "rbc": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "autoquest": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "autofarm": {
+      "autoscorchingstar": false,
+      "farmdupedtokens": false,
+      "farmpetals": false,
+      "farmfuzzbombs": true,
+      "autogummystar": false,
+      "combofield": true,
+      "ignorehoneytokens": true,
+      "enabled": true,
+      "autosprinkler": true,
+      "farmcoconuts": false,
+      "farmprecisemark": false,
+      "prioritytokens": {
+        "Summon Frog": true
+      },
+      "farmclouds": false,
+      "field1": "Pine Tree Forest",
+      "autodig": true,
+      "farmpuppyball": false,
+      "farmposition": "Left",
+      "autopopstar": false,
+      "farmblooms": true,
+      "farmprecise": false,
+      "farmshowers": false
+    },
+    "convert": {
+      "instantToggle": true,
+      "standInPrecise": false,
+      "instantType": {
+        "Ticket Converters": true,
+        "Micro Converter": true
+      }
+    }
+  },
+  "TadAlt": {
+    "toys": {
+      "enabled": true
+    },
+    "vars": {
+      "walkspeedenabled": true,
+      "tweenspeed": 12,
+      "movement": "Tween",
+      "walkspeed": 50
+    },
+    "antilag": {
+      "textures": true,
+      "balloons": true,
+      "flowers": true,
+      "bssui": true,
+      "precise": true,
+      "tokens": true,
+      "main": true,
+      "bees": true,
+      "stations": true,
+      "particles": true,
+      "decorations": true
+    },
+    "rbc": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "autoquest": {
+      "bestbluefield": "Pine Tree Forest",
+      "bestwhitefield": "Coconut Field",
+      "bestredfield": "Pepper Patch"
+    },
+    "autofarm": {
+      "autoscorchingstar": false,
+      "farmdupedtokens": false,
+      "farmpetals": false,
+      "farmfuzzbombs": true,
+      "autogummystar": false,
+      "combofield": true,
+      "ignorehoneytokens": true,
+      "enabled": true,
+      "autosprinkler": true,
+      "farmcoconuts": false,
+      "farmprecisemark": false,
+      "prioritytokens": {
+        "Summon Frog": true
+      },
+      "farmclouds": false,
+      "field1": "Pine Tree Forest",
+      "autodig": true,
+      "farmpuppyball": false,
+      "autopopstar": false,
+      "farmblooms": true,
+      "farmprecise": false,
+      "farmshowers": false
+    },
+    "convert": {
+      "instantToggle": true,
+      "standInPrecise": false,
+      "instantType": {
+        "Ticket Converters": true,
+        "Micro Converter": true
+      }
+    }
+  }
+}

@@ -571,6 +571,7 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 		w:label(detail,text,0,y,width-58,30,"Body")
 		local function get()
 			local n=rule(row)[index]
+		if index==6 and dice then return n or row.goal end
 			if name=="Gumdrops" and index==2 then return math.max(min,tonumber(n) or min) end
 			return index==3 and E.firstRound(n) or n
 		end
@@ -605,7 +606,7 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			end
 		end
 	end
-	row.sync=toggle(drive and "Use drive" or name=="No Dice" and "Block all dice" or dice and "Use this dice type" or "Use this material",1)
+	row.sync=toggle(drive and "Use drive" or name=="No Dice" and "Block all dice" or dice and name=="Glitter" and "Use Glitter" or dice and "Use this dice type" or "Use this material",1)
 	slider("First round",3,25)
 	local function roundsText()
 		local current = rule(row)[3]
@@ -650,8 +651,13 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 		if deny then
 			hint("Matching targets block every dice type, even priority 1. Glitter is separate.")
 		else
-			slider("Priority (1 first)",2,3)
-			hint("Lowest number wins among matching dice. If none match, no dice roll.")
+			if name~="Glitter" then
+				slider("Priority (1 first)",2,3)
+				hint("Lowest number wins among matching dice. If none match, no dice roll.")
+			else
+				hint("Once per round. Respects Glitter Interval, independently of dice.")
+			end
+			slider("Target boost",6,4)
 		end
 		heading("Quest type")
 		hint("Named field tasks take priority. For a shared target, any enabled type matches.")
@@ -749,13 +755,256 @@ function E.upgradeRows(api,names)
 	return rows
 end
 
+-- Device profiles share one ordered list. Only the account file owns autoload.
+function E.profiles(api,K,state,history)
+	local w=api.window
+	local a,h=w.W-28,w.H-28
+	local p=w:Overlay(a,h)
+	local layer=w.popup
+	local compact=a<650
+	local left=compact and a-24 or math.floor((a-36)*0.43)
+	local right=compact and left or a-left-36
+	local height=h-74
+	local browser=w:box(p,12,62,left,height,16,"Panel",0.18)
+	local editor=w:box(p,compact and 12 or left+24,62,right,height,16,"Panel",0.18)
+	local list=w:Scroll(browser,6,48,left-12,height-56)
+	local detail=w:Scroll(editor,12,8,right-24,height-16)
+	local width=right-33
+	local function input(parent,x,y,size,hint)
+		local bg=w:box(parent,x,y,size,38,11,"Surface",0.15)
+		local box=w:label(bg,"",10,0,size-20,38,"Body","Text","Left",true)
+		box.PlaceholderText=hint
+		return box
+	end
+	local search=input(browser,8,6,left-16,"Find profile")
+	local selected=state.config
+	local names,accounts,confirm,untilTime
+	local creating=false
+	local function page(open)
+		editor.Visible=not compact or open
+		browser.Visible=not compact or not open
+	end
+	page(false)
+	w:Action(p,"‹ Back",12,12,78,function()
+		if compact and editor.Visible then page(false) else w:Close() end
+	end)
+	local title=w:label(p,"Profiles",102,12,a-228,38,"SectionTitle")
+	w:DragWindow(w:box(p,94,0,a-226,58))
+	local function avatar(parent,id,x,y,size)
+		local img=w:box(parent,x,y,size,size,10,"Surface",0.4,"ImageLabel")
+		img.Image="rbxthumb://type=AvatarHeadShot&id="..id.."&w=150&h=150"
+	end
+	local function approved(key)
+		if confirm==key and os.clock()<untilTime then confirm=nil return true end
+		confirm,untilTime=key,os.clock()+6
+		w:Notify(key.." · press again within 6s")
+		return false
+	end
+	local draw,render,refresh
+	local busy=false
+	local function run(label,fn)
+		if busy or w.popup~=layer then return end
+		busy=true
+		local original=selected
+		local ok,message=pcall(fn)
+		busy=false
+		history.record(label,original or "Session",not ok and "Operation failed" or nil)
+		if not ok then api.Notify("Config",tostring(message)) return end
+		if w.popup~=layer then return end
+		confirm=nil
+		if message then w:Notify(message) end
+		refresh()
+	end
+	local users={}
+	local function identity(id,parent,y)
+		avatar(parent,id,0,y+3,44)
+		local display=w:label(parent,"User "..id,54,y,width-145,24,"ControlLabel")
+		local handle=w:label(parent,"ID "..id,54,y+24,width-145,22,"Description","Muted")
+		task.spawn(function()
+			local ok,user=pcall(function()
+				return users[id] or game:GetService("UserService"):GetUserInfosByUserIdsAsync({tonumber(id)})[1]
+			end)
+			if not ok or not user or not display.Parent then return end
+			users[id]=user
+			display.Text=user.DisplayName
+			handle.Text="@"..user.Username.." · "..id
+		end)
+	end
+	render=function()
+		detail:ClearAllChildren()
+		detail.CanvasPosition=Vector2.zero
+		local name=selected
+		local y=0
+		local function heading(text)
+			w:label(detail,text,0,y,width,36,"SectionTitle","Accent")
+			y+=40
+		end
+		local function pair(label,fn,other,second,primary)
+			local half=math.floor((width-8)/2)
+			w:Action(detail,label,0,y,half,fn,primary)
+			w:Action(detail,other,half+8,y,width-half-8,second)
+			y+=46
+		end
+		if creating or not name then
+			heading("New profile")
+			local box=input(detail,0,y,width,"Profile name")
+			y+=48
+			local function create(src)
+				run("Create",function()
+					local target=box.Text
+					K.create(target,src())
+					selected,creating=target,false
+					search.Text=""
+					return "Created "..target
+				end)
+			end
+			pair("From current",function() create(K.current) end,"Defaults",function() create(K.default) end,true)
+			heading("Import JSON")
+			local raw=input(detail,0,y,width,"Paste JSON · uses the name above")
+			y+=48
+			pair("Import",function() create(function() return K.parse(raw.Text) end) end,"Cancel",function()
+				creating=false page(false) render()
+			end,true)
+		else
+			heading(name==state.config and "Active · "..name or name)
+			pair("Load",function() run("Load",function() K.switch(name) return "Loaded "..name end) end,
+				"Save active",function() run("Save active",function() K.flush(true) return "Saved "..state.config end) end,true)
+			local box=input(detail,0,y,width,"New name for rename or copy")
+			y+=46
+			pair("Rename",function()
+				run("Rename",function() K.rename(name,box.Text) selected=box.Text search.Text="" end)
+			end,"Duplicate",function()
+				run("Duplicate",function() K.duplicate(name,box.Text) selected=box.Text search.Text="" end)
+			end)
+			heading("Autoload")
+			for _,id in ipairs(accounts[name] or {}) do
+				identity(id,detail,y)
+				w:Action(detail,"Unlink",width-84,y+5,84,function()
+					run("Unlink",function() K.assign(id,nil,name) end)
+				end)
+				y+=56
+			end
+			local account=input(detail,0,y,width-88,"@username or UserId")
+			w:Action(detail,"Link",width-80,y,80,function()
+				local query=account.Text:match("^%s*@?(.-)%s*$")
+				if query=="" then w:Notify("Enter a username or UserId") return end
+				local ok,id=pcall(function()
+					local players=game:GetService("Players")
+					if query==tostring(players.LocalPlayer.UserId) or query:lower()==players.LocalPlayer.Name:lower() then
+						return tostring(players.LocalPlayer.UserId)
+					end
+					if query:match("^%d+$") then
+						local n=tonumber(query)
+						assert(n>0 and n<2^53)
+						players:GetNameFromUserIdAsync(n)
+						return string.format("%.0f",n)
+					end
+					return tostring(players:GetUserIdFromNameAsync(query))
+				end)
+				if w.popup~=layer or not account.Parent or selected~=name then return end
+				if not ok then w:Notify("Account lookup failed") return end
+				local old
+				for key,ids in pairs(accounts) do if table.find(ids,id) then old=key end end
+				if old==name then w:Notify("Already linked") return end
+				if old and not approved("Move "..id.." from "..old.." to "..name.."?") then return end
+				run("Link",function() K.assign(id,name,old) end)
+			end,true)
+			y+=44
+			w:Action(detail,"Fill my username",0,y,width,function()
+				account.Text=game:GetService("Players").LocalPlayer.Name
+			end,false,32)
+			y+=42
+			heading("Tools & recovery")
+			local function danger(label,fn)
+				return function() if approved(label.." "..name.."?") then run(label,fn) end end
+			end
+			pair("Compare",function()
+				run("Compare",function()
+					local paths,details=K.compare(name,api.UI.SettingsRegistry)
+					api.editors.profileDiff(api,name,paths,details)
+				end)
+			end,"Copy JSON",function() run("Export",function()
+				assert(setclipboard(K.export(name))~=false,"Clipboard unavailable")
+				return "JSON copied"
+			end) end)
+			pair("Restore",danger("Restore",function() K.switch(name,"restore") end),
+				"Reset",danger("Reset",function() K.switch(name,"reset") end))
+			pair("Overwrite",danger("Overwrite with current settings:",function() K.overwrite(name) return "Saved "..name end),
+				"Delete",danger("Delete",function() K.delete(name) selected=state.config page(false) end))
+		end
+		detail.CanvasSize=UDim2.fromOffset(0,y+6)
+	end
+	draw=function()
+		list:ClearAllChildren()
+		local q=search.Text:lower()
+		local rows={}
+		local span=left-20
+		for i,name in ipairs(names) do
+			if not name:lower():find(q,1,true) then continue end
+			local card=w:box(list,0,#rows*54,span,50,12,name==selected and "Accent" or "Surface",name==selected and 0.72 or 0.55)
+			table.insert(rows,card)
+			local ids=accounts[name] or {}
+			if ids[1] then avatar(card,ids[1],34,7,36) end
+			local x=ids[1] and 78 or 38
+			w:label(card,name,x,2,span-x-6,25,"ControlLabel")
+			local sub=#ids>0 and "Autoload · "..#ids or "Local"
+			w:label(card,name==state.config and "Active · "..sub or sub,x,26,span-x-6,20,"Description",name==state.config and "Accent" or "Muted")
+			w:button(card,32,0,span-32,50,function()
+				selected,creating,confirm=name,false,nil
+				page(true) draw() render()
+			end)
+			if q~="" then continue end
+			local grip=w:label(card,"≡",0,0,32,50,"SectionTitle","Muted","Center")
+			w:dragOn(grip,function(start)
+				local at=i
+				local origin=list.CanvasPosition.Y
+				list.ScrollingEnabled=false
+				card.ZIndex=5
+				w.afterDrag=function()
+					list.ScrollingEnabled=true
+					if not card.Parent then return end
+					if at==i then draw() return end
+					local nextOrder=table.clone(names)
+					table.insert(nextOrder,at,table.remove(nextOrder,i))
+					if pcall(K.order,nextOrder) then names=nextOrder else w:Notify("Order could not be saved") end
+					draw()
+				end
+				return function(pos)
+					local dy=(pos.Y-start.Y)/w.scale.Scale
+					local edge=(pos.Y-list.AbsolutePosition.Y)/w.scale.Scale
+					local scroll=edge<24 and -12 or edge>height-80 and 12 or 0
+					if scroll~=0 then list.CanvasPosition+=Vector2.new(0,scroll) end
+					local top=math.clamp((i-1)*54+dy+list.CanvasPosition.Y-origin,0,(#names-1)*54)
+					at=math.round(top/54)+1
+					for j,tile in ipairs(rows) do
+						local offset=j<i and j>=at and 1 or j>i and j<=at and -1 or 0
+						tile.Position=UDim2.fromOffset(0,j==i and top or (j-1+offset)*54)
+					end
+				end
+			end)
+		end
+		title.Text="Profiles · "..#rows.."/"..#names
+		list.CanvasSize=UDim2.fromOffset(0,#rows*54)
+	end
+	refresh=function()
+		names,accounts=K.list(),K.accounts()
+		if not selected or not table.find(names,selected) then selected=names[1] end
+		draw() render()
+	end
+	w:Action(p,"+ New / JSON",a-128,12,116,function()
+		creating,confirm=true,nil page(true) render()
+	end,true)
+	search:GetPropertyChangedSignal("Text"):Connect(draw)
+	refresh()
+end
+
 local function catalog(api,names,kind)
 	local w,cfg = api.window,api.env.config.rbc
 	local list = {}
 	local field = ({["RBC Drives"]="driverules",["RBC Dice"]="dicerules",["RBC Materials"]="materials"})[kind] or "upgrades"
 	local materials = field ~= "upgrades"
-	local title = kind:sub(5)
-	local noun = ({driverules="drive",dicerules="dice",materials="material",upgrades="upgrade"})[field]
+	local title = field=="dicerules" and "Dice & Glitter" or kind:sub(5)
+	local noun = ({driverules="drive",dicerules="item",materials="material",upgrades="upgrade"})[field]
 	if materials then
 		for i,n in ipairs(names) do list[i]={id=n,image=api.env.image("item",n)} end
 		if field=="dicerules" then table.insert(list,{id="No Dice"}) end
@@ -791,19 +1040,18 @@ local function catalog(api,names,kind)
 	local count = w:label(browser,"",left-95,3,80,42,"Caption","Muted","Right")
 	local offset=0
 	if field=="dicerules" then
-		local function master(label,key,handle)
+		local function master(label,key)
 			w:label(browser,label,14,44+offset,left-84,42,"Body").TextWrapped=true
 			w:Toggle(browser,left-66,52+offset,function() return cfg[key]==true end,function(value)
-				if handle then handle.Set(value) return end
 				local previous=cfg[key]
 				cfg[key]=value
 				if not saveEdit(api) then cfg[key]=previous w:Notify("Could not save dice settings") end
 			end)
 			offset+=42
 		end
-		master("Use Dice","usedice",api.useDice)
-		master("Use custom dice rules","customdice",api.diceMode)
-		w:label(browser,"Custom off uses Default dice. Auto Boosters required.",14,44+offset,left-28,54,"Description","Muted").TextWrapped=true
+		master("Use Dice","usedice")
+		master("Use custom dice rules","customdice")
+		w:label(browser,"Rules off: "..(cfg.dicetype or "Field Dice")..". Auto Boosters required.",14,44+offset,left-28,54,"Description","Muted").TextWrapped=true
 		offset+=56
 	end
 	local sc = w:Scroll(browser,6,46+offset,left-12,height-54-offset)
@@ -818,7 +1066,7 @@ local function catalog(api,names,kind)
 			local color = row.id:match("^(%a+)")
 			return {(cfg.usedrives or {})[color]==true,0,{},{},true,true,false}
 		elseif field=="dicerules" then
-			return {false,table.find(names,row.id) or 1,1,{}}
+			return {row.id=="Glitter" and cfg.useglitter==true,table.find(names,row.id) or 1,1,{},false}
 		elseif materials then return materialDefault(row.id) end
 		local item = entries and (entries[row.id] or row.id == "Refactor" and entries.Refractor)
 		return type(item) == "table" and item or {false,false,100,false}
@@ -832,14 +1080,20 @@ local function catalog(api,names,kind)
 			if not saveEdit(api) then cfg.buydrives=old w:Notify("Could not save purchase rule") end
 			return
 		end
+		local oldGlitter = cfg.useglitter
 		local old = cfg[field]
 		local nextRules = table.clone(old or {})
 		local item = table.clone(rule(row))
+		if field=="dicerules" then
+			item[5]=item[5]==true
+			if row.id=="Glitter" and index==1 then cfg.useglitter=value end
+		end
 		item[index] = value
 		nextRules[row.id] = item
 		if row.id == "Refactor" and nextRules.Refractor then nextRules.Refractor = item end
 		cfg[field] = nextRules
 		if not saveEdit(api) then
+			cfg.useglitter=oldGlitter
 			cfg[field] = old
 			w:Notify("Save failed. Previous settings restored.")
 		end
@@ -944,6 +1198,7 @@ local function catalog(api,names,kind)
 	local span = left-19
 	for _,row in ipairs(list) do
 		local tile = w:box(sc,0,0,span,44,11,"Accent",1)
+		row.goal=(api.env.config.boosters or {}).wanted or 1
 		row.tile = tile
 		w:RowHover(tile)
 		if materials then

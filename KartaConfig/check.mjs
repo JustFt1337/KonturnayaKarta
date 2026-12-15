@@ -11,7 +11,7 @@ const settings=section("local cfg = {","local cache = {}");
 const store=section("-- BEGIN PROFILE DATA","local function waitForLanding");
 const registry=section("local S = (function()\n\tlocal function copy(t)","local Typography =");
 const bridge=section("local Bridge = (function()","local Editors = (function()");
-const presets=section("local builtinConfigs = {","local Movement = config.AddFolder");
+
 const controls=section("local patternFolder, faceFolder","ui.Mount()");
 for (const name of ["Switch","Slider","Dropdown","TextBox","Modal","BeeModal","AmuletModal","Priorities"])
     console.log(name,controls.split(".Add"+name+"(").length-1);
@@ -303,15 +303,30 @@ do
 	assert(files["KK/configs/Recovered.json"] and fallback.account.profile == "Recovered")
 	files, dirs = savedFiles, savedDirs
 end
-${presets}
-local total=0
-for name,raw in pairs(builtinConfigs) do
-	local item=k.snapshot(k.parse(raw))
-	assert(json(k.snapshot(item))==json(item),name)
-	total+=1
-end
-assert(total==12)
-print("KartaConfig checks passed",total,"presets")
+local manager = boot(301)
+local migrated=manager.snapshot({boosters={allowed={["Field Booster"]=true}}})
+assert(migrated.rbc.fieldboosters["Field Booster"])
+migrated.rbc.fieldboosters={}
+migrated.rbc.dicerules={Glitter={true,1,3,{Red=true},false,3}}
+local again=manager.snapshot(migrated)
+assert(not again.rbc.fieldboosters["Field Booster"])
+assert(again.rbc.dicerules.Glitter[6]==3)
+manager.create("Zed",manager.default())
+manager.create("Alpha",manager.default())
+manager.order({"Zed","Alpha"})
+manager.assign("302","Zed")
+assert(manager.accounts().Zed[1]=="302")
+assert(not pcall(manager.assign,"302","Alpha"))
+manager.rename("Zed","Renamed")
+manager.flush()
+assert(boot(301).list()[1]=="Renamed")
+assert(manager.accounts().Renamed[1]=="302")
+manager.assign("302",nil,"Renamed")
+assert(not manager.accounts().Renamed)
+manager.overwrite("Alpha")
+manager.delete("Renamed")
+assert(manager.list()[1]=="Alpha")
+print("KartaConfig checks passed")
 `,"KartaConfig",true);
     await test();
 } finally {vm.destroy()}

@@ -776,7 +776,11 @@ do
 	cfg.rbc.homepage,cfg.rbc.homepagemin=true,2
 	eq(rbc.BoosterStep(forced,20,{{"Homepage",2}}),nil)
 	eq(attempts,0)
-	local chosen,travelled=rbc.BoosterStep(colorTarget,20,{{"Homepage",2}})
+	cfg.rbc.fieldboosters={}
+eq(rbc.BoosterStep(colorTarget,20),"Bamboo Field")
+eq(attempts,0)
+cfg.rbc.fieldboosters={["Blue Field Booster"]=true}
+local chosen,travelled=rbc.BoosterStep(colorTarget,20,{{"Homepage",2}})
 	eq(travelled,true)
 	eq(activations,1)
 	eq(rbc.BoosterStep(colorTarget,20),"Bamboo Field")
@@ -1382,6 +1386,38 @@ do
 		end
 		local api={window=w,env={config={rbc=profile},incomeUpgrades=function() return rbc.cogupgrades end,
 			save=function() if fail then error("disk") end end}}
+		do
+			local names={"Alpha","Beta"}
+			local store={
+				list=function() return names end,accounts=function() return {} end,
+				order=function(nextOrder) names=nextOrder end,
+				default=function() return {} end,
+				create=function(name) table.insert(names,name) end,
+				rename=function(old,new) names[table.find(names,old)]=new end,
+			}
+			local grips={}
+			w.scale={Scale=1}
+			function w:dragOn(grip,start) table.insert(grips,start) end
+			E.profiles(api,store,{config="Alpha"},{record=function() end})
+			eq(#scrolls,2)
+			eq(scrolls[1].CanvasSize.y,108)
+			scrolls[1].CanvasPosition={Y=0}
+			scrolls[1].AbsolutePosition={Y=0}
+			grips[1]({Y=25})({Y=79})
+			w.afterDrag()
+			eq(names[1],"Beta")
+			search.Text="alpha"
+			search.changed.fire()
+			eq(scrolls[1].CanvasSize.y,54)
+			actions["+ New / JSON"]()
+			inputs[1].Text="Delta"
+			actions.Defaults()
+			eq(names[3],"Delta")
+			inputs[1].Text="Delta 2"
+			actions.Rename()
+			eq(names[3],"Delta 2")
+			search,rows,scrolls,inputs=nil,{},{},{}
+		end
 		E.items(api,"RBC Upgrades",upgradeNames)
 		eq(#scrolls,2)
 		eq(scrolls[1].CanvasSize.y,#upgradeNames*47)
@@ -1492,7 +1528,7 @@ do
 		eq(rbc.DriveAllowed(profile.driverules[current],9,3,true,{Honey=true}),true)
 		search,rows,scrolls,sliders=nil,{},{},{}
 		profile.customdice,profile.usedice=false,false
-		E.items(api,"RBC Dice",{"Field Dice","Smooth Dice","Loaded Dice"})
+		E.items(api,"RBC Dice",{"Field Dice","Smooth Dice","Loaded Dice","Glitter"})
 		switches["Use Dice"](true)
 		switches["Use custom dice rules"](true)
 		eq(profile.customdice,true)
@@ -1504,7 +1540,14 @@ do
 		eq(rbc.DiceChoice(profile,8,{Pollen="Red"}),nil)
 		eq(rbc.DiceChoice(profile,8,{Pollen="Blue"}),"Field Dice")
 		eq(rbc.DiceChoice(profile,7,{Pollen="Blue"}),nil)
-		rows["No Dice"].click()
+		rows.Glitter.click()
+switches["Use Glitter"](true)
+switches.Red(false)
+eq(profile.useglitter,true)
+eq(rbc.DiceChoice(profile,7,{Pollen="Blue"},nil,nil,true),"Glitter")
+eq(rbc.DiceChoice(profile,7,{Pollen="Red"},nil,nil,true),nil)
+eq(rbc.DiceChoice(profile,7,{Pollen="Blue"}),nil)
+rows["No Dice"].click()
 		actions["No fields"]()
 		switches["Mushroom Field"](true)
 		switches["Block all dice"](true)
