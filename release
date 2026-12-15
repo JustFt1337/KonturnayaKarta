@@ -51287,7 +51287,14 @@ do
 
 -- BEGIN FARM SPRINKLERS
 		farmState.Place = function(farm, positions, sprinklerName)
-			local used = {}
+			local used, character, field = {}, localPlayer.Character, currentField
+			local version = state.walkVersion
+			local function check()
+				state.checkFarmPass()
+				if version ~= state.walkVersion or character ~= localPlayer.Character or field ~= currentField
+					or not character or not character:FindFirstChild("Humanoid") or character.Humanoid.Health <= 0
+					or getFieldAt(getRootPart().Position) ~= field then error("return",0) end
+			end
 			for i, spot in ipairs(positions) do
 				if getFieldAt(getRootPart().Position) ~= currentField then
 					farm.field = nil
@@ -51307,22 +51314,24 @@ do
 					end
 				end
 				if occupied then continue end
-		walkTo(spot, true)
-		local version = state.walkVersion
+				check()
+				walkTo(spot, true)
+				version = state.walkVersion
 
 				if i > 1 then
 					task.wait(0.1)
+					check()
 					disableJumpRequests()
 					task.wait(0.2)
 				else
 					task.wait(0.1)
 				end
-		state.checkFarmPass()
-		if version ~= state.walkVersion or getFieldAt(getRootPart().Position) ~= currentField then error("return", 0) end
+				check()
 				gameApi:Event("PlayerActivesCommand", { Name = "Sprinkler Builder" })
 
 				if #positions > 1 and i < #positions then
 					task.wait(0.8)
+					check()
 				end
 			end
 		end
@@ -51810,7 +51819,10 @@ do
 		end
 		-- END FARM ENGINE
 		pickTarget = function(opts)
-			if not opts.stepOwned then opts = table.clone(opts) end
+			if not opts.stepOwned then
+				opts = table.clone(opts)
+				if opts.avoid then opts.avoid = table.clone(opts.avoid) end
+			end
 			opts.dupeViews = nil
 			if opts.rbc or opts.showerPrep then
 				local token = state.rbc.PriorityToken(opts)

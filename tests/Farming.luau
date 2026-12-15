@@ -406,6 +406,13 @@ task.wait = state.cancelWalk
 device.Owner = nil
 assert(not pcall(farmState.Place, farmState, {point(6,A)}, "Basic"))
 assert(placed == 3)
+task.wait = function(duration) if duration == 0.8 then state.cancelWalk() end end
+assert(not pcall(farmState.Place,farmState,{point(6,A),point(7,A)},"Basic"))
+assert(placed == 4)
+task.wait = function() localPlayer.Character = folder("replacement") end
+assert(not pcall(farmState.Place,farmState,{point(6,A)},"Basic"))
+localPlayer.Character = character
+assert(placed == 4)
 task.wait = wait
 print("Farming: occupied slots, identity and partial sprinkler layout passed")
 
