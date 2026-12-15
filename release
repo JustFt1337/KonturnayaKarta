@@ -51895,7 +51895,7 @@ do
 				local bestPrecise = nil
 				local scorchingStarAura = autofarm.autoscorchingstar and buffs["Scorching Star Aura"]
 				local standInPrecise = not opts.precisionPrep and cfg.convert.standInPrecise and localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100 >= cfg.convert.standInPreciseAt
-				local precision, preciseMarkActive, preciseMarkCount, name, isPurpleMark, preciseKind, preciseDistance
+				local precision, preciseMarkActive, preciseMarkCount
 				local precise2Kind, precise2Distance
 				if opts.precisionPrep or not (not standInPrecise and not autofarm.farmprecise and not autofarm.farmprecisemark) then
 					precision = buffs.Precision
@@ -51912,38 +51912,33 @@ do
 						end
 					end
 
+					local purple = preciseMarkActive and not scorchingStarAura and not standInPrecise
+					-- Populate avoidance before scoring any path, independent of pairs order.
 					if not state.precise then
-						for k in pairs(tracked.particles("precise")) do
-							if tracked.cooling(k) then continue end
-							preciseCount += 1
-							name = k.BrickColor.Name
-
-							if not (name == "Flint" or touchedMarks[k]) then
-								isPurpleMark = name == "Alder"
-								preciseKind = standInPrecise and "Precise Convert" or isPurpleMark and preciseMarkActive and not scorchingStarAura and "Precise Purple" or (not preciseMarkActive or scorchingStarAura) and "Precise"
-
-								if (not preciseKind or preciseKind == "Precise") and not isPurpleMark and not (not preciseMarkActive or scorchingStarAura) then
-									if not opts.avoid then
-										opts.avoid = {}
-									end
-
-									opts.avoid[k] = 7
+						local marks = tracked.particles("precise")
+						if purple then
+							for item in pairs(marks) do
+								local color = item.BrickColor.Name
+								if color ~= "Flint" and color ~= "Alder" and not tracked.cooling(item) and not touchedMarks[item] then
+									opts.avoid = opts.avoid or {}
+									opts.avoid[item] = 7
 								end
-
-								if preciseKind then
-									if not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
-										preciseDistance = distanceTo(k.Position, true)
-
-										if not bestPrecise or preciseDistance < bestPrecise.d then
-											bestPrecise = { name = preciseKind, d = preciseDistance, v = k }
-										end
-									end
+							end
+						end
+						for item in pairs(marks) do
+							if tracked.cooling(item) then continue end
+							preciseCount += 1
+							local color = item.BrickColor.Name
+							if color == "Flint" or touchedMarks[item] or purple and color ~= "Alder" then continue end
+							if eligible(opts,item.Position) then
+								local distance = distanceTo(item.Position,true)
+								if not bestPrecise or distance < bestPrecise.d then
+									local kind = standInPrecise and "Precise Convert" or purple and "Precise Purple" or "Precise"
+									bestPrecise = {name=kind,d=distance,v=item}
 								end
 							end
 						end
 					else
-						-- Finish avoidance before evaluating paths, independent of pairs order.
-						local purple = preciseMarkActive and not scorchingStarAura and not standInPrecise
 						local groups = {}
 						if purple then
 							for id, item in pairs(tracked.precise2) do

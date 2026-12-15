@@ -785,6 +785,14 @@ do
 			tracked.precisegroup[3] = 11
 			tracked.precise2[3].Mark = false
 			assert(pickTarget({}) == "Precise2Purple")
+			localPlayer.CoreStats = {Pollen={Value=75},Capacity={Value=100}}
+			cfg.convert.standInPrecise,cfg.convert.standInPreciseAt = true,75
+			assert(pickTarget({}) == "Precise2Convert")
+			assert(pickTarget({precisionPrep=true,nowait=true}) == "Precise2")
+			tracked.showerClock[disk] = now
+			assert(pickTarget({}) == "Shower")
+			tracked.showerClock[disk] = now-2
+			cfg.convert.standInPrecise,localPlayer.CoreStats = false,nil
 			tracked.precise2[2].Touched = true
 			assert(pickTarget({}) == "Precise2All")
 			tracked.precise2[2],tracked.precise2[3] = nil,nil
