@@ -451,6 +451,12 @@ do
 	assert(findPuffshroom() == y)
 	opts.priorityfields = {A=true}
 	assert(findPuffshroom() == x)
+	take(root,x)
+	put(root,x)
+	assert(findPuffshroom() == x)
+	opts.priorityfields = {B=true}
+	assert(findPuffshroom() == y)
+	opts.priorityfields = {A=true}
 	local ranks = {"Common","Rare","Epic","Legendary","Mythic"}
 	for i, r in ipairs(ranks) do
 		title.Text = "Lvl 3 "..r.." Puffshroom"
@@ -475,6 +481,8 @@ do
 		assert(steps == 0)
 	end
 	stopDuringWait(changeProfile)
+	stopDuringWait(function() af.enabled = false end)
+	af.enabled = true
 	stopDuringWait(function() opts.enabled = false end)
 	opts.enabled = true
 	stopDuringWait(function() opts.max=2 end)
@@ -490,10 +498,53 @@ do
 	local buffIconIds, treatIconIds = {Focus="123"}, {Treat="234"}
 	local priority = -- INSERT PRIORITY
 	local reads = 0
-	local function getFieldAt(pos) reads += 1 return pos.field end
+	local geometry
+	local function getFieldAt(pos)
+		reads += 1
+		if geometry then
+			for i,field in ipairs(geometry) do
+				if pos.Z >= (i-1)*10 and pos.Z < i*10 then return field end
+			end
+			return nil
+		end
+		return pos.field
+	end
 	local function distanceTo(pos) return pos.X end
 	local function isPathClear() return false end
 	tracked.tokens,tracked.tokenlink = {},{}
+	local questTasks = {}
+	-- INSERT FARM OVERLAP
+	do
+		local function vector(x)
+			return setmetatable(point(x,A),{__sub=function(a,b) return {magnitude=math.abs(a.X-b.X)} end})
+		end
+		local source = folder("FieldBalloons")
+		workspace.Balloons.FieldBalloons = source
+		local function balloon(x,owner)
+			local item = folder("balloon")
+			item.BalloonBody,item.PlayerName = {Position=vector(x)},{Value=owner}
+			put(source,item)
+		end
+		balloon(24,"me")
+		balloon(2,"me")
+		balloon(26,"other")
+		af.farmballoons2,currentField = true,A
+		questTasks:refresh()
+		assert(questTasks:check(vector(2)) and not questTasks:check(vector(24)))
+		currentField = B
+		assert(questTasks:check(vector(24)))
+		currentField = A
+		af.farmmarks,af.farmballoons2 = true,false
+		local mark = folder("AreaRing")
+		mark.Position,mark.Size = vector(3),{X=20}
+		put(workspace.Particles,mark)
+		questTasks:refresh()
+		assert(questTasks.itemtype == "marks" and not questTasks:check(vector(24)))
+		take(workspace.Particles,mark)
+		questTasks:refresh()
+		assert(questTasks:check(vector(24)))
+		af.farmmarks = false
+	end
 	-- INSERT TOKEN SOURCE
 	-- INSERT TOKEN INDEX
 	-- INSERT FARM ENGINE
@@ -526,6 +577,12 @@ do
 	expect(b,"Fallback")
 	local normal, chosen = state.commonTarget({})
 	assert(normal == "Token" and chosen == a and state.targetStage == "Priority")
+	state.rbc = {PriorityToken=function() return b end}
+	local rbcMode,rbcTarget = pickTarget({rbc=true})
+	assert(rbcMode == "Token" and rbcTarget == b)
+	af.farmcombococonuts = false
+	local basic,primary = pickTarget({})
+	assert(basic == "Token" and primary == a)
 	currentField = B
 	expect(c,"Fallback")
 	currentField = A
@@ -597,7 +654,12 @@ do
 	end
 	local fields = {A,B,C}
 	for i=4,12 do fields[i] = {Name=tostring(i)} end
-	for i=1,1200 do make(i,fields[(i-1)%12+1],123) end
+	local samples = {}
+	for i=1,1200 do
+		local item = make(i,fields[(i-1)%12+1],123)
+		item.Position.Z = ((i-1)%12)*10+1
+		samples[i] = item
+	end
 	local function trial(indexed)
 		changeProfile()
 		reads = 0
@@ -617,6 +679,19 @@ do
 	local new,indexed,elapsed = trial(true)
 	assert(old == 780 and new == old and count == 144000 and indexed == 1200)
 	print(string.format("Farming: benchmark full=%d/%.3fms indexed=%d/%.3fms checksum=%d",count,ms,indexed,elapsed,new))
+	geometry = fields
+	old,count,ms = trial(false)
+	new,indexed,elapsed = trial(true)
+	assert(old == new and new == 780)
+	print(string.format("Farming: geometry full=%d/%.3fms indexed=%d/%.3fms checksum=%d",count,ms,indexed,elapsed,new))
+	for i=1,120 do
+		if i%2 == 0 then take(root,samples[i])
+		else samples[i].Position = {X=i,Y=0,Z=11} end
+	end
+	reads = 0
+	local bucket = tracked.fieldTokens(B,false)
+	assert(reads == 60 and bucket[samples[1]] and not bucket[samples[2]])
+	print("Farming: 60 moved, 60 removed, 60 field resolutions")
 	connections:CancelAll()
 end
 	tracked.closeWorld()

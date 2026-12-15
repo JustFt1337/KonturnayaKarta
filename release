@@ -12397,6 +12397,9 @@ end
 		end
 	end
 	tracked.world("particles")
+	connections:Add("particleSource", workspace.ChildAdded:Connect(function(child)
+		if tracked and child.Name == "Particles" and child.Parent == workspace then tracked.world("particles") end
+	end))
 
 	watchBalloons = function(enable)
 		tracked.world("balloons", enable or cfg.autofarm.farmballoons2 or cfg.face.balloons or cfg.face.gballoons or false)
@@ -51368,177 +51371,80 @@ do
 			farm.field = currentFieldName
 		end
 
-		questTasks.check = function(quest, queryPosition)
-			if not quest.items then
-				return true
-			end
-
-			for _, item in ipairs(quest.items) do
-				local radius = quest.itemtype == "marks" and item.Size.X / 2 - 2 or 10
-				if not (math.abs(queryPosition.X - item.Position.X) < radius) then
-					continue
-				end
-
-				if not (math.abs(queryPosition.Z - item.Position.Z) < radius) then
-					continue
-				end
-				return true
-			end
-		end
-
-		questTasks.task = function(quest, enable)
-			if not enable or threads:Get("overlap") then
-				if not enable and not cfg.autofarm.farmballoons2 and not cfg.autofarm.farmmarks then
-					threads:Cancel("overlap")
-				end
-			else
-				threads:Add("overlap", function()
-					while task.wait(1) do
-						local items = {}
-
-						if cfg.autofarm.farmballoons2 then
-							for k in pairs(tracked.world("balloons")) do
-								local BalloonBody = k:FindFirstChild("BalloonBody")
-								local PlayerName = k:FindFirstChild("PlayerName")
-
-								if BalloonBody then
-									if PlayerName then
-										if PlayerName.Value == localPlayer.Name then
-											if getFieldAt(BalloonBody.Position) == currentField then
-												local group = {}
-
-												for k2 in pairs(tracked.world("balloons")) do
-													local BalloonBody2 = k2:FindFirstChild("BalloonBody")
-													local PlayerName2 = k2:FindFirstChild("PlayerName")
-
-													if not (not BalloonBody2 or not PlayerName2 or PlayerName2.Value ~= localPlayer.Name or getFieldAt(BalloonBody2.Position) ~= currentField) then
-														if (BalloonBody.Position - BalloonBody2.Position).magnitude < 10 then
-															table.insert(group, BalloonBody2)
-														end
-													end
-												end
-
-												if not (#items < #group) then
-													if #group == #items then
-														local nearestNew = nil
-														local nearestOverlap = nil
-
-														for _, candidate in ipairs(group) do
-															local BalloonBody2 = candidate:FindFirstChild("BalloonBody")
-															local PlayerName2 = candidate:FindFirstChild("PlayerName")
-
-															if not (not BalloonBody2 or not PlayerName2 or PlayerName2.Value ~= localPlayer.Name) then
-																local distance = distanceTo(BalloonBody2.Position, true)
-
-																if not nearestNew or distance < nearestNew.d then
-																	nearestNew = { d = distance, v = BalloonBody2 }
-																end
-															end
-														end
-
-														for _, item in ipairs(items) do
-															local BalloonBody2 = item:FindFirstChild("BalloonBody")
-															local PlayerName2 = item:FindFirstChild("PlayerName")
-
-															if not (not BalloonBody2 or not PlayerName2 or PlayerName2.Value ~= localPlayer.Name) then
-																local distance = distanceTo(BalloonBody2.Position, true)
-
-																if nearestOverlap then
-																	if not (distance < nearestOverlap.d) then
-																		continue
-																	end
-																end
-
-																nearestOverlap = { d = distance, v = BalloonBody2 }
-															end
-														end
-
-														if nearestNew then
-															if nearestOverlap then
-																if nearestNew.d < nearestOverlap.d then
-																	items = group
-																end
-															end
-														end
-													end
-												else
-													items = group
-												end
-											end
-										end
-									end
-								end
-							end
-						end
-
-						if #items > 0 then
-							quest.items = items
-							quest.itemtype = "balloons"
-						elseif not cfg.autofarm.farmmarks then
-							quest.items = nil
-						else
-							for k, mark in pairs(tracked.particles("marks")) do
-								if type(k) == "number" then
-									k = mark
-								end
-
-								if getFieldAt(k.Position) == currentField then
-									local group = {}
-
-									for k2, mark2 in pairs(tracked.particles("marks")) do
-										if type(k2) == "number" then
-											k2 = mark2
-										end
-
-										if getFieldAt(k2.Position) == currentField then
-											if (k.Position - k2.Position).magnitude < k.Size.X / 2 + k2.Size.X / 2 then
-												table.insert(group, k2)
-											end
-										end
-									end
-
-									if not (#items < #group) then
-										if #group == #items then
-											local nearestNew = nil
-											local nearestOverlap = nil
-
-											for _, candidate in ipairs(group) do
-												local distance = distanceTo(candidate.Position, true)
-
-												if not nearestNew or distance < nearestNew.d then
-													nearestNew = { d = distance, v = candidate }
-												end
-											end
-
-											for _, item in ipairs(items) do
-												local distance = distanceTo(item.Position, true)
-
-												if not nearestOverlap or distance < nearestOverlap.d then
-													nearestOverlap = { d = distance, v = item }
-												end
-											end
-										end
-									else
-										items = group
-									end
-
-									if not (not nearestnew or not nearestoverlap or not (nearestnew.d < nearestoverlap.d)) then
-										items = group
-									end
-								end
-							end
-
-							if #items > 0 then
-								quest.items = items
-								quest.itemtype = "marks"
-							else
-								quest.items = nil
-							end
+		-- BEGIN FARM OVERLAP
+		do
+			local function cluster(items, marks)
+				local best, nearest
+				for _, center in ipairs(items) do
+					local group, close = {}, math.huge
+					for _, item in ipairs(items) do
+						local radius = marks and (center.Size.X+item.Size.X)/2 or 10
+						if (center.Position-item.Position).magnitude < radius then
+							table.insert(group,item)
+							close = math.min(close,distanceTo(item.Position,true))
 						end
 					end
-				end)
+					if #group > 0 and (not best or #group > #best or (#group == #best and close < nearest)) then
+						best, nearest = group,close
+					end
+				end
+				return best
+			end
+			function questTasks:refresh()
+				local items, field = {}, currentField
+				self.items,self.field,self.epoch,self.itemtype = nil,field,state.farmEpoch,nil
+				if not field then return end
+				if cfg.autofarm.farmballoons2 then
+					for balloon in pairs(tracked.world("balloons")) do
+						local body = balloon:FindFirstChild("BalloonBody")
+						local owner = balloon:FindFirstChild("PlayerName")
+						if body and owner and owner.Value == localPlayer.Name and getFieldAt(body.Position) == field then
+							table.insert(items,body)
+						end
+					end
+					self.items = cluster(items,false)
+					if self.items then self.itemtype = "balloons" return end
+				end
+				if cfg.autofarm.farmmarks then
+					table.clear(items)
+					for key,value in pairs(tracked.particles("marks")) do
+						local mark = type(key) == "number" and value or key
+						if getFieldAt(mark.Position) == field then table.insert(items,mark) end
+					end
+					self.items,self.itemtype = cluster(items,true),"marks"
+				end
+			end
+			function questTasks:check(pos)
+				if not self.items or self.field ~= currentField or self.epoch ~= state.farmEpoch then return true end
+				if self.itemtype == "marks" and not cfg.autofarm.farmmarks then return true end
+				if self.itemtype == "balloons" and not cfg.autofarm.farmballoons2 then return true end
+				local live = false
+				for _, item in ipairs(self.items) do
+					if typeof(item) == "Instance" and not item:IsDescendantOf(workspace) then continue end
+					live = true
+					local r = self.itemtype == "marks" and item.Size.X / 2 - 2 or 10
+					if math.abs(pos.X-item.Position.X) < r and math.abs(pos.Z-item.Position.Z) < r then return true end
+				end
+				return not live
+			end
+			function questTasks:task(enable)
+				self.items = nil
+				if not enable and not cfg.autofarm.farmballoons2 and not cfg.autofarm.farmmarks then
+					threads:Cancel("overlap")
+				elseif not threads:Get("overlap") then
+					threads:Add("overlap",function()
+						repeat
+							local ok, why = pcall(self.refresh,self)
+							if not ok then
+								self.items = nil
+								state.targetFailure = "Overlap · "..tostring(why)
+							end
+						until not task.wait(1)
+					end)
+				end
 			end
 		end
+		-- END FARM OVERLAP
 
 		nextMoveTime = nil
 		local touchedMarks = {}
@@ -52727,7 +52633,7 @@ do
 				if not RunService.Heartbeat:Wait() then
 					return
 				end
-
+				state.checkFarmPass()
 				if interruptForStar and ((interruptForStar~="prep" and state.rbc.TakeShower()) or state.rbc.Escape()) then return true end
 				if not ((object.Name == true or object.Parent) and (object.Name ~= true or not trackedKey or not (not hasId and not tracked[trackedKey][object] or not (not hasId or tracked[trackedKey][object.ID])))) then
 					break
@@ -53251,7 +53157,15 @@ do
 				if not RunService.Heartbeat:Wait() then
 					return
 				else
-					if os.clock() - now > 6 or not ((targetObject.Name == true or targetObject.Parent) and (targetObject.Name ~= true or tracked[trackedKey][targetObject.ID]) and (targetObject.Name == true or not (targetObject.Attachment.BillboardGuiBack.FrontCircle1.Rotation < 90))) then
+					state.checkFarmPass()
+					if targetObject.Name ~= true then
+						local attach = targetObject:FindFirstChild("Attachment")
+						local back = attach and attach:FindFirstChild("BillboardGuiBack")
+						local circle = back and back:FindFirstChild("FrontCircle1")
+						if not circle or circle.Rotation < 90 then break end
+					end
+					if os.clock()-now > 6 or not targetObject.Parent and targetObject.Name ~= true
+						or targetObject.Name == true and not tracked[trackedKey][targetObject.ID] then
 						break
 					end
 
@@ -53279,7 +53193,10 @@ do
 				if options.rbc and state.rbc.TakeShower() then return true end
 				if (options.rbc or options.rbcPrep) and state.rbc.Escape() then return true end
 				if options.showerPrep and not state.rbc.NeedTokens(options.showerPrep) then return true end
-				if not RunService.Heartbeat:Wait() or not ((token.Name == true or token.Parent) and not (distanceTo(token.Position) > 200)) then
+				local alive = RunService.Heartbeat:Wait()
+				state.checkFarmPass()
+				if options.checkPuff then options.checkPuff() end
+				if not alive or not ((token.Name == true or token.Parent) and not (distanceTo(token.Position) > 200)) then
 					return
 				elseif not (not (distanceTo(token.Position, true) < 4) and not (deadline < os.clock()) and not (os.clock() - now > 4)) then
 					break
@@ -57751,7 +57668,7 @@ end
 		if not puffshroom then return end
 		local position2, field = data.position, data.field
 		local function check()
-			if not tracked or not state or not cfg or epoch ~= state.farmEpoch or not tracked.puffEnabled(quest)
+			if not tracked or not state or not cfg or cfg.autofarm.enabled == false or epoch ~= state.farmEpoch or not tracked.puffEnabled(quest)
 				or select(2,tracked.world("puffs")) ~= session then error("return",0) end
 			state.checkFarmPass()
 		end
