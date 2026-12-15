@@ -39,12 +39,19 @@ assert 'setField(sproutField.Name, "Sprouts")' in src
 assert 'setField(bestCandidate.field, "Boosters")' in src
 
 spec = (root / "tests/Farming.luau").read_text(encoding="utf-8")
-for name in ("LOCAL SERVICES", "FARM OWNERS", "FARM FIELD", "FARM PRECISION",
+for name in ("LOCAL SERVICES", "FARM WORLD", "PRECISE HOLD", "FARM OVERLAP", "TOKEN SOURCE", "TOKEN INDEX", "FARM ENGINE", "PUFF DECISION", "PUFF RUN", "FARM OWNERS", "FARM FIELD", "FARM PRECISION",
              "FARM SPRINKLERS", "FARM WALK", "SPROUT ADAPTER", "FARM OVERRIDES"):
     marker = "-- INSERT " + name + "\n"
     assert spec.count(marker) == 1
     spec = spec.replace(marker, section(name) + "\n")
 
+assert src.count("return state.commonTarget(opts)") == 12
+assert 'tracked.flames[k] = nil' not in src and "tracked.puffshrooms[" not in src
+for key in ("smileyboosts", "smileymorph", "smileylove", "smileyfocus", "smileyredboost",
+            "smileyblueboost", "smileyinspire", "smileymarks", "smileyduped", "precisemarkstand"):
+    assert f'"autofarm", "{key}"' in src and f'{key} = ' in src
+spec = spec.replace("-- INSERT PRIORITY", between('farmFolder.AddDropdown("Priority Tokens", combinedIconIds, true, ', ', "autofarm", "prioritytokens", { Multiple = true })'))
+spec = spec.replace("-- INSERT PICK", between("\t\tpickTarget = function(opts)", "\t\tcollectObject = function("))
 spec = spec.replace("-- INSERT LOOP", between("\tlocal findSprout = tracked.chooseSprout", "\tlocal killCommando"))
 spec = spec.replace("-- INSERT PROFILE", between("local previousSeason = K.season\n", "local ok,err = pcall(function()"))
 spec = spec.replace("-- INSERT TOGGLE", between('sproutFolder.AddSwitch("Farm Sprouts", ', ', "sprouts", "enabled")'))

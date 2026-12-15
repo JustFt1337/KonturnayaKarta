@@ -1,5 +1,6 @@
 -- Fragments below come directly from release (see farming.py).
 -- INSERT LOCAL SERVICES
+local cpu = os.clock
 local now, pending = 0, {}
 local os = {clock=function() return now end}
 local function run(co, ...)
@@ -56,6 +57,11 @@ end
 -- INSERT FARM PRECISION
 -- INSERT FARM WALK
 
+local launch = task.spawn
+task.spawn = function() error("scheduler refused") end
+assert(not pcall(threads.Add, threads, "rejected", function() end))
+assert(not threads:Get("rejected"))
+task.spawn = launch
 threads:Add("sync", function() end)
 assert(not threads:Get("sync"))
 assert(not pcall(function() threads:Add("fail", function() error("boom") end) end))
@@ -100,6 +106,64 @@ local function v129(options)
 end
 local function pickBoostedField() setField("B","Boosters") end
 local function distanceTo() return 1 end
+-- INSERT FARM WORLD
+workspace.Particles = folder("Particles")
+local function put(root, item)
+	item.Parent = root
+	table.insert(root.list,item)
+	root.ChildAdded:fire(item)
+	return item
+end
+local function take(root,item)
+	table.remove(root.list,table.find(root.list,item))
+	item.Parent = nil
+	root.ChildRemoved:fire(item)
+end
+do
+	local source = workspace.Particles
+	local star = put(source,folder("Guiding Star"))
+	star.Position, star.IsA = point(2,B), function() return true end
+	local stars = tracked.particles("stars")
+	assert(stars[star] and table.isfrozen(stars))
+	local stale = source.ChildAdded.last
+	for name, group in pairs({Bubble="bubbles",AreaRing="marks",Crosshair="precise"}) do
+		local item = put(source,folder(name))
+		assert(tracked.particles(group)[item])
+		take(source,item)
+		assert(not tracked.particles(group)[item])
+	end
+	workspace.Particles = folder("Particles")
+	assert(not next(tracked.particles("stars")) and not next(source.ChildAdded.live))
+	stale(star)
+	assert(not next(tracked.particles("stars")))
+	workspace.Camera = folder("Camera")
+	workspace.Camera.DupedTokens = folder("DupedTokens")
+	local token = put(workspace.Camera.DupedTokens,folder("token"))
+	assert(not next(tracked.dupeViews().tokens))
+	token.FrontDecal = {Texture="icon123"}
+	assert(tracked.dupeViews().tokens[token].time == now)
+	token.FrontDecal.Texture = "rbxassetid://5877939956"
+	assert(tracked.dupeViews().smiley[token] and not tracked.dupeViews().tokens[token])
+	take(workspace.Camera.DupedTokens,token)
+	assert(not next(tracked.dupeViews().smiley))
+	workspace.PlayerFlames = folder("PlayerFlames")
+	local fire = put(workspace.PlayerFlames,folder("fire"))
+	assert(tracked.fireView()[fire] == now)
+	take(workspace.PlayerFlames,fire)
+	assert(not tracked.fireView()[fire])
+	for _, key in ipairs({"clouds","balloons","blooms"}) do
+		workspace.Clouds = folder("Clouds")
+		workspace.Balloons = {FieldBalloons=folder("FieldBalloons"), FindFirstChild=workspace.FindFirstChild}
+		workspace.Happenings = {PoppablePlants=folder("PoppablePlants"), FindFirstChild=workspace.FindFirstChild}
+		local _, slot = tracked.world(key)
+		local obj = put(slot.root,folder("test"))
+		assert(tracked.world(key)[obj])
+		tracked.world(key,false)
+		assert(not next(slot.root.ChildRemoved.live))
+		assert(tracked.world(key)[obj])
+		tracked.world(key,false)
+	end
+end
 -- INSERT FARM OVERRIDES
 for _, case in ipairs({{"None","None","AAAAAA"},{"B","None","ABABAB"},
 	{"None","C","ACACAC"},{"B","C","ABCABC"}}) do
@@ -289,6 +353,15 @@ human.MoveToFinished:fire(true)
 run(nextWalk)
 assert(coroutine.status(nextWalk) == "dead")
 clean()
+local exact = start(20,0)
+body.Position = point(20,A)
+human.MoveToFinished:fire(true)
+body.Position = point(14,A)
+run(exact)
+assert(coroutine.status(exact) == "suspended")
+state.cancelWalk()
+aborted(exact)
+clean()
 local timeout = start(10)
 now += 2
 aborted(timeout)
@@ -321,11 +394,332 @@ local device = folder("Basic")
 device.Parent, device.Base = workspace.Gadgets, {Position=point(6,A)}
 tracked.sprinklers[device] = true
 farmState:Place({point(6,A)}, "Basic")
-assert(placed == 0)
+assert(placed == 1)
 device.Owner = {Value="someone else",IsA=function() return true end}
 farmState:Place({point(6,A)}, "Basic")
-assert(placed == 1)
-device.Owner = nil
-farmState:Place({point(6,A), point(7,A)}, "Basic")
 assert(placed == 2)
+device.Owner.Value = localPlayer.UserId
+farmState:Place({point(6,A), point(7,A)}, "Basic")
+assert(placed == 3)
+local wait = task.wait
+task.wait = state.cancelWalk
+device.Owner = nil
+assert(not pcall(farmState.Place, farmState, {point(6,A)}, "Basic"))
+assert(placed == 3)
+task.wait = wait
 print("Farming: occupied slots, identity and partial sprinkler layout passed")
+
+do
+	local buffs, logger = {}, {log=function() end}
+	local steps, loot = 0, 0
+	local function farmStep() steps += 1 end
+	local function farmFor(options) options.checkPuff() loot += 1 end
+	local function reportStatus() end
+	local walkTo = function() end
+	-- INSERT PUFF DECISION
+	-- INSERT PUFF RUN
+	local root = folder("Puffshrooms")
+	workspace.Happenings.Puffshrooms = root
+	local opts = {enabled=true, min=1,max=20,mintime=30,rarity="Common"}
+	cfg.puffshrooms, cfg.face = opts, {}
+	local x = put(root,folder("x"))
+	assert(not findPuffshroom() and tracked.world("puffs")[x])
+	local function fill(item, field, title)
+		local gui = folder("Gui")
+		local top = folder("Puffball Top")
+		item["Puffball Top"] = top
+		item["Puffball Stem"] = {Position=point(6,field)}
+		top.Attachment = folder("Attachment")
+		top.Attachment.Gui = gui
+		gui.NameRow = folder("NameRow")
+		gui.NameRow.TextLabel = {Text=title}
+		local row = folder("BarRow")
+		row.Bar = folder("Bar")
+		row.Bar.NumberLabel = {Text="0:30"}
+		gui.list = {row}
+		return row.Bar.NumberLabel, gui.NameRow.TextLabel
+	end
+	local timer, title = fill(x,A,"Lvl 3 Puffshroom")
+	assert(findPuffshroom() == x)
+	timer.Text = "29s"
+	assert(not findPuffshroom() and findPuffshroom(nil,x) == x)
+	timer.Text = "1:03"
+	local y = put(root,folder("y"))
+	fill(y,B,"Lvl 7 Puffshroom")
+	assert(findPuffshroom() == x)
+	opts.highlvlpriority = true
+	assert(findPuffshroom() == y)
+	opts.priorityfields = {A=true}
+	assert(findPuffshroom() == x)
+	take(root,x)
+	put(root,x)
+	assert(findPuffshroom() == x)
+	opts.priorityfields = {B=true}
+	assert(findPuffshroom() == y)
+	opts.priorityfields = {A=true}
+	local ranks = {"Common","Rare","Epic","Legendary","Mythic"}
+	for i, r in ipairs(ranks) do
+		title.Text = "Lvl 3 "..r.." Puffshroom"
+		for j, threshold in ipairs(ranks) do
+			opts.rarity = threshold
+			assert((findPuffshroom() == x) == (i >= j))
+		end
+	end
+	opts.blacklistedfields = {A=true}
+	assert(not findPuffshroom() and tracked.world("puffs")[x])
+	opts.blacklistedfields = nil
+	opts.enabled, cfg.autoquest.enabled, cfg.autoquest.puffshrooms = false,true,true
+	assert(not findPuffshroom() and findPuffshroom("A") == x)
+	opts.enabled, af.autosprinkler = true,false
+	body.Position = point(6,A)
+	local function stopDuringWait(fn)
+		local co = coroutine.create(farmPuffshroom)
+		run(co)
+		assert(coroutine.status(co) == "suspended")
+		fn()
+		aborted(co)
+		assert(steps == 0)
+	end
+	stopDuringWait(changeProfile)
+	stopDuringWait(function() af.enabled = false end)
+	af.enabled = true
+	stopDuringWait(function() opts.enabled = false end)
+	opts.enabled = true
+	stopDuringWait(function() opts.max=2 end)
+	opts.max=20
+	stopDuringWait(function() take(root,x) end)
+	assert(loot == 1)
+	put(root,x)
+	stopDuringWait(function() workspace.Happenings.Puffshrooms = folder("replacement") end)
+	assert(not next(root.ChildAdded.live) and loot == 1)
+do
+	local tokenPriority = {autofarm={},sprout={}}
+	local buffNames, buffs = {}, {}
+	local buffIconIds, treatIconIds = {Focus="123"}, {Treat="234"}
+	local priority = -- INSERT PRIORITY
+	local reads = 0
+	local geometry
+	local function getFieldAt(pos)
+		reads += 1
+		if geometry then
+			for i,field in ipairs(geometry) do
+				if pos.Z >= (i-1)*10 and pos.Z < i*10 then return field end
+			end
+			return nil
+		end
+		return pos.field
+	end
+	local function distanceTo(pos) return pos.X end
+	local function isPathClear() return false end
+	tracked.tokens,tracked.tokenlink = {},{}
+	local touchedMarks = {}
+	-- INSERT PRECISE HOLD
+	do
+		local item = folder("Crosshair")
+		item.Position = point(2,A)
+		put(workspace.Particles,item)
+		af.precisemarkstand = true
+		holdPrecise(item,{rbc=true})
+		local co = coroutine.create(holdPrecise)
+		run(co,item,{})
+		changeProfile()
+		aborted(co)
+		co = coroutine.create(holdPrecise)
+		run(co,item,{})
+		buffs["Scorching Star Aura"] = true
+		run(co)
+		assert(coroutine.status(co) == "dead")
+		buffs["Scorching Star Aura"] = nil
+		co = coroutine.create(holdPrecise)
+		run(co,item,{})
+		now += 4
+		run(co)
+		assert(coroutine.status(co) == "dead")
+		take(workspace.Particles,item)
+	end
+	local questTasks = {}
+	-- INSERT FARM OVERLAP
+	do
+		local function vector(x)
+			return setmetatable(point(x,A),{__sub=function(a,b) return {magnitude=math.abs(a.X-b.X)} end})
+		end
+		local source = folder("FieldBalloons")
+		workspace.Balloons.FieldBalloons = source
+		local function balloon(x,owner)
+			local item = folder("balloon")
+			item.BalloonBody,item.PlayerName = {Position=vector(x)},{Value=owner}
+			put(source,item)
+		end
+		balloon(24,"me")
+		balloon(2,"me")
+		balloon(26,"other")
+		af.farmballoons2,currentField = true,A
+		questTasks:refresh()
+		assert(questTasks:check(vector(2)) and not questTasks:check(vector(24)))
+		currentField = B
+		assert(questTasks:check(vector(24)))
+		currentField = A
+		af.farmmarks,af.farmballoons2 = true,false
+		local mark = folder("AreaRing")
+		mark.Position,mark.Size = vector(3),{X=20}
+		put(workspace.Particles,mark)
+		questTasks:refresh()
+		assert(questTasks.itemtype == "marks" and not questTasks:check(vector(24)))
+		take(workspace.Particles,mark)
+		questTasks:refresh()
+		assert(questTasks:check(vector(24)))
+		af.farmmarks = false
+	end
+	-- INSERT TOKEN SOURCE
+	-- INSERT TOKEN INDEX
+	-- INSERT FARM ENGINE
+	local pickTarget = function(opts)
+	-- INSERT PICK
+	af.farmmarks,af.farmballoons2 = false,false
+	currentField = A
+	local root = folder("Collectibles")
+	workspace.Collectibles = root
+	local function make(x,field,icon)
+		local item = folder("C")
+	item.IsA = function() return true end
+		item.Position = point(x,field)
+		if icon then item.FrontDecal = {Texture="rbxassetid://"..icon} end
+		return put(root,item)
+	end
+	local a = make(9,A,123)
+	local b = make(4,A,234)
+	local c = make(1,B,123)
+	local late = make(2,A)
+	local function expect(want,mode,options)
+		local kind,item = pickTarget(options or {loot=true})
+		assert(item == want and (not want or kind == "Token") and state.targetStage == mode, tostring(state.targetStage))
+	end
+	priority(nil)
+	expect(b,"Fallback")
+	priority({Treat=true})
+	expect(b,"Priority")
+	priority({Focus=true})
+	expect(b,"Fallback")
+	local normal, chosen = state.commonTarget({})
+	assert(normal == "Token" and chosen == a and state.targetStage == "Priority")
+	state.rbc = {PriorityToken=function() return b end}
+	local rbcMode,rbcTarget = pickTarget({rbc=true})
+	assert(rbcMode == "Token" and rbcTarget == b)
+	af.farmcombococonuts = false
+	local basic,primary = pickTarget({})
+	assert(basic == "Token" and primary == a)
+	currentField = B
+	expect(c,"Fallback")
+	currentField = A
+	c.Position = point(1,A)
+	expect(c,"Fallback")
+	take(root,c)
+	late.FrontDecal = {Texture="rbxassetid://1629547638"}
+	priority({Link=true})
+	expect(late,"Link")
+	priority({})
+	expect(b,"Fallback")
+	late.FrontDecal.Texture = "rbxassetid://234"
+	expect(late,"Fallback")
+	tracked.deferTarget(late)
+	assert(tracked.tokens[late])
+	expect(b,"Fallback")
+	now += 2
+	expect(late,"Fallback")
+	late.Position = point(2,nil)
+	expect(late,"Fallback",{loot=true,ignorefield=true})
+	local stale = root.ChildAdded.last
+	root = folder("Collectibles")
+	workspace.Collectibles = root
+	expect(nil,"Idle")
+	stale(a)
+	assert(not tracked.tokens[a])
+	local fuzz = folder("fuzz")
+	fuzz.Plane = {Position=point(12,A)}
+	tracked.fuzzbombs = {[fuzz]=true}
+	af.farmclouds,af.farmfuzzbombs = true,true
+	workspace.Clouds = folder("Clouds")
+	put(workspace.Clouds,{Name="malformed"})
+	local kind,obj = state.commonTarget({})
+	assert(kind == "Fuzz" and obj == fuzz.Plane and state.targetFailure:find("Cloud"))
+	af.farmclouds,af.farmfuzzbombs = false,false
+	do
+		local source = workspace.Camera.DupedTokens
+		local smile = put(source,folder("smile"))
+		smile.FrontDecal = {Texture="icon5877939956"}
+		local function pos(field)
+			return setmetatable(point(4,field), {__sub=function(a) return a end})
+		end
+		smile.Position = pos(B)
+		priority({Smiley=true})
+		af.smileytime = 4
+		assert(not state.dupeTarget({}))
+		now += 5
+		assert(not state.dupeTarget({}))
+		smile.Position = pos(A)
+		assert(state.dupeTarget({}) == "Duped Smiley")
+		af.smileyboosts,af.smileylove,af.smileymorph = true,true,true
+		assert(not state.dupeTarget({}))
+		buffs.BabyLove,buffs.Bear,buffs.Graph = true,true,{focus={Text="x3"}}
+		af.smileyfocus = 4
+		assert(not state.dupeTarget({}))
+		af.smileyfocus, af.smileyduped, af.smileymarks = 3,1,1
+		assert(not state.dupeTarget({}))
+		workspace.Stations = folder("Stations")
+		local station = put(workspace.Stations,folder("station"))
+		assert(not next(tracked.precisionStations()))
+		station.Sign = folder("Sign")
+		station.Sign.FrontDecal = {Texture="icon8173559749"}
+		station.Base = {Position=point(4,A)}
+		assert(state.dupeTarget({}) == "Duped Smiley")
+		take(workspace.Stations,station)
+		assert(not state.dupeTarget({}))
+		take(source,smile)
+		assert(not state.dupeTarget({}) and not state.targetFailure:find("Smiley"))
+	end
+	local fields = {A,B,C}
+	for i=4,12 do fields[i] = {Name=tostring(i)} end
+	local samples = {}
+	for i=1,1200 do
+		local item = make(i,fields[(i-1)%12+1],123)
+		item.Position.Z = ((i-1)%12)*10+1
+		samples[i] = item
+	end
+	local function trial(indexed)
+		changeProfile()
+		reads = 0
+		local total, start = 0, cpu()
+		for pass=1,120 do
+			local field = fields[(pass-1)%12+1]
+			local nearest = math.huge
+			local list = indexed and tracked.fieldTokens(field,false) or tracked.tokens
+			for item in pairs(list) do
+				if indexed or getFieldAt(item.Position) == field then nearest = math.min(nearest,item.Position.X) end
+			end
+			total += nearest
+		end
+		return total,reads,(cpu()-start)*1000
+	end
+	local old,count,ms = trial(false)
+	local new,indexed,elapsed = trial(true)
+	assert(old == 780 and new == old and count == 144000 and indexed == 1200)
+	print(string.format("Farming: benchmark full=%d/%.3fms indexed=%d/%.3fms checksum=%d",count,ms,indexed,elapsed,new))
+	geometry = fields
+	old,count,ms = trial(false)
+	new,indexed,elapsed = trial(true)
+	assert(old == new and new == 780)
+	print(string.format("Farming: geometry full=%d/%.3fms indexed=%d/%.3fms checksum=%d",count,ms,indexed,elapsed,new))
+	for i=1,120 do
+		if i%2 == 0 then take(root,samples[i])
+		else samples[i].Position = {X=i,Y=0,Z=11} end
+	end
+	reads = 0
+	local bucket = tracked.fieldTokens(B,false)
+	assert(reads == 60 and bucket[samples[1]] and not bucket[samples[2]])
+	print("Farming: 60 moved, 60 removed, 60 field resolutions")
+	connections:CancelAll()
+end
+	tracked.closeWorld()
+	assert(not next(workspace.Particles.ChildRemoved.live))
+	print("Farming: live world feeds, puff ordering, rebind, loot and cancellation passed")
+end
