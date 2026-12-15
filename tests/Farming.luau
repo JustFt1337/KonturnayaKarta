@@ -596,6 +596,64 @@ do
 	local a = make(9,A,123)
 	local b = make(4,A,234)
 	local c = make(1,B,123)
+		do
+		local route
+		local previous = function(opts)
+		-- INSERT LEGACY
+		af.farmprecisemark,af.farmcombococonuts = false,false
+		tracked.combococonuts,tracked.precise,tracked.blooms = {},{},{}
+		tracked.leaves,tracked.bubbles,tracked.clouds = {},{},{}
+		local plants = folder("PoppablePlants")
+		workspace.Happenings.PoppablePlants = plants
+		local bloom = folder("plant")
+		bloom.Stem = {Position=setmetatable(point(1,A),{__sub=function(a,b) return {magnitude=math.abs(a.X-b.X)} end})}
+		local function same(opts,expected)
+			route = nil
+			local oldOpts,newOpts = table.clone(opts), table.clone(opts)
+			newOpts.stepOwned = true
+			local kind,item = previous(oldOpts)
+			local actual,target = pickTarget(newOpts)
+			assert(route == expected,"route "..tostring(route).." expected "..tostring(expected))
+			assert(kind == actual and item == target,"target mismatch "..tostring(expected).." "..tostring(kind).." "..tostring(actual))
+			assert(oldOpts.origin == newOpts.origin and oldOpts.range == newOpts.range)
+		end
+		tracked.syncTokens()
+		local link = make(7,A,1629547638)
+		for path=1,12 do
+			local opts = {loot=path<=3,combo=path==2 or path==3,blooms=path>3 and path%3~=1}
+			af.farmcombococonuts = path>=7
+			af.comboamount = 2
+			tracked.comboamount = (path==2 or path>=7 and path<=9) and {time=now,amount=2} or nil
+			if path>3 and path%3==0 then put(plants,bloom) tracked.blooms[bloom]=true end
+			for _, rule in ipairs({{}, {Link=true},{Treat=true,Focus=true}}) do
+				priority(rule)
+				same(opts,path)
+			end
+			opts.ignoreprio = true
+			same(opts,path)
+			opts.ignorefield = true
+			same(opts,path)
+			if bloom.Parent then take(plants,bloom) tracked.blooms[bloom]=nil end
+		end
+		take(root,link)
+		af.farmcombococonuts = false
+		priority({})
+		state.rbc = {PriorityToken=function() return a end}
+		same({rbc=true},nil)
+		state.rbc.PriorityToken = function() end
+		same({showerPrep=true},nil)
+		same({rbc=true},4)
+		af.farmbubbles = true
+		local bubble = folder("Bubble")
+		bubble.Position = point(7,A)
+		put(workspace.Particles,bubble)
+		tracked.bubbles[bubble]=true
+		same({},4)
+		take(workspace.Particles,bubble)
+		tracked.bubbles[bubble]=nil
+		af.farmbubbles = false
+		print("Differential: 12 routes x 5 cases + RBC, preparation and Bubble passed")
+	end
 	local late = make(2,A)
 	local function expect(want,mode,options)
 		local kind,item = pickTarget(options or {loot=true})
