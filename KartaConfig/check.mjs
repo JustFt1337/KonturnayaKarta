@@ -232,7 +232,25 @@ files["atlascache-Sample.json"]=json({Blender=1234})
 files["atlasplanters-Sample.json"]=json({swirled={Test=666}})
 local migration=boot(42)
 assert(migration.prompt)
+local function atlasStatus(store,name)
+	for _,row in ipairs(store.atlasRows()) do if row.name==name then return row.status end end
+end
+assert(atlasStatus(migration,"Two")=="Name taken")
+assert(atlasStatus(migration,"Legacy")=="Available")
 print(migration.migrate())
+assert(atlasStatus(boot(42),"Legacy")=="Imported")
+assert(atlasStatus(migration,"bad")=="Available")
+files["atlas/Solo.json"]=legacy
+assert(atlasStatus(migration,"Solo")=="Available")
+migration.importAtlas("Solo")
+assert(not pcall(migration.importAtlas,"Solo"))
+assert(not files["KK/configs/Solo.json"]:find("leak"))
+migration.rename("Solo","Renamed Atlas")
+assert(atlasStatus(migration,"Solo")=="Imported")
+migration.delete("Renamed Atlas")
+assert(atlasStatus(migration,"Solo")=="Available")
+files["atlas/Solo.json"]=nil
+migration.flush()
 assert(files["KK/cache/42.json"] and migration.timers.swirled.Test==666)
 assert(files["atlas/Legacy.json"]==legacy and files["KK/configs/Two.json"]==before)
 assert(not files["KK/configs/Legacy.json"]:find("leak"))
@@ -326,6 +344,21 @@ assert(not manager.accounts().Renamed)
 manager.overwrite("Alpha")
 manager.delete("Renamed")
 assert(manager.list()[1]=="Alpha")
+for _,key in ipairs({"star3","rbc3"}) do
+	local path="KK/configs/Invalid.json"
+	local raw=json({amulet={[key]=123}})
+	files[path]=raw
+	assert(not pcall(manager.switch,"Invalid"))
+	files["KK/accounts/304.json"]=json({profile="Invalid",autoload=true})
+	fail="KK/backups/configs_Invalid.1.json"
+	assert(not pcall(manager.delete,"Invalid"))
+	assert(files[path]==raw and manager.accounts().Invalid[1]=="304")
+	fail=nil
+	manager.delete("Invalid")
+	assert(not manager.accounts().Invalid)
+	assert(not files[path] and files["KK/backups/configs_Invalid.1.json"]==raw)
+end
+assert(not pcall(manager.delete,manager.account.profile))
 print("KartaConfig checks passed")
 `,"KartaConfig",true);
     await test();

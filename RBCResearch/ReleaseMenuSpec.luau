@@ -1396,11 +1396,20 @@ do
 				rename=function(old,new) names[table.find(names,old)]=new end,
 			}
 			local grips={}
+			local hoverCount,clearSearch=0,nil
+			local oldHover,oldButton=w.RowHover,w.button
+			function w:RowHover(card) hoverCount+=1 end
+			function w:button(parent,x,y,a,h,fn,radius,quiet)
+				if h==50 then eq(quiet,true) end
+				if h==38 and a==38 then clearSearch=fn end
+				oldButton(self,parent,x,y,a,h,fn)
+			end
 			w.scale={Scale=1}
 			function w:dragOn(grip,start) table.insert(grips,start) end
 			E.profiles(api,store,{config="Alpha"},{record=function() end})
 			eq(#scrolls,2)
 			eq(scrolls[1].CanvasSize.y,108)
+			eq(hoverCount,2)
 			scrolls[1].CanvasPosition={Y=0}
 			scrolls[1].AbsolutePosition={Y=0}
 			grips[1]({Y=25})({Y=79})
@@ -1409,6 +1418,8 @@ do
 			search.Text="alpha"
 			search.changed.fire()
 			eq(scrolls[1].CanvasSize.y,54)
+			clearSearch()
+			eq(search.Text,"")
 			actions["+ New / JSON"]()
 			inputs[1].Text="Delta"
 			actions.Defaults()
@@ -1416,6 +1427,28 @@ do
 			inputs[1].Text="Delta 2"
 			actions.Rename()
 			eq(names[3],"Delta 2")
+			search,rows,scrolls,inputs=nil,{},{},{}
+			store.account={profile="Alpha"}
+			store.status="Saved"
+			local home={config="Alpha"}
+			E.profileHome(api,store,home,{UserId=42,DisplayName="Test",Name="Sample"},{},{},0,size[1]-64)
+			home.config="Delta 2"
+			store.updateHome()
+			local sample={{name="Fresh",status="Available"},{name="Existing",target="Existing",status="Name taken"}}
+			function store.atlasRows() return sample end
+			function store.importAtlas(name)
+				eq(name,"Fresh")
+				sample[1]={name=name,target=name,status="Imported"}
+				return "Imported"
+			end
+			E.atlas(api,store)
+			eq(scrolls[1].CanvasSize.y,136)
+			actions.Import()
+			eq(sample[1].status,"Imported")
+			search.Text="exist"
+			search.changed.fire()
+			eq(scrolls[1].CanvasSize.y,68)
+			w.RowHover,w.button=oldHover,oldButton
 			search,rows,scrolls,inputs=nil,{},{},{}
 		end
 		E.items(api,"RBC Upgrades",upgradeNames)
