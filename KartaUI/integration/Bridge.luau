@@ -499,9 +499,10 @@ return function(UI, env, editors, views)
 						local current = h.Get()
 						for i, item in items do
 							local mark = kind == "M" and checked(current, item) or kind == "D" and current == item
-							local image = env.image
+							local icon = o.ItemIcons and o.ItemIcons[item]
+							local image = icon and icon.image or env.image
 								and env.image(o.Field and "field" or o.Planter and "planter" or o.Item and "item" or "option", item)
-							list[i] = { name = (mark and "✓  " or "") .. (o.Labels and o.Labels[item] or tostring(item)), value = item, image = image, slot = o.Item }
+							list[i] = { name = (mark and "✓  " or "") .. (o.Labels and o.Labels[item] or tostring(item)), value = item, image = image, background = icon and icon.background, tint = icon and icon.tint, slot = o.Item }
 						end
 						return list
 					end

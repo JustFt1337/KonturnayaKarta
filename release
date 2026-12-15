@@ -1627,6 +1627,14 @@ local K = (function()
 	function K.snapshot(src)
 		assert(type(src) == "table","Expected profile object")
 		local result = project(defaults,src,"cfg")
+		local visual = result.antilag
+		-- Preserve active legacy profiles exactly, including precise-only mode.
+		if type(src.antilag) == "table" and src.antilag.hiddenparticles == nil and (visual.particles or visual.precise) then
+			visual.hiddenparticles = {["Precise Targets"]=visual.precise, ["Other Effects"]=visual.particles}
+			visual.particles = true
+		end
+		visual.precise = visual.particles and visual.hiddenparticles["Precise Targets"] == true
+		local ranks = result.rbc.beepriorities
 		local af = result.autofarm
 		local legacy = type(src.autofarm) == "table" and src.autofarm.farmsmiley == nil
 		for _,key in ipairs({"prioritytokens","dupedtokens"}) do
@@ -1640,14 +1648,7 @@ local K = (function()
 		if type(src.sprouts) == "table" and type(src.sprouts.plantonly) ~= "boolean" and not result.sprouts.enabled then
 			result.sprouts.plant = false
 		end
-		local visual = result.antilag
-		-- Preserve active legacy profiles exactly, including precise-only mode.
-		if type(src.antilag) == "table" and src.antilag.hiddenparticles == nil and (visual.particles or visual.precise) then
-			visual.hiddenparticles = {["Precise Targets"]=visual.precise, ["Other Effects"]=visual.particles}
-			visual.particles = true
-		end
-		visual.precise = visual.particles and visual.hiddenparticles["Precise Targets"] == true
-		local ranks = result.rbc.beepriorities
+
 		if type(src.rbc)~="table" or src.rbc.fieldboosters==nil then
 			for _,key in ipairs({"Field Booster","Blue Field Booster","Red Field Booster"}) do
 				if result.boosters.allowed and result.boosters.allowed[key] then result.rbc.fieldboosters[key]=true end
@@ -5602,7 +5603,14 @@ local Widgets = (function()
 						if sticker then
 							w:icon(sc, d.icon or d.name, 14, y + 11, 24)
 						elseif d.image or d.slot then
-							w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1))
+							if d.background then
+								local tile = w:box(sc, 12, y + 8, 30, 30, 5)
+								tile.BackgroundColor3 = d.background
+								tile.BackgroundTransparency = 0
+								w:Thumbnail(tile, d.image, 2, 2, 26, tostring(d.value or d.name):sub(1,1), d.tint)
+							else
+								w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1), d.tint)
+							end
 						end
 						local x = (sticker or d.image or d.slot) and 56 or 12
 						w:label(sc, d.name, x, y, a - x - (multiple and 34 or 88), command and 30 or step, "ControlLabel")
@@ -7342,9 +7350,10 @@ return function(UI, env, editors, views)
 						local current = h.Get()
 						for i, item in items do
 							local mark = kind == "M" and checked(current, item) or kind == "D" and current == item
-							local image = env.image
+							local icon = o.ItemIcons and o.ItemIcons[item]
+							local image = icon and icon.image or env.image
 								and env.image(o.Field and "field" or o.Planter and "planter" or o.Item and "item" or "option", item)
-							list[i] = { name = (mark and "✓  " or "") .. (o.Labels and o.Labels[item] or tostring(item)), value = item, image = image, slot = o.Item }
+							list[i] = { name = (mark and "✓  " or "") .. (o.Labels and o.Labels[item] or tostring(item)), value = item, image = image, background = icon and icon.background, tint = icon and icon.tint, slot = o.Item }
 						end
 						return list
 					end
@@ -10823,6 +10832,53 @@ local function register(kind, name, uri)
     local id = uri and (uri:match("^rbxassetid://(%d+)$") or uri:match("^https?://www%.roblox%.com/asset/%?id=(%d+)$"))
     if id then manifest[kind.."/"..name] = {id="rbxassetid://"..id} end
 end
+-- BEGIN TOKEN CATALOG
+-- Michael Swarm Collectibles.Visuals, Buffs and EggTypes. Profile keys and
+-- recognition IDs stay stable even when the Studio texture differs.
+local tokenCatalog = {}
+local function token(name, id, category, background, tint, texture)
+    local key = "token/"..name
+    register("token", name, "rbxassetid://"..(texture or id))
+    manifest[key].mask = tint ~= nil
+    tokenCatalog[name] = {
+        name=name, id=id, category=category, priority=category ~= "activation",
+        duped=category == "ability", image=key, background=Color3.fromHex(background),
+        tint=tint and Color3.fromHex(tint), texture=texture or id,
+    }
+end
+token("Blue Boost", "1442863423", "ability", "90ff8e")
+token("Red Boost", "1442859163", "ability", "90ff8e")
+token("Haste", "65867881", "ability", "f0f0f0")
+token("Focus", "1629649299", "ability", "22ff06")
+token("Baby Love", "1472256444", "ability", "8de4f3")
+token("Melody", "253828517", "ability", "f0f0f0", "141414")
+token("Inflate Balloon", "8083436978", "ability", "fafd38", "234bff")
+token("Surprise Party", "8083943936", "ability", "fafd38")
+token("Fuzz Bombs", "4889322534", "ability", "ab8163")
+token("Pollen Haze", "4889470194", "ability", "8bb478")
+token("Target Practice", "8173559749", "ability", "7b3d9f")
+token("Inferno", "4519549299", "ability", "b72a18", "ffdb0c")
+token("Flame Fuel", "4528208186", "ability", "b72a18", "141414")
+token("Summon Frog", "4528414666", "ability", "4fd9a8", "3d6e3f")
+token("Triangulate", "4519523935", "ability", "b7bcc8")
+token("Pollen Mark", "2499540966", "ability", "fafafa")
+token("Honey Mark", "2499514197", "ability", "fafafa")
+token("Mark Surge", "4528379338", "ability", "91959f")
+token("Festive Gift", "1874564120", "ability", "640301", nil, "2652424740")
+token("Tornado", "3582519526", "ability", "9fb1c5")
+token("Snowflake", "6087969886", "resource", "6ef4f0")
+token("Gingerbread Bear", "6077173317", "resource", "6ef4f0")
+token("Sunflower Seed", "1952682401", "resource", "6ef4f0")
+token("Strawberry", "1952679735", "resource", "6ef4f0", nil, "1952740625")
+token("Pineapple", "1952681305", "resource", "6ef4f0", nil, "1952796032")
+token("Blueberry", "1952680613", "resource", "6ef4f0", nil, "2028453802")
+token("Coconut", "1952681863", "resource", "6ef4f0", nil, "3012679515")
+token("Neonberry", "6087992633", "resource", "6ef4f0", nil, "4483267595")
+token("Bitterberry", "6087985073", "resource", "6ef4f0", nil, "4483236276")
+token("Honey", "1952683491", "resource", "dfbb1b", nil, "1472135114")
+token("Link", "1629547638", "link", "ffffff", "111111")
+token("Smiley", "5877939956", "activation", "ffffff", "000000")
+-- END TOKEN CATALOG
 for n,id in fieldImages do register("field",n,id) end
 for n,id in planterImages do register("planter",n,id) end
 -- Standalone images verified in Studio. Client metadata can override these defaults.
@@ -11036,7 +11092,7 @@ end
 ui=Bridge(UI,{store=K,profiles=Profiles,screen=ScreenGui,config=cfg,save=saveConfig,image=image,hive=hive,stats=stats,beeColor=function(name) return faceColors[name] end,
     upgradeText={},upgradeScreen=function() return state.rbc.frame.MainFrame.Box.UpgradeSelectScreen end,
     incomeUpgrades=function() return state.rbc.cogupgrades end,
-    manifest=manifest,tabStickers=tabStickers,format=formatNumber,amulets=amulets,prepareAmulets=prepareAmulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
+    tokenCatalog=tokenCatalog,manifest=manifest,tabStickers=tabStickers,format=formatNumber,amulets=amulets,prepareAmulets=prepareAmulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
 Host(ui,logger)
 		local now = os.clock()
 		local pendingLogs = {}
@@ -66167,54 +66223,14 @@ which bees and get all 3 targets if
 				farmFolder.AddSwitch("Farm Near Position", nil, "autofarm", "farmposenabled")
 				farmFolder.AddDropdown("Field Position", { "Left", "Right", "Center" }, nil, nil, "autofarm", "farmposition")
 
-				local buffIconIds = {
-					["Blue Boost"] = "1442863423",
-					["Red Boost"] = "1442859163",
-					Haste = "65867881",
-					Focus = "1629649299",
-					["Baby Love"] = "1472256444",
-					Melody = "253828517",
-					["Inflate Balloon"] = "8083436978",
-					["Surprise Party"] = "8083943936",
-					["Fuzz Bombs"] = "4889322534",
-					["Pollen Haze"] = "4889470194",
-					["Target Practice"] = "8173559749",
-					Inferno = "4519549299",
-					["Flame Fuel"] = "4528208186",
-					["Summon Frog"] = "4528414666",
-					Triangulate = "4519523935",
-					["Pollen Mark"] = "2499540966",
-					["Honey Mark"] = "2499514197",
-					["Mark Surge"] = "4528379338",
-					["Festive Gift"] = "1874564120",
-					Tornado = "3582519526",
-				}
-
-				local treatIconIds = {
-					Snowflake = "6087969886",
-					["Gingerbread Bear"] = "6077173317",
-					["Sunflower Seed"] = "1952682401",
-					Strawberry = "1952679735",
-					Pineapple = "1952681305",
-					Blueberry = "1952680613",
-					Coconut = "1952681863",
-					Neonberry = "6087992633",
-					Bitterberry = "6087985073",
-					Honey = "1952683491",
-				}
-
-				local combinedIconIds = {}
-
-				for k, iconId in pairs(buffIconIds) do
-					combinedIconIds[k] = iconId
+				local catalog = ui.env.tokenCatalog
+				local buffIconIds, treatIconIds, combinedIconIds, dupedTokenIconIds = {}, {}, {}, {}
+				for name, entry in pairs(catalog) do
+					if entry.priority then combinedIconIds[name] = entry.id end
+					if entry.duped then dupedTokenIconIds[name] = entry.id end
+					if entry.category == "ability" then buffIconIds[name] = entry.id end
+					if entry.category == "resource" then treatIconIds[name] = entry.id end
 				end
-
-				for k, iconId in pairs(treatIconIds) do
-					combinedIconIds[k] = iconId
-				end
-
-				combinedIconIds["Link"] = "1629547638"
-
 
 				farmFolder.AddDropdown("Priority Tokens", combinedIconIds, true, function(n)
 		n = n or {}
@@ -66236,9 +66252,7 @@ which bees and get all 3 targets if
 							tokenPriority.sprout[G] = nil
 						end
 					end
-				end, "autofarm", "prioritytokens", { Multiple = true })
-
-				local dupedTokenIconIds = table.clone(buffIconIds)
+				end, "autofarm", "prioritytokens", { Multiple = true, ItemIcons = catalog })
 
 
 				farmFolder.AddDropdown("Allowed Duped Tokens", dupedTokenIconIds, true, function(n)
@@ -66246,7 +66260,7 @@ which bees and get all 3 targets if
 					for H, G in pairs(dupedTokenIconIds) do
 						tokenPriority.duped[G] = n[H] and true or nil
 					end
-				end, "autofarm", "dupedtokens", { Multiple = true })
+				end, "autofarm", "dupedtokens", { Multiple = true, ItemIcons = catalog })
 
 				convertFolder.AddSwitch("Convert Honey", nil, "convert", "convertHoney")
 				convertFolder.AddSlider("Bag Threshold (%)", nil, 1, 100, "convert", "convertHoneyAt")

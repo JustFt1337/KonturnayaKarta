@@ -179,7 +179,14 @@ return function(w, make, S)
 					if sticker then
 						w:icon(sc, d.icon or d.name, 14, y + 11, 24)
 					elseif d.image or d.slot then
-						w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1))
+						if d.background then
+							local tile = w:box(sc, 12, y + 8, 30, 30, 5)
+							tile.BackgroundColor3 = d.background
+							tile.BackgroundTransparency = 0
+							w:Thumbnail(tile, d.image, 2, 2, 26, tostring(d.value or d.name):sub(1,1), d.tint)
+						else
+							w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1), d.tint)
+						end
 					end
 					local x = (sticker or d.image or d.slot) and 56 or 12
 					w:label(sc, d.name, x, y, a - x - (multiple and 34 or 88), command and 30 or step, "ControlLabel")

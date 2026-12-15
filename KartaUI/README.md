@@ -17,3 +17,7 @@
 В каталоге KartaUI запустите `python build.py` с Python 3.9+. Генератор читает только src, разворачивает прямые require из init и записывает UTF-8 с LF. Вручную редактируйте модули, затем пересобирайте dist.
 
 [API](docs/API.md) · [Архитектура](docs/ARCHITECTURE.md) · [Дизайн и движение](docs/DESIGN.md) · [Совместимость](docs/COMPATIBILITY.md) · [Интеграция](docs/INTEGRATION.md) · [Тесты и ограничения](docs/TESTS.md) · [Кадры Studio](docs/screenshots/v2)
+
+### Dropdown artwork
+
+Pass `ItemIcons = { [name] = { image = "group/key", background = Color3.fromHex("90ff8e"), tint = Color3.new(1,1,1) } }` in Bridge AddDropdown options. Register the asset in the host manifest with mask enabled for tint. ImageDropdown accepts the same fields on each row. Omit background for the regular thumbnail. Selection and filtering use the original item key. The 30 px tile stays fixed while the Fit image loads.
