@@ -42,6 +42,7 @@ for _, name in ipairs({"A","B","C","Coconut Field"}) do
 	availableFields[name] = true
 end
 local A, B, C = workspace.FlowerZones.A, workspace.FlowerZones.B, workspace.FlowerZones.C
+local vectorCreate = vector.create
 local currentField, currentFieldName, vector, position, setField
 local state, tracked = {farmCore=farmCore}, {guiding={},combococonuts={},planters={},sprinklers={}}
 local cfg = {autofarm={field1="A",fieldinterval=1}, misc={farmmultiplefields=true}, sprouts={enabled=true},
@@ -188,7 +189,7 @@ local function take(root,item)
 	root.ChildRemoved:fire(item)
 end
 do
-	local V = vector.create
+	local V = vectorCreate
 	local Vector3 = {new=V}
 	local function typeof(v) return type(v)=="vector" and "Vector3" or type(v) end
 	local make=(function()
@@ -662,7 +663,7 @@ do
 	stopDuringWait(function() workspace.Happenings.Puffshrooms = folder("replacement") end)
 	assert(not next(root.ChildAdded.live) and loot == 1)
 do
-	local tokenPriority = {autofarm={},sprout={}}
+	local tokenPriority = {autofarm={},sprout={},duped={}}
 	local buffNames, buffs = {}, {}
 	local buffIconIds, treatIconIds = {Focus="123"}, {Treat="234"}
 	local priority = -- INSERT PRIORITY
@@ -972,6 +973,17 @@ do
 		assert(not state.dupeTarget({}))
 		smile.Position = pos(A)
 		assert(state.dupeTarget({}) == "Duped Smiley")
+		priority({})
+		assert(not state.dupeTarget({}))
+		local dupedTokenIconIds = {Smiley="5877939956"}
+		local allowedDupes = function(n)
+			-- INSERT DUPED FILTER
+		end
+		allowedDupes({Smiley=true})
+		assert(state.dupeTarget({})=="Duped Smiley")
+		allowedDupes(nil)
+		assert(not state.dupeTarget({}))
+		priority({Smiley=true})
 		af.smileyboosts,af.smileylove,af.smileymorph = true,true,true
 		assert(not state.dupeTarget({}))
 		buffs.BabyLove,buffs.Bear,buffs.Graph = true,true,{focus={Text="x3"}}

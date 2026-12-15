@@ -51831,7 +51831,7 @@ do
 					if best then return name,best end
 				end
 				if ordinary then return nearestDupe(views.tokens,2,"Duped") end
-				if next(views.smiley) and tokenPriority.autofarm["5877939956"] and smileyReady(views) then
+				if next(views.smiley) and (tokenPriority.autofarm["5877939956"] or tokenPriority.duped["5877939956"]) and smileyReady(views) then
 					local kind,item = nearestDupe(views.smiley,cfg.autofarm.smileytime,"Duped Smiley")
 					if kind then return kind,item end
 				end
