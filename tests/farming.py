@@ -1,0 +1,55 @@
+"""Run production Farming fragments with mock signals and a deterministic clock."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+src = (root / "release").read_text(encoding="utf-8")
+
+
+def between(start, end):
+    assert src.count(start) == 1, start
+    return src.split(start, 1)[1].split(end, 1)[0]
+
+
+def section(name):
+    end = "-- END " + name
+    assert src.count(end) == 1
+    return between("-- BEGIN " + name + "\n", end)
+
+
+membership = (root / "KartaCore/src/Membership.luau").read_text(encoding="utf-8")
+embedded = membership.replace('local Lifecycle = require("./Lifecycle")\n\n', '').strip()
+assert section("LOCAL SERVICES").count("local Membership = (function()\n" + embedded + "\nend)()") == 1
+assert src.count("state.farmCore = farmCore") == 1
+assert src.index("findMeteor, tokenFilter\n") < src.index("local function syncLocalFXTracking")
+assert src.count("local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor, tokenFilter") == 1
+assert "pickBoostedField, tokenFilter" not in src
+assert 'Minimum Time Left To Farm Precise (secs)", nil, 0, 60, "autofarm", "precisemin"' in src
+assert src.count("preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)") == 3
+assert 'local minimum = cfg.rbc.precisemin' in src
+assert "tracked.sprouts" not in src and "state.followfield" not in src
+assert 'connections:Add("movetofinished"' not in src
+assert "threads.list[threadCount]" not in src
+assert 'local options = state.chooseFarmField()' in src
+assert 'tracked.closeSprouts()' in src
+assert 'setField(field.Name, "Puffshrooms")' in src
+assert 'setField(sproutField.Name, "Sprouts")' in src
+assert 'setField(bestCandidate.field, "Boosters")' in src
+
+spec = (root / "tests/Farming.luau").read_text(encoding="utf-8")
+for name in ("LOCAL SERVICES", "FARM OWNERS", "FARM FIELD", "FARM PRECISION",
+             "FARM SPRINKLERS", "FARM WALK", "SPROUT ADAPTER", "FARM OVERRIDES"):
+    marker = "-- INSERT " + name + "\n"
+    assert spec.count(marker) == 1
+    spec = spec.replace(marker, section(name) + "\n")
+
+spec = spec.replace("-- INSERT LOOP", between("\tlocal findSprout = tracked.chooseSprout", "\tlocal killCommando"))
+spec = spec.replace("-- INSERT PROFILE", between("local previousSeason = K.season\n", "local ok,err = pcall(function()"))
+spec = spec.replace("-- INSERT TOGGLE", between('sproutFolder.AddSwitch("Farm Sprouts", ', ', "sprouts", "enabled")'))
+diag = (root / "KartaCore/src/Diagnostics.luau").read_text(encoding="utf-8")
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "farming.luau"
+    path.write_text("local Profiles = {Diagnostics=(function()\n" + diag + "\nend)()}\n" + spec, encoding="utf-8")
+    subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)

@@ -1,0 +1,328 @@
+-- Fragments below come directly from release (see farming.py).
+-- INSERT LOCAL SERVICES
+local now, pending = 0, {}
+local os = {clock=function() return now end}
+local function run(co, ...)
+	local ok, err = coroutine.resume(co, ...)
+	assert(ok, tostring(err))
+end
+local task = {
+	spawn=run, cancel=coroutine.close, wait=function() end,
+	delay=function(_, co) table.insert(pending, co) end,
+}
+local function signal()
+	local s = {live={}}
+	function s:Connect(fn)
+		self.live[fn] = true
+		self.last = fn
+		return {Disconnect=function() self.live[fn] = nil end}
+	end
+	function s:fire(...)
+		for fn in pairs(table.clone(self.live)) do fn(...) end
+	end
+	return s
+end
+local function folder(name)
+	local f = {Name=name, ChildAdded=signal(), ChildRemoved=signal(), list={}}
+	function f:GetChildren() return table.clone(self.list) end
+	function f:FindFirstChild(key) return self[key] end
+	return f
+end
+local function point(x, field) return {X=x, Y=0, Z=0, field=field} end
+local Vector3 = {new=point}
+local workspace = folder("world")
+local players = folder("Players")
+local function getService(name) assert(name == "Players") return players end
+local function getFieldAt(pos) return pos.field end
+local availableFields = {}
+workspace.FlowerZones = folder("zones")
+for _, name in ipairs({"A","B","C","Coconut Field"}) do
+	workspace.FlowerZones[name] = {Name=name, Size={X=50,Z=50}, Position=point(0)}
+	availableFields[name] = true
+end
+local A, B, C = workspace.FlowerZones.A, workspace.FlowerZones.B, workspace.FlowerZones.C
+local currentField, currentFieldName, vector, position, setField
+local state, tracked = {farmCore=farmCore}, {guiding={},combococonuts={},planters={},sprinklers={}}
+local cfg = {autofarm={field1="A",fieldinterval=1}, misc={farmmultiplefields=true}, sprouts={enabled=true},
+	planters={},autoquest={},beesmas={},toys={},boosters={},convert={},combat={}}
+local threads, connections = {list={}}, {list={}}
+local RunService = {Heartbeat={Wait=function() coroutine.yield() return 0.1 end}}
+local localPlayer = {Name="me",UserId=7,CharacterRemoving=signal()}
+local function changeProfile()
+-- INSERT PROFILE
+end
+-- INSERT FARM OWNERS
+-- INSERT FARM FIELD
+-- INSERT FARM PRECISION
+-- INSERT FARM WALK
+
+threads:Add("sync", function() end)
+assert(not threads:Get("sync"))
+assert(not pcall(function() threads:Add("fail", function() error("boom") end) end))
+assert(not threads:Get("fail"))
+threads:Launch("delay", 1, function() end)
+assert(threads:Get("delay"))
+run(pending[1])
+assert(not threads:Get("delay"))
+threads:Add("same", function()
+	threads:Add("same", function() coroutine.yield() end)
+end)
+assert(threads:Get("same"))
+threads:CancelAll()
+assert(not next(threads.list))
+local a, b = signal(), signal()
+connections:Add("key", a:Connect(function() end))
+connections:Add("key", b:Connect(function() end))
+assert(not next(a.live) and next(b.live))
+connections:CancelAll()
+assert(not next(b.live))
+
+local bar = {Text={Text="x10"}, Percent={Size={Y={Scale=0.5}}}}
+local af = cfg.autofarm
+af.farmprecisemark, af.precisemin = true, 29
+assert(state.canUsePreciseMark({}, af, bar))
+assert(not state.canUsePreciseMark({rbc=true}, af, bar))
+assert(not state.canUsePreciseMark({precisionPrep=true}, af, bar))
+af.precisemin = 30
+assert(not state.canUsePreciseMark({}, af, bar))
+bar.Percent.Size.Y.Scale = 0.51
+assert(state.canUsePreciseMark({}, af, bar))
+bar.Text.Text = "x9"
+assert(not state.canUsePreciseMark({}, af, bar))
+
+local crabReady, monsterSpawners = false, {}
+local function mobCooldown() return crabReady end
+local function findPlanter() return tracked.planters[1] end
+local function v129(options)
+	setField("C", "Quests")
+	options.gooquest = cfg.autoquest.goo
+end
+local function pickBoostedField() setField("B","Boosters") end
+local function distanceTo() return 1 end
+-- INSERT FARM OVERRIDES
+for _, case in ipairs({{"None","None","AAAAAA"},{"B","None","ABABAB"},
+	{"None","C","ACACAC"},{"B","C","ABCABC"}}) do
+	af.field2, af.field3 = case[1], case[2]
+	changeProfile()
+	for i=1,6 do
+		now = (i-1)*60
+		state.chooseFarmField()
+		assert(currentFieldName == case[3]:sub(i,i))
+	end
+end
+now = 301
+changeProfile()
+state.chooseFarmField()
+assert(currentFieldName == "A")
+af.field1, af.field2, af.field3 = "None", nil, "None"
+assert(not pcall(state.chooseFarmField))
+af.field1 = "A"
+cfg.misc.follow = "P"
+players.P = folder("P")
+players.P.Character = folder("model")
+players.P.Character.Parent = workspace
+players.P.Character.HumanoidRootPart = {Position=point(3,B)}
+state.chooseFarmField()
+assert(currentField == B and state.fieldReason == "Follow")
+cfg.misc.followfieldblacklist = {B=true}
+state.chooseFarmField()
+assert(currentField == A)
+cfg.misc.followfieldblacklist = nil
+players.P.Character.HumanoidRootPart = nil
+state.chooseFarmField()
+assert(currentField == A)
+players.P = nil
+cfg.misc.follow = "Other"
+state.chooseFarmField()
+assert(currentField == A and state.fieldReason == "Follow unavailable")
+cfg.autoquest.enabled = true
+state.chooseFarmField()
+assert(currentField == C)
+cfg.misc.follow, cfg.autoquest.enabled = "None", false
+af.farmbadges = true
+state.badge = {field="B", time=now}
+state.chooseFarmField()
+assert(currentField == B and state.fieldReason == "Badges")
+tracked.planters = {{field="C",percent={Value=0.2}}}
+cfg.planters = {enabled=true,method="Nectar",nectar={farmfield=true}}
+state.chooseFarmField()
+assert(currentField == C and state.fieldReason == "Planters")
+af.farmbadges = false
+cfg.autoquest.enabled, cfg.beesmas.gummybeacon, tracked.gummybeacon = true, true, "B"
+af.autoguidingstar, tracked.guiding.A = true, 1
+state.chooseFarmField()
+assert(currentField == A and state.fieldReason == "Guiding Star")
+af.guidingfieldblacklist = {A=true}
+state.chooseFarmField()
+assert(currentField == B and tracked.guiding.A == 1)
+af.guidingfieldblacklist = nil
+cfg.toys.farmwinds = true
+state.chooseFarmField()
+assert(state.fieldReason == "Boosters")
+af.farmcombococonuts, af.combofield = true, true
+state.combofield = "C"
+tracked.combococonuts[{Name=true,Points=1}] = true
+assert(state.chooseFarmField().combo and currentField == C and state.fieldReason == "CocoCombo")
+state.passOwner, state.passEpoch = coroutine.running(), state.farmEpoch
+changeProfile()
+assert(not pcall(setField,"B","stale") and currentField == C)
+state.passOwner = nil
+print("Farming: field precedence, rotation, profile, precision and registration passed")
+
+-- INSERT SPROUT ADAPTER
+local toggle = -- INSERT TOGGLE
+local function enable(value)
+	cfg.sprouts.enabled = value
+	toggle(value)
+end
+enable(true)
+assert(not tracked.sproutSession())
+local root = folder("Sprouts")
+workspace.Sprouts = root
+local colors = {"Sage green","Light grey metallic","Medium blue","Alder","Other"}
+local labels = {"Basic","Rare","Moon","Gummy","Epic+"}
+local function sprout(i, field)
+	return {Name="Sprout",Parent=root,BrickColor={Name=colors[i]},Position=point(i,field)}
+end
+local x, y = sprout(1,B), sprout(2,C)
+root.list = {x,y,{Name="noise"}}
+workspace.ChildAdded:fire(root)
+local first = tracked.sproutSession()
+enable(true)
+assert(first == tracked.sproutSession() and first.snapshot().count == 2)
+for i=1,5 do
+	for j=1,5 do
+		x.BrickColor.Name, y.BrickColor.Name = colors[i], colors[j]
+		local target, name = tracked.chooseSprout()
+		assert(name == labels[math.max(i,j)] and target == (i >= j and x or y))
+		if i == j then assert(tracked.chooseSprout(y) == y) end
+	end
+end
+cfg.sprouts.rarity3 = {["Epic+"]=true}
+assert(not tracked.chooseSprout() and first.snapshot().count == 2)
+x.Position.field = A
+assert(tracked.chooseSprout() == x)
+x.Position.field, cfg.sprouts.rarity3 = B, nil
+cfg.sprouts.fieldsblacklist = {B=true}
+assert(tracked.chooseSprout() == y)
+cfg.sprouts.fieldsblacklist = nil
+assert(tracked.chooseSprout() == x)
+x.Position.field = workspace.FlowerZones["Coconut Field"]
+assert(tracked.chooseSprout() == y)
+x.Position.field = B
+local old = root.ChildAdded.last
+enable(false)
+assert(not next(root.ChildAdded.live) and not next(workspace.ChildRemoved.live))
+root.list = {x}
+enable(true)
+old(y)
+assert(not tracked.sproutMembers()[y] and first.snapshot().stale == 1)
+root.ChildAdded:fire(x)
+assert(tracked.sproutSession().snapshot().count == 1)
+tracked.skipSprout(x)
+assert(not tracked.chooseSprout() and tracked.sproutMembers()[x])
+x.Parent = nil
+root.ChildRemoved:fire(x)
+assert(not next(tracked.sproutMembers()))
+x.Parent = root
+root.ChildAdded:fire(x)
+assert(tracked.chooseSprout() == x)
+
+local reporting, logger = {stats={["Total Sprouts"]=0}}, {log=function() end}
+local findSprout = tracked.chooseSprout
+local calls = 0
+local function farmStep() calls += 1 end
+local function goToField() end
+local function reportStatus() end
+-- INSERT LOOP
+local function interrupt(action)
+	local co = coroutine.create(farmSprouts)
+	run(co)
+	assert(coroutine.status(co) == "suspended")
+	action()
+	local ok, why = coroutine.resume(co)
+	assert(not ok and why == "return" and calls == 0, tostring(why))
+end
+interrupt(changeProfile)
+interrupt(function() cfg.sprouts.fieldsblacklist = {B=true} end)
+cfg.sprouts.fieldsblacklist = nil
+interrupt(function() enable(false) enable(true) end)
+workspace.Sprouts = nil
+workspace.ChildRemoved:fire(root)
+assert(not tracked.sproutSession() and not next(root.ChildRemoved.live))
+assert(tracked.closeSprouts() and not next(workspace.ChildAdded.live))
+print("Farming: 25 rarity pairs, filters, stale sources and real Sprouts interruption passed")
+
+local character = folder("Character")
+localPlayer.Character = character
+local human = {Parent=character, Health=100, WalkSpeed=16, Died=signal(), MoveToFinished=signal()}
+function human:MoveTo(target) self.target = target end
+local body = {Parent=character,Position=point(0,A)}
+character.Humanoid, character.HumanoidRootPart = human, body
+local function start(x, radius)
+	body.Position = point(0,A)
+	local co = coroutine.create(function() walkTo(point(x), 2, radius) end)
+	run(co)
+	assert(coroutine.status(co) == "suspended")
+	return co
+end
+local function aborted(co)
+	local ok, why = coroutine.resume(co)
+	assert(not ok and why == "return")
+end
+local function clean()
+	assert(not next(human.Died.live) and not next(human.MoveToFinished.live) and not next(localPlayer.CharacterRemoving.live))
+end
+local oldWalk = start(20,0)
+local stale = human.MoveToFinished.last
+local nextWalk = start(40,0)
+stale(true)
+human.MoveToFinished:fire(true)
+aborted(oldWalk)
+run(nextWalk)
+assert(coroutine.status(nextWalk) == "suspended" and human.target.X == 40)
+body.Position = point(40,A)
+human.MoveToFinished:fire(true)
+run(nextWalk)
+assert(coroutine.status(nextWalk) == "dead")
+clean()
+local timeout = start(10)
+now += 2
+aborted(timeout)
+clean()
+for _, cancel in ipairs({state.cancelWalk, changeProfile, function() human.Died:fire() end,
+	function() localPlayer.CharacterRemoving:fire(character) end}) do
+	local co = start(18)
+	cancel()
+	clean()
+	aborted(co)
+end
+threads:Add("walk", function() walkTo(point(30),true) end)
+threads:Cancel("walk")
+clean()
+local partial = start(10,5)
+body.Position = point(6,A)
+run(partial)
+assert(coroutine.status(partial) == "dead")
+clean()
+print("Farming: timeout, death, despawn, owner replacement and late movement passed")
+
+workspace.Gadgets = folder("Gadgets")
+local farmState, placed = {}, 0
+local gameApi = {Event=function() placed += 1 end}
+local function getRootPart() return body end
+local function disableJumpRequests() end
+-- INSERT FARM SPRINKLERS
+currentField = A
+local device = folder("Basic")
+device.Parent, device.Base = workspace.Gadgets, {Position=point(6,A)}
+tracked.sprinklers[device] = true
+farmState:Place({point(6,A)}, "Basic")
+assert(placed == 0)
+device.Owner = {Value="someone else",IsA=function() return true end}
+farmState:Place({point(6,A)}, "Basic")
+assert(placed == 1)
+device.Owner = nil
+farmState:Place({point(6,A), point(7,A)}, "Basic")
+assert(placed == 2)
+print("Farming: occupied slots, identity and partial sprinkler layout passed")
