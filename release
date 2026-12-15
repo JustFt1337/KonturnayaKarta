@@ -103,6 +103,7 @@ local cfg = {
 		scorchingscore = 0,
 		autoguidingstar = false,
 		guidingfieldblacklist = false,
+		farmsmiley = false,
 		smileytime = 4,
 		smileyboosts = false,
 		smileymorph = false,
@@ -553,6 +554,7 @@ local cfg = {
 	},
 	puffshrooms = {
 		enabled = false,
+		predict = false,
 		blacklistedfields = false,
 		highlvlpriority = false,
 		priorityfields = false,
@@ -631,6 +633,7 @@ local cfg = {
 		fieldsblacklist = false,
 		rarity3 = false,
 		plant = false,
+		plantonly = false,
 		collect = true,
 		plantday = false,
 		plantnight = false,
@@ -696,6 +699,8 @@ local state = {
 	honeyatstart = localPlayer.CoreStats.Honey.Value,
 	beesmas = workspace.Toys:FindFirstChild("Beesmas Tree") ~= nil,
 	start = os.clock(),
+	ability = { xflameUntil = 0 },
+	puffForecast = nil,
 }
 
 print("[DEBUG] 12: state initialized")
@@ -1633,6 +1638,20 @@ local K = (function()
 		end
 		visual.precise = visual.particles and visual.hiddenparticles["Precise Targets"] == true
 		local ranks = result.rbc.beepriorities
+		local af = result.autofarm
+		local legacy = type(src.autofarm) == "table" and src.autofarm.farmsmiley == nil
+		for _,key in ipairs({"prioritytokens","dupedtokens"}) do
+			local list = af[key]
+			if type(list) == "table" then
+				if legacy and af.farmdupedtokens and list.Smiley == true then af.farmsmiley = true end
+				list.Smiley = nil
+			end
+		end
+		-- Before independent planting, this combination could never consume a bean.
+		if type(src.sprouts) == "table" and type(src.sprouts.plantonly) ~= "boolean" and not result.sprouts.enabled then
+			result.sprouts.plant = false
+		end
+
 		if type(src.rbc)~="table" or src.rbc.fieldboosters==nil then
 			for _,key in ipairs({"Field Booster","Blue Field Booster","Red Field Booster"}) do
 				if result.boosters.allowed and result.boosters.allowed[key] then result.rbc.fieldboosters[key]=true end
@@ -2248,6 +2267,8 @@ local K = (function()
 		state.farmEpoch = (state.farmEpoch or 0) + 1
 		state.rotation, state.badge, state.combofield, state.combococonut = nil, nil, nil, nil
 		if state.cancelWalk then state.cancelWalk() end
+		if state.clearAbilityWindows then state.clearAbilityWindows() end
+		if state.closePuffForecast then state.closePuffForecast() end
 		state.fullBag = nil
 		if state.releaseFace then state.releaseFace() end
 		local ok,err = pcall(function()
@@ -5587,7 +5608,14 @@ local Widgets = (function()
 						if sticker then
 							w:icon(sc, d.icon or d.name, 14, y + 11, 24)
 						elseif d.image or d.slot then
-							w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1))
+							if d.background then
+								local tile = w:box(sc, 12, y + 8, 30, 30, 5)
+								tile.BackgroundColor3 = d.background
+								tile.BackgroundTransparency = 0
+								w:Thumbnail(tile, d.image, 2, 2, 26, tostring(d.value or d.name):sub(1,1), d.tint)
+							else
+								w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1), d.tint)
+							end
 						end
 						local x = (sticker or d.image or d.slot) and 56 or 12
 						w:label(sc, d.name, x, y, a - x - (multiple and 34 or 88), command and 30 or step, "ControlLabel")
@@ -7327,9 +7355,10 @@ return function(UI, env, editors, views)
 						local current = h.Get()
 						for i, item in items do
 							local mark = kind == "M" and checked(current, item) or kind == "D" and current == item
-							local image = env.image
+							local icon = o.ItemIcons and o.ItemIcons[item]
+							local image = icon and icon.image or env.image
 								and env.image(o.Field and "field" or o.Planter and "planter" or o.Item and "item" or "option", item)
-							list[i] = { name = (mark and "✓  " or "") .. (o.Labels and o.Labels[item] or tostring(item)), value = item, image = image, slot = o.Item }
+							list[i] = { name = (mark and "✓  " or "") .. (o.Labels and o.Labels[item] or tostring(item)), value = item, image = image, background = icon and icon.background, tint = icon and icon.tint, slot = o.Item }
 						end
 						return list
 					end
@@ -10808,6 +10837,53 @@ local function register(kind, name, uri)
     local id = uri and (uri:match("^rbxassetid://(%d+)$") or uri:match("^https?://www%.roblox%.com/asset/%?id=(%d+)$"))
     if id then manifest[kind.."/"..name] = {id="rbxassetid://"..id} end
 end
+-- BEGIN TOKEN CATALOG
+-- Michael Swarm Collectibles.Visuals, Buffs and EggTypes. Profile keys and
+-- recognition IDs stay stable even when the Studio texture differs.
+local tokenCatalog = {}
+local function token(name, id, category, background, tint, texture)
+    local key = "token/"..name
+    register("token", name, "rbxassetid://"..(texture or id))
+    manifest[key].mask = tint ~= nil
+    tokenCatalog[name] = {
+        name=name, id=id, category=category, priority=category ~= "activation",
+        duped=category == "ability", image=key, background=Color3.fromHex(background),
+        tint=tint and Color3.fromHex(tint), texture=texture or id,
+    }
+end
+token("Blue Boost", "1442863423", "ability", "90ff8e")
+token("Red Boost", "1442859163", "ability", "90ff8e")
+token("Haste", "65867881", "ability", "f0f0f0")
+token("Focus", "1629649299", "ability", "22ff06")
+token("Baby Love", "1472256444", "ability", "8de4f3")
+token("Melody", "253828517", "ability", "f0f0f0", "141414")
+token("Inflate Balloon", "8083436978", "ability", "fafd38", "234bff")
+token("Surprise Party", "8083943936", "ability", "fafd38")
+token("Fuzz Bombs", "4889322534", "ability", "ab8163")
+token("Pollen Haze", "4889470194", "ability", "8bb478")
+token("Target Practice", "8173559749", "ability", "7b3d9f")
+token("Inferno", "4519549299", "ability", "b72a18", "ffdb0c")
+token("Flame Fuel", "4528208186", "ability", "b72a18", "141414")
+token("Summon Frog", "4528414666", "ability", "4fd9a8", "3d6e3f")
+token("Triangulate", "4519523935", "ability", "b7bcc8")
+token("Pollen Mark", "2499540966", "ability", "fafafa")
+token("Honey Mark", "2499514197", "ability", "fafafa")
+token("Mark Surge", "4528379338", "ability", "91959f")
+token("Festive Gift", "1874564120", "ability", "640301", nil, "2652424740")
+token("Tornado", "3582519526", "ability", "9fb1c5")
+token("Snowflake", "6087969886", "resource", "6ef4f0")
+token("Gingerbread Bear", "6077173317", "resource", "6ef4f0")
+token("Sunflower Seed", "1952682401", "resource", "6ef4f0")
+token("Strawberry", "1952679735", "resource", "6ef4f0", nil, "1952740625")
+token("Pineapple", "1952681305", "resource", "6ef4f0", nil, "1952796032")
+token("Blueberry", "1952680613", "resource", "6ef4f0", nil, "2028453802")
+token("Coconut", "1952681863", "resource", "6ef4f0", nil, "3012679515")
+token("Neonberry", "6087992633", "resource", "6ef4f0", nil, "4483267595")
+token("Bitterberry", "6087985073", "resource", "6ef4f0", nil, "4483236276")
+token("Honey", "1952683491", "resource", "dfbb1b", nil, "1472135114")
+token("Link", "1629547638", "link", "ffffff", "111111")
+token("Smiley", "5877939956", "activation", "ffffff", "000000")
+-- END TOKEN CATALOG
 for n,id in fieldImages do register("field",n,id) end
 for n,id in planterImages do register("planter",n,id) end
 -- Standalone images verified in Studio. Client metadata can override these defaults.
@@ -10957,19 +11033,24 @@ end
 local function syncLocalFXTracking()
     return pcall(function()
         local target = require(ReplicatedStorage.LocalFX).ClientRun
-        if cfg.autofarm.trackprecise or cfg.rbc.trackmobs then
+        local tracking = cfg.autofarm.trackprecise or cfg.rbc.trackmobs
+        local wire = tracking or cfg.autofarm.autoxflame or (cfg.puffshrooms and cfg.puffshrooms.predict)
+        if wire then
             if not isfunctionhooked(target) then
                 local original
                 original = hookfunction(target, newcclosure(function(...)
                     local O = { ... }
-                    local owner, effect = O[1], O[2]
-                    if not owner or not effect or not tracked or tokenFilter:LocalFX(owner, effect) then
+                    local effectName, effectData = O[1], O[2]
+                    if effectName and state.observeLocalFX then
+                        state.observeLocalFX(effectName, effectData)
+                    end
+                    if not effectName or not effectData or not tracked or tokenFilter:LocalFX(effectName, effectData) then
                         return original(...)
                     end
                 end))
                 tokenFilter.list[target] = true
-                state.precise = true
             end
+            state.precise = tracking and true or nil
         else
             if isfunctionhooked(target) then
                 restorefunction(target)
@@ -11021,7 +11102,7 @@ end
 ui=Bridge(UI,{store=K,profiles=Profiles,screen=ScreenGui,config=cfg,save=saveConfig,image=image,hive=hive,stats=stats,beeColor=function(name) return faceColors[name] end,
     upgradeText={},upgradeScreen=function() return state.rbc.frame.MainFrame.Box.UpgradeSelectScreen end,
     incomeUpgrades=function() return state.rbc.cogupgrades end,
-    manifest=manifest,tabStickers=tabStickers,format=formatNumber,amulets=amulets,prepareAmulets=prepareAmulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
+    tokenCatalog=tokenCatalog,manifest=manifest,tabStickers=tabStickers,format=formatNumber,amulets=amulets,prepareAmulets=prepareAmulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
 Host(ui,logger)
 		local now = os.clock()
 		local pendingLogs = {}
@@ -12420,7 +12501,7 @@ end
 		tracked.world("clouds", enable or cfg.combat.killwindy or cfg.autofarm.farmclouds or false)
 	end
 	watchDupedTokens = function(enable)
-		tracked.world("dupes", enable or cfg.autoquest.dupedtokens or cfg.autofarm.farmdupedtokens or false)
+		tracked.world("dupes", enable or cfg.autoquest.dupedtokens or cfg.autofarm.farmdupedtokens or cfg.autofarm.farmsmiley or false)
 	end
 
 	watchStations = function(enable)
@@ -51267,6 +51348,8 @@ do
 
 		local function bindCharacter(character)
 			farmState.field = nil
+			if state.clearAbilityWindows then state.clearAbilityWindows() end
+			if state.closePuffForecast then state.closePuffForecast() end
 			connections:Cancel("died")
 			local humanoid = character:WaitForChild("Humanoid", 5)
 			if not humanoid or localPlayer.Character ~= character or not state then return end
@@ -51602,6 +51685,90 @@ do
 			return x >= 22 and 30 or 40
 		end
 		-- END FARM LINEUP
+		-- BEGIN FARM ABILITY WINDOWS
+		do
+			local function precisionSnapshot()
+				local precision = buffs.Precision
+				if not precision then return end
+				local stacks
+				local text = precision.Text and precision.Text.Text
+				if type(text) == "string" then
+					local value = text:match("^%s*[xX]%s*(%d+)")
+					stacks = value and tonumber(value) or nil
+				end
+				local remaining
+				local scale = precision.Percent and precision.Percent.Size and precision.Percent.Size.Y
+					and precision.Percent.Size.Y.Scale
+				if type(scale) == "number" and scale >= 0 and scale <= 1 then remaining = scale * 60 end
+				return {stacks=stacks, remaining=remaining}
+			end
+			function state.precisionSnapshot()
+				return precisionSnapshot()
+			end
+			-- Atlas R6 59355 checks the live Precision tile, not a local countdown.
+			-- The 60 s bar is the client's existing Precision convention (see canUsePreciseMark).
+			function state.precisionNeedsMaintain()
+				local snapshot = precisionSnapshot()
+				if not snapshot or snapshot.stacks ~= 10 or not snapshot.remaining then return true end
+				return snapshot.remaining < 20
+			end
+			function state.clearAbilityWindows()
+				local window = state.ability
+				if not window then return end
+				window.xflameUntil, window.xflameEpoch, window.xflameCharacter = 0, nil, nil
+			end
+			function state.xflameActive()
+				local window, autofarm = state.ability, cfg.autofarm
+				if not window or not autofarm.autoxflame then return false end
+				if os.clock() >= (window.xflameUntil or 0) then
+					window.xflameUntil = 0
+					return false
+				end
+				return window.xflameEpoch == state.farmEpoch and window.xflameCharacter == localPlayer.Character
+			end
+			-- The only accepted source is an explicit ability payload. The authorized
+			-- LocalFX observer forwards it when the environment provides one.
+			function state.applyAbilityPayload(payload)
+				if type(payload) ~= "table" then return end
+				local x = payload["X-Flame"]
+				if type(x) ~= "table" then return end
+				if x.Action == "Use" then
+					local window = state.ability
+					if not window or not cfg.autofarm.autoxflame or not localPlayer.Character then return end
+					window.xflameUntil = os.clock() + 12
+					window.xflameEpoch = state.farmEpoch
+					window.xflameCharacter = localPlayer.Character
+				elseif x.Action == "Remove" then
+					state.clearAbilityWindows()
+				end
+			end
+			function state.observeLocalFX(effectName, effectData)
+				if effectName == "__Batch" and type(effectData) == "table" then
+					for _, entry in ipairs(effectData) do
+						if type(entry) == "table" and type(entry[1]) == "string" then
+							state.observeLocalFX(entry[1], entry[2])
+						end
+					end
+					return
+				end
+				if effectName == "X-Flame" then
+					state.applyAbilityPayload({["X-Flame"]=type(effectData)=="table" and effectData or {}})
+				elseif type(effectData) == "table" and type(effectData["X-Flame"]) == "table" then
+					state.applyAbilityPayload(effectData)
+				end
+				if effectName == "PuffshroomSporeThrow" and state.puffSporeEffect then
+					state.puffSporeEffect(effectData)
+				end
+			end
+			function state.precisionMaintainTarget(opts)
+				if opts.rbc or opts.rbcPrep or opts.precisionPrep or opts.loot then return end
+				if not (cfg.autofarm.farmprecise or cfg.autofarm.farmprecisemark) then return end
+				if not state.precisionNeedsMaintain() then return end
+				if not state.precisionTarget then return end
+				return state.precisionTarget(opts)
+			end
+		end
+		-- END FARM ABILITY WINDOWS
 		-- BEGIN TOKEN INDEX
 		do
 			local buckets, reverse, outside, empty = {}, {}, {}, table.freeze({})
@@ -51755,6 +51922,44 @@ do
 				end
 				if best then return "Flame",best.item end
 			end
+			-- Atlas R6 58988-59148: inside the activation window, stand where the
+			-- largest active flame group is within 15 studs. The live Scorching
+			-- tile still has to be visible and satisfy scorchingscore.
+			function state.xflameTarget(opts)
+				if not state.xflameActive or not state.xflameActive() then return end
+				local af, aura = cfg.autofarm, state.liveScorchingAura(buffs["Scorching Star Aura"])
+				if not aura then return end
+				local score = tonumber(aura.Text and aura.Text:match("%d+") or nil)
+				if af.scorchingscore ~= 0 and (not score or score < af.scorchingscore) then return end
+				local points = {}
+				for key, value in pairs(tracked.fireView()) do
+					local cached = type(value) ~= "number"
+					local item = cached and value or key
+					local pf = not cached and item:FindFirstChild("PF")
+					local size = cached and item.Size or (pf and pf.Size.Keypoints[1].Value)
+					if size and size > 1.4 and allowed(opts,item.Position,true) then
+						table.insert(points,item.Position)
+					end
+				end
+				if #points == 0 then return end
+				local halfX, halfZ = vector.X*0.5, vector.Z*0.5
+				local bestPoint, bestCount, bestDistance
+				for x = position.X-halfX, position.X+halfX, 3 do
+					for z = position.Z-halfZ, position.Z+halfZ, 3 do
+						local count, distance = 0, 0
+						for _, p in ipairs(points) do
+							local dx, dz = p.X-x, p.Z-z
+							local d = dx*dx+dz*dz
+							if d <= 225 then count += 1 distance += d end
+						end
+						if count > 0 and (not bestCount or count > bestCount
+							or count == bestCount and distance < bestDistance) then
+							bestPoint, bestCount, bestDistance = Vector3.new(x,position.Y,z), count, distance
+						end
+					end
+				end
+				if bestPoint then return "X-Flame",{Name=true,Position=bestPoint} end
+			end
 			local function triangle(opts)
 				for item in pairs(tracked.particles("triangulate")) do
 					if allowed(opts,item.Position,true) then return "Triangulate" end
@@ -51831,11 +52036,11 @@ do
 					if best then return name,best end
 				end
 				if ordinary then return nearestDupe(views.tokens,2,"Duped") end
-				if next(views.smiley) and (tokenPriority.autofarm["5877939956"] or tokenPriority.duped["5877939956"]) and smileyReady(views) then
+				if next(views.smiley) and cfg.autofarm.farmsmiley and smileyReady(views) then
 					local kind,item = nearestDupe(views.smiley,cfg.autofarm.smileytime,"Duped Smiley")
 					if kind then return kind,item end
 				end
-				if not buffs.Bear then return nearestDupe(views.bear,10,"Duped Bear") end
+				if (cfg.autofarm.farmdupedtokens or opts.dupedtokensquest) and not buffs.Bear then return nearestDupe(views.bear,10,"Duped Bear") end
 			end
 			function state.dupeTarget(opts,ordinary)
 				return stage(ordinary and "Duped" or "Smiley/Bear",function() return chooseDupe(opts,ordinary) end,opts)
@@ -51876,6 +52081,7 @@ do
 		-- BEGIN FARM SPECIAL
 		do
 			local function eligible(opts,pos)
+				if opts.xflame and opts.range and (opts.origin-pos).magnitude >= opts.range then return false end
 				local field = getFieldAt(pos)
 				if opts.ignorefield then
 					if field then return false end
@@ -52001,6 +52207,18 @@ do
 					return bestPrecise.name,bestPrecise.v
 				end
 			end
+			function state.precisionTarget(opts)
+				state.checkFarmPass()
+				local ok, kind, item = pcall(precise, opts)
+				state.checkFarmPass()
+				if not ok then
+					if kind == "return" then error(kind, 0) end
+					state.targetFailure = "Precision · " .. tostring(kind)
+					return
+				end
+				if kind then state.targetStage = kind end
+				return kind, item
+			end
 
 			-- One monotonic time base for both effects and physical warning disks.
 			function state.showerAge(item, now)
@@ -52125,7 +52343,7 @@ do
 					if kind then return kind,item end
 					if mark then return mark,target end
 					local dupes = cfg.autofarm.farmdupedtokens or opts.dupedtokensquest
-					if dupes then
+					if dupes or cfg.autofarm.farmsmiley then
 						kind,item = state.dupeTarget(opts,false)
 						if kind then return kind,item end
 					end
@@ -52158,17 +52376,26 @@ do
 			end
 			local flameOverride = nil
 			local autofarm = cfg.autofarm
-
-			if autofarm.autoxflame and state.passivesgrid and not (opts.rbc or opts.nowait or opts.avoid or opts.petals
-				or opts.dupedtokens or opts.ignorefield or opts.range or opts.origin) then
-				local range = state.lineupRange(autofarm,state.passivesgrid,buffs["Scorching Star Aura"])
-				if range then
-					opts.origin,opts.range = position,range
-					flameOverride = true
-				end
+			local lineupReady = autofarm.autoxflame and state.passivesgrid
+				and not (opts.rbc or opts.nowait or opts.avoid or opts.petals
+				or opts.dupedtokens or opts.ignorefield or opts.range or opts.origin)
+			local free = not (opts.rbc or opts.rbcPrep or opts.precisionPrep or opts.showerPrep or opts.nowait
+				or opts.avoid or opts.petals or opts.dupedtokens or opts.ignorefield or opts.range or opts.origin
+				or opts.loot)
+			local range = lineupReady and state.lineupRange(autofarm,state.passivesgrid,buffs["Scorching Star Aura"])
+			if range then
+				opts.origin,opts.range,opts.xflame = position,range,true
+				flameOverride = true
 			end
-
-
+			local window = autofarm.autoxflame and state.xflameActive and state.xflameActive()
+			if free and (window or range) then
+				local kind,item = state.precisionMaintainTarget(opts)
+				if kind then return kind,item end
+			end
+			if free and window then
+				local kind,item = state.xflameTarget(opts)
+				if kind then return kind,item end
+			end
 			return state.specialTarget(opts,flameOverride or opts.loot)
 		end
 
@@ -52824,6 +53051,15 @@ do
 
 			if targetKind == "Coconut" then
 				return collectObject(targetObject, "coconuts", 2, true, nil, cfg.detected.fastcoconuttween, nil, nil, interrupt)
+			end
+
+			if targetKind == "X-Flame" then
+				if not state.xflameActive() then return end
+				local epoch = state.farmEpoch
+				walkTo(targetObject.Position, true, 5)
+				state.checkFarmPass()
+				if epoch ~= state.farmEpoch or not state.xflameActive() then return end
+				return true
 			end
 
 			if targetKind == "Precise Convert" then
@@ -56790,6 +57026,129 @@ do
 	end
 end
 
+	-- BEGIN FARM PUFF FORECAST
+	do
+		local PuffForecast = (function()
+			-- World Tracker overlay. No remote, movement or ownership of the underlying feed.
+			-- A source adapter validates its own payload and calls observe(Start, End).
+			return function(tracked, state, clock, subscribe)
+				local members, session = tracked.world("puffs")
+				assert(session, "Puff tracker unavailable")
+				local epoch, pending, connection = state.farmEpoch, {}, nil
+				local closed = false
+				local function close()
+					if closed then return end
+					closed = true
+					if connection then connection:Disconnect() connection = nil end
+					table.clear(pending)
+				end
+				local function length(v)
+					return math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z)
+				end
+				local function sameXZ(a,b)
+					return math.abs(a.X-b.X)<0.01 and math.abs(a.Z-b.Z)<0.01
+				end
+				local function refresh()
+					if closed then return false end
+					if epoch ~= state.farmEpoch or session.feed.snapshot().state ~= "Running" then close() return false end
+					local live, slot = tracked.world("puffs")
+					if slot ~= session then close() return false end
+					members = live
+					local now = clock()
+					for i=#pending,1,-1 do
+						local p = pending[i]
+						if now >= p.expires then
+							table.remove(pending,i)
+							continue
+						end
+						for model in pairs(members) do
+							if model.Parent == slot.root and model:IsA("Model") and slot.order[model]
+								and slot.order[model] > p.serial and sameXZ(model:GetPivot().Position,p.point) then
+								table.remove(pending,i)
+								break
+							end
+						end
+					end
+					return true
+				end
+				local function observe(a,b)
+					if not refresh() then return end
+					local d = length(a-b)
+					if not (d >= 0 and d < math.huge) then return end
+					local source
+					for model in pairs(members) do
+						if model.Parent == session.root and model:IsA("Model")
+							and length(model:GetPivot().Position + Vector3.new(0,5,0)-a) < 0.01 then
+							if source then return end
+							source = model
+						end
+					end
+					if not source then return end
+					for _,p in ipairs(pending) do
+						if p.source == source and sameXZ(p.point,b) then return end
+					end
+					local eta = d^0.7/6+0.2
+					if eta > 30 then return end -- local retention policy, not a game constant
+					local due = clock()+eta
+					if #pending >= 128 then table.remove(pending,1) end
+					table.insert(pending,{point=b,due=due,expires=due+0.75,source=source,serial=session.serial})
+				end
+				connection = subscribe(observe)
+				local function choose(position,actual)
+					if not refresh() then return end
+					if actual and members[actual] and actual.Parent == session.root then return actual end
+					local best,distance
+					for _,p in ipairs(pending) do
+						local d = (p.point.X-position.X)^2+(p.point.Z-position.Z)^2
+						if not distance or d < distance then best,distance = p,d end
+					end
+					if best then return nil,best.point,best.due,best.expires end
+				end
+				return {choose=choose,close=close, running=function() return not closed end}
+			end
+		end)()
+		local function active()
+			return cfg.puffshrooms.predict and (cfg.puffshrooms.enabled
+				or (cfg.autoquest.enabled and cfg.autoquest.puffshrooms))
+		end
+		local function close()
+			if state.puffForecast then state.puffForecast.close() end
+			state.puffForecast, state.puffForecastObserver = nil, nil
+		end
+		function state.closePuffForecast()
+			close()
+		end
+		function state.syncPuffForecast()
+			if not active() then close() return end
+			if state.puffForecast and state.puffForecast.running() then return end
+			close()
+			local _, slot = tracked.world("puffs")
+			if not slot then return end
+			local function subscribe(observe)
+				state.puffForecastObserver = observe
+				return {Disconnect=function()
+					if state.puffForecastObserver == observe then state.puffForecastObserver = nil end
+				end}
+			end
+			state.puffForecast = PuffForecast(tracked,state,os.clock,subscribe)
+		end
+		function state.puffSporeEffect(effectData)
+			if not active() or type(effectData) ~= "table" then return end
+			local a,b = effectData.Start,effectData.End
+			if typeof(a) ~= "Vector3" or typeof(b) ~= "Vector3" then return end
+			state.syncPuffForecast()
+			local observe = state.puffForecastObserver
+			if observe then observe(a,b) end
+		end
+		function state.puffForecastChoose(position,actual)
+			if not active() then close() return end
+			state.syncPuffForecast()
+			local forecast = state.puffForecast
+			if forecast then return forecast.choose(position,actual) end
+		end
+	end
+	-- END FARM PUFF FORECAST
+
 	-- BEGIN PUFF DECISION
 	local findPuffshroom
 	do
@@ -56861,10 +57220,64 @@ end
 	-- END PUFF DECISION
 
 	-- BEGIN PUFF RUN
+	local function followPuffPrediction(quest)
+		if not cfg.puffshrooms.predict or not tracked.puffEnabled(quest) then return end
+		local blessing = buffs.PuffBlessing
+		if not quest and cfg.puffshrooms.maintain and blessing and blessing.Text.Text == "x100"
+			and blessing.Percent.Size.Y.Scale > 0.3 then return end
+		local _, point, due, expires = state.puffForecastChoose(getRootPart().Position)
+		if not point or not expires then return end
+		local field = getFieldAt(point)
+		if not field or not availableFields[field.Name]
+			or (cfg.puffshrooms.blacklistedfields and cfg.puffshrooms.blacklistedfields[field.Name])
+			or state.blockedFarmEvent(field.Name) then return end
+		local epoch, character = state.farmEpoch, localPlayer.Character
+		local function check()
+			if not tracked or not state or not cfg or cfg.autofarm.enabled == false or epoch ~= state.farmEpoch
+				or not cfg.puffshrooms.predict or not tracked.puffEnabled(quest)
+				or character ~= localPlayer.Character then error("return",0) end
+			state.checkFarmPass()
+		end
+		check()
+		if (cfg.convert.convertHoney or cfg.convert.convertHiveBalloon) and shouldConvert(true) then
+			if shouldConvert() then convertHoney() end
+			error("return",0)
+		end
+		logger.log("Puffshroom forecast in", field.Name)
+		setField(field.Name, "Puffshrooms prediction")
+		if getFieldAt(getRootPart().Position) ~= field then goToField() end
+		check()
+		local target = Vector3.new(point.X, getRootPart().Position.Y, point.Z)
+		if distanceTo(target, true) > 5 then
+			walkTo(target, true, 10)
+			check()
+		end
+		local deadline = expires
+		while os.clock() < deadline do
+			if not RunService.Heartbeat:Wait() then return end
+			check()
+			if (cfg.convert.convertHoney or cfg.convert.convertHiveBalloon) and shouldConvert(true) then
+				if shouldConvert() then convertHoney() end
+				check()
+				continue
+			end
+			if cfg.face.shiftlock then input:handleShiftLock(true) end
+			if getFieldAt(getRootPart().Position) ~= field then
+				goToField()
+				check()
+			end
+			if findPuffshroom(quest) then return end
+			reportStatus(3, nil, "Puffshroom forecast")
+		end
+	end
+
 	local function farmPuffshroom(quest)
 		local epoch = state.farmEpoch
 		local puffshroom, puffRarity, puffLevel, data, session = findPuffshroom(quest)
-		if not puffshroom then return end
+		if not puffshroom then
+			if cfg.puffshrooms.predict then followPuffPrediction(quest) end
+			return
+		end
 		local position2, field = data.position, data.field
 		local function check()
 			if not tracked or not state or not cfg or cfg.autofarm.enabled == false or epoch ~= state.farmEpoch or not tracked.puffEnabled(quest)
@@ -57666,9 +58079,23 @@ do
 	end
 	local rank = {["Sage green"]=1, ["Light grey metallic"]=2, ["Medium blue"]=3, Alder=4}
 	local labels = {"Basic", "Rare", "Moon", "Gummy", "Epic+"}
+	function tracked.plantOnly()
+		return cfg.sprouts.plant and cfg.sprouts.plantonly
+	end
+	function tracked.canPlant(hour)
+		local s = cfg.sprouts
+		if not s.plant or not s.amount or s.left < 1 or state.blockedFarmEvent(cfg.autofarm.field1) then return false end
+		local night = hour >= 19 or hour <= 5
+		if s.plantday and night or s.plantnight and not night then return false end
+		for item in pairs(tracked.sproutMembers()) do
+			local field = getFieldAt(item.Position)
+			if field and field.Name == cfg.autofarm.field1 then return false end
+		end
+		return true
+	end
 	function tracked.chooseSprout(previous)
 		local options, session, epoch = cfg.sprouts, feed, state.farmEpoch
-		if not options.enabled or not session then return end
+		if not options.enabled or tracked.plantOnly() or not session then return end
 		local best, bestRank, bestField, bestPosition
 		for item in pairs(tracked.sproutMembers()) do
 			if ignored[item] or item.Parent ~= root then continue end
@@ -57698,16 +58125,18 @@ end
 	local farmSprouts
 
 	farmSprouts = function()
+		local mode, enabled, planting, fieldName = tracked.plantOnly(), cfg.sprouts.enabled, cfg.sprouts.plant, cfg.autofarm.field1
 		local session, epoch = tracked.sproutSession(), state.farmEpoch
 		if not session then return end
 		local function check()
-			if not tracked or not cfg or not cfg.sprouts.enabled or session ~= tracked.sproutSession()
+			if not tracked or not cfg or not (cfg.sprouts.enabled or cfg.sprouts.plant) or session ~= tracked.sproutSession()
+				or mode ~= tracked.plantOnly() or enabled ~= cfg.sprouts.enabled or planting ~= cfg.sprouts.plant or fieldName ~= cfg.autofarm.field1
 				or state.farmEpoch ~= epoch then error("return", 0) end
 		end
 		local sprout, sproutType, sproutField = findSprout()
 		check()
 
-		if not sprout and not (not cfg.sprouts.plant or not cfg.sprouts.amount or not (not not (cfg.sprouts.left > 0) and not state.blockedFarmEvent(cfg.autofarm.field1) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
+		if not sprout and tracked.canPlant(Lighting.ClockTime) then
 			local sproutCount = 0
 
 			for k in pairs(tracked.sproutMembers()) do
@@ -57724,7 +58153,8 @@ end
 				goToField()
 
 				check()
-				if not cfg.sprouts.plant or not cfg.sprouts.amount or cfg.sprouts.left <= 0 or state.blockedFarmEvent(cfg.autofarm.field1) or findSprout() then return end
+				local arrived = getFieldAt(getRootPart().Position)
+				if not arrived or arrived.Name ~= fieldName or not tracked.canPlant(Lighting.ClockTime) or findSprout() then return end
 				if inventory:Use("Magic Bean") then
 					check()
 					local sprouts = cfg.sprouts
@@ -57750,7 +58180,7 @@ end
 						check()
 					end
 
-					if sproutCount < countSprouts() then
+					if enabled and not mode and sproutCount < countSprouts() and findSprout() then
 						farmSprouts()
 					end
 				end
@@ -57811,7 +58241,9 @@ end
 				error("return", 0)
 			end
 
-			if not cfg.sprouts.plant or cfg.autofarm.field1 ~= sproutField.Name or not cfg.sprouts.amount or not (not not (cfg.sprouts.left > 0) and not state.blockedFarmEvent(sproutField.Name) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5))))) then
+			if not cfg.sprouts.collect and not cfg.sprouts.plant then return end
+			if cfg.autofarm.field1 ~= sproutField.Name or not tracked.canPlant(Lighting.ClockTime) then
+				if not cfg.sprouts.collect then return end
 				local now2 = os.clock()
 
 				while os.clock() - now2 < 20 do
@@ -57838,17 +58270,9 @@ end
 						farmStep({ loot = true })
 					end
 
-					if not (not cfg.sprouts.plant or not (not not (cfg.sprouts.left > 0) and not state.blockedFarmEvent(sproutField.Name) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
-						local sproutInField = nil
-
-						for k in pairs(tracked.sproutMembers()) do
-							if getFieldAt(k.Position) == sproutField then
-								sproutInField = true
-							end
-						end
-
+					if tracked.canPlant(Lighting.ClockTime) then
 						check()
-						if not sproutInField and inventory:Use("Magic Bean") then
+						if getFieldAt(getRootPart().Position) == sproutField and inventory:Use("Magic Bean") then
 							check()
 							local sprouts = cfg.sprouts
 							sprouts.left = sprouts.left - 1
@@ -63621,7 +64045,7 @@ end
 					nightMemoryMatch()
 				end
 
-				if cfg.sprouts.enabled then
+				if cfg.sprouts.enabled or cfg.sprouts.plant then
 					farmSprouts()
 				end
 
@@ -65123,7 +65547,7 @@ end
 				nightMemoryMatch()
 			end
 
-			if cfg.sprouts.enabled then
+			if cfg.sprouts.enabled or cfg.sprouts.plant then
 				farmSprouts()
 			end
 
@@ -65338,6 +65762,11 @@ end
 					end
 
 					closePopups()
+					if tracked.plantOnly() and not cfg.rbc.enabled then
+						farmSprouts()
+						task.wait(0.25)
+						return
+					end
 					v127()
 					state.checkFarmPass()
 					v134()
@@ -65357,6 +65786,8 @@ end
 ScreenGui.Destroying:Connect(function()
 		if tracked and tracked.closeWorld then tracked.closeWorld() end
 	if tracked and tracked.closeSprouts then tracked.closeSprouts() end
+	if state.clearAbilityWindows then state.clearAbilityWindows() end
+	if state.closePuffForecast then state.closePuffForecast() end
 	if ui and ui.services then ui.services.destroy() end
 	stopMovement()
 	connections:CancelAll()
@@ -66022,7 +66453,10 @@ do
 				end, "autofarm", "autoscorchingstar")
 
 				farmFolder.AddSlider("Maximum Scorching Score", nil, 0, 250, "autofarm", "scorchingscore", { Left = true })
-				farmFolder.AddSwitch("Auto Line Up X-Flame", nil, "autofarm", "autoxflame")
+				farmFolder.AddSwitch("Auto Line Up X-Flame", function(on)
+					if not on and state.clearAbilityWindows then state.clearAbilityWindows() end
+					state.syncLocalFXTracking()
+				end, "autofarm", "autoxflame", { Tooltip = "The 12 s line-up window opens only when the authorized LocalFX stream delivers an X-Flame Use event." })
 				farmFolder.AddSlider("Minimum Scorching Tokens To Line Up", nil, 0, 29, "autofarm", "xflametokens", { Left = true, Tooltip = "0 keeps X-Flame only. Otherwise require this charge or an active Scorching Star Aura." })
 				farmFolder.AddSwitch("Auto Gummy Star", nil, "autofarm", "autogummystar")
 
@@ -66041,18 +66475,20 @@ do
 					watchDupedTokens(n)
 				end, "autofarm", "farmdupedtokens")
 
-				farmFolder.AddSlider("Smiley Token Wait Duration (secs)", nil, 0, 8, "autofarm", "smileytime", { Left = true })
 				do
-					local gate = farming.AddFolder("Smiley Requirements")
-					gate.AddSwitch("Require Boosts For Smiley", nil, "autofarm", "smileyboosts")
-					gate.AddSwitch("Bear Morph", nil, "autofarm", "smileymorph")
-					gate.AddSwitch("Baby Love", nil, "autofarm", "smileylove")
-					gate.AddSlider("Focus", nil, 0, 10, "autofarm", "smileyfocus")
-					gate.AddSlider("Red Boost", nil, 0, 10, "autofarm", "smileyredboost")
-					gate.AddSlider("Blue Boost", nil, 0, 10, "autofarm", "smileyblueboost")
-					gate.AddSlider("Inspire", nil, 0, 100, "autofarm", "smileyinspire")
-					gate.AddSlider("Duped Tokens In Field", nil, 0, 30, "autofarm", "smileyduped")
-					gate.AddSlider("Marks In Field", nil, 0, 30, "autofarm", "smileymarks")
+					local smile = farmFolder.AddSwitch("Farm Smiley Tokens", watchDupedTokens, "autofarm", "farmsmiley")
+					local child = { ParentSwitch = smile }
+					farmFolder.AddSlider("Smiley Token Wait Duration (secs)", nil, 0, 8, "autofarm", "smileytime", child)
+					local boosts = farmFolder.AddSwitch("Require Boosts For Smiley", nil, "autofarm", "smileyboosts", child)
+					local requirements = { ParentSwitch = boosts }
+					farmFolder.AddSwitch("Bear Morph", nil, "autofarm", "smileymorph", requirements)
+					farmFolder.AddSwitch("Baby Love", nil, "autofarm", "smileylove", requirements)
+					farmFolder.AddSlider("Focus", nil, 0, 10, "autofarm", "smileyfocus", requirements)
+					farmFolder.AddSlider("Red Boost", nil, 0, 10, "autofarm", "smileyredboost", requirements)
+					farmFolder.AddSlider("Blue Boost", nil, 0, 10, "autofarm", "smileyblueboost", requirements)
+					farmFolder.AddSlider("Inspire", nil, 0, 100, "autofarm", "smileyinspire", requirements)
+					farmFolder.AddSlider("Duped Tokens In Field", nil, 0, 30, "autofarm", "smileyduped", requirements)
+					farmFolder.AddSlider("Marks In Field", nil, 0, 30, "autofarm", "smileymarks", requirements)
 				end
 
 				farmFolder.AddSwitch("Farm Fires", function(n)
@@ -66134,54 +66570,14 @@ which bees and get all 3 targets if
 				farmFolder.AddSwitch("Farm Near Position", nil, "autofarm", "farmposenabled")
 				farmFolder.AddDropdown("Field Position", { "Left", "Right", "Center" }, nil, nil, "autofarm", "farmposition")
 
-				local buffIconIds = {
-					["Blue Boost"] = "1442863423",
-					["Red Boost"] = "1442859163",
-					Haste = "65867881",
-					Focus = "1629649299",
-					["Baby Love"] = "1472256444",
-					Melody = "253828517",
-					["Inflate Balloon"] = "8083436978",
-					["Surprise Party"] = "8083943936",
-					["Fuzz Bombs"] = "4889322534",
-					["Pollen Haze"] = "4889470194",
-					["Target Practice"] = "8173559749",
-					Inferno = "4519549299",
-					["Flame Fuel"] = "4528208186",
-					["Summon Frog"] = "4528414666",
-					Triangulate = "4519523935",
-					["Pollen Mark"] = "2499540966",
-					["Honey Mark"] = "2499514197",
-					["Mark Surge"] = "4528379338",
-					["Festive Gift"] = "1874564120",
-					Tornado = "3582519526",
-				}
-
-				local treatIconIds = {
-					Snowflake = "6087969886",
-					["Gingerbread Bear"] = "6077173317",
-					["Sunflower Seed"] = "1952682401",
-					Strawberry = "1952679735",
-					Pineapple = "1952681305",
-					Blueberry = "1952680613",
-					Coconut = "1952681863",
-					Neonberry = "6087992633",
-					Bitterberry = "6087985073",
-					Honey = "1952683491",
-				}
-
-				local combinedIconIds = {}
-
-				for k, iconId in pairs(buffIconIds) do
-					combinedIconIds[k] = iconId
+				local catalog = ui.env.tokenCatalog
+				local buffIconIds, treatIconIds, combinedIconIds, dupedTokenIconIds = {}, {}, {}, {}
+				for name, entry in pairs(catalog) do
+					if entry.priority then combinedIconIds[name] = entry.id end
+					if entry.duped then dupedTokenIconIds[name] = entry.id end
+					if entry.category == "ability" then buffIconIds[name] = entry.id end
+					if entry.category == "resource" then treatIconIds[name] = entry.id end
 				end
-
-				for k, iconId in pairs(treatIconIds) do
-					combinedIconIds[k] = iconId
-				end
-
-				combinedIconIds["Link"] = "1629547638"
-				combinedIconIds["Smiley"] = "5877939956"
 
 				farmFolder.AddDropdown("Priority Tokens", combinedIconIds, true, function(n)
 		n = n or {}
@@ -66190,7 +66586,7 @@ which bees and get all 3 targets if
 					end
 
 					tokenPriority.autofarm["1629547638"] = n["Link"] and true or nil
-					tokenPriority.autofarm["5877939956"] = n["Smiley"] and true or nil
+
 
 					for P, G in pairs(treatIconIds) do
 						if P == "Neonberry" or P == "Bitterberry" then
@@ -66203,17 +66599,15 @@ which bees and get all 3 targets if
 							tokenPriority.sprout[G] = nil
 						end
 					end
-				end, "autofarm", "prioritytokens", { Multiple = true })
+				end, "autofarm", "prioritytokens", { Multiple = true, ItemIcons = catalog })
 
-				local dupedTokenIconIds = table.clone(buffIconIds)
-				dupedTokenIconIds["Smiley"] = "5877939956"
 
 				farmFolder.AddDropdown("Allowed Duped Tokens", dupedTokenIconIds, true, function(n)
 		n = n or {}
 					for H, G in pairs(dupedTokenIconIds) do
 						tokenPriority.duped[G] = n[H] and true or nil
 					end
-				end, "autofarm", "dupedtokens", { Multiple = true })
+				end, "autofarm", "dupedtokens", { Multiple = true, ItemIcons = catalog })
 
 				convertFolder.AddSwitch("Convert Honey", nil, "convert", "convertHoney")
 				convertFolder.AddSlider("Bag Threshold (%)", nil, 1, 100, "convert", "convertHoneyAt")
@@ -66265,21 +66659,26 @@ which bees and get all 3 targets if
 				guidingStarFolder.AddDropdown("Allowed Fields", availableFields, true, nil, "autofarm", "guidingfieldblacklist", { Field = true, Multiple = true, Blacklist = true })
 
 				controls["Farm Sprouts"] = sproutFolder.AddSwitch("Farm Sprouts", function(enabled)
-					tracked.watchSprouts(enabled)
+					tracked.watchSprouts(enabled or cfg.sprouts.plant)
 				end, "sprouts", "enabled")
-				tracked.watchSprouts(cfg.sprouts.enabled)
+				tracked.watchSprouts(cfg.sprouts.enabled or cfg.sprouts.plant)
 
 				sproutFolder.AddDropdown("Allowed Fields", availableFields, true, nil, "sprouts", "fieldsblacklist", { Field = true, Multiple = true, Blacklist = true })
 				sproutFolder.AddDropdown("Sprout Rarity", { "Basic", "Rare", "Moon", "Gummy", "Epic+" }, nil, nil, "sprouts", "rarity3", { Multiple = true, Blacklist = true })
-				sproutFolder.AddSwitch("Auto Plant Sprouts", nil, "sprouts", "plant")
 				sproutFolder.AddSwitch("Collect Tokens", nil, "sprouts", "collect")
-				sproutFolder.AddSwitch("Plant During Day Only", nil, "sprouts", "plantday")
-				sproutFolder.AddSwitch("Plant During Night Only", nil, "sprouts", "plantnight")
+				local plant = sproutFolder.AddSwitch("Auto Plant Sprouts", function(on)
+					tracked.watchSprouts(on or cfg.sprouts.enabled)
+				end, "sprouts", "plant")
+				sproutFolder.AddSwitch("Plant Only (Alt Mode)", nil, "sprouts", "plantonly", {
+					ParentSwitch = plant, Tooltip = "Plant sprouts without farming or collecting their loot.",
+				})
+				sproutFolder.AddSwitch("Plant During Day Only", nil, "sprouts", "plantday", { ParentSwitch = plant })
+				sproutFolder.AddSwitch("Plant During Night Only", nil, "sprouts", "plantnight", { ParentSwitch = plant })
 
 				sproutFolder.AddTextBox("Amount To Plant", function(n)
 					local G = tonumber(n)
 
-					if G and G > 0 then
+					if G and G >= 1 and G < math.huge and G % 1 == 0 then
 						controls["Sprouts Left"].Text = "Amount Left: " .. G
 						cfg.sprouts.amount = G
 						cfg.sprouts.left = G
@@ -66290,7 +66689,7 @@ which bees and get all 3 targets if
 						cfg.sprouts.left = 0
 						saveConfig()
 					end
-				end, cfg.sprouts.amount, true)
+				end, cfg.sprouts.amount, true, { ParentSwitch = plant })
 
 				controls["Sprouts Left"] = sproutFolder.AddLabel("Amount Left: " .. (cfg.sprouts.amount and cfg.sprouts.left or "?"))
 				sproutFolder.Toggle(true, true)
@@ -66422,7 +66821,17 @@ which bees and get all 3 targets if
 
 	Puffshrooms.AddSwitch("Farm Puffshrooms", function(on)
 		tracked.world("puffs", on or (cfg.autoquest.enabled and cfg.autoquest.puffshrooms) or false)
+		if state.syncPuffForecast then state.syncPuffForecast() end
 	end, "puffshrooms", "enabled")
+			Puffshrooms.AddSwitch("Predict Puffshroom Spawns (Experimental)", function(on, _, applying)
+				if on then
+					local ok, result = state.syncLocalFXTracking()
+					if not ok and not applying then
+						ui.Notify("Puffshroom prediction", "LocalFX source unavailable:\n" .. tostring(result))
+					end
+				end
+				if state.syncPuffForecast then state.syncPuffForecast() end
+			end, "puffshrooms", "predict", { Hook = true, Tooltip = "Experimental. Uses LocalFX PuffshroomSporeThrow data and stays inert when no confirmed source is available." })
 
 			Puffshrooms.AddSwitch("High Level Priority", nil, "puffshrooms", "highlvlpriority")
 			Puffshrooms.AddSwitch("Maintain 100x Blessing", nil, "puffshrooms", "maintain")
@@ -66659,6 +67068,7 @@ which bees and get all 3 targets if
 				questSettingsFolder.AddSwitch("Farm Rage Tokens", nil, "autoquest", "ragetokens")
 	questSettingsFolder.AddSwitch("Farm Puffshrooms", function(on)
 		tracked.world("puffs", cfg.puffshrooms.enabled or (on and cfg.autoquest.enabled) or false)
+		if state.syncPuffForecast then state.syncPuffForecast() end
 	end, "autoquest", "puffshrooms")
 				questSettingsFolder.AddSwitch("Farm Blooms", nil, "autoquest", "blooms")
 

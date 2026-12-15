@@ -25,6 +25,7 @@ local folder=Instance.new("Folder",h) folder.Name="Puffshrooms" """)
 print(read("release").split("-- BEGIN FARM WORLD\n")[1].split("-- END FARM WORLD")[0])
 print(lines(24,24), lines(29,31), lines(513,571), lines(969,974))
 print(read("tests/studio/PuffExperiment.luau.in")
-      .replace("-- ADAPTER", read("tests/studio/MichaelPuffs.luau"))
+      .replace("-- ADAPTER", (root / "KartaCore/studio/MichaelSwarm.luau").read_text(encoding="utf-8").replace(
+    "require(script.Parent.PuffForecast)", "(function()\n" + (root / "KartaCore/studio/PuffForecast.luau").read_text(encoding="utf-8") + "\nend)()"))
       .replace("-- GEOMETRY", lines(1141,1148))
       .replace("-- SPAWN", lines(1016,1063)))

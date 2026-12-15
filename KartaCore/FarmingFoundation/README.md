@@ -1,5 +1,7 @@
 # Farming Rework · Phase 1
 
+Актуальный срез Phase 5.4 и пределы подтверждения — в [Farming Matrix](Farming.md), [Controls](Controls.md) и [World](World.md). Разделы ниже сохранены как историческая база Phase 1.
+
 База [main 2386007](https://github.com/JustFt1337/KonturnayaKarta/commit/238600764d41106aa5b108157530b9b1cf880647) после PR #23–25. К — [release](https://github.com/JustFt1337/KonturnayaKarta/blob/238600764d41106aa5b108157530b9b1cf880647/release), blob 2454b55b. A — [Atlas R6](https://github.com/JustFt1337/KonturnayaKarta/blob/238600764d41106aa5b108157530b9b1cf880647/DeobfAttempt/rewrite/atlas_v1.2_rewrite_review_r6.lua.txt), blob bf4ebd3d. Числа в документах относятся к этим версиям. [FEATURE_MATRIX](../../FEATURE_MATRIX.md) описывает более ранний release 267ed738. Сохранилась версия R6, но [аудит областей видимости](../../DeobfAttempt/rewrite/REWRITE_R7_SCOPE_AUDIT.md) требует осторожности с именами и замыканиями.
 
 **Решение** — оставить KartaCore V0.4, KartaUI, применение профилей и Anti-Lag. Первой проверять связку наблюдения Sprouts и выбора поля. В этой ветке нет изменений release, RBC или пользовательских настроек. Сравнение исходников статическое. Исполнялись только независимые проверки CI. Сценарии ниже описывают логические следствия кода и будущие тесты, а не наблюдения в игре.

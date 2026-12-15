@@ -47,6 +47,7 @@ local currentField, currentFieldName, vector, position, setField
 local state, tracked = {farmCore=farmCore}, {guiding={},combococonuts={},planters={},sprinklers={}}
 local cfg = {autofarm={field1="A",fieldinterval=1}, misc={farmmultiplefields=true}, sprouts={enabled=true},
 	planters={},autoquest={},beesmas={},toys={},boosters={},convert={},combat={}}
+local buffs = {}
 local threads, connections = {list={}}, {list={}}
 local RunService = {Heartbeat={Wait=function() coroutine.yield() return 0.1 end}}
 local localPlayer = {Name="me",UserId=7,CharacterRemoving=signal()}
@@ -192,55 +193,99 @@ do
 	local V = vectorCreate
 	local Vector3 = {new=V}
 	local function typeof(v) return type(v)=="vector" and "Vector3" or type(v) end
-	local make=(function()
--- INSERT MICHAEL ADAPTER
-	end)()
-	local fx, step = signal(),signal()
-	local time = 0
+	-- INSERT FARM PUFF FORECAST
+	-- INSERT FARM ABILITY WINDOWS
+	local savedCharacter = localPlayer.Character
+	local abilityCharacter = folder("AbilityCharacter")
+	localPlayer.Character = abilityCharacter
+	cfg.autofarm.autoxflame = true
+	cfg.autofarm.farmprecise, cfg.autofarm.farmprecisemark = true, true
+	now = 0
+	state.farmEpoch = state.farmEpoch or 0
+	state.ability = state.ability or {xflameUntil=0}
+	assert(not state.xflameActive())
+	state.observeLocalFX("X-Flame",{Action="Use"})
+	assert(state.xflameActive())
+	now = 11.99
+	assert(state.xflameActive())
+	now = 12
+	assert(not state.xflameActive())
+	now = 13
+	state.observeLocalFX("__Batch",{{"OtherEffect",{["X-Flame"]={Action="Use"}}}})
+	assert(state.xflameActive())
+	now = 14
+	state.observeLocalFX("X-Flame",{Action="Remove"})
+	assert(not state.xflameActive())
+	now = 15
+	state.observeLocalFX("X-Flame",{Action="Use"})
+	assert(state.xflameActive())
+	localPlayer.Character = folder("Replacement")
+	assert(not state.xflameActive())
+	localPlayer.Character = abilityCharacter
+	state.observeLocalFX("X-Flame",{Action="Use"})
+	changeProfile()
+	assert(not state.xflameActive())
+	localPlayer.Character = savedCharacter
+	cfg.autofarm.autoxflame, cfg.autofarm.farmprecise, cfg.autofarm.farmprecisemark = false, false, false
+	buffs.Precision = {Text={Text="x10"},Percent={Size={Y={Scale=1}}}}
+	assert(not state.precisionNeedsMaintain())
+	buffs.Precision.Percent.Size.Y.Scale = 0.3333333432674408
+	assert(not state.precisionNeedsMaintain())
+	buffs.Precision.Percent.Size.Y.Scale = 0.333333313
+	assert(state.precisionNeedsMaintain())
+	buffs.Precision.Text.Text = "x9"
+	assert(state.precisionNeedsMaintain())
+	buffs.Precision = nil
+	assert(state.precisionNeedsMaintain())
+	cfg.puffshrooms = {enabled=true,predict=true}
+	now = 0
 	workspace.Happenings = folder("Happenings")
 	local root = folder("Puffshrooms")
 	workspace.Happenings.Puffshrooms = root
-	local function spawn(x,generation)
+	local function spawn(x)
 		local model = folder("Puffshroom")
 		function model:IsA(k) return k=="Model" end
 		function model:GetPivot() return {Position=V(x,2,0)} end
-		function model:GetAttribute(k) assert(k=="Generation") return generation end
 		return put(root,model)
 	end
-	local function bind() return make(tracked,state,fx,function() return time end,step) end
-	local source = spawn(0,0)
-	local watcher = bind()
-	local function predict() return watcher.choose(V(0,0,0)) end
-	local function event(x) return {"PuffshroomSporeThrow",{Start=V(0,7,0),End=V(x,7,0)}} end
-	fx:fire("PuffshroomSporeThrow",{Start=V(5,7,0),End=V(1,7,0)})
+	local source = spawn(0)
+	local existing = spawn(3)
+	local function predict(actual) return state.puffForecastChoose(V(0,0,0),actual) end
 	assert(select(2,predict())==nil)
-	fx:fire("__Batch",{event(3),event(100),event(3),{}})
+	state.observeLocalFX("PuffshroomSporeThrow",{Start=V(5,7,0),End=V(1,7,0)})
+	assert(select(2,predict())==nil)
+	state.observeLocalFX("__Batch",{
+		{"PuffshroomSporeThrow",{Start=V(0,7,0),End=V(3,7,0)}},
+		{"PuffshroomSporeThrow",{Start=V(0,7,0),End=V(100,7,0)}},
+		{"PuffshroomSporeThrow",{Start=V(0,7,0),End=V(3,7,0)}},
+		{},
+	})
 	take(root,source)
-	local _,near,due=predict()
-	assert(near.X==3 and math.abs(due-(3^0.7/6+0.5))<1e-5)
-	local wrong=spawn(3,2)
-	assert(watcher.choose(V(0,0,0),wrong)==wrong and select(2,predict())==near)
-	take(root,wrong)
-	time=due
-	local actual=spawn(3,1)
-	step:fire()
+	local _,near,due,expires=predict()
+	assert(near.X==3 and math.abs(due-(now+3^0.7/6+0.2))<1e-5 and math.abs(expires-due-0.75)<1e-5)
+	take(root,existing)
+	assert(select(2,predict()).X==3)
+	local actual=spawn(3)
+	assert(predict(actual)==actual)
 	take(root,actual)
 	local _,far,last=predict()
 	assert(far.X==100)
-	time=last+0.75
-	step:fire()
+	now=last+0.75
 	assert(select(2,predict())==nil)
-	spawn(0,0)
-	fx:fire(table.unpack(event(3)))
+	local retry=spawn(0)
+	state.observeLocalFX("PuffshroomSporeThrow",{Start=V(0,7,0),End=V(3,7,0)})
+	take(root,retry)
+	assert(select(2,predict()).X==3)
 	changeProfile()
-	step:fire()
-	assert(not next(fx.live) and not next(step.live) and select(2,predict())==nil)
-	watcher=bind()
+	assert(state.puffForecast==nil and select(2,predict())==nil)
+	local nextSource=spawn(0)
+	state.observeLocalFX("PuffshroomSporeThrow",{Start=V(0,7,0),End=V(3,7,0)})
+	assert(select(2,predict()).X==3)
 	tracked.world("puffs",false)
-	step:fire()
-	assert(not next(fx.live) and not next(step.live) and not next(root.ChildAdded.live))
-	watcher.close()
-	print("Michael Swarm: batch, real priority, expiry, generation, epoch and shutdown passed")
+	assert(select(2,predict())==nil)
+	state.closePuffForecast()
+	cfg.puffshrooms = nil
+	print("Farming: production precision/X-Flame window and puff forecast passed")
 end
 -- INSERT PARTICLE EVENTS
 tracked.showers,tracked.showerClock,tracked.meteors = {},{},{}
@@ -418,6 +463,26 @@ workspace.ChildAdded:fire(root)
 local first = tracked.sproutSession()
 enable(true)
 assert(first == tracked.sproutSession() and first.snapshot().count == 2)
+do
+	local s=cfg.sprouts
+	s.plant,s.plantonly,s.amount,s.left=true,true,2,2
+	enable(false)
+	assert(first == tracked.sproutSession() and tracked.canPlant(12) and not tracked.chooseSprout())
+	s.plantday=true
+	assert(not tracked.canPlant(5) and tracked.canPlant(6) and not tracked.canPlant(19))
+	s.plantnight=true
+	assert(not tracked.canPlant(12) and not tracked.canPlant(20))
+	s.plantday=false
+	assert(tracked.canPlant(19))
+	x.Position.field=A
+	assert(not tracked.canPlant(19))
+	x.Position.field=B
+	s.left=0
+	assert(not tracked.canPlant(19))
+	enable(true)
+	assert(not tracked.chooseSprout())
+	s.plant,s.plantonly,s.plantnight=false,false,false
+end
 for i=1,5 do
 	for j=1,5 do
 		x.BrickColor.Name, y.BrickColor.Name = colors[i], colors[j]
@@ -580,7 +645,9 @@ task.wait = wait
 print("Farming: occupied slots, identity and partial sprinkler layout passed")
 
 do
-	local buffs, logger = {}, {log=function() end}
+	local logger = {log=function() end}
+	table.clear(buffs)
+	local function getFieldAt(pos) return type(pos)=="table" and (pos.field or A) or A end
 	local steps, loot = 0, 0
 	local function farmStep() steps += 1 end
 	local function farmFor(options) options.checkPuff() loot += 1 end
@@ -670,9 +737,34 @@ do
 	put(root,x)
 	stopDuringWait(function() workspace.Happenings.Puffshrooms = folder("replacement") end)
 	assert(not next(root.ChildAdded.live) and loot == 1)
+	do
+		state.closePuffForecast()
+		local predictionRoot = folder("Puffshrooms")
+		workspace.Happenings.Puffshrooms = predictionRoot
+		tracked.world("puffs")
+		local source = folder("Puffshroom")
+		function source:IsA(k) return k=="Model" end
+		function source:GetPivot() return {Position=vectorCreate(0,2,0)} end
+		put(predictionRoot,source)
+		opts.predict = true
+		state.farmEpoch = state.farmEpoch or 0
+		state.blockedFarmEvent = function() return false end
+		state.observeLocalFX("PuffshroomSporeThrow",
+			{Start=vectorCreate(0,7,0),End=vectorCreate(3,7,0)})
+		take(predictionRoot,source)
+		local co = coroutine.create(farmPuffshroom)
+		run(co)
+		assert(coroutine.status(co)=="suspended")
+		now += 30
+		run(co)
+		assert(coroutine.status(co)=="dead")
+		state.closePuffForecast()
+		opts.predict = false
+	end
 do
 	local tokenPriority = {autofarm={},sprout={},duped={}}
-	local buffNames, buffs = {}, {}
+	local buffNames = {}
+	table.clear(buffs)
 	local buffIconIds, treatIconIds = {Focus="123"}, {Treat="234"}
 	local priority = -- INSERT PRIORITY
 	local reads = 0
@@ -890,6 +982,13 @@ do
 			assert(pickTarget({precisionPrep=true,nowait=true}) == "Precise2")
 			buffs.Precision = nil
 			assert(pickTarget({}) == "Precise2")
+			af.autoxflame = true
+			state.ability = state.ability or {xflameUntil=0}
+			state.observeLocalFX("X-Flame",{Action="Use"})
+			buffs.Precision = {Text={Text="x10"},Percent={Size={Y={Scale=0.333333313}}}}
+			assert(pickTarget({}) == "Precise2")
+			state.clearAbilityWindows()
+			af.autoxflame, buffs.Precision = false, nil
 			state.precise,af.farmprecisemark = nil,false
 			tracked.precise2,tracked.precisegroup = {},{}
 		end
@@ -910,6 +1009,37 @@ do
 		af.comboamount,tracked.comboamount=0,nil
 		tracked.combococonuts[combo]=nil
 		af.farmcombococonuts=false
+		do
+			setField("A","test")
+			af.autoxflame, af.farmprecise, af.farmprecisemark = true, false, false
+			af.scorchingscore = 0
+			state.farmEpoch = state.farmEpoch or 0
+			state.ability = {xflameUntil=0}
+			state.boostsgrid = {Parent={}}
+			local aura = {Visible=true,Text="25",IsA=function() return true end,
+				IsDescendantOf=function(_,g) return g==state.boostsgrid end}
+			buffs["Scorching Star Aura"] = aura
+			tracked.flames = {
+				[point(1,A)]={Position=point(1,A),Size=2},
+				[point(2,A)]={Position=point(2,A),Size=2},
+				[point(3,A)]={Position=point(3,A),Size=2},
+			}
+			state.observeLocalFX("X-Flame",{Action="Use"})
+			local savedRbc = state.rbc
+			state.rbc = {PriorityToken=function() end}
+			assert(select(1,pickTarget({rbc=true})) ~= "X-Flame")
+			assert(select(1,pickTarget({loot=true})) ~= "X-Flame")
+			state.rbc = savedRbc
+			local kind,target = pickTarget({})
+			assert(kind == "X-Flame" and target and target.Position)
+			state.observeLocalFX("X-Flame",{Action="Remove"})
+			assert(not state.xflameActive() and select(1,pickTarget({})) ~= "X-Flame")
+			state.observeLocalFX("X-Flame",{Action="Use"})
+			now += 12
+			assert(not state.xflameActive() and select(1,pickTarget({})) ~= "X-Flame")
+			af.autoxflame = false
+			state.boostsgrid, buffs["Scorching Star Aura"], tracked.flames = nil, nil, {}
+		end
 		print("Differential: 12 routes x 5 cases + RBC, preparation and Bubble passed")
 	end
 	local late = make(2,A)
@@ -974,22 +1104,23 @@ do
 			return setmetatable(point(4,field), {__sub=function(a) return a end})
 		end
 		smile.Position = pos(B)
-		priority({Smiley=true})
+		af.farmsmiley = true
 		af.smileytime = 4
 		assert(not state.dupeTarget({}))
 		now += 5
 		assert(not state.dupeTarget({}))
 		smile.Position = pos(A)
 		assert(state.dupeTarget({}) == "Duped Smiley")
-		priority({})
+		af.farmsmiley = false
+		priority({Smiley=true})
 		assert(not state.dupeTarget({}))
-		local dupedTokenIconIds = {Smiley="5877939956"}
+		local dupedTokenIconIds = {Focus="1629649299"}
 		local allowedDupes = -- INSERT DUPED FILTER
 		allowedDupes({Smiley=true})
-		assert(state.dupeTarget({})=="Duped Smiley")
+		assert(not state.dupeTarget({}))
 		allowedDupes(nil)
 		assert(not state.dupeTarget({}))
-		priority({Smiley=true})
+		af.farmsmiley = true
 		af.smileyboosts,af.smileylove,af.smileymorph = true,true,true
 		assert(not state.dupeTarget({}))
 		buffs.BabyLove,buffs.Bear,buffs.Graph = true,true,{focus={Text="x3"}}
