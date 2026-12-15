@@ -46058,6 +46058,7 @@ do
 			local color = bar and bar.BackgroundColor3
 			if color == Color3.fromRGB(255, 228, 81) then
 				if present then
+					if not text then return false end
 					buffs.Fields[field] = { Text = text, Percent = bar }
 				else
 					buffs.Fields[field] = nil
@@ -46146,14 +46147,16 @@ do
 
 		connections:Add("boosts", state.boostsgrid.ChildAdded:Connect(function(child)
 			if child:FindFirstChild("BG") then
-				if child.BG:FindFirstChild("Icon") and child.BG:FindFirstChild("Text") and child.BG:FindFirstChild("Bar") then
+				if child.BG:FindFirstChild("Icon") then
 					local image = type(child.BG.Icon.Image) == "string" and child.BG.Icon.Image or ""
 					local iconId = string.match(image, "%d+") or ""
 					local buffKey = buffKeys[iconId]
 					local materialKey = materialKeys[iconId]
 					local nectarKey = nectarKeys[iconId]
+					local text = child.BG.Text
+					local bar = child.BG.Bar
 
-					if not (iconId ~= "7052520309" or not string.find(child.BG.Text.Text, "%", 1, true)) then
+					if not (iconId ~= "7052520309" or not text or not string.find(text.Text, "%", 1, true)) then
 						buffs["Tidal Surge"] = true
 					elseif iconId == "5144723635" then
 						buffs.BubbleBloat = child.BG.Bar
@@ -46174,23 +46177,29 @@ do
 						buffs.BabyLove = true
 						buffs.Graph.babylove = child.BG.Text
 					elseif iconId == "8172818074" then
-						buffs.Precision = { Text = child.BG.Text, Percent = child.BG.Bar }
-						buffs.Graph.precision = child.BG.Text
+						if text and bar then
+							buffs.Precision = { Text = text, Percent = bar }
+							buffs.Graph.precision = text
+						end
 					elseif iconId == "15460474729" then
-						buffs.PuffBlessing = { Text = child.BG.Text, Percent = child.BG.Bar }
+						if text and bar then buffs.PuffBlessing = { Text = text, Percent = bar } end
 					elseif iconId == "6299503651" then
-						buffs.NymphBlessing = { Text = child.BG.Text, Percent = child.BG.Bar }
+						if text and bar then buffs.NymphBlessing = { Text = text, Percent = bar } end
 					elseif iconId == "8083443467" then
-						buffs.Balloon = { Text = child.BG.Text, Percent = child.BG.Bar }
-						buffs.Graph.blessing = child.BG.Text
+						if text and bar then
+							buffs.Balloon = { Text = text, Percent = bar }
+							buffs.Graph.blessing = text
+						end
 					elseif iconId == "6077286858" then
-						buffs.ReindeerFetch = { Text = child.BG.Text, Percent = child.BG.Bar }
-						buffs.Graph.reindeerfetch = child.BG.Text
+						if text and bar then
+							buffs.ReindeerFetch = { Text = text, Percent = bar }
+							buffs.Graph.reindeerfetch = text
+						end
 					elseif iconId == "247422112" then
 						buffs.PolarBear = child.BG.Text
 					elseif iconId == "3809516302" or iconId == "3582501342" then
 						buffs.Cloud = child.BG.Bar
-					elseif not (iconId ~= "4097473201" or not string.find(child.BG.Text.Text, ".", 1, true)) then
+					elseif iconId == "4097473201" and (not text or string.find(text.Text, ".", 1, true)) then
 						buffs.Flame = child.BG.Bar
 						buffs.Graph.flameheat = child.BG.Text
 					elseif iconId == "15943639398" then
@@ -46218,14 +46227,16 @@ do
 
 		connections:Add("boosts2", state.boostsgrid.ChildRemoved:Connect(function(child)
 			if child:FindFirstChild("BG") then
-				if child.BG:FindFirstChild("Icon") and child.BG:FindFirstChild("Text") and child.BG:FindFirstChild("Bar") then
+				if child.BG:FindFirstChild("Icon") then
 					local image = type(child.BG.Icon.Image) == "string" and child.BG.Icon.Image or ""
 					local iconId = string.match(image, "%d+") or ""
 					local buffKey = buffKeys[iconId]
 					local materialKey = materialKeys[iconId]
 					local nectarKey = nectarKeys[iconId]
+					local text = child.BG.Text
+					local bar = child.BG.Bar
 
-					if not (iconId ~= "7052520309" or not string.find(child.BG.Text.Text, "%", 1, true)) then
+					if not (iconId ~= "7052520309" or not text or not string.find(text.Text, "%", 1, true)) then
 						buffs["Tidal Surge"] = nil
 					elseif iconId == "5144723635" then
 						buffs.BubbleBloat = nil
@@ -46262,7 +46273,7 @@ do
 						buffs.PolarBear = nil
 					elseif iconId == "3809516302" or iconId == "3582501342" then
 						buffs.Cloud = nil
-					elseif not (iconId ~= "4097473201" or not string.find(child.BG.Text.Text, ".", 1, true)) then
+					elseif iconId == "4097473201" and (not text or string.find(text.Text, ".", 1, true)) then
 						buffs.Flame = nil
 						buffs.Graph.flameheat = nil
 					elseif iconId == "15943639398" then
@@ -46290,14 +46301,16 @@ do
 
 		for _, child in ipairs(state.boostsgrid:GetChildren()) do
 			if child:FindFirstChild("BG") then
-				if child.BG:FindFirstChild("Icon") and child.BG:FindFirstChild("Text") and child.BG:FindFirstChild("Bar") then
+				if child.BG:FindFirstChild("Icon") then
 					local image = type(child.BG.Icon.Image) == "string" and child.BG.Icon.Image or ""
 					local iconId = string.match(image, "%d+") or ""
 					local buffKey = buffKeys[iconId]
 					local materialKey = materialKeys[iconId]
 					local nectarKey = nectarKeys[iconId]
+					local text = child.BG.Text
+					local bar = child.BG.Bar
 
-					if not (iconId ~= "7052520309" or not string.find(child.BG.Text.Text, "%", 1, true)) then
+					if not (iconId ~= "7052520309" or not text or not string.find(text.Text, "%", 1, true)) then
 						buffs["Tidal Surge"] = true
 					elseif iconId == "5144723635" then
 						buffs.BubbleBloat = child.BG.Bar
@@ -46318,23 +46331,29 @@ do
 						buffs.BabyLove = true
 						buffs.Graph.babylove = child.BG.Text
 					elseif iconId == "8172818074" then
-						buffs.Precision = { Text = child.BG.Text, Percent = child.BG.Bar }
-						buffs.Graph.precision = child.BG.Text
+						if text and bar then
+							buffs.Precision = { Text = text, Percent = bar }
+							buffs.Graph.precision = text
+						end
 					elseif iconId == "15460474729" then
-						buffs.PuffBlessing = { Text = child.BG.Text, Percent = child.BG.Bar }
+						if text and bar then buffs.PuffBlessing = { Text = text, Percent = bar } end
 					elseif iconId == "6299503651" then
-						buffs.NymphBlessing = { Text = child.BG.Text, Percent = child.BG.Bar }
+						if text and bar then buffs.NymphBlessing = { Text = text, Percent = bar } end
 					elseif iconId == "8083443467" then
-						buffs.Balloon = { Text = child.BG.Text, Percent = child.BG.Bar }
-						buffs.Graph.blessing = child.BG.Text
+						if text and bar then
+							buffs.Balloon = { Text = text, Percent = bar }
+							buffs.Graph.blessing = text
+						end
 					elseif iconId == "6077286858" then
-						buffs.ReindeerFetch = { Text = child.BG.Text, Percent = child.BG.Bar }
-						buffs.Graph.reindeerfetch = child.BG.Text
+						if text and bar then
+							buffs.ReindeerFetch = { Text = text, Percent = bar }
+							buffs.Graph.reindeerfetch = text
+						end
 					elseif iconId == "247422112" then
 						buffs.PolarBear = child.BG.Text
 					elseif iconId == "3809516302" or iconId == "3582501342" then
 						buffs.Cloud = child.BG.Bar
-					elseif not (iconId ~= "4097473201" or not string.find(child.BG.Text.Text, ".", 1, true)) then
+					elseif iconId == "4097473201" and (not text or string.find(text.Text, ".", 1, true)) then
 						buffs.Flame = child.BG.Bar
 						buffs.Graph.flameheat = child.BG.Text
 					elseif iconId == "15943639398" then

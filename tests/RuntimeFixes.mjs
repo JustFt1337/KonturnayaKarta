@@ -189,7 +189,16 @@ do
 	local initialField = buffChild("rbxassetid://2908769047", "x2", "255,228,81")
 	local initialWind = buffChild("http://www.roblox.com/asset/?id=2908769047", "x3", "231,248,255")
 	local initialNil = buffChild(nil, "x1", "231,248,255")
-	grid.children = { initialBlueUnknown, initialYellowUnknown, initialField, initialWind, initialNil }
+	local initialMaterial = buffChild("rbxassetid://2495936060", nil, nil)
+	initialMaterial.BG.Text, initialMaterial.BG.Bar = nil, nil
+	local initialBuffKey = buffChild("rbxassetid://1442863423", "x2", nil)
+	initialBuffKey.BG.Bar = nil
+	local initialNectar = buffChild("rbxassetid://8137322789", nil, "231,248,255")
+	initialNectar.BG.Text = nil
+	grid.children = {
+		initialBlueUnknown, initialYellowUnknown, initialField, initialWind, initialNil,
+		initialMaterial, initialBuffKey, initialNectar,
+	}
 	local localPlayer = { PlayerGui = { ScreenGui = { GetChildren = function() return { grid } end } } }
 	local connections = { list = {}, Add = function(self, id, connection) self.list[id] = connection end }
 	local Color3 = { fromRGB = function(r, g, b) return r .. "," .. g .. "," .. b end }
@@ -200,6 +209,13 @@ do
 	assert(buffs.Fields["Dandelion Field"] and buffs.Fields["Dandelion Field"].Text == initialField.BG.Text)
 	assert(buffs.Winds["Dandelion Field"] == 3)
 	assert(next(buffs.Fields) and next(buffs.Winds))
+	assert(buffs.Materials.BlueExtract == true, "initial material buff without Text or Bar")
+	assert(buffs.Graph.blueboost == initialBuffKey.BG.Text, "initial graph buff without Bar")
+	assert(buffs.Nectar.Comforting == initialNectar.BG.Bar, "initial nectar buff without Text")
+	grid.ChildRemoved:fire(initialMaterial)
+	grid.ChildRemoved:fire(initialBuffKey)
+	grid.ChildRemoved:fire(initialNectar)
+	assert(buffs.Materials.BlueExtract == nil and buffs.Graph.blueboost == nil and buffs.Nectar.Comforting == nil)
 	grid.ChildRemoved:fire(initialBlueUnknown)
 	grid.ChildRemoved:fire(initialYellowUnknown)
 	assert(buffs.Winds["Dandelion Field"] == 3 and buffs.Fields["Dandelion Field"])
@@ -211,14 +227,15 @@ do
 	grid.ChildAdded:fire(addedWind)
 	local addedNil = buffChild(nil, "x1", "255,228,81")
 	grid.ChildAdded:fire(addedNil)
-	local noBar = buffChild("rbxassetid://2908769405", "x1", "255,228,81")
+	local noBar = buffChild("rbxassetid://2908769124", "x1", "255,228,81")
 	noBar.BG.Bar = nil
 	grid.ChildAdded:fire(noBar)
 	grid.ChildRemoved:fire(noBar)
-	local noText = buffChild("rbxassetid://2908769405", "x1", "255,228,81")
+	local noText = buffChild("rbxassetid://2908769124", "x1", "255,228,81")
 	noText.BG.Text = nil
 	grid.ChildAdded:fire(noText)
 	grid.ChildRemoved:fire(noText)
+	assert(buffs.Fields["Mushroom Field"] == nil, "field buff without Text or Bar is skipped")
 	assert(buffs.Fields["Sunflower Field"] and buffs.Fields["Sunflower Field"].Text == addedField.BG.Text)
 	assert(buffs.Winds["Sunflower Field"] == 5)
 	grid.ChildRemoved:fire(addedUnknown)
@@ -230,6 +247,46 @@ do
 	grid.ChildRemoved:fire(initialField)
 	grid.ChildRemoved:fire(initialWind)
 	assert(buffs.Fields["Dandelion Field"] == nil and buffs.Winds["Dandelion Field"] == nil)
+	local materialOnly = buffChild("rbxassetid://2495936060", nil, nil)
+	materialOnly.BG.Text, materialOnly.BG.Bar = nil, nil
+	grid.ChildAdded:fire(materialOnly)
+	assert(buffs.Materials.BlueExtract == true, "material buff without Text or Bar")
+	grid.ChildRemoved:fire(materialOnly)
+	assert(buffs.Materials.BlueExtract == nil, "material buff removal")
+	local buffKeyOnly = buffChild("rbxassetid://1442863423", "x2", nil)
+	buffKeyOnly.BG.Bar = nil
+	grid.ChildAdded:fire(buffKeyOnly)
+	assert(buffs.Graph.blueboost == buffKeyOnly.BG.Text, "graph buff without Bar")
+	grid.ChildRemoved:fire(buffKeyOnly)
+	assert(buffs.Graph.blueboost == nil, "graph buff removal")
+	local nectarOnly = buffChild("rbxassetid://8137322789", nil, "231,248,255")
+	nectarOnly.BG.Text = nil
+	grid.ChildAdded:fire(nectarOnly)
+	assert(buffs.Nectar.Comforting == nectarOnly.BG.Bar, "nectar buff without Text")
+	grid.ChildRemoved:fire(nectarOnly)
+	assert(buffs.Nectar.Comforting == nil, "nectar buff removal")
+	local simpleOnly = buffChild("rbxassetid://15943639398", nil, nil)
+	simpleOnly.BG.Text, simpleOnly.BG.Bar = nil, nil
+	grid.ChildAdded:fire(simpleOnly)
+	assert(buffs["Sticker Stacker"] == true, "boolean buff without Text or Bar")
+	grid.ChildRemoved:fire(simpleOnly)
+	assert(buffs["Sticker Stacker"] == nil, "boolean buff removal")
+	local tidalOnly = buffChild("rbxassetid://7052520309", "50%", nil)
+	tidalOnly.BG.Bar = nil
+	grid.ChildAdded:fire(tidalOnly)
+	assert(buffs["Tidal Surge"] == true, "text-only Tidal Surge")
+	grid.ChildRemoved:fire(tidalOnly)
+	assert(buffs["Tidal Surge"] == nil, "Tidal Surge removal")
+	local precisionPartial = buffChild("rbxassetid://8172818074", "x5", nil)
+	precisionPartial.BG.Bar = nil
+	grid.ChildAdded:fire(precisionPartial)
+	grid.ChildRemoved:fire(precisionPartial)
+	assert(buffs.Precision == nil, "partial table buff skipped")
+	local precisionFull = buffChild("rbxassetid://8172818074", "x5", "255,228,81")
+	grid.ChildAdded:fire(precisionFull)
+	assert(buffs.Precision and buffs.Precision.Text == precisionFull.BG.Text, "full table buff")
+	grid.ChildRemoved:fire(precisionFull)
+	assert(buffs.Precision == nil, "table buff removal")
 	print("Unknown, normalized and removed buff icons OK")
 end
 
