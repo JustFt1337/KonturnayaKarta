@@ -27,7 +27,7 @@ assert src.index("findMeteor, tokenFilter\n") < src.index("local function syncLo
 assert src.count("local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor, tokenFilter") == 1
 assert "pickBoostedField, tokenFilter" not in src
 assert 'Minimum Time Left To Farm Precise (secs)", nil, 0, 60, "autofarm", "precisemin"' in src
-assert src.count("preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)") == 3
+assert src.count("preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)") == 1
 assert 'local minimum = cfg.rbc.precisemin' in src
 assert "tracked.sprouts" not in src and "state.followfield" not in src
 assert 'connections:Add("movetofinished"' not in src
@@ -39,13 +39,13 @@ assert 'setField(sproutField.Name, "Sprouts")' in src
 assert 'setField(bestCandidate.field, "Boosters")' in src
 
 spec = (root / "tests/Farming.luau").read_text(encoding="utf-8")
-for name in ("LOCAL SERVICES", "FARM WORLD", "PRECISE HOLD", "FARM OVERLAP", "TOKEN SOURCE", "TOKEN INDEX", "FARM ENGINE", "PUFF DECISION", "PUFF RUN", "FARM OWNERS", "FARM FIELD", "FARM PRECISION",
+for name in ("LOCAL SERVICES", "FARM WORLD", "PRECISE HOLD", "FARM OVERLAP", "TOKEN SOURCE", "TOKEN INDEX", "FARM ENGINE", "FARM SPECIAL", "PUFF DECISION", "PUFF RUN", "FARM OWNERS", "FARM FIELD", "FARM PRECISION",
              "FARM SPRINKLERS", "FARM WALK", "SPROUT ADAPTER", "FARM OVERRIDES"):
     marker = "-- INSERT " + name + "\n"
     assert spec.count(marker) == 1
     spec = spec.replace(marker, section(name) + "\n")
 
-assert src.count("return state.commonTarget(opts)") == 12
+assert src.count("return state.commonTarget(opts)") == 1
 assert 'tracked.flames[k] = nil' not in src and "tracked.puffshrooms[" not in src
 for key in ("smileyboosts", "smileymorph", "smileylove", "smileyfocus", "smileyredboost",
             "smileyblueboost", "smileyinspire", "smileymarks", "smileyduped", "precisemarkstand"):

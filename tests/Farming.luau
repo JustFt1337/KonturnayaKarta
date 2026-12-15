@@ -2,7 +2,7 @@
 -- INSERT LOCAL SERVICES
 local cpu = os.clock
 local now, pending = 0, {}
-local os = {clock=function() return now end}
+local os = {time=function() return now end,clock=function() return now end}
 local function run(co, ...)
 	local ok, err = coroutine.resume(co, ...)
 	assert(ok, tostring(err))
@@ -580,6 +580,8 @@ do
 	-- INSERT TOKEN SOURCE
 	-- INSERT TOKEN INDEX
 	-- INSERT FARM ENGINE
+	local function getHumanoid() return human end
+	-- INSERT FARM SPECIAL
 	local pickTarget = function(opts)
 	-- INSERT PICK
 	af.farmmarks,af.farmballoons2 = false,false
@@ -653,6 +655,37 @@ do
 		take(workspace.Particles,bubble)
 		tracked.bubbles[bubble]=nil
 		af.farmbubbles = false
+		tracked.precise,tracked.showers,tracked.showerClock = {},{},{}
+		cfg.detected = {fastshowertween=false}
+		af.farmprecise, af.farmshowers = true,true
+		local mark = folder("Crosshair")
+		mark.Position,mark.BrickColor = point(2,A),{Name="Red"}
+		put(workspace.Particles,mark)
+		tracked.precise[mark] = true
+		local disk = folder("WarningDisk")
+		disk.Position,disk.Parent,disk.Transparency = point(3,A),workspace.Particles,0.2
+		tracked.showers[disk],tracked.showerClock[disk] = now,now
+		same({},nil)
+		assert(pickTarget({}) == "Shower")
+		same({nowait=true},nil)
+		assert(pickTarget({nowait=true}) == "Precise")
+		cfg.detected.fastshowertween = true
+		same({rbc=true},nil)
+		assert(pickTarget({rbc=true}) == "Precise")
+		cfg.detected.fastshowertween = false
+		now += 2
+		assert(pickTarget({}) == "Precise")
+		take(workspace.Particles,mark)
+		tracked.precise[mark]=nil
+		af.farmprecise,af.farmshowers = false,false
+		local combo = {Name=true,Points=5,Position=point(5,A)}
+		tracked.combococonuts[combo]=true
+		af.farmcombococonuts,af.comboamount=true,0
+		same({},nil)
+		same({loot=true,combo=true},nil)
+		assert(pickTarget({})=="Combo Coconut")
+		tracked.combococonuts[combo]=nil
+		af.farmcombococonuts=false
 		print("Differential: 12 routes x 5 cases + RBC, preparation and Bubble passed")
 	end
 	local late = make(2,A)
@@ -783,6 +816,48 @@ do
 	local bucket = tracked.fieldTokens(B,false)
 	assert(reads == 60 and bucket[samples[1]] and not bucket[samples[2]])
 	print("Farming: 60 moved, 60 removed, 60 field resolutions")
+	-- Fixed mock clock inside a run. Include first fill, then move a fixed fraction per pass.
+	for _, n in ipairs({120,1200,4800}) do
+		root = folder("Collectibles")
+		workspace.Collectibles = root
+		local data = {}
+		for i=1,n do
+			local item = make(i,A,123)
+			item.Position.Z = i%12*10+1
+			data[i] = item
+		end
+		tracked.syncTokens()
+		local function count(signal)
+			local n = 0
+			for _ in pairs(signal.live) do n += 1 end
+			return n
+		end
+		assert(count(root.ChildAdded)==1 and count(root.ChildRemoved)==1)
+		for _, percent in ipairs({0,10,100}) do
+			local moved = n*percent/100
+			local function measure(indexed)
+				changeProfile()
+				reads = 0
+				local checksum, duration = 0,0
+				local heap = gcinfo()
+				for pass=1,24 do
+					for i=1,moved do data[i].Position = {X=i,Y=0,Z=(i+pass)%12*10+1} end
+					local field = fields[pass%12+1]
+					local before = cpu()
+					local set = indexed and tracked.fieldTokens(field,false) or tracked.tokens
+					for item in pairs(set) do
+						if indexed or getFieldAt(item.Position)==field then checksum += item.Position.X end
+					end
+					duration += cpu()-before
+				end
+				return checksum,reads,duration*1000,gcinfo()-heap
+			end
+			local a,full,base = measure(false)
+			local b,calls,ms,heap = measure(true)
+			assert(a==b and full==24*n and calls==n+23*moved)
+			print(string.format("Farming: n=%d move=%d%% full=%.2f index=%.2f calls=%d heapDelta=%.1fKB",n,percent,base,ms,calls,heap))
+		end
+	end
 	connections:CancelAll()
 end
 	tracked.closeWorld()
