@@ -2231,6 +2231,8 @@ local K = (function()
 		local before = clone(cfg)
 		local previousName = state.config
 		local previousSeason = K.season
+		state.farmEpoch = (state.farmEpoch or 0) + 1
+		if state.cancelWalk then state.cancelWalk() end
 		local ok,err = pcall(function()
 			K.import(cfg,data.settings)
 			runtimeValues(cfg,{},defaults)
@@ -9699,7 +9701,7 @@ return V
 
 end)()
 -- BEGIN LOCAL SERVICES
-local newLocalServices = (function(Diagnostics)
+local newLocalServices, farmCore = (function(Diagnostics)
 local Registry = (function()
 -- One owner per key. A lease identifies a registration, never just a name.
 local function new()
@@ -10420,9 +10422,61 @@ local function newLocalServices(heartbeat, status, current, clock, recover)
 		end,
 	})
 end
-return newLocalServices
+local Membership = (function()
+-- One source per instance. subscribe(emit) returns a disconnect function.
+-- read() returns a fresh dense array of current identities after subscription.
+-- Source callbacks must be synchronous, non-yielding and ordered. Acquisition
+-- that throws must undo its own partial work. No consumer writes to the set.
+local function new(subscribe, read)
+    local members, count, revision = {}, 0, 0
+    local stale, redundant = 0, 0
+    local lifecycle = Lifecycle.new(function(add)
+        -- Clear last, even if the source cannot disconnect.
+        assert(add("members", function()
+            if count > 0 then revision += 1 end
+            table.clear(members)
+            count = 0
+        end))
+        local disconnect
+        local lease = assert(add("subscription", function()
+            if disconnect then disconnect() end
+        end))
+        local function emit(key, present)
+            if not lease.active() then
+                stale += 1
+                return
+            end
+            assert(key ~= nil and type(present) == "boolean")
+            if (members[key] == true) == present then
+                redundant += 1
+                return
+            end
+            members[key] = present or nil
+            count += (if present then 1 else -1)
+            revision += 1
+        end
+        disconnect = subscribe(emit)
+        assert(type(disconnect) == "function")
+        for _, key in ipairs(read()) do emit(key, true) end
+    end)
+    return table.freeze({
+        start = lifecycle.start, stop = lifecycle.stop, destroy = lifecycle.destroy,
+        snapshot = function()
+            local info = lifecycle.snapshot()
+            info.count, info.revision = count, revision
+            info.stale, info.redundant = stale, redundant
+            info.members = table.freeze(table.clone(members))
+            return table.freeze(info)
+        end,
+    })
+end
+
+return table.freeze({new = new})
+end)()
+return newLocalServices, table.freeze({Lifecycle=Lifecycle, Registry=Registry, Membership=Membership})
 end)(Profiles.Diagnostics)
 -- END LOCAL SERVICES
+state.farmCore = farmCore
 local Host = (function()
 -- App host. All data services come from release, no profile IO in the renderer.
 return function(api, logger)
@@ -11457,7 +11511,7 @@ end
 		slots = {},
 		snowbear = {},
 		sprinklers = {},
-		sprouts = {},
+
 		stickers = {},
 		stumpsnail = {},
 		triangulate = {},
@@ -60230,7 +60284,7 @@ do
 						v164 = 0
 
 						if not (name ~= "Sprout Summoner" or not cfg.sprouts.enabled) then
-							for k in pairs(tracked.sprouts) do
+							for k in pairs(tracked.sproutMembers()) do
 								v164 += 1
 							end
 						end
@@ -60345,7 +60399,7 @@ do
 								v169 = function()
 									local sproutCount = 0
 
-									for k in pairs(tracked.sprouts) do
+									for k in pairs(tracked.sproutMembers()) do
 										sproutCount += 1
 									end
 
@@ -60655,7 +60709,7 @@ do
 							v164 = 0
 
 							if not (name ~= "Sprout Summoner" or not cfg.sprouts.enabled) then
-								for k in pairs(tracked.sprouts) do
+								for k in pairs(tracked.sproutMembers()) do
 									v164 += 1
 								end
 							end
@@ -60768,7 +60822,7 @@ do
 									v169 = function()
 										local sproutCount = 0
 
-										for k in pairs(tracked.sprouts) do
+										for k in pairs(tracked.sproutMembers()) do
 											sproutCount += 1
 										end
 
@@ -62798,46 +62852,132 @@ do
 		end
 	end
 
-	local function findSprout()
-		local v123 = {}
-
-		for k in pairs(tracked.sprouts) do
-			local name = k.BrickColor.Name
-			local field = getFieldAt(k.Position)
-			local sproutType = name == "Sage green" and "Basic" or name == "Light grey metallic" and "Rare" or name == "Medium blue" and "Moon" or name == "Alder" and "Gummy" or "Epic+"
-
-			if not field or not availableFields[field.Name] or field.Name ~= cfg.autofarm.field1 and not (not cfg.sprouts.fieldsblacklist or not cfg.sprouts.fieldsblacklist[field.Name]) then
-				tracked.sprouts[k] = nil
-			elseif not (field.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) then
-				logger.log("Sprout: Cannot farm in Coconut Field: Coconut Crab is alive")
-				tracked.sprouts[k] = nil
-			elseif not (field.Name ~= cfg.autofarm.field1 and not (not cfg.sprouts.rarity3 or not ((sproutType ~= "Basic" or cfg.sprouts.rarity3.Basic) and (sproutType ~= "Rare" or cfg.sprouts.rarity3.Rare) and (sproutType ~= "Moon" or cfg.sprouts.rarity3.Moon) and (sproutType ~= "Gummy" or cfg.sprouts.rarity3.Gummy) and (sproutType ~= "Epic+" or cfg.sprouts.rarity3["Epic+"])))) then
-				if not v123.rarity then
-					v123 = { rarity = sproutType, v = k, field = field }
-				elseif not (sproutType ~= "Rare" or v123.rarity ~= "Basic") then
-					v123 = { rarity = sproutType, v = k, field = field }
-				elseif sproutType ~= "Moon" or not (v123.rarity == "Basic" or v123.rarity == "Rare") then
-					if not (sproutType ~= "Epic" or not (v123.rarity == "Basic" or v123.rarity == "Rare" or v123.rarity == "Moon")) then
-						v123 = { rarity = sproutType, v = k, field = field }
+-- BEGIN SPROUT ADAPTER
+do
+	local core = state.farmCore
+	local root, feed
+	local ignored = setmetatable({}, {__mode="k"})
+	local function unmount()
+		local old = feed
+		feed, root = nil, nil
+		table.clear(ignored)
+		if old then
+			local ok, reason = old.destroy()
+			if not ok then warn("Sprouts", reason) end
+		end
+	end
+	local function mount(folder)
+		if folder == root then return end
+		unmount()
+		if not folder then return end
+		local source
+		source = core.Membership.new(function(emit)
+			local scope = core.Registry.new()
+			local function listen(name, signal, fn)
+				local connection = signal:Connect(fn)
+				assert(scope.add(name, function() connection:Disconnect() end))
+			end
+			local ok, err = pcall(function()
+				listen("added", folder.ChildAdded, function(item)
+					if item.Parent == folder and item.Name == "Sprout" then emit(item, true) end
+				end)
+				listen("removed", folder.ChildRemoved, function(item)
+					if item.Parent ~= folder then
+						if feed == source then ignored[item] = nil end
+						emit(item, false)
 					end
-				else
-					v123 = { rarity = sproutType, v = k, field = field }
-				end
+				end)
+			end)
+			if not ok then scope.close() error(err, 0) end
+			return function()
+				local errors = scope.close()
+				if #errors > 0 then error(errors[1].message, 0) end
+			end
+		end, function()
+			local list = {}
+			for _, item in ipairs(folder:GetChildren()) do
+				if item.Name == "Sprout" then table.insert(list, item) end
+			end
+			return list
+		end)
+		local ok, reason, _, cause = source.start()
+		if not ok then error(cause or reason, 0) end
+		feed, root = source, folder
+	end
+	local owner = core.Lifecycle.new(function(add)
+		local live = assert(add("source", unmount))
+		local function refresh(child)
+			if not live.active() or child.Name ~= "Sprouts" then return end
+			mount(workspace:FindFirstChild("Sprouts"))
+		end
+		local a = workspace.ChildAdded:Connect(refresh)
+		assert(add("added", function() a:Disconnect() end))
+		local b = workspace.ChildRemoved:Connect(refresh)
+		assert(add("removed", function() b:Disconnect() end))
+		mount(workspace:FindFirstChild("Sprouts"))
+	end)
+	function tracked.watchSprouts(enabled)
+		if enabled and owner.snapshot().state == "Running" then
+			mount(workspace:FindFirstChild("Sprouts"))
+			return
+		end
+		local ok, reason, _, cause = (enabled and owner.start or owner.stop)()
+		if not ok then error(cause or reason, 0) end
+	end
+	tracked.closeSprouts = owner.destroy
+	local empty = table.freeze({})
+	function tracked.sproutMembers()
+		return feed and feed.snapshot().members or empty
+	end
+	function tracked.sproutSession() return feed end
+	function tracked.skipSprout(item)
+		if feed and item.Parent == root then ignored[item] = true end
+	end
+	local rank = {["Sage green"]=1, ["Light grey metallic"]=2, ["Medium blue"]=3, Alder=4}
+	local labels = {"Basic", "Rare", "Moon", "Gummy", "Epic+"}
+	function tracked.chooseSprout(previous)
+		local options = cfg.sprouts
+		if not options.enabled or not feed then return end
+		local best, bestRank, bestField, bestPosition
+		for item in pairs(tracked.sproutMembers()) do
+			if ignored[item] or item.Parent ~= root then continue end
+			local pos = item.Position
+			local field = getFieldAt(pos)
+			if not field or not availableFields[field.Name] then continue end
+			local level = rank[item.BrickColor.Name] or 5
+			if field.Name ~= cfg.autofarm.field1 and
+				((options.fieldsblacklist and options.fieldsblacklist[field.Name])
+				or (options.rarity3 and options.rarity3[labels[level]])) then continue end
+			if field.Name == "Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab) then continue end
+			-- Keep the active target on ties. A nearer low rarity cannot displace it.
+			if not best or level > bestRank or (level == bestRank and best ~= previous and
+				(item == previous or field.Name < bestField.Name or
+				(field.Name == bestField.Name and (pos.X < bestPosition.X or
+				(pos.X == bestPosition.X and pos.Z < bestPosition.Z))))) then
+				best, bestRank, bestField, bestPosition = item, level, field, pos
 			end
 		end
-
-		return v123.v, v123.rarity, v123.field
+		if best then return best, labels[bestRank], bestField end
 	end
+end
+-- END SPROUT ADAPTER
+	local findSprout = tracked.chooseSprout
 
 	local farmSprouts
 
 	farmSprouts = function()
+		local session, epoch = tracked.sproutSession(), state.farmEpoch
+		if not session then return end
+		local function check()
+			if not tracked or not cfg or not cfg.sprouts.enabled or session ~= tracked.sproutSession()
+				or state.farmEpoch ~= epoch then error("return", 0) end
+		end
 		local sprout, sproutType, sproutField = findSprout()
 
 		if not sprout and not (not cfg.sprouts.plant or not cfg.sprouts.amount or not (not not (cfg.sprouts.left > 0) and (cfg.autofarm.field1 ~= "Mountain Top Field" or not tracked.mondo) and (cfg.autofarm.field1 ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
 			local sproutCount = 0
 
-			for k in pairs(tracked.sprouts) do
+			for k in pairs(tracked.sproutMembers()) do
 				sproutCount += 1
 			end
 
@@ -62850,7 +62990,10 @@ do
 				setField(cfg.autofarm.field1)
 				goToField()
 
+				check()
+				if not cfg.sprouts.plant or not cfg.sprouts.amount or cfg.sprouts.left <= 0 or findSprout() then return end
 				if inventory:Use("Magic Bean") then
+					check()
 					local sprouts = cfg.sprouts
 					sprouts.left = sprouts.left - 1
 					controls["Sprouts Left"].Text = "Amount Left: " .. cfg.sprouts.left
@@ -62860,7 +63003,7 @@ do
 					local function countSprouts()
 						local sproutTotal = 0
 
-						for k in pairs(tracked.sprouts) do
+						for k in pairs(tracked.sproutMembers()) do
 							sproutTotal += 1
 						end
 
@@ -62871,6 +63014,7 @@ do
 
 					while countSprouts() <= sproutCount and os.clock() - now < 2 do
 						RunService.Heartbeat:Wait()
+						check()
 					end
 
 					if sproutCount < countSprouts() then
@@ -62885,20 +63029,22 @@ do
 			setField(sproutField.Name)
 			local now = os.clock()
 
-			while not (not sprout.Parent or not (os.clock() - now < 300)) do
+			while tracked.sproutMembers()[sprout] and os.clock() - now < 300 do
 				if not RunService.Heartbeat:Wait() then
 					break
 				end
-
+				check()
+				if not tracked.sproutMembers()[sprout] then break end
 				if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
-					local newSprout, newSproutType = findSprout()
-
-					if not (not newSprout or not (newSprout ~= sprout and not ((newSproutType ~= "Rare" or sproutType ~= "Basic") and (newSproutType ~= "Moon" or not (sproutType == "Basic" or sproutType == "Rare")) and (newSproutType ~= "Epic" or not (sproutType == "Basic" or sproutType == "Rare" or sproutType == "Moon"))))) then
-						error("return", 0)
-					end
+					check()
+					local nextSprout, _, nextField = findSprout(sprout)
+					if nextSprout ~= sprout or nextField ~= sproutField then error("return", 0) end
 
 					reportStatus(1, sproutField.Name, "Farming sprout")
 					goToField()
+					check()
+					if not tracked.sproutMembers()[sprout] then break end
+					if findSprout(sprout) ~= sprout then error("return", 0) end
 
 					if sproutField.Name ~= "Mountain Top Field" or not tracked.mondo then
 						if cfg.combat.avoidmobs then
@@ -62924,8 +63070,9 @@ do
 				end
 			end
 
+			check()
 			if os.clock() - now >= 300 then
-				tracked.sprouts[sprout] = nil
+				tracked.skipSprout(sprout)
 				error("return", 0)
 			end
 
@@ -62936,7 +63083,9 @@ do
 					if not RunService.Heartbeat:Wait() then
 						break
 					end
+					check()
 					goToField()
+					check()
 					farmStep({ loot = true })
 				end
 			else
@@ -62946,7 +63095,9 @@ do
 					if not RunService.Heartbeat:Wait() then
 						break
 					end
+					check()
 					goToField()
+					check()
 
 					if cfg.sprouts.collect then
 						farmStep({ loot = true })
@@ -62955,13 +63106,15 @@ do
 					if not (not cfg.sprouts.plant or not (not not (cfg.sprouts.left > 0) and (sproutField.Name ~= "Mountain Top Field" or not tracked.mondo) and (sproutField.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
 						local sproutInField = nil
 
-						for k in pairs(tracked.sprouts) do
+						for k in pairs(tracked.sproutMembers()) do
 							if getFieldAt(k.Position) == sproutField then
 								sproutInField = true
 							end
 						end
 
+						check()
 						if not sproutInField and inventory:Use("Magic Bean") then
+							check()
 							local sprouts = cfg.sprouts
 							sprouts.left = sprouts.left - 1
 							controls["Sprouts Left"].Text = "Amount Left: " .. cfg.sprouts.left
@@ -70608,6 +70761,7 @@ do
 end
 
 ScreenGui.Destroying:Connect(function()
+	if tracked and tracked.closeSprouts then tracked.closeSprouts() end
 	if ui and ui.services then ui.services.destroy() end
 	stopMovement()
 	connections:CancelAll()
@@ -71493,30 +71647,10 @@ which bees and get all 3 targets if
 				guidingStarFolder.AddSwitch("Auto Guiding Star", nil, "autofarm", "autoguidingstar")
 				guidingStarFolder.AddDropdown("Allowed Fields", availableFields, true, nil, "autofarm", "guidingfieldblacklist", { Field = true, Multiple = true, Blacklist = true })
 
-				controls["Farm Sprouts"] = sproutFolder.AddSwitch("Farm Sprouts", function(n)
-					if n and not connections:Get("sprouts") then
-						connections:Add("sprouts", workspace.Sprouts.ChildAdded:Connect(function(G)
-							if G.Name == "Sprout" then
-								tracked.sprouts[G] = true
-							end
-						end))
-
-						connections:Add("sprouts2", workspace.Sprouts.ChildRemoved:Connect(function(G)
-							if G.Name == "Sprout" then
-								tracked.sprouts[G] = nil
-							end
-						end))
-
-						for G, G in ipairs(workspace.Sprouts:GetChildren()) do
-							if G.Name == "Sprout" then
-								tracked.sprouts[G] = true
-							end
-						end
-					elseif not n then
-						connections:Cancel("sprouts")
-						connections:Cancel("sprouts2")
-					end
+				controls["Farm Sprouts"] = sproutFolder.AddSwitch("Farm Sprouts", function(enabled)
+					tracked.watchSprouts(enabled)
 				end, "sprouts", "enabled")
+				tracked.watchSprouts(cfg.sprouts.enabled)
 
 				sproutFolder.AddDropdown("Allowed Fields", availableFields, true, nil, "sprouts", "fieldsblacklist", { Field = true, Multiple = true, Blacklist = true })
 				sproutFolder.AddDropdown("Sprout Rarity", { "Basic", "Rare", "Moon", "Gummy", "Epic+" }, nil, nil, "sprouts", "rarity3", { Multiple = true, Blacklist = true })
