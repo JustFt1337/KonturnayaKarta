@@ -1421,6 +1421,7 @@ local K = (function()
 	local K = { refresh = {}, status = "Loading", ready = false }
 	local uid = tostring(localPlayer.UserId)
 	local defaults, records, paths, limits = {}, {}, {}, {}
+	local appliers = {}
 	local bees = {
 		"Basic", "Bomber", "Brave", "Bumble", "Cool", "Hasty", "Looker", "Rad", "Rascal", "Stubborn",
 		"Bubble", "Bucko", "Commander", "Demo", "Exhausted", "Fire", "Frosty", "Honey", "Rage", "Riley", "Shocked",
@@ -1579,6 +1580,17 @@ local K = (function()
 	}
 	function K.viewOnly(source,key)
 		return paths[source] and viewKeys[paths[source].."."..key]
+	end
+	-- Profile loads replay only registered, changed bindings. Callbacks that exist
+	-- solely for a user gesture (confirmation prompts, preset editors) opt out.
+	function K.onApply(source,key,kind,callback,options)
+		local base = paths[source]
+		if not base or type(callback) ~= "function" then return end
+		if options and options.Apply == false then return end
+		if K.viewOnly(source,key) then return end
+		-- Paths are relative to the cfg values snapshot passed to the apply pass.
+		if base == "cfg" then base = "" elseif base:sub(1,4) == "cfg." then base = base:sub(5) end
+		table.insert(appliers,{source=source,key=key,kind=kind,callback=callback,path=base == "" and key or base.."."..key})
 	end
 	function K.bind(source,key,kind,normalize)
 		local base = records[source]
@@ -1753,6 +1765,14 @@ local K = (function()
 		for k in pairs(b) do if a[k] == nil then return false end end
 		return true
 	end
+	local function atPath(root,path)
+		local current = root
+		for part in path:gmatch("[^.]+") do
+			if type(current) ~= "table" then return nil end
+			current = current[part]
+		end
+		return current
+	end
 	local function write(file,data)
 		local raw = encode(data)
 		check(file,raw)
@@ -1854,18 +1874,7 @@ local K = (function()
 		end
 		return out
 	end
-	local function init()
-		for _,area in ipairs({"","configs","accounts","cache","timers","backups"}) do
-			local dir = area == "" and path() or path(area)
-			if not isfolder(dir) then makefolder(dir) end
-			assert(isfolder(dir),"Cannot create "..dir)
-		end
-		K.prefs = get(settings)
-		if not isfile(settings) then write(settings,K.prefs) end
-		K.account = get(account)
-		if not isfile(account) then write(account,K.account) end
-		local name = K.account.profile
-		if not valid(name) then name = "Preset 1" end
+	local function ensureProfile(name)
 		if not isfile(profile(name)) and not isfile(backup(profile(name),1)) then
 			name = "Preset 1"
 			if not isfile(profile(name)) then
@@ -1877,11 +1886,97 @@ local K = (function()
 				if not isfile(profile(name)) then K.create(name,defaults) end
 			end
 		end
-		K.input = load(name)
-		K.import(cfg,K.input)
-		state.config = name
+		return name
+	end
+	local function recoverProfile(name)
+		local tried = { [name] = true }
+		local candidates = {}
+		if name ~= "Preset 1" then table.insert(candidates, "Preset 1") end
+		for _, candidate in ipairs(names("configs")) do
+			if not tried[candidate] then
+				tried[candidate] = true
+				table.insert(candidates, candidate)
+			end
+		end
+		for _, candidate in ipairs(candidates) do
+			local ok, data = pcall(load, candidate)
+			if ok then
+				warn("KartaConfig", "Profile "..tostring(name).." could not be loaded; using "..candidate)
+				return candidate, data
+			end
+		end
+		local recovery, i = "Recovered", 1
+		while isfile(profile(recovery)) do
+			i += 1
+			recovery = "Recovered "..i
+		end
+		local created = pcall(K.create, recovery, defaults)
+		if created then
+			local ok, data = pcall(load, recovery)
+			if ok then
+				warn("KartaConfig", "Profile "..tostring(name).." could not be loaded; created "..recovery)
+				return recovery, data
+			end
+		end
+		warn("KartaConfig", "Profile "..tostring(name).." could not be loaded; using defaults")
+		return nil, clone(defaults)
+	end
+	local function init()
+		for _,area in ipairs({"","configs","accounts","cache","timers","backups"}) do
+			local dir = area == "" and path() or path(area)
+			if not isfolder(dir) then makefolder(dir) end
+			assert(isfolder(dir),"Cannot create "..dir)
+		end
+		K.prefs = get(settings)
+		if not isfile(settings) then write(settings,K.prefs) end
+		K.account = get(account)
+		if not isfile(account) then write(account,K.account) end
+		local autoload = K.account.autoload ~= false
+		local name = autoload and K.account.profile or nil
+		if not valid(name) then name = "Preset 1" end
+		name = ensureProfile(name)
+		local loaded, input = pcall(load, name)
+		if not loaded then
+			local reason = input
+			name, input = recoverProfile(name)
+			K.recovered = true
+			warn("KartaConfig", reason)
+			if name then
+				local data = clone(K.account)
+				data.profile = name
+				if data.autoload == nil then data.autoload = true end
+				local ok, err = pcall(write, account, data)
+				if ok then K.account = data else warn("KartaConfig", err) end
+				if K.notify then K.notify("KartaConfig", "Recovered profile: "..name) end
+			elseif K.notify then
+				K.notify("KartaConfig", "Profile recovery failed. Using default settings.")
+			end
+		end
+		if name then
+			local imported, importError = pcall(K.import, cfg, input)
+			if imported then
+				K.input = input
+				state.config = name
+			else
+				warn("KartaConfig", "Profile could not be applied; using defaults: "..tostring(importError))
+				pcall(K.import, cfg, defaults)
+				K.input = defaults
+				state.config = nil
+				name = nil
+			end
+		else
+			K.input = input
+			state.config = nil
+		end
+		if autoload and name and K.account.profile ~= name then
+			local data = clone(K.account)
+			data.profile = name
+			if data.autoload == nil then data.autoload = true end
+			local ok, err = pcall(write, account, data)
+			if ok then K.account = data else warn("KartaConfig", err) end
+		end
 		local data = get(progress)
-		if data.profile == name then
+		if name and data.profile == name then
 			runtimeValues(cfg,data,defaults)
 			if data.amount ~= cfg.sprouts.amount or not finite(cfg.sprouts.left) then cfg.sprouts.left = cfg.sprouts.amount or 0 end
 		else cfg.sprouts.left = cfg.sprouts.amount or 0 end
@@ -1891,10 +1986,10 @@ local K = (function()
 		K.legacy = names("legacy")
 		K.oldLocal = isfile(path("old","cache")) or isfile(path("old","planters"))
 		K.prompt = (#K.legacy > 0 or K.oldLocal) and not K.prefs.atlasHandled
-		if not K.failed then status("Saved") end
+		if not K.failed then status(K.recovered and "Recovered" or "Saved") end
 	end
 	function K.start(notify)
-		K.notify,K.prefs,K.account,K.timers,K.legacy = notify,{},{},{},{}
+		K.notify,K.prefs,K.account,K.timers,K.legacy,K.recovered = notify,{},{},{},{},nil
 		local ok,err = pcall(init)
 		Profiles.record("Startup",state.config or "Session",not ok and "Cannot load settings" or nil)
 		if not ok then report(err) end
@@ -1961,9 +2056,28 @@ local K = (function()
 	local function bind(name)
 		if name then load(name) end
 		local data = clone(K.account)
-		data.profile = name
+		if name then
+			data.profile = name
+			data.autoload = true
+		else
+			-- Keep the last selection for the picker, but do not load it on start.
+			data.autoload = false
+		end
 		write(account,data)
 		K.account = data
+	end
+	-- Loading a profile remembers it for the next launch. An explicit
+	-- "Disable autoload" choice is preserved until the user changes it.
+	local function remember(name)
+		if type(K.account) ~= "table" then return false, "Account settings unavailable" end
+		if K.account.profile == name and K.account.autoload ~= nil then return true end
+		local data = clone(K.account)
+		data.profile = name
+		if data.autoload == nil then data.autoload = true end
+		local ok,err = pcall(write,account,data)
+		if not ok then return false, err end
+		K.account = data
+		return true
 	end
 	local function remap(old,new)
 		local changes = {}
@@ -2011,30 +2125,82 @@ local K = (function()
 		local stored = K.snapshot(unpackProfile(decode(readfile(file))))
 		return Profiles.diff(registry, K.current(), stored, nil, defaults)
 	end
+	local function applyChanges(previous)
+		local jobs = {}
+		for index, entry in ipairs(appliers) do
+			local old = atPath(previous, entry.path)
+			local new = entry.source[entry.key]
+			if not equivalent(old, new) then
+				local phase = 2
+				if entry.kind == "T" then phase = new and 3 or 1 end
+				table.insert(jobs, { phase = phase, order = index, entry = entry, old = old, new = new })
+			end
+		end
+		table.sort(jobs, function(a, b)
+			if a.phase ~= b.phase then return a.phase < b.phase end
+			return a.order < b.order
+		end)
+		for _, job in ipairs(jobs) do
+			local entry, new, old = job.entry, job.new, job.old
+			if entry.kind == "S" then
+				if old and old ~= new then entry.callback(new, old, true) end
+			else
+				entry.callback(new, old, true)
+			end
+		end
+	end
+	local function applyProfile(previous)
+		for _, fn in ipairs(K.refresh) do fn(previous) end
+		applyChanges(previous)
+		if K.sync then K.sync() end
+	end
 	function K.switch(name,mode)
 		K.flush()
 		local src = mode == "reset" and defaults or load(name,mode == "restore")
 		local data = pack(src)
-		if mode == "restore" then
-			local file = profile(name)
-			if isfile(file) and not pcall(check,file,readfile(file)) then
-				local ok,current = pcall(decode,readfile(file))
-				assert(not ok or current.version == nil or current.version == 1,"Unsupported profile version")
-				verified(file,encode(data))
-			else write(file,data) end
-		elseif mode then write(profile(name),data) end
 		local before = clone(cfg)
-		K.import(cfg,data.settings)
-		runtimeValues(cfg,{},defaults)
-		cfg.sprouts.left = cfg.sprouts.amount or 0
-		state.config = name
-		if K.season then
-			K.season = clone(data.settings)
-			for _,key in ipairs({"beebear","gummybear","stickbug","xmas"}) do cfg.autoquest[key] = false end
-			table.clear(cfg.beesmas)
+		local previousName = state.config
+		local previousSeason = K.season
+		local ok,err = pcall(function()
+			K.import(cfg,data.settings)
+			runtimeValues(cfg,{},defaults)
+			cfg.sprouts.left = cfg.sprouts.amount or 0
+			if cfg.vars.movement == "Tween" then
+				cfg.vars.cannon = false
+				cfg.vars.jumpshortcuts = false
+			end
+			state.config = name
+			if K.season then
+				K.season = clone(data.settings)
+				for _,key in ipairs({"beebear","gummybear","stickbug","xmas"}) do cfg.autoquest[key] = false end
+				table.clear(cfg.beesmas)
+			end
+			applyProfile(before)
+			if mode == "restore" then
+				local file = profile(name)
+				if isfile(file) and not pcall(check,file,readfile(file)) then
+					local okCurrent,current = pcall(decode,readfile(file))
+					assert(not okCurrent or current.version == nil or current.version == 1,"Unsupported profile version")
+					verified(file,encode(data))
+				else write(file,data) end
+			elseif mode then write(profile(name),data) end
+		end)
+		if not ok then
+			-- Undo both the settings and the module side effects before surfacing the error.
+			local failed = clone(cfg)
+			apply(cfg,before)
+			state.config = previousName
+			K.season = previousSeason
+			local rolled, rollbackError = pcall(applyProfile, failed)
+			if not rolled then
+				warn("KartaConfig rollback", rollbackError)
+				if K.notify then K.notify("KartaConfig", "Rollback failed: " .. tostring(rollbackError)) end
+			end
+			status("Load failed")
+			error(err, 0)
 		end
-		for _,fn in ipairs(K.refresh) do fn(before) end
-		if K.sync then K.sync() end
+		local remembered, rememberError = remember(name)
+		if not remembered then warn("KartaConfig", rememberError) end
 		saveProgress()
 		status("Saved")
 	end
@@ -2062,7 +2228,7 @@ local K = (function()
 				if last == name..".json" then chosen = name end
 			else failed += 1 warn(err) end
 		end
-		if chosen and not K.account.profile then bind(chosen) end
+		if chosen and not K.account.profile then remember(chosen) end
 		local function transfer(suffix,file,validate)
 			local old = path("old",suffix)
 			if isfile(old) and not isfile(file) then
@@ -2139,6 +2305,7 @@ local K = (function()
 		if state.config and not K.failed then K.queue("profile") end
 	end
 	K.bindAccount = bind
+	K.disableAutoload = function() bind(nil) end
 	K.list = function() return names("configs") end
 	K.parse = function(text)
 		local src = unpackProfile(decode(text))
@@ -6937,6 +7104,9 @@ return function(UI, env, editors, views)
 						cb(v,v)
 					end)
 				end
+				if bound and cb and env.store and env.store.onApply then
+					env.store.onApply(source,key,kind,cb,o)
+				end
 				function h.SetTitle(s)
 					if d.name == s then
 						return
@@ -10244,6 +10414,31 @@ local function players(h)
     local a=service.PlayerAdded:Connect(function(p) h.Add(p.Name) end)
     local b=service.PlayerRemoving:Connect(function(p) h.Remove(p.Name) end)
     return function() a:Disconnect() b:Disconnect() end
+end
+local function syncLocalFXTracking()
+    return pcall(function()
+        local target = require(ReplicatedStorage.LocalFX).ClientRun
+        if cfg.autofarm.trackprecise or cfg.rbc.trackmobs then
+            if not isfunctionhooked(target) then
+                local original
+                original = hookfunction(target, newcclosure(function(...)
+                    local O = { ... }
+                    local owner, effect = O[1], O[2]
+                    if not owner or not effect or not tracked or tokenFilter:LocalFX(owner, effect) then
+                        return original(...)
+                    end
+                end))
+                tokenFilter.list[target] = true
+                state.precise = true
+            end
+        else
+            if isfunctionhooked(target) then
+                restorefunction(target)
+                tokenFilter.list[target] = nil
+            end
+            state.precise = nil
+        end
+    end)
 end
 local function guard(options,init)
 					if options and options.Tween and cfg.vars.movement == "Walk" then
@@ -70385,30 +70580,11 @@ do
 					watchStations(n)
 				end, "autofarm", "farmprecisemark")
 
-				farmFolder.AddSwitch("Track Precise", function(n)
-					if n then
-						local n, q = pcall(function()
-							local P = require(ReplicatedStorage.LocalFX).ClientRun
-
-							if not isfunctionhooked(P) then
-								local u
-
-								u = hookfunction(P, newcclosure(function(...)
-									local O = { ... }
-									local o, Z = O[1], O[2]
-									if not o or not Z or not tracked or tokenFilter:LocalFX(o, Z) then
-										return u(...)
-									end
-								end))
-
-								tokenFilter.list[P] = true
-								state.precise = true
-							end
-						end)
-
-						if not n then
-							ui.Notify("Track Precise", "Failed to hook function:\n" .. tostring(q))
-						end
+				farmFolder.AddSwitch("Track Precise", function(_, _, applying)
+					local ok, result = syncLocalFXTracking()
+					if not ok then
+						if applying then error(result, 0) end
+						ui.Notify("Track Precise", "Failed to hook function:\n" .. tostring(result))
 					end
 				end, "autofarm", "trackprecise", {
 					Hook = true,
@@ -70810,7 +70986,6 @@ which bees and get all 3 targets if
 				local antFolder = combat.AddFolder("Ant Challenge", true)
 				local snailFolder = combat.AddFolder("Stump Snail", true)
 				local commandoFolder = combat.AddFolder("Commando Chick", true)
-				local combat2 = cfg.combat
 				controls["Auto Demon Mask"] = Combat.AddSwitch("Auto Demon Mask", nil, "combat", "demonmask", { Tween = true, Tooltip = "Default mask is located in\nconvert settings" })
 
 				Combat.AddDropdown("Demon Mask Whitelist", {
@@ -70907,16 +71082,13 @@ which bees and get all 3 targets if
 				local crabMethodDropdown = nil
 
 				crabMethodDropdown = crabFolder.AddDropdown("Kill Method", { "Walk", "Tween" }, nil, function(n)
-					if n == "Tween" and cfg.vars.movement == "Walk" then
+					if n == "Tween" and cfg.vars.movement == "Walk" and crabMethodDropdown then
 						ui.Notify("Coconut Crab", "Tween kill method requires\ntween movement")
 						crabMethodDropdown.Set("Walk")
-					else
-						combat2.crabmethod = n
-						saveConfig()
 					end
-				end)
+				end, "combat", "crabmethod")
 
-				crabMethodDropdown.Set(combat2.crabmethod)
+				crabMethodDropdown.Set(cfg.combat.crabmethod)
 				crabFolder.AddSwitch("Auto Oil", nil, "combat", "craboil")
 				mondoFolder.AddSwitch("Auto Kill Mondo Chick", nil, "combat", "killmondochick")
 				mondoFolder.AddSwitch("Collect Mondo Chick Loot", nil, "combat", "lootmondo")
@@ -71260,7 +71432,7 @@ which bees and get all 3 targets if
 
 						applyingPreset = nil
 					end
-				end, nectar, "preset", { Width = 250 })
+				end, nectar, "preset", { Width = 250, Apply = false })
 
 				controls["Allowed Planters"] = Nectar.AddDropdown("Allowed Planters", planterNames, nil, nil, nectar, "allowedplanters", { Planter = true, Multiple = true, Width = 250 })
 				Nectar.AddDropdown("Allowed Fields", availableFields, true, nil, nectar, "blacklistedfields", { Field = true, Multiple = true, Blacklist = true, Width = 250 })
@@ -71278,19 +71450,19 @@ which bees and get all 3 targets if
 						if not (not presetReady or applyingPreset) then
 							Preset.Set("Custom")
 						end
-					end, nectar, string.lower(nectarName))
+					end, nectar, string.lower(nectarName), { Apply = false })
 
 					nectarControls[nectarName .. "p"] = Nectar.AddSlider("Priority", function()
 						if not (not presetReady or applyingPreset) then
 							Preset.Set("Custom")
 						end
-					end, 1, 5, nectar, string.lower(nectarName) .. "p", { Left = true })
+					end, 1, 5, nectar, string.lower(nectarName) .. "p", { Left = true, Apply = false })
 
 					nectarControls[nectarName .. "min"] = Nectar.AddSlider("Minimum (hours)", function()
 						if not (not presetReady or applyingPreset) then
 							Preset.Set("Custom")
 						end
-					end, 1, 24, nectar, string.lower(nectarName) .. "min2", { Left = true })
+					end, 1, 24, nectar, string.lower(nectarName) .. "min2", { Left = true, Apply = false })
 				end
 
 				presetReady = true
@@ -71995,7 +72167,8 @@ which bees and get all 3 targets if
 				"Festive Wreath",
 			}, 120, "BQs To Delete")
 
-			dapperShopFolder.AddSwitch("Show Real Potential", function(enabled)
+			dapperShopFolder.AddSwitch("Show Real Potential", function(enabled, _, applying)
+				local ok, result = pcall(function()
 				if not enabled then
 					local updateAppearance = require(ReplicatedStorage.Gui.BeequipMenus.BeequipRow).UpdateAppearance
 
@@ -72023,7 +72196,6 @@ which bees and get all 3 targets if
 						state.box = nil
 					end
 				else
-					local ok, result = pcall(function()
 						local updateAppearance = require(ReplicatedStorage.Gui.BeequipMenus.BeequipRow).UpdateAppearance
 
 						if not isfunctionhooked(updateAppearance) then
@@ -72068,11 +72240,11 @@ which bees and get all 3 targets if
 
 							tokenFilter.list[description] = true
 						end
-					end)
-
-					if not ok then
-						ui.Notify("Show Real Potential", "Failed to hook function:\n" .. tostring(result))
 					end
+				end)
+				if not ok then
+					if applying then error(result, 0) end
+					ui.Notify("Show Real Potential", "Failed to hook function:\n" .. tostring(result))
 				end
 			end, "misc", "realpot", { Hook = true })
 
@@ -72379,30 +72551,11 @@ which bees and get all 3 targets if
 				rbcFolder.AddSwitch("Kill Gold Cogmowers", nil, "rbc", "goldcogmowers")
 				rbcFolder.AddDropdown("Golden Cogmower windows", {"Early","Middle","Late"}, nil, nil, "rbc", "goldwindows", {Multiple=true, Labels={Early="Early (3, 4, 6)", Middle="Middle (12, 13, 14, 16)", Late="Late (21–24)"}, Tooltip="Only pursue a detected spawn. Early 3/4/6, middle 12/13/14/16, late 21–24."})
 
-				rbcFolder.AddSwitch("Track Mobs", function(n)
-					if n then
-						local n, q = pcall(function()
-							local y = require(ReplicatedStorage.LocalFX).ClientRun
-
-							if not isfunctionhooked(y) then
-								local P
-
-								P = hookfunction(y, newcclosure(function(...)
-									local l = { ... }
-									local u, o = l[1], l[2]
-									if not u or not o or not tracked or tokenFilter:LocalFX(u, o) then
-										return P(...)
-									end
-								end))
-
-								tokenFilter.list[y] = true
-								state.precise = true
-							end
-						end)
-
-						if not n then
-							ui.Notify("Track Mobs", "Failed to hook function:\n" .. tostring(q))
-						end
+				rbcFolder.AddSwitch("Track Mobs", function(_, _, applying)
+					local ok, result = syncLocalFXTracking()
+					if not ok then
+						if applying then error(result, 0) end
+						ui.Notify("Track Mobs", "Failed to hook function:\n" .. tostring(result))
 					end
 				end, "rbc", "trackmobs", {
 					Hook = true,
@@ -72764,7 +72917,7 @@ which bees and get all 3 targets if
 					for _,n in ipairs(shown) do dropdown.Add(n) end
 					selected = name or state.config
 					dropdown.Set(selected or "")
-					accountLabel.Text = "Autoload · "..(K.account.profile or "Off")
+					accountLabel.Text = "Autoload · "..((K.account.autoload ~= false and K.account.profile) or "Off")
 				end
 				local function run(fn, title)
 					local name = selected or "Session"
@@ -72793,14 +72946,15 @@ which bees and get all 3 targets if
 				end)
 				action("Load",function()
 					K.switch(selected)
-					return "Loaded "..selected..". Restart manually to reinitialize running features."
+					refresh(selected)
+					return "Loaded "..selected
 				end)
 				action("Save active",function()
 					K.flush(true)
 					return "Saved "..state.config
 				end)
 				action("Autoload selected",function() K.bindAccount(selected) refresh(selected) end)
-				action("Disable autoload",function() K.bindAccount(nil) refresh(selected) end)
+				action("Disable autoload",function() K.disableAutoload() refresh(selected) end)
 				Settings.Group("New profile")
 				Settings.AddTextBox("Profile name",function(n) proposed = n end,nil,true,{Size=200})
 				local function create(src,name)
@@ -72826,8 +72980,8 @@ which bees and get all 3 targets if
 					assert(setclipboard(K.export(selected)) ~= false,"Clipboard unavailable")
 					return "Copied profile to clipboard"
 				end)
-				action("Restore backup",function() K.switch(selected,"restore") end,true)
-				action("Reset to defaults",function() K.switch(selected,"reset") end,true)
+				action("Restore backup",function() K.switch(selected,"restore") refresh(selected) end,true)
+				action("Reset to defaults",function() K.switch(selected,"reset") refresh(selected) end,true)
 				action("Delete selected",function() K.delete(selected) refresh(state.config) end,true)
 				if #K.legacy > 0 or K.oldLocal then
 					Settings.Group("Atlas")
@@ -72970,7 +73124,7 @@ which bees and get all 3 targets if
 public server.
 Are you sure you want to enable it?]])
 					end
-				end, "misc", "autorejoin2", { Tooltip = "You need to have atlas in your\nautoexec folder" })
+				end, "misc", "autorejoin2", { Tooltip = "You need to have atlas in your\nautoexec folder", Apply = false })
 
 				Debug.Toggle(true)
 
@@ -73894,7 +74048,7 @@ Are you sure you want to enable it?]])
 						fastShowerSwitch.Set(false)
 						ui.Notify("Fast Shower Tween", "This feature is detected and can get you reset.\nAre you sure you want to enable it?")
 					end
-				end, "detected", "fastshowertween")
+				end, "detected", "fastshowertween", { Apply = false })
 
 				local fastCoconutSwitch = nil
 
@@ -73904,7 +74058,7 @@ Are you sure you want to enable it?]])
 						fastCoconutSwitch.Set(false)
 						ui.Notify("Fast Coconut Tween", "This feature is detected and can get you reset.\nAre you sure you want to enable it?")
 					end
-				end, "detected", "fastcoconuttween")
+				end, "detected", "fastcoconuttween", { Apply = false })
 
 				local fastRareSwitch = nil
 
@@ -73914,7 +74068,7 @@ Are you sure you want to enable it?]])
 						fastRareSwitch.Set(false)
 						ui.Notify("Fast Tween To Rares", "This feature is detected and can get you reset.\nAre you sure you want to enable it?")
 					end
-				end, "detected", "fastraretween")
+				end, "detected", "fastraretween", { Apply = false })
 
 				local eggIconIds = {
 					Sticker = "Sticker",

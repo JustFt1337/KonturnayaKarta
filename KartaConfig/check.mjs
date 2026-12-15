@@ -257,6 +257,52 @@ k.fields={Blue={"Pine"},Red={},White={}}
 assert(k.snapshot({boosters={fieldsblacklist={Pine=true}}}).boosters.fieldsblacklistBlue.Pine)
 assert(not k.snapshot({boosters={fieldsblacklist={Pine=true},fieldsblacklistBlue={}}}).boosters.fieldsblacklist)
 assert(not pcall(migration.parse,'{"version":99,"settings":{}}'))
+-- The last loaded profile becomes the next launch profile automatically.
+local auto = boot(101)
+auto.create("Auto One", auto.default())
+auto.create("Auto Two", auto.default())
+auto.switch("Auto Two")
+assert(auto.account.profile == "Auto Two" and auto.account.autoload == true)
+local autoNext, _, autoNextState = boot(101)
+assert(autoNextState.config == "Auto Two", tostring(autoNextState.config))
+autoNext.disableAutoload()
+assert(autoNext.account.autoload == false)
+autoNext.switch("Auto One")
+assert(autoNext.account.profile == "Auto One" and autoNext.account.autoload == false)
+local manual, _, manualState = boot(101)
+assert(manualState.config == "Preset 1", tostring(manualState.config))
+manual.bindAccount("Auto One")
+assert(manual.account.autoload == true)
+local rebound, _, reboundState = boot(101)
+assert(reboundState.config == "Auto One", tostring(reboundState.config))
+-- A selected profile with no valid copy falls back to another valid profile.
+local broken = boot(102)
+broken.create("Broken Profile", broken.default())
+files["KK/configs/Broken Profile.json"] = "{"
+for i=1,3 do files["KK/backups/configs_Broken Profile."..i..".json"]=nil end
+files["KK/accounts/102.json"] = json({profile="Broken Profile",autoload=true})
+local recovered, _, recoveredState = boot(102)
+assert(recovered.recovered == true and recovered.status == "Recovered", tostring(recovered.status))
+assert(recoveredState.config == "Preset 1", tostring(recoveredState.config))
+assert(files["KK/configs/Broken Profile.json"] == "{")
+assert(recovered.account.profile == "Preset 1")
+-- With no readable profile at all a recovery profile is created instead of aborting startup.
+do
+	local savedFiles, savedDirs = files, dirs
+	files, dirs = {}, {}
+	local only = boot(103)
+	only.create("Only Profile", only.default())
+	files["KK/configs/Only Profile.json"] = "{"
+	for i=1,3 do files["KK/backups/configs_Only Profile."..i..".json"]=nil end
+	files["KK/configs/Preset 1.json"] = nil
+	for i=1,3 do files["KK/backups/configs_Preset 1."..i..".json"]=nil end
+	files["KK/accounts/103.json"] = json({profile="Only Profile",autoload=true})
+	local fallback, _, fallbackState = boot(103)
+	assert(fallback.recovered == true)
+	assert(fallbackState.config == "Recovered", tostring(fallbackState.config))
+	assert(files["KK/configs/Recovered.json"] and fallback.account.profile == "Recovered")
+	files, dirs = savedFiles, savedDirs
+end
 ${presets}
 local total=0
 for name,raw in pairs(builtinConfigs) do

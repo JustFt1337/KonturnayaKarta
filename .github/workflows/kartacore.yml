@@ -64,5 +64,7 @@ jobs:
         run: npm install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund luau-web@1.5.1
       - name: Check KartaConfig and built-in profiles
         run: node KartaConfig/check.mjs
+      - name: Check live profile application
+        run: node tests/LiveConfig.mjs
       - name: Check embedded UI and extended release menu contracts
         run: node RBCResearch/release-check.mjs
