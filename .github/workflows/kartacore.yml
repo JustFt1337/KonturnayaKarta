@@ -66,5 +66,7 @@ jobs:
         run: node KartaConfig/check.mjs
       - name: Check live profile application
         run: node tests/LiveConfig.mjs
+      - name: Check RBC Auto Rejoin fallback and limits
+        run: node tests/RBCRejoin.mjs
       - name: Check embedded UI and extended release menu contracts
         run: node RBCResearch/release-check.mjs
