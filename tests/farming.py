@@ -51,6 +51,7 @@ assert 'tracked.flames[k] = nil' not in src and "tracked.puffshrooms[" not in sr
 for key in ("smileyboosts", "smileymorph", "smileylove", "smileyfocus", "smileyredboost",
             "smileyblueboost", "smileyinspire", "smileymarks", "smileyduped", "precisemarkstand"):
     assert f'"autofarm", "{key}"' in src and f'{key} = ' in src
+spec = spec.replace("-- INSERT MICHAEL ADAPTER", (root / "tests/studio/MichaelPuffs.luau").read_text(encoding="utf-8"))
 spec = spec.replace("-- INSERT EXPIRY", section("PRECISE EXPIRY"))
 spec = spec.replace("-- INSERT PRIORITY", between('farmFolder.AddDropdown("Priority Tokens", combinedIconIds, true, ', ', "autofarm", "prioritytokens", { Multiple = true })'))
 spec = spec.replace("-- INSERT PICK", between("\t\tpickTarget = function(opts)", "\t\tcollectObject = function("))

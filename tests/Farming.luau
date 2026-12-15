@@ -187,6 +187,60 @@ local function take(root,item)
 	item.Parent = nil
 	root.ChildRemoved:fire(item)
 end
+do
+	local V = vector.create
+	local Vector3 = {new=V}
+	local function typeof(v) return type(v)=="vector" and "Vector3" or type(v) end
+	local make=(function()
+-- INSERT MICHAEL ADAPTER
+	end)()
+	local fx, step = signal(),signal()
+	local time = 0
+	workspace.Happenings = folder("Happenings")
+	local root = folder("Puffshrooms")
+	workspace.Happenings.Puffshrooms = root
+	local function spawn(x,generation)
+		local model = folder("Puffshroom")
+		function model:IsA(k) return k=="Model" end
+		function model:GetPivot() return {Position=V(x,2,0)} end
+		function model:GetAttribute(k) assert(k=="Generation") return generation end
+		return put(root,model)
+	end
+	local function bind() return make(tracked,state,fx,function() return time end,step) end
+	local source = spawn(0,0)
+	local watcher = bind()
+	local function predict() return watcher.choose(V(0,0,0)) end
+	local function event(x) return {"PuffshroomSporeThrow",{Start=V(0,7,0),End=V(x,7,0)}} end
+	fx:fire("PuffshroomSporeThrow",{Start=V(5,7,0),End=V(1,7,0)})
+	assert(select(2,predict())==nil)
+	fx:fire("__Batch",{event(3),event(100),event(3),{}})
+	take(root,source)
+	local _,near,due=predict()
+	assert(near.X==3 and math.abs(due-(3^0.7/6+0.5))<1e-5)
+	local wrong=spawn(3,2)
+	assert(watcher.choose(V(0,0,0),wrong)==wrong and select(2,predict())==near)
+	take(root,wrong)
+	time=due
+	local actual=spawn(3,1)
+	step:fire()
+	take(root,actual)
+	local _,far,last=predict()
+	assert(far.X==100)
+	time=last+0.75
+	step:fire()
+	assert(select(2,predict())==nil)
+	spawn(0,0)
+	fx:fire(table.unpack(event(3)))
+	changeProfile()
+	step:fire()
+	assert(not next(fx.live) and not next(step.live) and select(2,predict())==nil)
+	watcher=bind()
+	tracked.world("puffs",false)
+	step:fire()
+	assert(not next(fx.live) and not next(step.live) and not next(root.ChildAdded.live))
+	watcher.close()
+	print("Michael Swarm: batch, real priority, expiry, generation, epoch and shutdown passed")
+end
 -- INSERT PARTICLE EVENTS
 tracked.showers,tracked.showerClock,tracked.meteors = {},{},{}
 do
