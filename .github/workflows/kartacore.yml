@@ -64,6 +64,8 @@ jobs:
         run: npm install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund luau-web@1.5.1
       - name: Check KartaConfig and built-in profiles
         run: node KartaConfig/check.mjs
+      - name: Check Atlas 1.2 R6 profile import compatibility
+        run: node tests/AtlasImport.mjs
       - name: Check live profile application
         run: node tests/LiveConfig.mjs
       - name: Check runtime regression cases

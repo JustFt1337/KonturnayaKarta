@@ -957,10 +957,16 @@ function E.profiles(api,K,state,history)
 			local function create(src)
 				run("Create",function()
 					local target=box.Text
+					K.lastImport=nil
 					K.create(target,src())
 					selected,creating=target,false
 					search.Text=""
-					return "Created "..target
+					local message="Created "..target
+					if K.lastImport and K.describeImport then
+						local summary=K.describeImport(K.lastImport)
+						if summary~="" then message=message.."\n"..summary end
+					end
+					return message
 				end)
 			end
 			pair("From current",function() create(K.current) end,"Defaults",function() create(K.default) end,true)
