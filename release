@@ -1645,6 +1645,12 @@ local LegacyImport = (function()
 	local function migrateAutofarm(src, tolerant, report)
 		local t = src.autofarm
 		if type(t) ~= "table" then return end
+		-- R6 schedules Token Link separately and never offers it in Priority.
+		-- Preserve a native selection, including an explicit opt-out.
+		if t.prioritytokens == nil and (t.priority == false or type(t.priority) == "table") then
+			if t.priority == false then t.priority = {} end
+			if t.priority.Link == nil then t.priority.Link = true end
+		end
 		local aliases = {
 			sprinklers = "autosprinkler", scorching = "autoscorchingstar", guiding = "autoguidingstar",
 			guidingfieldsbl = "guidingfieldblacklist", xflame = "autoxflame", pop = "autopopstar",

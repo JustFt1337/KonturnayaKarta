@@ -330,6 +330,10 @@ assert(snap.autofarm.xflametokens==25 and snap.autofarm.farmsmiley)
 local function importedFarm(input)
  return migration.snapshot(migration.parse(HttpService:JSONEncode({autofarm=input}))).autofarm
 end
+assert(snap.autofarm.prioritytokens.Link)
+assert(not importedFarm({prioritytokens={Focus=true}}).prioritytokens.Link)
+local list=importedFarm({priority={"Focus"}}).prioritytokens
+assert(list.Focus and list.Link)
 local off=importedFarm({dupedtokens=false,dupedtokens2={Focus=true},xflame=true,xflametokens=0})
 assert(not off.farmsmiley and not off.farmdupedtokens and off.dupedtokens.Focus and off.xflametokens==0)
 local nativeFarm=importedFarm({farmdupedtokens=true,farmsmiley=false,dupedtokens={Focus=true},xflametokens=12})
