@@ -257,6 +257,7 @@ do
 		tracked.world(key,false)
 	end
 end
+local farmState = {}
 -- INSERT FARM OVERRIDES
 for _, case in ipairs({{"None","None","AAAAAA"},{"B","None","ABABAB"},
 	{"None","C","ACACAC"},{"B","C","ABCABC"}}) do
@@ -282,6 +283,18 @@ players.P.Character.Parent = workspace
 players.P.Character.HumanoidRootPart = {Position=point(3,B)}
 state.chooseFarmField()
 assert(currentField == B and state.fieldReason == "Follow")
+cfg.misc.sprinkleronly,af.autosprinkler=true,true
+assert(state.chooseFarmField().sprinklerVisit=="B" and state.validSprinklerVisit("B"))
+players.P.Character.HumanoidRootPart.Position = point(2,A)
+assert(not state.validSprinklerVisit("B"))
+players.P.Character.HumanoidRootPart.Position = point(3,B)
+farmState.field = "B"
+assert(state.chooseFarmField().skipSprinklers and currentField==A)
+farmState.field = nil
+assert(state.chooseFarmField().sprinklerVisit=="B")
+af.autosprinkler=false
+assert(not state.chooseFarmField().sprinklerVisit and currentField==A)
+cfg.misc.sprinkleronly=false
 cfg.misc.followfieldblacklist = {B=true}
 state.chooseFarmField()
 assert(currentField == A)
@@ -477,7 +490,7 @@ clean()
 print("Farming: timeout, death, despawn, owner replacement and late movement passed")
 
 workspace.Gadgets = folder("Gadgets")
-local farmState, placed = {}, 0
+local placed = 0
 local gameApi = {Event=function() placed += 1 end}
 local function getRootPart() return body end
 local function disableJumpRequests() end
@@ -809,6 +822,14 @@ do
 		same({},nil)
 		same({loot=true,combo=true},nil)
 		assert(pickTarget({})=="Combo Coconut")
+		for _,limit in ipairs({1,20,21,99}) do
+			af.comboamount,combo.Points,tracked.comboamount=limit,limit,nil
+			assert(pickTarget({})=="Combo Coconut")
+			assert(pickTarget({})~="Combo Coconut")
+			tracked.comboamount.time=now-30.1
+			assert(pickTarget({})=="Combo Coconut")
+		end
+		af.comboamount,tracked.comboamount=0,nil
 		tracked.combococonuts[combo]=nil
 		af.farmcombococonuts=false
 		print("Differential: 12 routes x 5 cases + RBC, preparation and Bubble passed")
