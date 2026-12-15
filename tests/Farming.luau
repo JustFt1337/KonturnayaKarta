@@ -512,6 +512,31 @@ do
 	local function distanceTo(pos) return pos.X end
 	local function isPathClear() return false end
 	tracked.tokens,tracked.tokenlink = {},{}
+	local touchedMarks = {}
+	-- INSERT PRECISE HOLD
+	do
+		local item = folder("Crosshair")
+		item.Position = point(2,A)
+		put(workspace.Particles,item)
+		af.precisemarkstand = true
+		holdPrecise(item,{rbc=true})
+		local co = coroutine.create(holdPrecise)
+		run(co,item,{})
+		changeProfile()
+		aborted(co)
+		co = coroutine.create(holdPrecise)
+		run(co,item,{})
+		buffs["Scorching Star Aura"] = true
+		run(co)
+		assert(coroutine.status(co) == "dead")
+		buffs["Scorching Star Aura"] = nil
+		co = coroutine.create(holdPrecise)
+		run(co,item,{})
+		now += 4
+		run(co)
+		assert(coroutine.status(co) == "dead")
+		take(workspace.Particles,item)
+	end
 	local questTasks = {}
 	-- INSERT FARM OVERLAP
 	do
