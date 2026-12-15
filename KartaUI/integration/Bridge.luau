@@ -93,6 +93,7 @@ return function(UI, env, editors, views)
 				views.page(api, w, v, f)
 			end
 			table.insert(tab.sections, f)
+			local byHandle = {}
 			local function add(row)
 				row.folder = f
 				table.insert(f.rows, row)
@@ -233,6 +234,11 @@ return function(UI, env, editors, views)
 				if bound then
 					initial = source[key]
 				end
+				local parent
+				if o.ParentSwitch then
+					parent = byHandle[o.ParentSwitch]
+					assert(parent and parent.d.kind == "T", "ParentSwitch must be an earlier switch in this folder")
+				end
 				local row = add({})
 				local h = {}
 				if kind == "D" and type(initial) == "table" then
@@ -282,6 +288,7 @@ return function(UI, env, editors, views)
 				h.id = d.id
 				row.d = d
 				row.handle = h
+				if kind == "T" then byHandle[h] = row end
 				api.bindings[d.id] = h
 				local display
 				local function reflect(value)
@@ -395,13 +402,26 @@ return function(UI, env, editors, views)
 					d.index = string.lower(f.path .. " " .. s)
 					dirty(f)
 				end
-				function h.SetVisible(on)
-					if (not row.hidden) == on then
-						return
+				local function updateVisibility()
+					local hidden = row.manualHidden or (parent and (parent.hidden or not R:Get(parent.d.id))) or false
+					if (not not row.hidden) == hidden then return end
+					row.hidden = hidden
+					d.hidden = hidden or f.hidden
+					if row.children then
+						for _, update in row.children do update() end
 					end
-					row.hidden = not on
-					d.hidden = row.hidden or f.hidden
 					dirty(f)
+				end
+				if parent then
+					row.depth = (parent.depth or 0) + 1
+					parent.children = parent.children or {}
+					table.insert(parent.children, updateVisibility)
+					table.insert(connections, R:Subscribe(parent.d.id, updateVisibility))
+					updateVisibility()
+				end
+				function h.SetVisible(on)
+					row.manualHidden = not on
+					updateVisibility()
 				end
 				function h.IsVisible()
 					return not row.hidden

@@ -221,6 +221,7 @@ local function overview(api, w, v, f, stats, data)
 end
 function V.page(api, w, v, f)
 	local rows, ids = {}, {}
+	local nested = false
 	local stats, data
 	for _, row in f.rows do
 		if not row.hidden then
@@ -230,6 +231,7 @@ function V.page(api, w, v, f)
 			elseif row.cards then
 				data = row
 			elseif row.d then
+				if row.depth then nested = true end
 				table.insert(ids, row.d.id)
 			end
 		end
@@ -337,7 +339,7 @@ function V.page(api, w, v, f)
 			w:Close()
 		end)
 	end
-	if #ids == #rows and #ids > 0 then
+	if not nested and #ids == #rows and #ids > 0 then
 		w:RuleGroup(v, ids, inspect)
 		return
 	end
@@ -409,7 +411,12 @@ function V.page(api, w, v, f)
 		elseif row.d then
 			local id = row.d.id
 			owners[id] = group
-			v.rows[id] = w:Setting(parent, id, 0, y, a, function()
+			local inset = math.min((row.depth or 0) * 24, math.max(0, a - 180))
+			if inset >= 16 then
+				w:box(parent, inset - 15, y + 11, 2, 12, 1, "Accent")
+				w:box(parent, inset - 15, y + 21, 10, 2, 1, "Accent")
+			end
+			v.rows[id] = w:Setting(parent, id, inset, y, a - inset, function()
 				inspect(id)
 			end)
 			y += w.compact and 44 or 48

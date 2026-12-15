@@ -23,6 +23,16 @@ for forbidden in ("hookfunction", "workspace:GetDescendants", "env.world:GetDesc
 spec = (root / "tests/AntiLag.luau").read_text(encoding="utf-8")
 assert spec.count("-- BIND VISUALS") == 1
 body = "local Profiles = {Diagnostics=(function()\n" + diag + "\nend)()}\n"
+body += "local UDim2 = {fromOffset=function(x,y) return {x,y} end}\n"
+for module in ("Bridge", "Views"):
+    code = (root / f"KartaUI/integration/{module}.luau").read_text(encoding="utf-8")
+    assert code.strip() in src, module
+    body += f"local {module} = (function()\n{code}\nend)()\n"
+settings = (root / "KartaUI/src/Settings.luau").read_text(encoding="utf-8")
+body += "local Settings = (function()\n" + settings + "\nend)()\n"
+migration = src.split('local result = project(defaults,src,"cfg")',1)[1].split('local ranks = result.rbc',1)[0]
+body += "local function migrate(old) local src,result={antilag=old},{antilag=table.clone(old)}\n" + migration + "\nreturn result.antilag end\n"
+body += 'local Color3 = {fromRGB=function(r,g,b) return r..","..g..","..b end}\n'
 body += services + controller + spec.replace("-- BIND VISUALS", binding)
 # Optional benchmark. Only extract the old property loop from a trusted checkout.
 if len(sys.argv) > 2:

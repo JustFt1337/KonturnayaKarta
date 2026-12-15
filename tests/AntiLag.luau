@@ -70,7 +70,7 @@ local mt = {__index=methods}
 local function node(name, parent, class)
 	local n = setmetatable({Name=name, ClassName=class or "Folder", children={}, Material="Grass", CastShadow=true,
 		Reflectance=0.25, LocalTransparencyModifier=0, Enabled=true, Texture="asset://123"}, mt)
-	if not class or class=="Part" then
+	if not class or class=="Part" or class=="MeshPart" then
 		n.ChildAdded, n.ChildRemoved = signal(), signal()
 		n.DescendantAdded, n.DescendantRemoving = signal(), signal()
 	end
@@ -99,9 +99,15 @@ local function render(on)
 end
 local cfg = {antilag={stations=true, textures=true}}
 local K, entries, buttons = {refresh={}}, {}, {}
+local selectEffects
 local antiLagFolder = {
+	AddDropdown=function(title, items, _, cb, src, key, opt)
+		assert(title=="Hidden Particles" and #items==7 and opt.Multiple and opt.ParentSwitch==entries.particles)
+		selectEffects=function(value) cfg[src][key]=value cb(value) end
+	end,
 	AddLabel=function() error("unexpected live counter") end,
-	AddSwitch=function(_, cb, src, k)
+	AddSwitch=function(_, cb, src, k, opt)
+		if k=="honeytokens" then assert(opt.ParentSwitch==entries.tokens) end
 		assert(src=="antilag")
 		local api = {}
 		api.Sync = function() api.value = cfg.antilag[k] end
@@ -224,6 +230,61 @@ local addedHoney = node("New",tokens,"Part")
 node("FrontDecal",addedHoney,"Decal").Texture="rbxassetid://1472135114"
 flushNew()
 assert(addedHoney.LocalTransparencyModifier==1)
+toggle("honeytokens",false)
+assert(plain.LocalTransparencyModifier==1)
+reset()
+toggle("honeytokens",true)
+assert(honey.LocalTransparencyModifier==0 and connections==1)
+local second = node("Second",tokens,"Part")
+node("FrontDecal",second,"Decal").Texture="asset://2028574353"
+toggle("tokens",true)
+assert(second.LocalTransparencyModifier==1 and plain.LocalTransparencyModifier==0)
+toggle("tokens",false)
+assert(second.LocalTransparencyModifier==0 and honey.LocalTransparencyModifier==0)
+reset()
+
+local effects = {
+	["Precise Targets"]=targets.precise, ["Combo Coconuts"]=node("ComboCoconut",particles,"Part"),
+	Coconuts=node("Coconut",particles,"Part"), Bubbles=node("Bubble",particles,"Part"),
+	Showers=node("Star",particles,"MeshPart"), ["Star Saw"]=node("Star",particles,"MeshPart"),
+}
+effects.Showers.MeshId="rbxassetid://516032652"
+effects["Star Saw"].MeshId="http://www.roblox.com/asset/?id=120647846"
+local unknown=node("Star",particles,"MeshPart")
+unknown.MeshId="asset://123"
+local trail=node("Trail",effects.Bubbles,"Trail")
+local sparkle=node("Sparkles",effects.Showers,"Sparkles")
+local marker=node("StarShowerMarker",particles,"Part")
+local hostile=node("WarningDisk",particles,"Part")
+hostile.Size, hostile.Color={X=18},"red"
+toggle("particles",true)
+for name in pairs(effects) do
+	selectEffects({[name]=true})
+	local scans=c.snapshot().scans
+	selectEffects({[name]=true})
+	assert(scans==c.snapshot().scans)
+	for key,obj in pairs(effects) do
+		assert(obj.LocalTransparencyModifier==(key==name and 1 or 0),key)
+	end
+	assert(hostile.LocalTransparencyModifier==0 and unknown.LocalTransparencyModifier==0 and emitter.Enabled)
+	assert(trail.Enabled==(name~="Bubbles") and sparkle.Enabled==(name~="Showers"))
+	assert(marker.LocalTransparencyModifier==(name=="Showers" and 1 or 0))
+end
+selectEffects({["Other Effects"]=true})
+assert(not emitter.Enabled and trail.Enabled)
+selectEffects({})
+assert(connections==1 and c.snapshot().waiting==0 and emitter.Enabled)
+selectEffects({Bubbles=true})
+local late=node("Bubble",particles,"Part")
+selectEffects({Coconuts=true})
+local friendly=node("WarningDisk",particles,"Part")
+friendly.Size, friendly.Color={X=18},"50,255,50"
+flushNew()
+assert(late.LocalTransparencyModifier==0 and friendly.LocalTransparencyModifier==1)
+selectEffects({Bubbles=true})
+assert(late.LocalTransparencyModifier==1 and friendly.LocalTransparencyModifier==0)
+remove(late)
+assert(late.LocalTransparencyModifier==0)
 reset()
 for _=1,100 do
 	toggle("main",true)
@@ -337,3 +398,38 @@ for _, flower in ipairs(flowers.children) do assert(flower.LocalTransparencyModi
 for _, n in ipairs(batch) do assert(n.CastShadow and n.Material=="Grass") end
 assert(rendering and frames==0 and connections==0 and c.snapshot().saved==0 and light.Brightness==3)
 print("Immediate apply, rollback, destroy, zero residual resources OK")
+
+do
+	local old=migrate({particles=false,precise=true})
+	assert(old.particles and old.hiddenparticles["Precise Targets"] and not old.hiddenparticles["Other Effects"])
+	local cosmetic=migrate({particles=true,precise=false})
+	assert(cosmetic.hiddenparticles["Other Effects"] and not cosmetic.hiddenparticles["Precise Targets"])
+	assert(not next(migrate({particles=true,precise=true,hiddenparticles={}}).hiddenparticles))
+	local source = {enabled=false, child=true, items={A=true}}
+	local api=Bridge({SettingsRegistry=Settings.Registry, AssetProvider={new=function() return {} end}}, {save=noop}, {}, Views)
+	local folder=api.AddTab("Debug").AddFolder("Anti Lag")
+	local main=folder.AddSwitch("Main",nil,source,"enabled")
+	local child=folder.AddSwitch("Child",nil,source,"child",{ParentSwitch=main})
+	local list=folder.AddDropdown("List",{"A"},nil,nil,source,"items",{Multiple=true,ParentSwitch=child})
+	assert(not child.IsVisible() and not list.IsVisible())
+	main.Set(true)
+	assert(list.IsVisible() and folder.rows[3].depth==2)
+	local view={rows={},width=500,height=300}
+	folder.build({glass=noop,Scroll=function() return {} end,box=noop,
+		Setting=function(_,_,id,x,y,width)
+			assert(x+width==466)
+			return {x=x,y=y}
+		end}, view)
+	assert(view.rows[main.id].x==0 and view.rows[child.id].x==24 and view.rows[list.id].x==48)
+	child.SetVisible(false)
+	main.Set(false)
+	main.Set(true)
+	assert(not list.IsVisible())
+	child.SetVisible(true)
+	assert(list.IsVisible() and list.Get().A)
+	source.enabled=false
+	main.Sync()
+	assert(not list.IsVisible() and api.registry.defs[list.id].hidden)
+	assert(not pcall(folder.AddSwitch,"Invalid",nil,nil,nil,{ParentSwitch=list}))
+	print("Nested switches, multiselect, profile migration and category isolation OK")
+end
