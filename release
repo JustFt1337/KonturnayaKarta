@@ -1023,7 +1023,7 @@ gameApi.SetupSecureCall = function()
 			local q
 			threadCount += 1
 
-			threads.list[threadCount] = task.spawn(function(...)
+			threads:Add(threadCount, function(...)
 				setthreadidentity(5)
 
 				Z, p = pcall(function(...)
@@ -2566,69 +2566,66 @@ serializeTable = function(value, depth)
 	return table.concat(lines, "\n")
 end
 
-threads.Add = function(manager, threadId, callback)
-	local thread = task.spawn(callback)
+-- BEGIN FARM OWNERS
+function threads:Cancel(id)
+	local worker = self.list[id]
+	if not worker then return end
+	self.list[id] = nil
+	if self.retire then self.retire(worker) end
+	if worker ~= coroutine.running() then pcall(task.cancel, worker) end
+end
 
-	if thread then
-		manager.list[threadId] = thread
+function threads:Launch(id, delay, callback, ...)
+	self:Cancel(id)
+	-- Publish before spawn, which may run to completion synchronously.
+	local worker = coroutine.create(function(...)
+		local ok, err = pcall(callback, ...)
+		local current = coroutine.running()
+		if self.list[id] == current then self.list[id] = nil end
+		if self.retire then self.retire(current) end
+		if not ok then error(err, 0) end
+	end)
+	self.list[id] = worker
+	if delay == nil then
+		task.spawn(worker, ...)
+	else
+		task.delay(delay, worker, ...)
 	end
 end
 
-threads.Get = function(manager, threadId)
-	return manager.list[threadId]
+function threads:Add(id, callback, ...)
+	self:Launch(id, nil, callback, ...)
 end
 
-threads.Cancel = function(manager, threadId)
-	local thread = manager.list[threadId]
-
-	if thread then
-		pcall(function()
-			task.cancel(thread)
-		end)
-
-		manager.list[threadId] = nil
-	end
+function threads:Get(id)
+	return self.list[id]
 end
 
-threads.CancelAll = function(manager)
-	for k, thread in pairs(manager.list) do
-		pcall(function()
-			task.cancel(thread)
-		end)
-
-		manager.list[k] = nil
-	end
+function threads:CancelAll()
+	for id in pairs(self.list) do self:Cancel(id) end
 end
 
-connections.Add = function(manager, connectionId, connection)
-	manager.list[connectionId] = connection
+function connections:Add(id, connection)
+	local old = self.list[id]
+	if old == connection then return end
+	self.list[id] = connection
+	if old then pcall(function() old:Disconnect() end) end
 end
 
-connections.Get = function(manager, connectionId)
-	return manager.list[connectionId]
+function connections:Get(id)
+	return self.list[id]
 end
 
-connections.Cancel = function(manager, connectionId)
-	local connection = manager.list[connectionId]
-
-	if connection then
-		pcall(function()
-			connection:Disconnect()
-		end)
-
-		manager.list[connectionId] = nil
-	end
+function connections:Cancel(id)
+	local old = self.list[id]
+	self.list[id] = nil
+	if old then pcall(function() old:Disconnect() end) end
 end
 
-connections.CancelAll = function(manager)
-	for k, connection in pairs(connections.list) do
-		pcall(function()
-			connection:Disconnect()
-		end)
-
-		manager.list[k] = nil
-	end
+function connections:CancelAll()
+	for id in pairs(self.list) do self:Cancel(id) end
 end
+-- END FARM OWNERS
 
 local ui = {}
 local uiParts = {}
@@ -2645,7 +2642,7 @@ end
 local ScreenGui = Instance.new("ScreenGui")
 local mobileToggleButton, controls, currentField, position, currentFieldName, vector, availableFields, setField, getFieldAt, isPathClear
 local randomFieldPosition, updateAvailableFields, tracked, watchBalloons, watchClouds, watchDupedTokens, watchStations, watchAlerts, watchFlames, watchFlowers
-local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor
+local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor, tokenFilter
 
 do
 	ScreenGui.ScreenInsets = Enum.ScreenInsets.None
@@ -13267,7 +13264,7 @@ local function setJumpPaths(enable)
 end
 
 local tweenTo
-local goTo, goToField, buffs, pickBoostedField, tokenFilter, memoryMatch, handleAmuletPopup, autoStarAmulet, autoMoonAmulet, skipDialog
+local goTo, goToField, buffs, pickBoostedField, memoryMatch, handleAmuletPopup, autoStarAmulet, autoMoonAmulet, skipDialog
 local closePopups, claimHive, autoGiftedBasic, autoMutations, autoRoyalJelly, reportStatus, useToyTimed, farmState, nextMoveTime, tokenPriority
 local patterns, pickTarget, collectObject, collectTarget, farmStep, walkPattern, farmFor, setFacing, equipAccessory, equipCollector
 local getAggroMobs, findPlanter, planterRewards, useItems, doAntChallenge, windShrine, useBlender, useDispensers, bagPercent, shouldConvert
@@ -48068,7 +48065,7 @@ do
 						threadCount += 1
 						tracked.cogsaws[sawEntry] = true
 
-						threads.list[threadCount] = task.delay(effectData.EndTime - workspace.ServerTime.Value, function()
+						threads:Launch(threadCount, effectData.EndTime - workspace.ServerTime.Value, function()
 							if tracked then
 								tracked.cogsaws[sawEntry] = nil
 							end
@@ -48087,7 +48084,7 @@ do
 							threadCount += 1
 							tracked.bubbles[effectData.ID] = bubbleEntry
 
-							threads.list[threadCount] = task.delay(effectData.Dur, function()
+							threads:Launch(threadCount, effectData.Dur, function()
 								if tracked then
 									tracked.bubbles[effectData.ID] = nil
 								end
@@ -48101,7 +48098,7 @@ do
 								tracked.showers[showerEntry] = true
 								tracked.showerClock[showerEntry] = os.clock()
 
-								threads.list[threadCount] = task.delay(2, function()
+								threads:Launch(threadCount, 2, function()
 									if tracked then
 										tracked.showers[showerEntry] = nil
 									end
@@ -48121,7 +48118,7 @@ do
 									tracked.flames[effectData.P] = flameData
 									threadCount += 1
 
-									threads.list[threadCount] = task.delay(flameData.T, function()
+									threads:Launch(threadCount, flameData.T, function()
 										if not (not tracked or flameData.Dark) then
 											tracked.flames[effectData.P] = nil
 										end
@@ -48143,7 +48140,7 @@ do
 									flameEntry.Dark = effectData.D
 									flameEntry.T = math.min(effectData.T, 6)
 
-									threads.list[threadCount] = task.delay(flameEntry.T, function()
+									threads:Launch(threadCount, flameEntry.T, function()
 										if tracked then
 											tracked.flames[effectData.P] = nil
 										end
@@ -48154,7 +48151,7 @@ do
 								threadCount += 1
 								tracked.meteors[meteorEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.FallDuration, function()
+								threads:Launch(threadCount, effectData.FallDuration, function()
 									if tracked then
 										tracked.meteors[meteorEntry] = nil
 									end
@@ -48170,7 +48167,7 @@ do
 								threadCount += 1
 								tracked.petals[petalEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.Duration, function()
+								threads:Launch(threadCount, effectData.Duration, function()
 									if tracked then
 										tracked.petals[petalEntry] = nil
 									end
@@ -48186,7 +48183,7 @@ do
 							threadCount += 1
 							tracked.crabcoconuts[trackedEntry] = os.time()
 
-							threads.list[threadCount] = task.delay(2.6, function()
+							threads:Launch(threadCount, 2.6, function()
 								if tracked then
 									tracked.crabcoconuts[trackedEntry] = nil
 								end
@@ -48197,7 +48194,7 @@ do
 								threadCount += 1
 								tracked.coconuts[coconutEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.Dur, function()
+								threads:Launch(threadCount, effectData.Dur, function()
 									if tracked then
 										tracked.coconuts[coconutEntry] = nil
 									end
@@ -48208,7 +48205,7 @@ do
 							threadCount += 1
 							tracked.combococonuts[comboCoconutEntry] = true
 
-							threads.list[threadCount] = task.delay(effectData.Dur, function()
+							threads:Launch(threadCount, effectData.Dur, function()
 								if tracked then
 									tracked.combococonuts[comboCoconutEntry] = nil
 								end
@@ -48231,7 +48228,7 @@ do
 				tracked.precisegroup[effectData.ID] = effectData.FEID
 				threadCount += 1
 
-				threads.list[threadCount] = task.delay(2.5, function()
+				threads:Launch(threadCount, 2.5, function()
 					if tracked then
 						tracked.precise2[effectData.ID] = nil
 						tracked.precisegroup[effectData.ID] = nil
@@ -48270,7 +48267,7 @@ do
 					threadCount += 1
 					tracked.tokens[tokenEntry] = true
 
-					threads.list[threadCount] = task.delay(tokenData.Dur, function()
+					threads:Launch(threadCount, tokenData.Dur, function()
 						if tracked then
 							tracked.tokens[tokenEntry] = nil
 						end
@@ -48280,7 +48277,7 @@ do
 					threadCount += 1
 					tracked.tokenlink[tokenEntry] = true
 
-					threads.list[threadCount] = task.delay(tokenData.Dur, function()
+					threads:Launch(threadCount, tokenData.Dur, function()
 						if tracked then
 							tracked.tokenlink[tokenEntry] = nil
 						end
@@ -48307,7 +48304,7 @@ do
 			tracked[listName][tokenData.ID] = tokenEntry
 			threadCount += 1
 
-			threads.list[threadCount] = task.delay(tokenData.EndTime - workspace.ServerTime.Value, function()
+			threads:Launch(threadCount, tokenData.EndTime - workspace.ServerTime.Value, function()
 				if tracked then
 					tracked[listName][tokenData.ID] = nil
 				end
@@ -70670,7 +70667,7 @@ do
 	if gethui then
 		local hui = gethui()
 		table.insert(guiParents, hui)
-		connections:Add("scripts", hui.ChildAdded:Connect(onMacrowareAdded))
+		connections:Add("scriptsHui", hui.ChildAdded:Connect(onMacrowareAdded))
 	end
 
 	for _, guiParent in ipairs(guiParents) do
