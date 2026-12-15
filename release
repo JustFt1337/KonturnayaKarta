@@ -2590,10 +2590,15 @@ function threads:Launch(id, delay, callback, ...)
 		if not ok then error(err, 0) end
 	end)
 	self.list[id] = worker
+	local launched, why
 	if delay == nil then
-		task.spawn(worker, ...)
+		launched, why = pcall(task.spawn, worker, ...)
 	else
-		task.delay(delay, worker, ...)
+		launched, why = pcall(task.delay, delay, worker, ...)
+	end
+	if not launched then
+		if self.list[id] == worker then self:Cancel(id) end
+		error(why, 0)
 	end
 end
 
@@ -13262,6 +13267,7 @@ do
 		end
 	end
 	function state.cancelWalk()
+		state.walkVersion = (state.walkVersion or 0) + 1
 		retire(active, true)
 	end
 	threads.retire = function(worker)
@@ -13279,7 +13285,7 @@ do
 			return math.sqrt((pos.X-target.X)^2 + (pos.Z-target.Z)^2)
 		end
 		local radius = range or 5
-		retire(active, true)
+		state.cancelWalk()
 		if radius ~= 0 and distance() < radius then return end
 		local limit = timeout
 		if limit == true then limit = 2 + distance() / math.max(humanoid.WalkSpeed, 1) end
@@ -13312,7 +13318,8 @@ do
 					or root.Parent ~= character or humanoid.Health <= 0 or os.clock() >= deadline then
 					error("return", 0)
 				end
-				if done or (radius ~= 0 and distance() <= radius) then return end
+				if (done and distance() <= (radius == 0 and 1.5 or radius))
+					or (radius ~= 0 and distance() <= radius) then return end
 				RunService.Heartbeat:Wait()
 			end
 		end)
@@ -51267,8 +51274,8 @@ do
 					if used[gadget] or gadget.Parent ~= workspace.Gadgets or gadget.Name ~= sprinklerName then continue end
 					local base = gadget:FindFirstChild("Base")
 					local owner = gadget:FindFirstChild("Owner") or gadget:FindFirstChild("PlayerName")
-					if owner and owner:IsA("ValueBase") and owner.Value ~= localPlayer
-						and owner.Value ~= localPlayer.Name and owner.Value ~= localPlayer.UserId then continue end
+			if not owner or not owner:IsA("ValueBase") or (owner.Value ~= localPlayer
+				and owner.Value ~= localPlayer.Name and owner.Value ~= localPlayer.UserId) then continue end
 					if base and getFieldAt(base.Position) == currentField
 						and (base.Position.X - spot.X)^2 + (base.Position.Z - spot.Z)^2 <= 25 then
 						occupied, used[gadget] = true, true
@@ -51276,15 +51283,8 @@ do
 					end
 				end
 				if occupied then continue end
-				local ok = nil
-
-				for i2 = 1, 4 do
-					ok = ok or pcall(walkTo, spot, true)
-				end
-
-				if not ok then
-					error("return", 0)
-				end
+		walkTo(spot, true)
+		local version = state.walkVersion
 
 				if i > 1 then
 					task.wait(0.1)
@@ -51293,7 +51293,8 @@ do
 				else
 					task.wait(0.1)
 				end
-
+		state.checkFarmPass()
+		if version ~= state.walkVersion or getFieldAt(getRootPart().Position) ~= currentField then error("return", 0) end
 				gameApi:Event("PlayerActivesCommand", { Name = "Sprinkler Builder" })
 
 				if #positions > 1 and i < #positions then

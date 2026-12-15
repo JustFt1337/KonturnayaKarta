@@ -56,6 +56,11 @@ end
 -- INSERT FARM PRECISION
 -- INSERT FARM WALK
 
+local launch = task.spawn
+task.spawn = function() error("scheduler refused") end
+assert(not pcall(threads.Add, threads, "rejected", function() end))
+assert(not threads:Get("rejected"))
+task.spawn = launch
 threads:Add("sync", function() end)
 assert(not threads:Get("sync"))
 assert(not pcall(function() threads:Add("fail", function() error("boom") end) end))
@@ -289,6 +294,15 @@ human.MoveToFinished:fire(true)
 run(nextWalk)
 assert(coroutine.status(nextWalk) == "dead")
 clean()
+local exact = start(20,0)
+body.Position = point(20,A)
+human.MoveToFinished:fire(true)
+body.Position = point(14,A)
+run(exact)
+assert(coroutine.status(exact) == "suspended")
+state.cancelWalk()
+aborted(exact)
+clean()
 local timeout = start(10)
 now += 2
 aborted(timeout)
@@ -321,11 +335,17 @@ local device = folder("Basic")
 device.Parent, device.Base = workspace.Gadgets, {Position=point(6,A)}
 tracked.sprinklers[device] = true
 farmState:Place({point(6,A)}, "Basic")
-assert(placed == 0)
+assert(placed == 1)
 device.Owner = {Value="someone else",IsA=function() return true end}
 farmState:Place({point(6,A)}, "Basic")
-assert(placed == 1)
-device.Owner = nil
-farmState:Place({point(6,A), point(7,A)}, "Basic")
 assert(placed == 2)
+device.Owner.Value = localPlayer.UserId
+farmState:Place({point(6,A), point(7,A)}, "Basic")
+assert(placed == 3)
+local wait = task.wait
+task.wait = state.cancelWalk
+device.Owner = nil
+assert(not pcall(farmState.Place, farmState, {point(6,A)}, "Basic"))
+assert(placed == 3)
+task.wait = wait
 print("Farming: occupied slots, identity and partial sprinkler layout passed")
