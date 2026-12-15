@@ -2764,7 +2764,9 @@ local Core = (function()
 			for node in self.nodes do
 				node.dead = true
 			end
-			self.gui:Destroy()
+			if not self.guiDestroying and self.gui then
+				self.gui:Destroy()
+			end
 			table.clear(self.tabs)
 			table.clear(self.connections)
 			self.tab = nil
@@ -6553,6 +6555,14 @@ local KartaUI = {
 	end
 end)()(S),
 }
+local function attachGuiDestroy(w, gui)
+	gui.Destroying:Once(function()
+		w.guiDestroying = true
+		if not w.dead then
+			w:Destroy()
+		end
+	end)
+end
 function KartaUI:CreateApp(o)
 	local make = Core.make
 	local w = Core.new(Themes, o, Motion)
@@ -6567,11 +6577,7 @@ function KartaUI:CreateApp(o)
 			DisplayOrder = 90,
 			ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		})
-	w.gui.Destroying:Once(function()
-		if not w.dead then
-			w:Destroy()
-		end
-	end)
+	attachGuiDestroy(w, w.gui)
 	function w:shutdown()
 		if w.onDismiss then
 			w.onDismiss()
@@ -6617,11 +6623,7 @@ function KartaUI:CreateWindow(options)
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 	})
 	w.gui = gui
-	gui.Destroying:Once(function()
-		if not w.dead then
-			w:Destroy()
-		end
-	end)
+	attachGuiDestroy(w, gui)
 	local root = w:glass(gui, 0, 0, 720, 510, 40, "Background", "BackgroundEnd", 0, true)
 	root.Name = "Window"
 	w.root = root
@@ -10415,6 +10417,7 @@ local function players(h)
     local b=service.PlayerRemoving:Connect(function(p) h.Remove(p.Name) end)
     return function() a:Disconnect() b:Disconnect() end
 end
+-- BEGIN LOCAL FX TRACKING
 local function syncLocalFXTracking()
     return pcall(function()
         local target = require(ReplicatedStorage.LocalFX).ClientRun
@@ -10440,6 +10443,8 @@ local function syncLocalFXTracking()
         end
     end)
 end
+state.syncLocalFXTracking = syncLocalFXTracking
+-- END LOCAL FX TRACKING
 local function guard(options,init)
 					if options and options.Tween and cfg.vars.movement == "Walk" then
 						return "Tween must be enabled in config tab", true
@@ -46021,26 +46026,56 @@ do
 
 	buffs = {}
 
+	-- BEGIN BUFF TRACKING
 	do
 		local fieldByImage = {
-			["rbxassetid://2908769047"] = "Dandelion Field",
-			["rbxassetid://2908769405"] = "Sunflower Field",
-			["rbxassetid://2908769124"] = "Mushroom Field",
-			["rbxassetid://2908768973"] = "Clover Field",
-			["rbxassetid://2908768899"] = "Blue Flower Field",
-			["rbxassetid://2908768829"] = "Bamboo Field",
-			["rbxassetid://2908769301"] = "Spider Field",
-			["rbxassetid://2908769330"] = "Strawberry Field",
-			["rbxassetid://2908769153"] = "Pineapple Patch",
-			["rbxassetid://2908769372"] = "Stump Field",
-			["rbxassetid://2908768937"] = "Cactus Field",
-			["rbxassetid://2908769220"] = "Pumpkin Patch",
-			["rbxassetid://2908769190"] = "Pine Tree Forest",
-			["rbxassetid://2908818982"] = "Rose Field",
-			["rbxassetid://2908769086"] = "Mountain Top Field",
-			["rbxassetid://2908769010"] = "Coconut Field",
-			["http://www.roblox.com/asset/?id=3835712489"] = "Pepper Patch",
+			["2908769047"] = "Dandelion Field",
+			["2908769405"] = "Sunflower Field",
+			["2908769124"] = "Mushroom Field",
+			["2908768973"] = "Clover Field",
+			["2908768899"] = "Blue Flower Field",
+			["2908768829"] = "Bamboo Field",
+			["2908769301"] = "Spider Field",
+			["2908769330"] = "Strawberry Field",
+			["2908769153"] = "Pineapple Patch",
+			["2908769372"] = "Stump Field",
+			["2908768937"] = "Cactus Field",
+			["2908769220"] = "Pumpkin Patch",
+			["2908769190"] = "Pine Tree Forest",
+			["2908818982"] = "Rose Field",
+			["2908769086"] = "Mountain Top Field",
+			["2908769010"] = "Coconut Field",
+			["3835712489"] = "Pepper Patch",
 		}
+		local function fieldForImage(image)
+			if type(image) ~= "string" then return nil end
+			local id = string.match(image, "%d+")
+			return id and fieldByImage[id] or nil
+		end
+		local function updateFieldBuff(image, text, bar, present)
+			local field = fieldForImage(image)
+			if not field then return false end
+			local color = bar and bar.BackgroundColor3
+			if color == Color3.fromRGB(255, 228, 81) then
+				if present then
+					if not text then return false end
+					buffs.Fields[field] = { Text = text, Percent = bar }
+				else
+					buffs.Fields[field] = nil
+				end
+			elseif color == Color3.fromRGB(231, 248, 255) then
+				if present then
+					local label = type(text) == "table" and text.Text or nil
+					local amountText = string.gsub(type(label) == "string" and label or "", "x", "")
+					buffs.Winds[field] = tonumber(amountText) or 1
+				else
+					buffs.Winds[field] = nil
+				end
+			else
+				return false
+			end
+			return true
+		end
 
 		local buffIcons = {}
 
@@ -46113,13 +46148,15 @@ do
 		connections:Add("boosts", state.boostsgrid.ChildAdded:Connect(function(child)
 			if child:FindFirstChild("BG") then
 				if child.BG:FindFirstChild("Icon") then
-					local image = child.BG.Icon.Image
-					local iconId = string.match(image, "%d+")
+					local image = type(child.BG.Icon.Image) == "string" and child.BG.Icon.Image or ""
+					local iconId = string.match(image, "%d+") or ""
 					local buffKey = buffKeys[iconId]
 					local materialKey = materialKeys[iconId]
 					local nectarKey = nectarKeys[iconId]
+					local text = child.BG.Text
+					local bar = child.BG.Bar
 
-					if not (iconId ~= "7052520309" or not string.find(child.BG.Text.Text, "%", 1, true)) then
+					if not (iconId ~= "7052520309" or not text or not string.find(text.Text, "%", 1, true)) then
 						buffs["Tidal Surge"] = true
 					elseif iconId == "5144723635" then
 						buffs.BubbleBloat = child.BG.Bar
@@ -46140,23 +46177,29 @@ do
 						buffs.BabyLove = true
 						buffs.Graph.babylove = child.BG.Text
 					elseif iconId == "8172818074" then
-						buffs.Precision = { Text = child.BG.Text, Percent = child.BG.Bar }
-						buffs.Graph.precision = child.BG.Text
+						if text and bar then
+							buffs.Precision = { Text = text, Percent = bar }
+							buffs.Graph.precision = text
+						end
 					elseif iconId == "15460474729" then
-						buffs.PuffBlessing = { Text = child.BG.Text, Percent = child.BG.Bar }
+						if text and bar then buffs.PuffBlessing = { Text = text, Percent = bar } end
 					elseif iconId == "6299503651" then
-						buffs.NymphBlessing = { Text = child.BG.Text, Percent = child.BG.Bar }
+						if text and bar then buffs.NymphBlessing = { Text = text, Percent = bar } end
 					elseif iconId == "8083443467" then
-						buffs.Balloon = { Text = child.BG.Text, Percent = child.BG.Bar }
-						buffs.Graph.blessing = child.BG.Text
+						if text and bar then
+							buffs.Balloon = { Text = text, Percent = bar }
+							buffs.Graph.blessing = text
+						end
 					elseif iconId == "6077286858" then
-						buffs.ReindeerFetch = { Text = child.BG.Text, Percent = child.BG.Bar }
-						buffs.Graph.reindeerfetch = child.BG.Text
+						if text and bar then
+							buffs.ReindeerFetch = { Text = text, Percent = bar }
+							buffs.Graph.reindeerfetch = text
+						end
 					elseif iconId == "247422112" then
 						buffs.PolarBear = child.BG.Text
 					elseif iconId == "3809516302" or iconId == "3582501342" then
 						buffs.Cloud = child.BG.Bar
-					elseif not (iconId ~= "4097473201" or not string.find(child.BG.Text.Text, ".", 1, true)) then
+					elseif iconId == "4097473201" and (not text or string.find(text.Text, ".", 1, true)) then
 						buffs.Flame = child.BG.Bar
 						buffs.Graph.flameheat = child.BG.Text
 					elseif iconId == "15943639398" then
@@ -46175,16 +46218,8 @@ do
 						buffs.Materials[materialKey] = true
 					elseif nectarKey then
 						buffs.Nectar[nectarKey] = child.BG.Bar
-					elseif child.BG.Bar.BackgroundColor3 ~= Color3.fromRGB(255, 228, 81) then
-						if child.BG.Bar.BackgroundColor3 == Color3.fromRGB(231, 248, 255) then
-							local winds = buffs.Winds
-							local windField = fieldByImage[image]
-							local tonumber_ = tonumber
-							local amountText = string.gsub(child.BG.Text.Text, "x", "")
-							winds[windField] = tonumber_(amountText) or 1
-						end
 					else
-						buffs.Fields[fieldByImage[image]] = { Text = child.BG.Text, Percent = child.BG.Bar }
+						updateFieldBuff(image, child.BG.Text, child.BG.Bar, true)
 					end
 				end
 			end
@@ -46193,13 +46228,15 @@ do
 		connections:Add("boosts2", state.boostsgrid.ChildRemoved:Connect(function(child)
 			if child:FindFirstChild("BG") then
 				if child.BG:FindFirstChild("Icon") then
-					local image = child.BG.Icon.Image
-					local iconId = string.match(image, "%d+")
+					local image = type(child.BG.Icon.Image) == "string" and child.BG.Icon.Image or ""
+					local iconId = string.match(image, "%d+") or ""
 					local buffKey = buffKeys[iconId]
 					local materialKey = materialKeys[iconId]
 					local nectarKey = nectarKeys[iconId]
+					local text = child.BG.Text
+					local bar = child.BG.Bar
 
-					if not (iconId ~= "7052520309" or not string.find(child.BG.Text.Text, "%", 1, true)) then
+					if not (iconId ~= "7052520309" or not text or not string.find(text.Text, "%", 1, true)) then
 						buffs["Tidal Surge"] = nil
 					elseif iconId == "5144723635" then
 						buffs.BubbleBloat = nil
@@ -46236,7 +46273,7 @@ do
 						buffs.PolarBear = nil
 					elseif iconId == "3809516302" or iconId == "3582501342" then
 						buffs.Cloud = nil
-					elseif not (iconId ~= "4097473201" or not string.find(child.BG.Text.Text, ".", 1, true)) then
+					elseif iconId == "4097473201" and (not text or string.find(text.Text, ".", 1, true)) then
 						buffs.Flame = nil
 						buffs.Graph.flameheat = nil
 					elseif iconId == "15943639398" then
@@ -46255,12 +46292,8 @@ do
 						buffs.Materials[materialKey] = nil
 					elseif nectarKey then
 						buffs.Nectar[nectarKey] = nil
-					elseif child.BG.Bar.BackgroundColor3 ~= Color3.fromRGB(255, 228, 81) then
-						if child.BG.Bar.BackgroundColor3 == Color3.fromRGB(231, 248, 255) then
-							buffs.Winds[fieldByImage[image]] = nil
-						end
 					else
-						buffs.Fields[fieldByImage[image]] = nil
+						updateFieldBuff(image, child.BG.Text, child.BG.Bar, false)
 					end
 				end
 			end
@@ -46269,13 +46302,15 @@ do
 		for _, child in ipairs(state.boostsgrid:GetChildren()) do
 			if child:FindFirstChild("BG") then
 				if child.BG:FindFirstChild("Icon") then
-					local image = child.BG.Icon.Image
-					local iconId = string.match(image, "%d+")
+					local image = type(child.BG.Icon.Image) == "string" and child.BG.Icon.Image or ""
+					local iconId = string.match(image, "%d+") or ""
 					local buffKey = buffKeys[iconId]
 					local materialKey = materialKeys[iconId]
 					local nectarKey = nectarKeys[iconId]
+					local text = child.BG.Text
+					local bar = child.BG.Bar
 
-					if not (iconId ~= "7052520309" or not string.find(child.BG.Text.Text, "%", 1, true)) then
+					if not (iconId ~= "7052520309" or not text or not string.find(text.Text, "%", 1, true)) then
 						buffs["Tidal Surge"] = true
 					elseif iconId == "5144723635" then
 						buffs.BubbleBloat = child.BG.Bar
@@ -46296,23 +46331,29 @@ do
 						buffs.BabyLove = true
 						buffs.Graph.babylove = child.BG.Text
 					elseif iconId == "8172818074" then
-						buffs.Precision = { Text = child.BG.Text, Percent = child.BG.Bar }
-						buffs.Graph.precision = child.BG.Text
+						if text and bar then
+							buffs.Precision = { Text = text, Percent = bar }
+							buffs.Graph.precision = text
+						end
 					elseif iconId == "15460474729" then
-						buffs.PuffBlessing = { Text = child.BG.Text, Percent = child.BG.Bar }
+						if text and bar then buffs.PuffBlessing = { Text = text, Percent = bar } end
 					elseif iconId == "6299503651" then
-						buffs.NymphBlessing = { Text = child.BG.Text, Percent = child.BG.Bar }
+						if text and bar then buffs.NymphBlessing = { Text = text, Percent = bar } end
 					elseif iconId == "8083443467" then
-						buffs.Balloon = { Text = child.BG.Text, Percent = child.BG.Bar }
-						buffs.Graph.blessing = child.BG.Text
+						if text and bar then
+							buffs.Balloon = { Text = text, Percent = bar }
+							buffs.Graph.blessing = text
+						end
 					elseif iconId == "6077286858" then
-						buffs.ReindeerFetch = { Text = child.BG.Text, Percent = child.BG.Bar }
-						buffs.Graph.reindeerfetch = child.BG.Text
+						if text and bar then
+							buffs.ReindeerFetch = { Text = text, Percent = bar }
+							buffs.Graph.reindeerfetch = text
+						end
 					elseif iconId == "247422112" then
 						buffs.PolarBear = child.BG.Text
 					elseif iconId == "3809516302" or iconId == "3582501342" then
 						buffs.Cloud = child.BG.Bar
-					elseif not (iconId ~= "4097473201" or not string.find(child.BG.Text.Text, ".", 1, true)) then
+					elseif iconId == "4097473201" and (not text or string.find(text.Text, ".", 1, true)) then
 						buffs.Flame = child.BG.Bar
 						buffs.Graph.flameheat = child.BG.Text
 					elseif iconId == "15943639398" then
@@ -46331,27 +46372,14 @@ do
 						buffs.Materials[materialKey] = true
 					elseif nectarKey then
 						buffs.Nectar[nectarKey] = child.BG.Bar
-					elseif child.BG.Bar.BackgroundColor3 ~= Color3.fromRGB(255, 228, 81) then
-						if child.BG.Bar.BackgroundColor3 == Color3.fromRGB(231, 248, 255) then
-							local imageField = fieldByImage[image]
-
-							if imageField then
-								local winds = buffs.Winds
-								local amountText = string.gsub(child.BG.Text.Text, "x", "")
-								winds[imageField] = tonumber(amountText) or 1
-							end
-						end
 					else
-						local imageField = fieldByImage[image]
-
-						if imageField then
-							buffs.Fields[imageField] = { Text = child.BG.Text, Percent = child.BG.Bar }
-						end
+						updateFieldBuff(image, child.BG.Text, child.BG.Bar, true)
 					end
 				end
 			end
 		end
 	end
+	-- END BUFF TRACKING
 
 	local function getBoostedFields()
 		local boostedList = {}
@@ -70810,7 +70838,7 @@ do
 				end, "autofarm", "farmprecisemark")
 
 				farmFolder.AddSwitch("Track Precise", function(_, _, applying)
-					local ok, result = syncLocalFXTracking()
+					local ok, result = state.syncLocalFXTracking()
 					if not ok then
 						if applying then error(result, 0) end
 						ui.Notify("Track Precise", "Failed to hook function:\n" .. tostring(result))
@@ -72781,7 +72809,7 @@ which bees and get all 3 targets if
 				rbcFolder.AddDropdown("Golden Cogmower windows", {"Early","Middle","Late"}, nil, nil, "rbc", "goldwindows", {Multiple=true, Labels={Early="Early (3, 4, 6)", Middle="Middle (12, 13, 14, 16)", Late="Late (21–24)"}, Tooltip="Only pursue a detected spawn. Early 3/4/6, middle 12/13/14/16, late 21–24."})
 
 				rbcFolder.AddSwitch("Track Mobs", function(_, _, applying)
-					local ok, result = syncLocalFXTracking()
+					local ok, result = state.syncLocalFXTracking()
 					if not ok then
 						if applying then error(result, 0) end
 						ui.Notify("Track Mobs", "Failed to hook function:\n" .. tostring(result))

@@ -202,7 +202,9 @@ function Core.new(themes, options, motion)
 		for node in self.nodes do
 			node.dead = true
 		end
-		self.gui:Destroy()
+		if not self.guiDestroying and self.gui then
+			self.gui:Destroy()
+		end
 		table.clear(self.tabs)
 		table.clear(self.connections)
 		self.tab = nil
