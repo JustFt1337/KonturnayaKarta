@@ -2,14 +2,14 @@ local make=(function()
 -- ADAPTER
 end)()
 local now,batch,scheduled=0,{},{}
-local signal,tickSignal=Instance.new("BindableEvent"),Instance.new("BindableEvent")
+local signal=Instance.new("BindableEvent")
 local toggle, actual
 local function bind()
 	local panel={AddSwitch=function(label,cb,options,key)
 		assert(label=="Predict Puffshroom Spawns (Experimental)" and options[key]==false)
 		toggle=cb
 	end}
-	local session=make.mount(panel,tracked,state,signal.Event,function() return now end,tickSignal.Event,function() return actual end)
+	local session=make.mount(panel,tracked,state,signal.Event,function() return now end,function() return actual end)
 	assert(select(2,session.choose(Vector3.zero))==nil)
 	toggle(true)
 	return session
@@ -65,8 +65,6 @@ local _,far,deadline=pick()
 assert(far==batch[2][2].End)
 spawned:Destroy()
 now=deadline+0.75
-tickSignal:Fire()
-task.wait()
 assert(select(2,pick())==nil)
 toggle(false)
 assert(not pick())
@@ -76,10 +74,8 @@ assert(not pick())
 watcher.close()
 watcher=bind()
 tracked.world("puffs",false)
-tickSignal:Fire()
-task.wait()
 assert(not pick())
 watcher.close()
 tracked.closeWorld()
-signal:Destroy() tickSignal:Destroy() workspace:Destroy()
+signal:Destroy() workspace:Destroy()
 return {due,deadline,tostring(xyz),tostring(point)}

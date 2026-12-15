@@ -4,6 +4,16 @@
 
 **Как читать.** «Код» означает видимую логику, «UI» — объявленный контрол, «ключ» — начальное значение. Прочерк означает отсутствие прямого свидетельства в просмотренном месте. В — высокая уверенность в конструкции, С — средняя в сопоставлении назначения, Н — недостаточно данных о реализации. UI оценён по доступным действиям, а не по визуальной плавности. «?» в дефектах означает отсутствие доказанного локального дефекта. Р0 — первая прикладная версия, Р1 — следующее расширение, Р2 — отложить, × — исключить исполнение. Для игровых разделов допустим только редактор или представление искусственных данных. Детализация настроек и видов контролов приведена после таблицы.
 
+## Phase 5.4 · обновление Farming
+
+Срез #35. Историческая таблица ниже относится к раннему release; актуальные точки входа и ограничения — в [Farming Matrix](KartaCore/FarmingFoundation/Farming.md) и [Controls](KartaCore/FarmingFoundation/Controls.md).
+
+|Элемент|Ключ|Исполнение|Статус|
+|---|---|---|---|
+|Predict Puffshroom Spawns (Experimental)|`puffshrooms.predict`|`FARM PUFF FORECAST` → `FARM PUFF RUN`; источник — разрешённый LocalFX `PuffshroomSporeThrow`|И, по умолчанию false|
+|X-Flame 12 s window|`autofarm.autoxflame`|`FARM ABILITY WINDOWS` → `state.xflameTarget`|И, источник должен прислать явный payload|
+|Precision Maintain|`autofarm.farmprecise`, `autofarm.farmprecisemark`|`FARM ABILITY WINDOWS` → `state.precisionMaintainTarget`|И, привязано к живой GUI-плитке|
+
 |Возможность|Карта|Atlas|Различия логики, архитектуры и настроек|UI и дефекты / риск|Уверенность|Самостоятельный аналог|
 |---|---|---|---|---|---|---|
 |Запуск и остановка|код 4,66783,67169|код 154–198,46024|общие флаги и цикл против именованных задач и общего context|прямое управление потоком К, изменение task1 А 52241|В|Р0 жизненный цикл|
@@ -619,6 +629,7 @@
 |puffshrooms.min|547/58772|1116/41349|совпадают|
 |puffshrooms.mintime|546/58764|1118/41347|совпадают|
 |puffshrooms.priorityfields|543/58797|1121|совпадают|
+|puffshrooms.predict|—|—|новое в Phase 5.4; по умолчанию false|
 |puffshrooms.rarity|544/58778|1119/41364|совпадают|
 |rbc.autobuydrives|553/64285|—|—|
 |rbc.beepriorities|584/63599|—|—|
@@ -1203,6 +1214,7 @@
 |Priority Tokens|Dropdown 67562|—|
 |Progression|Folder 68885|Folder 68851|
 |Puffshrooms|Folder 67307|Folder 67283|
+|Predict Puffshroom Spawns (Experimental)|Switch 66826|—|
 |Purchase Basic Eggs|—|Toggle 69471|
 |Purchase Cooldown (mins)|Slider 69513|Slider 69709|
 |Purchase Royal Jelly|—|Toggle 69476|

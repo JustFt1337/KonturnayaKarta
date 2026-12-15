@@ -11,6 +11,16 @@
 - **И** — реализовано, но требует игрового подтверждения.
 - **О** — намеренно исключено или отложено.
 
+## Phase 5.4 · дополнения
+
+Срез #35. Строки ниже добавлены после среза c62a7b2; старые номера UI сохраняют смысл исторического реестра. Реализация находится в [release](../../release).
+
+| Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
+|---|---|---|---|---|
+| Predict Puffshroom Spawns (Experimental) | `puffshrooms.predict` | Puffshrooms → `state.observeLocalFX` → `FARM PUFF FORECAST` → `followPuffPrediction` | 41320–41395, 51298–51332 | И |
+| Окно X-Flame 12 с | `autofarm.autoxflame` | `FARM ABILITY WINDOWS` → `state.observeLocalFX` → `state.xflameTarget` | 42093–42105, 59148–59168 | И |
+| Precision Maintain (нет отдельного UI) | `autofarm.farmprecise`, `autofarm.farmprecisemark` | `FARM ABILITY WINDOWS` → `state.precisionMaintainTarget` → `state.precisionTarget` | 59355–59376, 58988–59042 | И |
+
 ## Farming
 
 | Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
@@ -199,8 +209,9 @@
 | Подсказка лимита Coco | 66036, 51887 | 66917 | Э |
 | Подпись о стандартных приоритетах | Предустановки 51457 | 67007 | О |
 | Configure Boosts | 66046–55 → 51775 | 66923, 66523 → 59732 | Э |
-| Опережающий выбор поля спор | Только tests/studio/MichaelPuffs.luau | 41320 → 51302 | Н |
-| Отдельная задача поддержания Precision | Обычная оценка цели и отдельная подготовка RBC | 59355 | Н |
+| Опережающий выбор поля спор | FARM PUFF FORECAST + FARM PUFF RUN (выключено по умолчанию) | 41320 → 51302 | И |
+| Отдельная задача поддержания Precision | FARM ABILITY WINDOWS → state.precisionMaintainTarget | 59355 | И |
+| Окно X-Flame 12 с | FARM ABILITY WINDOWS → state.xflameTarget | 42093–42105, 59148 | И |
 | Boost Assist | Вне итерации | 71390, 71462–63 | О |
 
 Ниже сохранён исторический реестр с исходными именами ключей R6. Ссылки на строки прежнего release относятся к первоначальному срезу.

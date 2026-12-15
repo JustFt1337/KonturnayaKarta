@@ -1,4 +1,6 @@
--- Studio policy probe. Clock is local monotonic, precision age uses server time.
+-- Isolated policy reference only. The executable integration is the
+-- FARM ABILITY WINDOWS block in release; tests/farming.py executes that block.
+-- Clock is local monotonic, precision age uses server time.
 -- The 12s interval is an R6 scheduling preference, not the spire lifetime.
 return function(state, signal, clock, serverTime)
 	local epoch, untilTime, closed = state.farmEpoch

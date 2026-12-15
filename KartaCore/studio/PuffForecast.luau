@@ -1,14 +1,14 @@
 -- World Tracker overlay. No remote, movement or ownership of the underlying feed.
-return function(tracked, state, clock, step, subscribe)
+-- A source adapter validates its own payload and calls observe(Start, End).
+return function(tracked, state, clock, subscribe)
 	local members, session = tracked.world("puffs")
 	assert(session, "Puff tracker unavailable")
-	local epoch, pending, connections = state.farmEpoch, {}, {}
+	local epoch, pending, connection = state.farmEpoch, {}, nil
 	local closed = false
 	local function close()
 		if closed then return end
 		closed = true
-		for _,c in ipairs(connections) do c:Disconnect() end
-		table.clear(connections)
+		if connection then connection:Disconnect() connection = nil end
 		table.clear(pending)
 	end
 	local function length(v)
@@ -26,12 +26,13 @@ return function(tracked, state, clock, step, subscribe)
 		local now = clock()
 		for i=#pending,1,-1 do
 			local p = pending[i]
-			if now >= p.expires then table.remove(pending,i) continue end
+			if now >= p.expires then
+				table.remove(pending,i)
+				continue
+			end
 			for model in pairs(members) do
 				if model.Parent == slot.root and model:IsA("Model") and slot.order[model]
-					and slot.order[model] > p.serial and (not p.generation or model:GetAttribute("Generation") == nil
-						or model:GetAttribute("Generation") == p.generation)
-					and sameXZ(model:GetPivot().Position,p.point) then
+					and slot.order[model] > p.serial and sameXZ(model:GetPivot().Position,p.point) then
 					table.remove(pending,i)
 					break
 				end
@@ -52,19 +53,16 @@ return function(tracked, state, clock, step, subscribe)
 			end
 		end
 		if not source then return end
-		local value = source:GetAttribute("Generation")
-		local generation = type(value) == "number" and value+1 or nil
+		for _,p in ipairs(pending) do
+			if p.source == source and sameXZ(p.point,b) then return end
+		end
 		local eta = d^0.7/6+0.2
 		if eta > 30 then return end -- local retention policy, not a game constant
 		local due = clock()+eta
-		for _,p in ipairs(pending) do
-			if p.generation == generation and sameXZ(p.point,b) then return end
-		end
 		if #pending >= 128 then table.remove(pending,1) end
-		table.insert(pending,{point=b,due=due,expires=due+0.75,generation=generation,serial=session.serial})
+		table.insert(pending,{point=b,due=due,expires=due+0.75,source=source,serial=session.serial})
 	end
-	connections[1] = subscribe(observe)
-	connections[2] = step:Connect(refresh)
+	connection = subscribe(observe)
 	local function choose(position,actual)
 		if not refresh() then return end
 		if actual and members[actual] and actual.Parent == session.root then return actual end
@@ -73,7 +71,7 @@ return function(tracked, state, clock, step, subscribe)
 			local d = (p.point.X-position.X)^2+(p.point.Z-position.Z)^2
 			if not distance or d < distance then best,distance = p,d end
 		end
-		if best then return nil,best.point,best.due end
+		if best then return nil,best.point,best.due,best.expires end
 	end
 	return {choose=choose,close=close, running=function() return not closed end}
 end

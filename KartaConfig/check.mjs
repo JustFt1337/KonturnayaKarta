@@ -137,6 +137,9 @@ for _,key in ipairs({"prioritytokens","dupedtokens"}) do
 	assert(not new.autofarm.farmsmiley and new.sprouts.plant)
 end
 assert(k.snapshot({sprouts={plant=true,enabled=true}}).sprouts.plant)
+local legacyPuffs=k.snapshot({puffshrooms={enabled=true}})
+assert(legacyPuffs.puffshrooms.predict==false)
+assert(k.snapshot({puffshrooms={predict=true}}).puffshrooms.predict)
 for _,limit in ipairs({0,1,20,21,99,100}) do
 	local x=k.snapshot({autofarm={comboamount=limit},misc={sprinkleronly=true}})
 	assert(x.autofarm.comboamount==(limit==100 and 0 or limit) and x.misc.sprinkleronly)

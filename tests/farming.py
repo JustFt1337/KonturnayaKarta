@@ -38,10 +38,19 @@ assert 'tracked.closeSprouts()' in src
 assert 'setField(field.Name, "Puffshrooms")' in src
 assert 'setField(sproutField.Name, "Sprouts")' in src
 assert 'setField(bestCandidate.field, "Boosters")' in src
+assert src.count('Predict Puffshroom Spawns (Experimental)') == 1
+assert "Generation" not in section("FARM PUFF FORECAST")
+assert "Generation" not in (root / "KartaCore/studio/PuffForecast.luau").read_text(encoding="utf-8")
+assert "state.observeLocalFX(effectName, effectData)" in section("LOCAL FX TRACKING")
+assert "state.observeLocalFX" in section("FARM ABILITY WINDOWS")
+assert 'local smile = farmFolder.AddSwitch("Farm Smiley Tokens"' in src
+assert 'local child = { ParentSwitch = smile }' in src
+assert 'local requirements = { ParentSwitch = boosts }' in src
+assert 'sproutFolder.AddSwitch("Plant Only (Alt Mode)"' in src and 'ParentSwitch = plant' in src
 
 spec = (root / "tests/Farming.luau").read_text(encoding="utf-8")
 for name in ("LOCAL SERVICES", "FARM WORLD", "PARTICLE EVENTS", "PRECISE HOLD", "FARM OVERLAP", "TOKEN SOURCE", "TOKEN INDEX", "FARM ENGINE", "FARM SPECIAL", "PUFF DECISION", "PUFF RUN", "FARM OWNERS", "FARM FIELD", "FARM PRECISION", "FARM LINEUP",
-             "FARM SPRINKLERS", "FARM WALK", "SPROUT ADAPTER", "FARM OVERRIDES"):
+             "FARM ABILITY WINDOWS", "FARM PUFF FORECAST", "FARM SPRINKLERS", "FARM WALK", "SPROUT ADAPTER", "FARM OVERRIDES"):
     marker = "-- INSERT " + name + "\n"
     assert spec.count(marker) == 1
     spec = spec.replace(marker, section(name) + "\n")
@@ -51,9 +60,6 @@ assert 'tracked.flames[k] = nil' not in src and "tracked.puffshrooms[" not in sr
 for key in ("smileyboosts", "smileymorph", "smileylove", "smileyfocus", "smileyredboost",
             "smileyblueboost", "smileyinspire", "smileymarks", "smileyduped", "precisemarkstand"):
     assert f'"autofarm", "{key}"' in src and f'{key} = ' in src
-spec = spec.replace("-- INSERT MICHAEL ADAPTER", (root / "KartaCore/studio/MichaelSwarm.luau").read_text(encoding="utf-8").replace(
-    "require(script.Parent.PuffForecast)", "(function()\n" + (root / "KartaCore/studio/PuffForecast.luau").read_text(encoding="utf-8") + "\nend)()"))
-spec = spec.replace("-- INSERT ABILITY WINDOWS", (root / "KartaCore/studio/AbilityWindows.luau").read_text(encoding="utf-8"))
 spec = spec.replace("-- INSERT EXPIRY", section("PRECISE EXPIRY"))
 spec = spec.replace("-- INSERT DUPED FILTER", between('farmFolder.AddDropdown("Allowed Duped Tokens", dupedTokenIconIds, true, ', ', "autofarm", "dupedtokens", { Multiple = true, ItemIcons = catalog })'))
 spec = spec.replace("-- INSERT PRIORITY", between('farmFolder.AddDropdown("Priority Tokens", combinedIconIds, true, ', ', "autofarm", "prioritytokens", { Multiple = true, ItemIcons = catalog })'))

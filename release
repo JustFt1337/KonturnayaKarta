@@ -554,6 +554,7 @@ local cfg = {
 	},
 	puffshrooms = {
 		enabled = false,
+		predict = false,
 		blacklistedfields = false,
 		highlvlpriority = false,
 		priorityfields = false,
@@ -698,6 +699,8 @@ local state = {
 	honeyatstart = localPlayer.CoreStats.Honey.Value,
 	beesmas = workspace.Toys:FindFirstChild("Beesmas Tree") ~= nil,
 	start = os.clock(),
+	ability = { xflameUntil = 0 },
+	puffForecast = nil,
 }
 
 print("[DEBUG] 12: state initialized")
@@ -2264,6 +2267,8 @@ local K = (function()
 		state.farmEpoch = (state.farmEpoch or 0) + 1
 		state.rotation, state.badge, state.combofield, state.combococonut = nil, nil, nil, nil
 		if state.cancelWalk then state.cancelWalk() end
+		if state.clearAbilityWindows then state.clearAbilityWindows() end
+		if state.closePuffForecast then state.closePuffForecast() end
 		state.fullBag = nil
 		if state.releaseFace then state.releaseFace() end
 		local ok,err = pcall(function()
@@ -11028,19 +11033,24 @@ end
 local function syncLocalFXTracking()
     return pcall(function()
         local target = require(ReplicatedStorage.LocalFX).ClientRun
-        if cfg.autofarm.trackprecise or cfg.rbc.trackmobs then
+        local tracking = cfg.autofarm.trackprecise or cfg.rbc.trackmobs
+        local wire = tracking or cfg.autofarm.autoxflame or (cfg.puffshrooms and cfg.puffshrooms.predict)
+        if wire then
             if not isfunctionhooked(target) then
                 local original
                 original = hookfunction(target, newcclosure(function(...)
                     local O = { ... }
-                    local owner, effect = O[1], O[2]
-                    if not owner or not effect or not tracked or tokenFilter:LocalFX(owner, effect) then
+                    local effectName, effectData = O[1], O[2]
+                    if effectName and state.observeLocalFX then
+                        state.observeLocalFX(effectName, effectData)
+                    end
+                    if not effectName or not effectData or not tracked or tokenFilter:LocalFX(effectName, effectData) then
                         return original(...)
                     end
                 end))
                 tokenFilter.list[target] = true
-                state.precise = true
             end
+            state.precise = tracking and true or nil
         else
             if isfunctionhooked(target) then
                 restorefunction(target)
@@ -51338,6 +51348,8 @@ do
 
 		local function bindCharacter(character)
 			farmState.field = nil
+			if state.clearAbilityWindows then state.clearAbilityWindows() end
+			if state.closePuffForecast then state.closePuffForecast() end
 			connections:Cancel("died")
 			local humanoid = character:WaitForChild("Humanoid", 5)
 			if not humanoid or localPlayer.Character ~= character or not state then return end
@@ -51673,6 +51685,90 @@ do
 			return x >= 22 and 30 or 40
 		end
 		-- END FARM LINEUP
+		-- BEGIN FARM ABILITY WINDOWS
+		do
+			local function precisionSnapshot()
+				local precision = buffs.Precision
+				if not precision then return end
+				local stacks
+				local text = precision.Text and precision.Text.Text
+				if type(text) == "string" then
+					local value = text:match("^%s*[xX]%s*(%d+)")
+					stacks = value and tonumber(value) or nil
+				end
+				local remaining
+				local scale = precision.Percent and precision.Percent.Size and precision.Percent.Size.Y
+					and precision.Percent.Size.Y.Scale
+				if type(scale) == "number" and scale >= 0 and scale <= 1 then remaining = scale * 60 end
+				return {stacks=stacks, remaining=remaining}
+			end
+			function state.precisionSnapshot()
+				return precisionSnapshot()
+			end
+			-- Atlas R6 59355 checks the live Precision tile, not a local countdown.
+			-- The 60 s bar is the client's existing Precision convention (see canUsePreciseMark).
+			function state.precisionNeedsMaintain()
+				local snapshot = precisionSnapshot()
+				if not snapshot or snapshot.stacks ~= 10 or not snapshot.remaining then return true end
+				return snapshot.remaining < 20
+			end
+			function state.clearAbilityWindows()
+				local window = state.ability
+				if not window then return end
+				window.xflameUntil, window.xflameEpoch, window.xflameCharacter = 0, nil, nil
+			end
+			function state.xflameActive()
+				local window, autofarm = state.ability, cfg.autofarm
+				if not window or not autofarm.autoxflame then return false end
+				if os.clock() >= (window.xflameUntil or 0) then
+					window.xflameUntil = 0
+					return false
+				end
+				return window.xflameEpoch == state.farmEpoch and window.xflameCharacter == localPlayer.Character
+			end
+			-- The only accepted source is an explicit ability payload. The authorized
+			-- LocalFX observer forwards it when the environment provides one.
+			function state.applyAbilityPayload(payload)
+				if type(payload) ~= "table" then return end
+				local x = payload["X-Flame"]
+				if type(x) ~= "table" then return end
+				if x.Action == "Use" then
+					local window = state.ability
+					if not window or not cfg.autofarm.autoxflame or not localPlayer.Character then return end
+					window.xflameUntil = os.clock() + 12
+					window.xflameEpoch = state.farmEpoch
+					window.xflameCharacter = localPlayer.Character
+				elseif x.Action == "Remove" then
+					state.clearAbilityWindows()
+				end
+			end
+			function state.observeLocalFX(effectName, effectData)
+				if effectName == "__Batch" and type(effectData) == "table" then
+					for _, entry in ipairs(effectData) do
+						if type(entry) == "table" and type(entry[1]) == "string" then
+							state.observeLocalFX(entry[1], entry[2])
+						end
+					end
+					return
+				end
+				if effectName == "X-Flame" then
+					state.applyAbilityPayload({["X-Flame"]=type(effectData)=="table" and effectData or {}})
+				elseif type(effectData) == "table" and type(effectData["X-Flame"]) == "table" then
+					state.applyAbilityPayload(effectData)
+				end
+				if effectName == "PuffshroomSporeThrow" and state.puffSporeEffect then
+					state.puffSporeEffect(effectData)
+				end
+			end
+			function state.precisionMaintainTarget(opts)
+				if opts.rbc or opts.rbcPrep or opts.precisionPrep or opts.loot then return end
+				if not (cfg.autofarm.farmprecise or cfg.autofarm.farmprecisemark) then return end
+				if not state.precisionNeedsMaintain() then return end
+				if not state.precisionTarget then return end
+				return state.precisionTarget(opts)
+			end
+		end
+		-- END FARM ABILITY WINDOWS
 		-- BEGIN TOKEN INDEX
 		do
 			local buckets, reverse, outside, empty = {}, {}, {}, table.freeze({})
@@ -51826,6 +51922,44 @@ do
 				end
 				if best then return "Flame",best.item end
 			end
+			-- Atlas R6 58988-59148: inside the activation window, stand where the
+			-- largest active flame group is within 15 studs. The live Scorching
+			-- tile still has to be visible and satisfy scorchingscore.
+			function state.xflameTarget(opts)
+				if not state.xflameActive or not state.xflameActive() then return end
+				local af, aura = cfg.autofarm, state.liveScorchingAura(buffs["Scorching Star Aura"])
+				if not aura then return end
+				local score = tonumber(aura.Text and aura.Text:match("%d+") or nil)
+				if af.scorchingscore ~= 0 and (not score or score < af.scorchingscore) then return end
+				local points = {}
+				for key, value in pairs(tracked.fireView()) do
+					local cached = type(value) ~= "number"
+					local item = cached and value or key
+					local pf = not cached and item:FindFirstChild("PF")
+					local size = cached and item.Size or (pf and pf.Size.Keypoints[1].Value)
+					if size and size > 1.4 and allowed(opts,item.Position,true) then
+						table.insert(points,item.Position)
+					end
+				end
+				if #points == 0 then return end
+				local halfX, halfZ = vector.X*0.5, vector.Z*0.5
+				local bestPoint, bestCount, bestDistance
+				for x = position.X-halfX, position.X+halfX, 3 do
+					for z = position.Z-halfZ, position.Z+halfZ, 3 do
+						local count, distance = 0, 0
+						for _, p in ipairs(points) do
+							local dx, dz = p.X-x, p.Z-z
+							local d = dx*dx+dz*dz
+							if d <= 225 then count += 1 distance += d end
+						end
+						if count > 0 and (not bestCount or count > bestCount
+							or count == bestCount and distance < bestDistance) then
+							bestPoint, bestCount, bestDistance = Vector3.new(x,position.Y,z), count, distance
+						end
+					end
+				end
+				if bestPoint then return "X-Flame",{Name=true,Position=bestPoint} end
+			end
 			local function triangle(opts)
 				for item in pairs(tracked.particles("triangulate")) do
 					if allowed(opts,item.Position,true) then return "Triangulate" end
@@ -51947,6 +52081,7 @@ do
 		-- BEGIN FARM SPECIAL
 		do
 			local function eligible(opts,pos)
+				if opts.xflame and opts.range and (opts.origin-pos).magnitude >= opts.range then return false end
 				local field = getFieldAt(pos)
 				if opts.ignorefield then
 					if field then return false end
@@ -52071,6 +52206,18 @@ do
 					or bestPrecise.name == "Precise2All" or preciseCount > 2) then
 					return bestPrecise.name,bestPrecise.v
 				end
+			end
+			function state.precisionTarget(opts)
+				state.checkFarmPass()
+				local ok, kind, item = pcall(precise, opts)
+				state.checkFarmPass()
+				if not ok then
+					if kind == "return" then error(kind, 0) end
+					state.targetFailure = "Precision · " .. tostring(kind)
+					return
+				end
+				if kind then state.targetStage = kind end
+				return kind, item
 			end
 
 			-- One monotonic time base for both effects and physical warning disks.
@@ -52229,17 +52376,26 @@ do
 			end
 			local flameOverride = nil
 			local autofarm = cfg.autofarm
-
-			if autofarm.autoxflame and state.passivesgrid and not (opts.rbc or opts.nowait or opts.avoid or opts.petals
-				or opts.dupedtokens or opts.ignorefield or opts.range or opts.origin) then
-				local range = state.lineupRange(autofarm,state.passivesgrid,buffs["Scorching Star Aura"])
-				if range then
-					opts.origin,opts.range = position,range
-					flameOverride = true
-				end
+			local lineupReady = autofarm.autoxflame and state.passivesgrid
+				and not (opts.rbc or opts.nowait or opts.avoid or opts.petals
+				or opts.dupedtokens or opts.ignorefield or opts.range or opts.origin)
+			local free = not (opts.rbc or opts.rbcPrep or opts.precisionPrep or opts.showerPrep or opts.nowait
+				or opts.avoid or opts.petals or opts.dupedtokens or opts.ignorefield or opts.range or opts.origin
+				or opts.loot)
+			local range = lineupReady and state.lineupRange(autofarm,state.passivesgrid,buffs["Scorching Star Aura"])
+			if range then
+				opts.origin,opts.range,opts.xflame = position,range,true
+				flameOverride = true
 			end
-
-
+			local window = autofarm.autoxflame and state.xflameActive and state.xflameActive()
+			if free and (window or range) then
+				local kind,item = state.precisionMaintainTarget(opts)
+				if kind then return kind,item end
+			end
+			if free and window then
+				local kind,item = state.xflameTarget(opts)
+				if kind then return kind,item end
+			end
 			return state.specialTarget(opts,flameOverride or opts.loot)
 		end
 
@@ -52895,6 +53051,15 @@ do
 
 			if targetKind == "Coconut" then
 				return collectObject(targetObject, "coconuts", 2, true, nil, cfg.detected.fastcoconuttween, nil, nil, interrupt)
+			end
+
+			if targetKind == "X-Flame" then
+				if not state.xflameActive() then return end
+				local epoch = state.farmEpoch
+				walkTo(targetObject.Position, true, 5)
+				state.checkFarmPass()
+				if epoch ~= state.farmEpoch or not state.xflameActive() then return end
+				return true
 			end
 
 			if targetKind == "Precise Convert" then
@@ -56861,6 +57026,129 @@ do
 	end
 end
 
+	-- BEGIN FARM PUFF FORECAST
+	do
+		local PuffForecast = (function()
+			-- World Tracker overlay. No remote, movement or ownership of the underlying feed.
+			-- A source adapter validates its own payload and calls observe(Start, End).
+			return function(tracked, state, clock, subscribe)
+				local members, session = tracked.world("puffs")
+				assert(session, "Puff tracker unavailable")
+				local epoch, pending, connection = state.farmEpoch, {}, nil
+				local closed = false
+				local function close()
+					if closed then return end
+					closed = true
+					if connection then connection:Disconnect() connection = nil end
+					table.clear(pending)
+				end
+				local function length(v)
+					return math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z)
+				end
+				local function sameXZ(a,b)
+					return math.abs(a.X-b.X)<0.01 and math.abs(a.Z-b.Z)<0.01
+				end
+				local function refresh()
+					if closed then return false end
+					if epoch ~= state.farmEpoch or session.feed.snapshot().state ~= "Running" then close() return false end
+					local live, slot = tracked.world("puffs")
+					if slot ~= session then close() return false end
+					members = live
+					local now = clock()
+					for i=#pending,1,-1 do
+						local p = pending[i]
+						if now >= p.expires then
+							table.remove(pending,i)
+							continue
+						end
+						for model in pairs(members) do
+							if model.Parent == slot.root and model:IsA("Model") and slot.order[model]
+								and slot.order[model] > p.serial and sameXZ(model:GetPivot().Position,p.point) then
+								table.remove(pending,i)
+								break
+							end
+						end
+					end
+					return true
+				end
+				local function observe(a,b)
+					if not refresh() then return end
+					local d = length(a-b)
+					if not (d >= 0 and d < math.huge) then return end
+					local source
+					for model in pairs(members) do
+						if model.Parent == session.root and model:IsA("Model")
+							and length(model:GetPivot().Position + Vector3.new(0,5,0)-a) < 0.01 then
+							if source then return end
+							source = model
+						end
+					end
+					if not source then return end
+					for _,p in ipairs(pending) do
+						if p.source == source and sameXZ(p.point,b) then return end
+					end
+					local eta = d^0.7/6+0.2
+					if eta > 30 then return end -- local retention policy, not a game constant
+					local due = clock()+eta
+					if #pending >= 128 then table.remove(pending,1) end
+					table.insert(pending,{point=b,due=due,expires=due+0.75,source=source,serial=session.serial})
+				end
+				connection = subscribe(observe)
+				local function choose(position,actual)
+					if not refresh() then return end
+					if actual and members[actual] and actual.Parent == session.root then return actual end
+					local best,distance
+					for _,p in ipairs(pending) do
+						local d = (p.point.X-position.X)^2+(p.point.Z-position.Z)^2
+						if not distance or d < distance then best,distance = p,d end
+					end
+					if best then return nil,best.point,best.due,best.expires end
+				end
+				return {choose=choose,close=close, running=function() return not closed end}
+			end
+		end)()
+		local function active()
+			return cfg.puffshrooms.predict and (cfg.puffshrooms.enabled
+				or (cfg.autoquest.enabled and cfg.autoquest.puffshrooms))
+		end
+		local function close()
+			if state.puffForecast then state.puffForecast.close() end
+			state.puffForecast, state.puffForecastObserver = nil, nil
+		end
+		function state.closePuffForecast()
+			close()
+		end
+		function state.syncPuffForecast()
+			if not active() then close() return end
+			if state.puffForecast and state.puffForecast.running() then return end
+			close()
+			local _, slot = tracked.world("puffs")
+			if not slot then return end
+			local function subscribe(observe)
+				state.puffForecastObserver = observe
+				return {Disconnect=function()
+					if state.puffForecastObserver == observe then state.puffForecastObserver = nil end
+				end}
+			end
+			state.puffForecast = PuffForecast(tracked,state,os.clock,subscribe)
+		end
+		function state.puffSporeEffect(effectData)
+			if not active() or type(effectData) ~= "table" then return end
+			local a,b = effectData.Start,effectData.End
+			if typeof(a) ~= "Vector3" or typeof(b) ~= "Vector3" then return end
+			state.syncPuffForecast()
+			local observe = state.puffForecastObserver
+			if observe then observe(a,b) end
+		end
+		function state.puffForecastChoose(position,actual)
+			if not active() then close() return end
+			state.syncPuffForecast()
+			local forecast = state.puffForecast
+			if forecast then return forecast.choose(position,actual) end
+		end
+	end
+	-- END FARM PUFF FORECAST
+
 	-- BEGIN PUFF DECISION
 	local findPuffshroom
 	do
@@ -56932,10 +57220,64 @@ end
 	-- END PUFF DECISION
 
 	-- BEGIN PUFF RUN
+	local function followPuffPrediction(quest)
+		if not cfg.puffshrooms.predict or not tracked.puffEnabled(quest) then return end
+		local blessing = buffs.PuffBlessing
+		if not quest and cfg.puffshrooms.maintain and blessing and blessing.Text.Text == "x100"
+			and blessing.Percent.Size.Y.Scale > 0.3 then return end
+		local _, point, due, expires = state.puffForecastChoose(getRootPart().Position)
+		if not point or not expires then return end
+		local field = getFieldAt(point)
+		if not field or not availableFields[field.Name]
+			or (cfg.puffshrooms.blacklistedfields and cfg.puffshrooms.blacklistedfields[field.Name])
+			or state.blockedFarmEvent(field.Name) then return end
+		local epoch, character = state.farmEpoch, localPlayer.Character
+		local function check()
+			if not tracked or not state or not cfg or cfg.autofarm.enabled == false or epoch ~= state.farmEpoch
+				or not cfg.puffshrooms.predict or not tracked.puffEnabled(quest)
+				or character ~= localPlayer.Character then error("return",0) end
+			state.checkFarmPass()
+		end
+		check()
+		if (cfg.convert.convertHoney or cfg.convert.convertHiveBalloon) and shouldConvert(true) then
+			if shouldConvert() then convertHoney() end
+			error("return",0)
+		end
+		logger.log("Puffshroom forecast in", field.Name)
+		setField(field.Name, "Puffshrooms prediction")
+		if getFieldAt(getRootPart().Position) ~= field then goToField() end
+		check()
+		local target = Vector3.new(point.X, getRootPart().Position.Y, point.Z)
+		if distanceTo(target, true) > 5 then
+			walkTo(target, true, 10)
+			check()
+		end
+		local deadline = expires
+		while os.clock() < deadline do
+			if not RunService.Heartbeat:Wait() then return end
+			check()
+			if (cfg.convert.convertHoney or cfg.convert.convertHiveBalloon) and shouldConvert(true) then
+				if shouldConvert() then convertHoney() end
+				check()
+				continue
+			end
+			if cfg.face.shiftlock then input:handleShiftLock(true) end
+			if getFieldAt(getRootPart().Position) ~= field then
+				goToField()
+				check()
+			end
+			if findPuffshroom(quest) then return end
+			reportStatus(3, nil, "Puffshroom forecast")
+		end
+	end
+
 	local function farmPuffshroom(quest)
 		local epoch = state.farmEpoch
 		local puffshroom, puffRarity, puffLevel, data, session = findPuffshroom(quest)
-		if not puffshroom then return end
+		if not puffshroom then
+			if cfg.puffshrooms.predict then followPuffPrediction(quest) end
+			return
+		end
 		local position2, field = data.position, data.field
 		local function check()
 			if not tracked or not state or not cfg or cfg.autofarm.enabled == false or epoch ~= state.farmEpoch or not tracked.puffEnabled(quest)
@@ -65444,6 +65786,8 @@ end
 ScreenGui.Destroying:Connect(function()
 		if tracked and tracked.closeWorld then tracked.closeWorld() end
 	if tracked and tracked.closeSprouts then tracked.closeSprouts() end
+	if state.clearAbilityWindows then state.clearAbilityWindows() end
+	if state.closePuffForecast then state.closePuffForecast() end
 	if ui and ui.services then ui.services.destroy() end
 	stopMovement()
 	connections:CancelAll()
@@ -66109,7 +66453,10 @@ do
 				end, "autofarm", "autoscorchingstar")
 
 				farmFolder.AddSlider("Maximum Scorching Score", nil, 0, 250, "autofarm", "scorchingscore", { Left = true })
-				farmFolder.AddSwitch("Auto Line Up X-Flame", nil, "autofarm", "autoxflame")
+				farmFolder.AddSwitch("Auto Line Up X-Flame", function(on)
+					if not on and state.clearAbilityWindows then state.clearAbilityWindows() end
+					state.syncLocalFXTracking()
+				end, "autofarm", "autoxflame", { Tooltip = "The 12 s line-up window opens only when the authorized LocalFX stream delivers an X-Flame Use event." })
 				farmFolder.AddSlider("Minimum Scorching Tokens To Line Up", nil, 0, 29, "autofarm", "xflametokens", { Left = true, Tooltip = "0 keeps X-Flame only. Otherwise require this charge or an active Scorching Star Aura." })
 				farmFolder.AddSwitch("Auto Gummy Star", nil, "autofarm", "autogummystar")
 
@@ -66474,7 +66821,17 @@ which bees and get all 3 targets if
 
 	Puffshrooms.AddSwitch("Farm Puffshrooms", function(on)
 		tracked.world("puffs", on or (cfg.autoquest.enabled and cfg.autoquest.puffshrooms) or false)
+		if state.syncPuffForecast then state.syncPuffForecast() end
 	end, "puffshrooms", "enabled")
+			Puffshrooms.AddSwitch("Predict Puffshroom Spawns (Experimental)", function(on, _, applying)
+				if on then
+					local ok, result = state.syncLocalFXTracking()
+					if not ok and not applying then
+						ui.Notify("Puffshroom prediction", "LocalFX source unavailable:\n" .. tostring(result))
+					end
+				end
+				if state.syncPuffForecast then state.syncPuffForecast() end
+			end, "puffshrooms", "predict", { Hook = true, Tooltip = "Experimental. Uses LocalFX PuffshroomSporeThrow data and stays inert when no confirmed source is available." })
 
 			Puffshrooms.AddSwitch("High Level Priority", nil, "puffshrooms", "highlvlpriority")
 			Puffshrooms.AddSwitch("Maintain 100x Blessing", nil, "puffshrooms", "maintain")
@@ -66711,6 +67068,7 @@ which bees and get all 3 targets if
 				questSettingsFolder.AddSwitch("Farm Rage Tokens", nil, "autoquest", "ragetokens")
 	questSettingsFolder.AddSwitch("Farm Puffshrooms", function(on)
 		tracked.world("puffs", cfg.puffshrooms.enabled or (on and cfg.autoquest.enabled) or false)
+		if state.syncPuffForecast then state.syncPuffForecast() end
 	end, "autoquest", "puffshrooms")
 				questSettingsFolder.AddSwitch("Farm Blooms", nil, "autoquest", "blooms")
 

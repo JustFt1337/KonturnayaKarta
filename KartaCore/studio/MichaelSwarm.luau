@@ -1,8 +1,8 @@
 -- Owned Studio client only. Inject LocalFX.OnClientEvent or a controlled signal.
 -- This adapter never discovers or intercepts networking in an external game.
 local Forecast = require(script.Parent.PuffForecast)
-local function bind(tracked, state, signal, clock, step)
-	return Forecast(tracked,state,clock,step,function(observe)
+local function bind(tracked, state, signal, clock)
+	return Forecast(tracked,state,clock,function(observe)
 		local function decode(name,data)
 			if name ~= "PuffshroomSporeThrow" or type(data) ~= "table" then return end
 			if typeof(data.Start) == "Vector3" and typeof(data.End) == "Vector3" then
@@ -21,7 +21,7 @@ end
 
 -- Pass the normal filtered model selector as actual. Output is a model OR a
 -- provisional waypoint with ETA. Never insert synthetic models in Membership.
-local function mount(folder, tracked, state, signal, clock, step, actual)
+local function mount(folder, tracked, state, signal, clock, actual)
 	local settings = {predict=false}
 	local current, disposed
 	local function reset()
@@ -31,7 +31,7 @@ local function mount(folder, tracked, state, signal, clock, step, actual)
 		reset()
 		settings.predict = not disposed and on == true
 		if settings.predict and select(2,tracked.world("puffs")) then
-			current = bind(tracked,state,signal,clock,step)
+			current = bind(tracked,state,signal,clock)
 		end
 	end
 	local button = folder.AddSwitch("Predict Puffshroom Spawns (Experimental)", enable, settings, "predict")
