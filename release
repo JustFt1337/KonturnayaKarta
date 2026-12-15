@@ -993,6 +993,7 @@ httprequest = function(requestOptions, v25)
 end
 
 stopMovement = function()
+	if state and state.releaseFace then state.releaseFace() end
 	if state and state.cancelWalk then state.cancelWalk() end
 	local character = localPlayer.Character
 	local humanoid = character and character:FindFirstChild("Humanoid")
@@ -1017,10 +1018,6 @@ stopMovement = function()
 			humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
 		end
 
-		if state.gyro then
-			state.gyro:Destroy()
-			state.gyro = nil
-		end
 	end
 end
 
@@ -2233,6 +2230,7 @@ local K = (function()
 	local function applyProfile(previous)
 		for _, fn in ipairs(K.refresh) do fn(previous) end
 		applyChanges(previous)
+		if state.syncFace then state.syncFace() end
 		if K.sync then K.sync() end
 	end
 	function K.switch(name,mode)
@@ -2246,6 +2244,7 @@ local K = (function()
 		state.rotation, state.badge, state.combofield, state.combococonut = nil, nil, nil, nil
 		if state.cancelWalk then state.cancelWalk() end
 		state.fullBag = nil
+		if state.releaseFace then state.releaseFace() end
 		local ok,err = pcall(function()
 			K.import(cfg,data.settings)
 			runtimeValues(cfg,{},defaults)
@@ -11736,7 +11735,7 @@ end
 		end
 		function tracked.fireView()
 			local members, slot = tracked.world("flames")
-			if not slot then return empty end
+			if not slot then return closed and empty or merged(empty,tracked.flames) end
 			if members ~= slot.previous then
 				slot.view, slot.previous = table.freeze(table.clone(slot.born)), members
 			end
@@ -12834,16 +12833,9 @@ input.questionBox = function(owner, answerYes, timeout)
 	return true
 end
 
-input.handleShiftLock = function(owner)
-	if UserInputService.MouseIcon ~= "rbxasset://textures/MouseLockedCursor.png" then
-		owner.prepareInput()
-		owner.pressKey(Enum.KeyCode.LeftShift)
-		local sldirection = cfg.face.sldirection
-		local vector2 = sldirection == "North" and Vector2.new(1, 0) or sldirection == "South" and Vector2.new(-1, 0) or sldirection == "East" and Vector2.new(0, 1) or sldirection == "West" and Vector2.new(0, -1) or Vector2.new(1, 0)
-		local currentCamera = workspace.CurrentCamera
-		local cframe = CFrame.Angles
-		currentCamera.CFrame = CFrame.new(currentCamera.CFrame.Position) * cframe(0, math.atan2(vector2.X, vector2.Y), 0) * CFrame.Angles(-0.52359877559829882, 0, 0)
-	end
+input.handleShiftLock = function()
+	-- Face is the sole writer for farming direction, including shift-only profiles.
+	if state.syncFace and not threads:Get("face") then state.syncFace() end
 end
 
 input.closeEggMenu = function(owner)
@@ -13299,8 +13291,12 @@ do
 	end
 	threads.retire = function(worker)
 		if active and active.owner == worker then retire(active, true) end
+		if state and state.retireFace then state.retireFace(worker) end
 		if state and state.retireConvert then state.retireConvert(worker) end
-		if state and state.passOwner == worker then state.passOwner = nil end
+		if state and state.passOwner == worker then
+			state.passOwner = nil
+			if state.releaseFace then state.releaseFace() end
+		end
 	end
 	function state.walk(target, timeout, range)
 		state.checkFarmPass()
@@ -13615,7 +13611,8 @@ do
 				error("return", 0)
 			end
 
-			if UserInputService.MouseIcon == "rbxasset://textures/MouseLockedCursor.png" then
+			local released = state.releaseFace and state.releaseFace()
+			if not released and UserInputService.MouseIcon == "rbxasset://textures/MouseLockedCursor.png" then
 				input.prepareInput()
 				input.pressKey(Enum.KeyCode.LeftShift)
 			end
@@ -13643,7 +13640,8 @@ do
 				error("return", 0)
 			end
 
-			if UserInputService.MouseIcon == "rbxasset://textures/MouseLockedCursor.png" then
+			local released = state.releaseFace and state.releaseFace()
+			if not released and UserInputService.MouseIcon == "rbxasset://textures/MouseLockedCursor.png" then
 				input.prepareInput()
 				input.pressKey(Enum.KeyCode.LeftShift)
 			end
@@ -48265,48 +48263,25 @@ do
 									end
 								end)
 							elseif not (effectName ~= "LocalFlames" or effectData.A ~= "N" or effectData.PID ~= localPlayer.UserId) then
-								local flameEntry = tracked.flames[effectData.P]
-
-								if not flameEntry then
-									local flameData = {
-										Name = true,
-										Position = effectData.P,
-										Size = 1.4 + 0.35 * (math.min(effectData.T, 6) - 1) / 5,
-										T = math.min(effectData.T, 6),
-										Dark = effectData.D,
-									}
-
-									tracked.flames[effectData.P] = flameData
-									threadCount += 1
-
-									threads:Launch(threadCount, flameData.T, function()
-										if not (not tracked or flameData.Dark) then
-											tracked.flames[effectData.P] = nil
-										end
-									end)
-
-									threadCount += 1
-
-									threads:Add(threadCount, function()
-										while not (not task.wait(1) or not tracked) do
-											if not tracked.flames[effectData.P] then
-												break
-											end
-											flameData.T = flameData.T - 1
-											flameData.Size = 1.4 + 0.35 * (flameData.T - 1) / 5
-										end
-									end)
-								else
-									threadCount += 1
-									flameEntry.Dark = effectData.D
-									flameEntry.T = math.min(effectData.T, 6)
-
-									threads:Launch(threadCount, flameEntry.T, function()
-										if tracked then
-											tracked.flames[effectData.P] = nil
-										end
-									end)
+								-- BEGIN FLAME REFRESH
+								local point = effectData.P
+								local duration = math.clamp(effectData.T,0,12)
+								local entry = {Name=true,Position=point,Dark=effectData.D,End=os.clock()+duration}
+								tracked.flames[point] = entry
+								local function update()
+									entry.T = math.clamp(entry.End-os.clock(),0,6)
+									entry.Size = 1.4 + 0.35*(entry.T-1)/5
 								end
+								update()
+								threadCount += 1
+								threads:Add(threadCount,function()
+									while tracked and tracked.flames[point] == entry do
+										update()
+										if entry.T <= 0 then tracked.flames[point] = nil break end
+										task.wait(math.min(1,entry.T))
+									end
+								end)
+								-- END FLAME REFRESH
 							elseif effectName == "MythicMeteor" then
 								local meteorEntry = { Name = true, Position = effectData.Pos, Size = Vector2.new(effectData.Radius, 0) }
 								threadCount += 1
@@ -53015,208 +52990,191 @@ do
 			end
 		end
 
-		setFacing = function(enabled)
-			if not enabled or threads:Get("face") then
-				if not enabled and not cfg.face.balloons and not cfg.face.gballoons and not cfg.face.bubbles and not cfg.face.gbubbles and not cfg.face.blooms and not cfg.face.center and not cfg.face.fires then
-					threads:Cancel("face")
-					state.stopdig = nil
-
-					if not state.questgyro and state.gyro then
-						state.gyro:Destroy()
-						state.gyro = nil
+		-- BEGIN FACE
+		do
+			local active, worker
+			local function target(f, origin, field)
+				local best, distance, urgent, hold
+				local function squared(p)
+					local x,z = p.X-origin.X,p.Z-origin.Z
+					return x*x+z*z
+				end
+				local function consider(p, minimum, nearest)
+					local d = squared(p)
+					if d > minimum and (not distance or (nearest and d < distance) or (not nearest and d > distance))
+						and getFieldAt(p) == field then
+						best,distance = p,d
 					end
 				end
-			else
-				threads:Add("face", function()
-					while RunService.Heartbeat:Wait() do
-						if not cfg.autofarm.enabled or not (not state.stop and not state.stopface) then
-							if not state.questgyro and state.gyro then
-								state.gyro:Destroy()
-								state.gyro = nil
-							else
-								state.stopdig = nil
-							end
-						else
-							local faceTarget = nil
-							local field = getFieldAt(getRootPart().Position)
-
-							if field then
-								if cfg.face.bubbles then
-									for k, bubble in pairs(tracked.particles("bubbles")) do
-										if type(k) == "number" then
-											k = bubble
-										end
-
-										if distanceTo(k.Position, true) > 6 then
-											if getFieldAt(k.Position) == field then
-												local distance = distanceTo(k.Position, true)
-
-												if not faceTarget or faceTarget.d < distance then
-													faceTarget = { d = distance, v = k }
-												end
-											end
-										end
-									end
-								end
-
-								if cfg.face.gbubbles then
-									for k, bubble in pairs(tracked.particles("bubbles")) do
-										if type(k) == "number" then
-											k = bubble
-										end
-
-										if not ((k.Name ~= true or not k.Gold) and (k.Name == true or k.BrickColor.Name ~= "Fire Yellow") or not (not not (distanceTo(k.Position, true) > 6) and getFieldAt(k.Position) == field)) then
-											local distance = distanceTo(k.Position, true)
-
-											if not faceTarget or faceTarget.d < distance then
-												faceTarget = { d = distance, v = k }
-											end
-										end
-									end
-								end
-
-								if not (not cfg.face.balloons or not buffs["Tidal Surge"]) then
-									for k in pairs(tracked.world("balloons")) do
-										if not (not k:FindFirstChild("BalloonBody") or not k:FindFirstChild("PlayerName") or k.PlayerName.Value ~= localPlayer.Name or not (not not (distanceTo(k.BalloonBody.Position, true) > 6) and getFieldAt(k.BalloonBody.Position) == field)) then
-											local distance = distanceTo(k.BalloonBody.Position, true)
-
-											if not faceTarget or faceTarget.d < distance then
-												faceTarget = { d = distance, v = k.BalloonBody }
-											end
-										end
-									end
-								end
-
-								if not (not cfg.face.gballoons or not buffs["Tidal Surge"]) then
-									for k in pairs(tracked.world("balloons")) do
-										if not (not k:FindFirstChild("BalloonBody") or not k:FindFirstChild("PlayerName") or k.PlayerName.Value ~= localPlayer.Name) then
-											if not (k.BalloonBody.BrickColor.Name ~= "Gold" or not (not not (distanceTo(k.BalloonBody.Position, true) > 6) and getFieldAt(k.BalloonBody.Position) == field)) then
-												local distance = distanceTo(k.BalloonBody.Position, true)
-
-												if not faceTarget or faceTarget.d < distance then
-													faceTarget = { d = distance, v = k.BalloonBody }
-												end
-											end
-										end
-									end
-								end
-
-								if cfg.face.blooms then
-									for k in pairs(tracked.world("blooms")) do
-										local Stem = k:FindFirstChild("Stem")
-
-										if not (not Stem or not (not not (distanceTo(Stem.Position, true) > 6) and getFieldAt(Stem.Position) == field)) then
-											local distance = distanceTo(Stem.Position, true)
-
-											if not faceTarget or faceTarget.d < distance then
-												faceTarget = { d = distance, v = Stem }
-											end
-										end
-									end
-								end
-
-								if not cfg.face.fires or not cfg.face.refresh then
-									if cfg.face.fires then
-										for k, flame in pairs(tracked.fireView()) do
-											local flameIsObject = type(flame) ~= "number"
-
-											if flameIsObject then
-												k = flame
-											end
-
-											if (not flameIsObject and not (not k:FindFirstChild("PF") or not (not not (k.PF.Size.Keypoints[1].Value > 1.4) and k.PF.Color.Keypoints[1].Value.G > 0.2)) or not (not flameIsObject or not (not not (k.Size > 1.4) and not k.Dark))) and getFieldAt(k.Position) == field then
-												local distance = distanceTo(k.Position, true)
-
-												if distance > 4 and (not faceTarget or distance < faceTarget.d) then
-													faceTarget = { d = distance, v = k }
-												end
-											end
-										end
-									end
-								else
-									local stopdig = nil
-
-									for k, flame in pairs(tracked.fireView()) do
-										local flameIsObject = type(flame) ~= "number"
-
-										if flameIsObject then
-											k = flame
-										end
-
-										if not (not flameIsObject and not (not k:FindFirstChild("PF") or not (not not (k.PF.Size.Keypoints[1].Value > 1.4) and k.PF.Color.Keypoints[1].Value.G > 0.2))) then
-											if not flameIsObject then
-												continue
-											end
-
-											if not (not not (k.Size > 1.4) and not k.Dark) then
-												continue
-											end
-										end
-
-										if getFieldAt(k.Position) == field then
-											local distance = distanceTo(k.Position, true)
-
-											if not ((not flameIsObject or not (not not (k.T > 3) and distance < 30)) and not (not flameIsObject and not (not (os.clock() - flame < 3) or not (distance < 30)))) then
-												stopdig = true
-											end
-
-											if (not flameIsObject or not (k.T < 3) or not (not not (distance > 4) and distance < 30)) and not (not flameIsObject and not not (os.clock() - flame > 3) and not not (distance > 4) and distance < 30) or not (not faceTarget or not faceTarget.flame or distance < faceTarget.d) then
-												if distance > 4 and (not faceTarget or not faceTarget.flame and distance < faceTarget.d) then
-													faceTarget = { d = distance, v = k }
-												end
-											else
-												faceTarget = { flame = true, d = distance, v = k }
-											end
-										end
-									end
-
-									if not faceTarget or not faceTarget.flame then
-										state.stopdig = stopdig
-									else
-										state.stopdig = nil
-									end
-								end
-
-								if not faceTarget and not (not cfg.face.center or not (distanceTo(position, true) > 6)) then
-									faceTarget = { v = field }
-								end
-							end
-
-							if cfg.face.method ~= "BodyGyro" then
-								if faceTarget then
-									if UserInputService.MouseIcon ~= "rbxasset://textures/MouseLockedCursor.png" then
-										input.prepareInput()
-										input.pressKey(Enum.KeyCode.LeftShift)
-									end
-
-									local position2 = faceTarget.v.Position
-									local currentCamera = workspace.CurrentCamera
-									currentCamera.CFrame = CFrame.lookAt(currentCamera.CFrame.Position, Vector3.new(position2.X, currentCamera.CFrame.Position.Y - 30, position2.Z))
-								end
-							else
-								local rootPart = getRootPart()
-								local gyro = state.gyro
-
-								if not gyro then
-									gyro = Instance.new("BodyGyro")
-									state.gyro = gyro
-									gyro.D = 0
-									gyro.P = 5000
-									gyro.Parent = rootPart
-								end
-
-								if not faceTarget then
-									gyro.MaxTorque = Vector3.new(0, 0, 0)
-								else
-									gyro.MaxTorque = Vector3.new(0, math.huge, 0)
-									gyro.CFrame = CFrame.new(rootPart.Position, faceTarget.v.Position)
-								end
-							end
+				if f.bubbles or f.gbubbles then
+					for key,value in pairs(tracked.particles("bubbles")) do
+						local bubble = type(key) == "number" and value or key
+						if f.bubbles or (bubble.Name == true and bubble.Gold)
+							or (bubble.Name ~= true and bubble.BrickColor.Name == "Fire Yellow") then
+							consider(bubble.Position,36,false)
 						end
 					end
-				end)
+				end
+				if (f.balloons or f.gballoons) and buffs["Tidal Surge"] then
+					for model in pairs(tracked.world("balloons")) do
+						local body,owner = model:FindFirstChild("BalloonBody"),model:FindFirstChild("PlayerName")
+						if body and owner and owner.Value == localPlayer.Name and (f.balloons or body.BrickColor.Name == "Gold") then
+							consider(body.Position,25,false)
+						end
+					end
+				end
+				if f.blooms then
+					for model in pairs(tracked.world("blooms")) do
+						local stem = model:FindFirstChild("Stem")
+						if stem then consider(stem.Position,36,true) end
+					end
+				end
+				if f.fires then
+					for key,entry in pairs(tracked.fireView()) do
+						local p, remaining
+						if type(entry) == "number" then
+							local pf = key:FindFirstChild("PF")
+							if not pf or pf.Size.Keypoints[1].Value <= 1.4 or pf.Color.Keypoints[1].Value.G <= 0.2 then continue end
+							p,remaining = key.Position,6-(os.clock()-entry)
+						else
+							remaining = entry.End and entry.End-os.clock() or entry.T
+							if entry.Dark or remaining <= 1 then continue end
+							p = entry.Position
+						end
+						if getFieldAt(p) ~= field then continue end
+						local d = squared(p)
+						if f.refresh and remaining > 3 and d < 900 then hold = true end
+						local refresh = f.refresh and remaining < 3 and d < 900
+						if d > 25 and (not urgent or refresh) and (not distance or refresh and not urgent or d < distance) then
+							best,distance,urgent = p,d,refresh
+						end
+					end
+				end
+				if not best and f.center and squared(field.Position) > 36 then best = field.Position end
+				return best,hold and not urgent or nil
 			end
+
+			local function locked()
+				return UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter
+					or UserInputService.MouseIcon == "rbxasset://textures/MouseLockedCursor.png"
+			end
+			local function toggle()
+				VirtualInputManager:SendKeyEvent(true,Enum.KeyCode.LeftShift,false,localPlayer)
+				VirtualInputManager:SendKeyEvent(false,Enum.KeyCode.LeftShift,false,localPlayer)
+			end
+			local function releaseFace()
+				local owner = active
+				active = nil
+				if not owner then return end
+				if owner.hold then state.stopdig = nil end
+				if owner.gyro then owner.gyro:Destroy() end
+				if owner.camera and workspace.CurrentCamera == owner.camera and owner.camera.CFrame == owner.written then
+					owner.camera.CFrame = owner.before
+				end
+				if owner.unlock and locked() then return pcall(toggle) end
+			end
+			state.releaseFace = releaseFace
+
+			local yaw = {North=math.pi/2, South=-math.pi/2, East=0, West=math.pi}
+			local function aim(root,hum,p,hold,quest)
+				local f = cfg.face
+				local gyro = p and f.method == "BodyGyro"
+				local shift = not gyro and (p or not quest and f.shiftlock)
+				local camera = shift and workspace.CurrentCamera or nil
+				if active and (active.root ~= root or active.hum ~= hum or active.epoch ~= state.farmEpoch
+					or active.method ~= f.method or active.camera ~= camera or active.field ~= currentField
+					or active.quest ~= quest or active.gyro and (not gyro or active.gyro.Parent ~= root)) then releaseFace() end
+				if not (p or hold or shift) then releaseFace() return end
+				if not active then
+					active = {root=root,hum=hum,epoch=state.farmEpoch,method=f.method,field=currentField,
+						quest=quest,camera=camera,before=camera and camera.CFrame}
+				end
+				local owner = active
+				if owner.hold or hold then state.stopdig = hold end
+				owner.hold = hold
+				if gyro then
+					if not owner.gyro then
+						local g = Instance.new("BodyGyro")
+						owner.gyro = g
+						g.D,g.P = 0,5000
+						g.MaxTorque = Vector3.new(0,math.huge,0)
+						g.Parent = root
+					end
+					owner.gyro.CFrame = CFrame.new(root.Position,Vector3.new(p.X,root.Position.Y,p.Z))
+				end
+				if not camera then return end
+				if not locked() and not owner.requested then
+					owner.requested,owner.unlock = true,true
+					toggle()
+				end
+				local pos = camera.CFrame.Position
+				if p and not gyro then
+					camera.CFrame = CFrame.lookAt(pos,Vector3.new(p.X,pos.Y-30,p.Z))
+					owner.direction = nil
+				elseif owner.direction ~= f.sldirection then
+					camera.CFrame = CFrame.new(pos)*CFrame.Angles(0,yaw[f.sldirection] or 0,0)*CFrame.Angles(-math.pi/6,0,0)
+					owner.direction = f.sldirection
+				else return end
+				owner.written = camera.CFrame
+			end
+
+			local function parts()
+				local char = localPlayer.Character
+				local hum = char and char:FindFirstChild("Humanoid")
+				return hum and hum.Health > 0 and char:FindFirstChild("HumanoidRootPart"),hum
+			end
+			function state.faceQuest(point)
+				local root,hum = parts()
+				if not root then error("return",0) end
+				releaseFace()
+				local taskOwner = coroutine.running()
+				local ok,err = pcall(aim,root,hum,point,nil,taskOwner)
+				if not ok then releaseFace() error(err,0) end
+				local owner = active
+				task.wait(owner.gyro and 0.5 or 0.2)
+				if active ~= owner then error("return",0) end
+				releaseFace()
+				if parts() ~= root or owner.epoch ~= state.farmEpoch then error("return",0) end
+			end
+			local function update()
+				local root,hum = parts()
+				if state.stop or state.stopface or state.fasttween or state.convertRun or not cfg.autofarm.enabled
+					or not root or not threads:Get("Autofarm") then releaseFace() return end
+				if active and active.quest then
+					if root ~= active.root or active.epoch ~= state.farmEpoch then releaseFace() end
+					return
+				end
+				if not currentField or getFieldAt(root.Position) ~= currentField then releaseFace() return end
+				local point,hold = target(cfg.face,root.Position,currentField)
+				aim(root,hum,point,hold,nil)
+			end
+
+			function state.retireFace(thread)
+				if worker == thread then
+					worker = nil
+					if not (active and active.quest) then releaseFace() end
+				end
+				if active and active.quest == thread then releaseFace() end
+			end
+			setFacing = function()
+				local f = cfg.face
+				if active and active.method ~= f.method then releaseFace() end
+				if not (f.balloons or f.gballoons or f.bubbles or f.gbubbles or f.blooms or f.center or f.fires or f.shiftlock) then
+					threads:Cancel("face")
+					if not (active and active.quest) then releaseFace() end
+				elseif not threads:Get("face") then
+					threads:Add("face",function()
+						worker = coroutine.running()
+						while RunService.Heartbeat:Wait() do
+							local ok,reason = pcall(update)
+							if not ok then releaseFace() logger.warn("Face",reason) task.wait(1) end
+						end
+					end)
+				end
+			end
+			state.syncFace = setFacing
 		end
+		-- END FACE
 
 		equipAccessory = function(label, skipRespawn, current)
 			local isOwned = nil
@@ -56666,6 +56624,7 @@ do
 				owner=coroutine.running(),epoch=state.farmEpoch,character=localPlayer.Character,
 				challenge=gameGui.RBChallenge.Visible and gameGui.RBChallenge.Position.X.Scale <= 0.9}
 			state.convertRun = run
+			if state.releaseFace then state.releaseFace() end
 			logger.log("Convert start",reason)
 			local ok, result = pcall(execute,run)
 			finish(run,ok and result or "error")
@@ -60641,42 +60600,7 @@ end
 																				v146 = v143.Size / 2
 																				walkTo(Vector3.new(position2.X + v146.X, position2.Y, position2.Z + v146.Z), true, 8)
 
-																				if cfg.face.method ~= "BodyGyro" then
-																					if UserInputService.MouseIcon ~= "rbxasset://textures/MouseLockedCursor.png" then
-																						input.prepareInput()
-																						input.pressKey(Enum.KeyCode.LeftShift)
-																					end
-
-																					currentCamera = workspace.CurrentCamera
-																					currentCamera.CFrame = CFrame.lookAt(currentCamera.CFrame.Position, Vector3.new(position2.X, currentCamera.CFrame.Position.Y - 30, position2.Z))
-																					task.wait(0.2)
-
-																					if UserInputService.MouseIcon == "rbxasset://textures/MouseLockedCursor.png" then
-																						input.prepareInput()
-																						input.pressKey(Enum.KeyCode.LeftShift)
-																					end
-																				else
-																					state.stopface = true
-																					state.questgyro = true
-																					v147 = getRootPart()
-																					gyro = state.gyro
-
-																					if not gyro then
-																						gyro = Instance.new("BodyGyro")
-																						state.gyro = gyro
-																						gyro.D = 0
-																						gyro.P = 5000
-																						gyro.Parent = v147
-																					end
-
-																					gyro.MaxTorque = Vector3.new(0, math.huge, 0)
-																					gyro.CFrame = CFrame.new(v147.Position, position2)
-																					task.wait(0.5)
-																					gyro:Destroy()
-																					state.gyro = nil
-																					state.stopface = nil
-																					state.questgyro = nil
-																				end
+																				state.faceQuest(position2)
 
 																				v145 = true
 																				logger.log("Jelly beans left to share:", v140)
@@ -60873,42 +60797,7 @@ end
 																		v146 = v143.Size / 2
 																		walkTo(Vector3.new(position2.X + v146.X, position2.Y, position2.Z + v146.Z), true, 8)
 
-																		if cfg.face.method ~= "BodyGyro" then
-																			if UserInputService.MouseIcon ~= "rbxasset://textures/MouseLockedCursor.png" then
-																				input.prepareInput()
-																				input.pressKey(Enum.KeyCode.LeftShift)
-																			end
-
-																			currentCamera = workspace.CurrentCamera
-																			currentCamera.CFrame = CFrame.lookAt(currentCamera.CFrame.Position, Vector3.new(position2.X, currentCamera.CFrame.Position.Y - 30, position2.Z))
-																			task.wait(0.2)
-
-																			if UserInputService.MouseIcon == "rbxasset://textures/MouseLockedCursor.png" then
-																				input.prepareInput()
-																				input.pressKey(Enum.KeyCode.LeftShift)
-																			end
-																		else
-																			state.stopface = true
-																			state.questgyro = true
-																			v147 = getRootPart()
-																			gyro = state.gyro
-
-																			if not gyro then
-																				gyro = Instance.new("BodyGyro")
-																				state.gyro = gyro
-																				gyro.D = 0
-																				gyro.P = 5000
-																				gyro.Parent = v147
-																			end
-
-																			gyro.MaxTorque = Vector3.new(0, math.huge, 0)
-																			gyro.CFrame = CFrame.new(v147.Position, position2)
-																			task.wait(0.5)
-																			gyro:Destroy()
-																			state.gyro = nil
-																			state.stopface = nil
-																			state.questgyro = nil
-																		end
+																		state.faceQuest(position2)
 
 																		v145 = true
 																		logger.log("Jelly beans left to share:", v140)
@@ -61095,42 +60984,7 @@ end
 																	v146 = v143.Size / 2
 																	walkTo(Vector3.new(position2.X + v146.X, position2.Y, position2.Z + v146.Z), true, 8)
 
-																	if cfg.face.method ~= "BodyGyro" then
-																		if UserInputService.MouseIcon ~= "rbxasset://textures/MouseLockedCursor.png" then
-																			input.prepareInput()
-																			input.pressKey(Enum.KeyCode.LeftShift)
-																		end
-
-																		currentCamera = workspace.CurrentCamera
-																		currentCamera.CFrame = CFrame.lookAt(currentCamera.CFrame.Position, Vector3.new(position2.X, currentCamera.CFrame.Position.Y - 30, position2.Z))
-																		task.wait(0.2)
-
-																		if UserInputService.MouseIcon == "rbxasset://textures/MouseLockedCursor.png" then
-																			input.prepareInput()
-																			input.pressKey(Enum.KeyCode.LeftShift)
-																		end
-																	else
-																		state.stopface = true
-																		state.questgyro = true
-																		v147 = getRootPart()
-																		gyro = state.gyro
-
-																		if not gyro then
-																			gyro = Instance.new("BodyGyro")
-																			state.gyro = gyro
-																			gyro.D = 0
-																			gyro.P = 5000
-																			gyro.Parent = v147
-																		end
-
-																		gyro.MaxTorque = Vector3.new(0, math.huge, 0)
-																		gyro.CFrame = CFrame.new(v147.Position, position2)
-																		task.wait(0.5)
-																		gyro:Destroy()
-																		state.gyro = nil
-																		state.stopface = nil
-																		state.questgyro = nil
-																	end
+																	state.faceQuest(position2)
 
 																	v145 = true
 																	logger.log("Jelly beans left to share:", v140)
@@ -66490,10 +66344,10 @@ which bees and get all 3 targets if
 				setFacing(n)
 			end, "face", "fires")
 
-			faceFolder.AddSwitch("Refresh Flames", nil, "face", "refresh", { FaceFires = true })
-			faceFolder.AddSwitch("Farm With Shift Lock", nil, "face", "shiftlock")
-			faceFolder.AddDropdown("Face Method", { "Shift Lock", "BodyGyro" }, nil, nil, "face", "method")
-			faceFolder.AddDropdown("Shift Lock Direction", { "North", "East", "South", "West" }, nil, nil, "face", "sldirection")
+			faceFolder.AddSwitch("Refresh Flames", setFacing, "face", "refresh", { FaceFires = true })
+			faceFolder.AddSwitch("Farm With Shift Lock", setFacing, "face", "shiftlock")
+			faceFolder.AddDropdown("Face Method", { "Shift Lock", "BodyGyro" }, nil, setFacing, "face", "method")
+			faceFolder.AddDropdown("Shift Lock Direction", { "North", "East", "South", "West" }, nil, setFacing, "face", "sldirection")
 
 	Puffshrooms.AddSwitch("Farm Puffshrooms", function(on)
 		tracked.world("puffs", on or (cfg.autoquest.enabled and cfg.autoquest.puffshrooms) or false)

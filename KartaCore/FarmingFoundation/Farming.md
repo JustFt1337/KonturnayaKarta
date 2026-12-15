@@ -23,7 +23,36 @@
 
 [Интеграционные тесты](../../tests/Convert.luau) выполняют блок из release с подменёнными временем, персонажем, инвентарём, игрушками и ульем. Проверка реального времени появления аксессуара, активации улья и переходов между RBC, Combat и Quests остаётся клиентской.
 
-## Phase 3.5 и 4
+## Phase 5.1 · Face
+
+Зависимость — [Phase 5](https://github.com/JustFt1337/KonturnayaKarta/pull/31). Точки входа в [release](../../release) — BEGIN FACE, FLAME REFRESH, state.faceQuest. Для полевых целей сравниваются расстояния в XZ.
+
+| Функция | Карта до | Atlas R6 | После |
+|---|---|---|---|
+|Параметры и частота|[66461-66496](https://github.com/JustFt1337/KonturnayaKarta/blob/bd487d624fa86d12ee353a5643148de15f2af5ec/release#L66461-L66496) 11 существующих элементов|[67249-67281](https://github.com/JustFt1337/KonturnayaKarta/blob/5eedf31/DeobfAttempt/rewrite/atlas_v1.2_rewrite_review_r6.lua.txt#L67249-L67281) Те же режимы и направления|Сохранены ключи KartaUI. Обновление на Heartbeat. Refresh Flames задаёт приоритет пламени, отдельной настройки частоты в этом R6 нет.|
+|Поле и движение|[53030-53043](https://github.com/JustFt1337/KonturnayaKarta/blob/bd487d624fa86d12ee353a5643148de15f2af5ec/release#L53030-L53043) Любое поле под игроком|[43152-43165](https://github.com/JustFt1337/KonturnayaKarta/blob/5eedf31/DeobfAttempt/rewrite/atlas_v1.2_rewrite_review_r6.lua.txt#L43152-L43165) Активное поле и фаза farm|Проверяем текущую зону и поток Autofarm. Уступаем движению, Convert, stop и отдельному запросу Quests.|
+|Bubbles|[53043-53076](https://github.com/JustFt1337/KonturnayaKarta/blob/bd487d624fa86d12ee353a5643148de15f2af5ec/release#L53043-L53076) Два обхода|[43165-43225](https://github.com/JustFt1337/KonturnayaKarta/blob/5eedf31/DeobfAttempt/rewrite/atlas_v1.2_rewrite_review_r6.lua.txt#L43165-L43225) Дальний пузырь > 6, Gold из события|Один обход particles, поддерживаются данные события и Fire Yellow. Обычный режим включает золотые объекты.|
+|Balloons|[53077-53101](https://github.com/JustFt1337/KonturnayaKarta/blob/bd487d624fa86d12ee353a5643148de15f2af5ec/release#L53077-L53101) Два обхода, > 6|[43226-43273](https://github.com/JustFt1337/KonturnayaKarta/blob/5eedf31/DeobfAttempt/rewrite/atlas_v1.2_rewrite_review_r6.lua.txt#L43226-L43273) > 5, Tidal Surge|Один обход World Trackers, собственный шар, > 5, Gold, без Transparency. Проверяются Body и PlayerName.|
+|Blooms и Center|[53103-53116](https://github.com/JustFt1337/KonturnayaKarta/blob/bd487d624fa86d12ee353a5643148de15f2af5ec/release#L53103-L53116) Дальний Stem|[43274-43302](https://github.com/JustFt1337/KonturnayaKarta/blob/5eedf31/DeobfAttempt/rewrite/atlas_v1.2_rewrite_review_r6.lua.txt#L43274-L43302) Ближний Stem|Берём более близкий Stem при d > 6. Резервный центр активного поля при d > 6, как в [R6](https://github.com/JustFt1337/KonturnayaKarta/blob/5eedf31/DeobfAttempt/rewrite/atlas_v1.2_rewrite_review_r6.lua.txt#L43384).|
+|Flames|[53117-53178](https://github.com/JustFt1337/KonturnayaKarta/blob/bd487d624fa86d12ee353a5643148de15f2af5ec/release#L53117-L53178) Дистанция > 4, два пути|[43303-43383](https://github.com/JustFt1337/KonturnayaKarta/blob/5eedf31/DeobfAttempt/rewrite/atlas_v1.2_rewrite_review_r6.lua.txt#L43303-L43383) Ближний > 5, обновление в радиусе < 30|Общий fireView. Событие с остатком от 1 (исключая) до 3 с имеет приоритет. Больше 3 с блокирует копание при Refresh до появления срочной цели. Для Instance без End остаётся оценка по времени регистрации.|
+|Время жизни|[48267-48308](https://github.com/JustFt1337/KonturnayaKarta/blob/bd487d624fa86d12ee353a5643148de15f2af5ec/release#L48267-L48308) Старый таймер удалял новую запись|[41296-41313](https://github.com/JustFt1337/KonturnayaKarta/blob/5eedf31/DeobfAttempt/rewrite/atlas_v1.2_rewrite_review_r6.lua.txt#L41296-L41313) Обновление End, максимум 12 с|Срок до 12 с. Удаление только собственной записи. Для обычного Farming размер остаётся ограничен шестисекундной шкалой.|
+|BodyGyro|[60643-60679](https://github.com/JustFt1337/KonturnayaKarta/blob/bd487d624fa86d12ee353a5643148de15f2af5ec/release#L60643-L60679) Общий объект для Face и Quests|[43394-43428](https://github.com/JustFt1337/KonturnayaKarta/blob/5eedf31/DeobfAttempt/rewrite/atlas_v1.2_rewrite_review_r6.lua.txt#L43394-L43428) Повторное использование и снятие|Один владелец, только ось Y. Все три пути Jelly Beans используют faceQuest. При смене корня, метода или профиля объект снимается. Направление Shift Lock уступает цели BodyGyro.|
+|Shift Lock|[12837-12848](https://github.com/JustFt1337/KonturnayaKarta/blob/bd487d624fa86d12ee353a5643148de15f2af5ec/release#L12837-L12848) Иконка, направление только при включении|[1837-1873](https://github.com/JustFt1337/KonturnayaKarta/blob/5eedf31/DeobfAttempt/rewrite/atlas_v1.2_rewrite_review_r6.lua.txt#L1837-L1873) MouseBehavior и кнопки GUI|Проверяем LockCenter и иконку, оставляем клавиатурный ввод Карты. Поворот меняется при смене направления. Снимаем только свой lock. Возвращаем камеру, если её последняя запись осталась нашей.|
+
+[Тест Face](../../tests/Face.luau) исполняет оба блока release с имитацией Heartbeat, камеры, клавиш, экземпляров и World Trackers. Для клиента остаются задержка применения Shift Lock, мобильное управление, реальные материалы частиц, физика BodyGyro и переходы между полями с Anti-Lag.
+
+### Следующий PR · Boost Assist
+
+[Atlas R6, 71388–71464](https://github.com/JustFt1337/KonturnayaKarta/blob/5eedf31/DeobfAttempt/rewrite/atlas_v1.2_rewrite_review_r6.lua.txt#L71388-L71464) запускает помощь при выключенном Autofarm. Сначала Combo Coconuts, затем Showers. Пустой выбор выключает помощь.
+
+1. Добавить в KartaConfig независимые ключи assist.enabled, combococonuts и showers, по умолчанию false. Связать их с тремя контролами KartaUI после подключения исполнения. Проверить импорт старых профилей.
+2. Запускать через существующий threads при включении и live apply. На Heartbeat снять текущие root, фактическое поле, farmEpoch и состояние отмены. Пропускать при Autofarm, Convert, RBC, Combat, Quests, stop и чужом движении. Не присваивать currentField и не включать Face.
+3. Передать поле и локальный радиус через opts существующим combo и showers. Отделить разрешение Showers для assist от autofarm.farmshowers. Сохранить лимит Coco Combo и проверку достижимости Shower. При успехе первой цели не брать вторую в том же проходе.
+4. Выполнять только выбранную цель через существующее движение с проверкой владельца до и после ожиданий. Отменять собственную прогулку при ручном вводе, смене поля, профиля, персонажа или старте другой задачи. Не менять маски, камеру, Shift Lock, приоритеты токенов и настройки владельца поля.
+5. Проверить четыре сочетания настроек, одновременные цели, исчезновение WarningDisk, смену профиля в пути, смерть, ручной ввод и включение Autofarm во время движения. Проверить отсутствие оставшихся соединений и отсутствие вызовов Convert. Запустить оба набора CI и отдельно проверить клиент с Anti-Lag и Natro Patterns.
+
+
+## Phase 3.5 и 4 · исторический срез до #31
 
 База Phase 3.5 — [#28](https://github.com/JustFt1337/KonturnayaKarta/pull/28), сравнение с [#27](https://github.com/JustFt1337/KonturnayaKarta/pull/27). Оба PR уже были слиты, стабилизация опубликована отдельно в [#29](https://github.com/JustFt1337/KonturnayaKarta/pull/29). Исторические номера строк ниже относятся к исходным снимкам. Текущие точки входа удобно искать по именам в [release](../../release).
 
