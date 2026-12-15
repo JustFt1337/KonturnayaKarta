@@ -55,8 +55,66 @@ end
 -- INSERT FARM OWNERS
 -- INSERT FARM FIELD
 -- INSERT FARM PRECISION
+-- INSERT FARM LINEUP
 -- INSERT FARM WALK
 
+do
+	local grid = folder("Passives")
+	grid.Parent = {}
+	local function passive(id, value)
+		local tile, bg = folder("Tile"), folder("BG")
+		tile.Visible, bg.Visible, tile.BG = true,true,bg
+		bg.Icon = {Image="rbxassetid://"..id,ImageTransparency=0,Visible=true}
+		bg.Text = {Text=value,Visible=true}
+		table.insert(grid.list,tile)
+		return bg
+	end
+	local x = passive("2594637519","17")
+	local s = passive("5101327864","24/30")
+	local profile = {xflametokens=25}
+	local function range(aura) return state.lineupRange(profile,grid,aura) end
+	assert(not range())
+	x.Text.Text = "18"
+	assert(not range() and state.lineupRange({},grid)==40)
+	s.Text.Text = "25/30"
+	assert(range()==40)
+	x.Text.Text = "x22"
+	assert(range()==30)
+	for _,value in ipairs({"25s","0:25","","25/40","30","0"}) do
+		s.Text.Text = value
+		assert(not range())
+	end
+	s.Text.Text,s.Icon.ImageTransparency = "25",0.7
+	assert(not range())
+	table.remove(grid.list)
+	state.boostsgrid = {Parent={}}
+	local aura = {Visible=true,IsDescendantOf=function(_,g) return g==state.boostsgrid end}
+	assert(range(aura)==30 and not range())
+	profile = {xflametokens=0}
+	assert(range()==30)
+	x.Text.Text = "22s"
+	assert(not range(aura))
+	x.Text.Text,grid.Parent = "22",nil
+	assert(not range())
+	state.boostsgrid = nil
+end
+do
+	local tracked = {precise2={},precisegroup={}}
+	local threadCount, timers = 0, {}
+	local threads = {Launch=function(_,i,seconds,fn)
+		assert(seconds==2.5)
+		timers[i] = fn
+	end}
+	local function add(effectData)
+		-- INSERT EXPIRY
+	end
+	add({ID=7,FEID=1})
+	add({ID=7,FEID=2,Mark=true})
+	timers[1]()
+	assert(tracked.precise2[7].Mark and tracked.precisegroup[7]==2)
+	timers[2]()
+	assert(not next(tracked.precise2) and not next(tracked.precisegroup))
+end
 local launch = task.spawn
 task.spawn = function() error("scheduler refused") end
 assert(not pcall(threads.Add, threads, "rejected", function() end))
@@ -94,6 +152,14 @@ af.precisemin = 30
 assert(not state.canUsePreciseMark({}, af, bar))
 bar.Percent.Size.Y.Scale = 0.51
 assert(state.canUsePreciseMark({}, af, bar))
+bar.Percent.Size.Y.Scale = 1.01
+assert(not state.canUsePreciseMark({}, af, bar))
+bar.Percent.Size.Y.Scale = 0.3333333432674408
+assert(not state.canUsePreciseMark({}, {farmprecisemark=true,precisemin=20}, bar))
+bar.Percent.Size.Y.Scale = 0.34
+assert(state.canUsePreciseMark({}, {farmprecisemark=true,precisemin=20}, bar))
+bar.Percent.Size.Y.Scale = 1
+assert(not state.canUsePreciseMark({}, {farmprecisemark=true,precisemin=60}, bar))
 bar.Text.Text = "x9"
 assert(not state.canUsePreciseMark({}, af, bar))
 
@@ -706,6 +772,36 @@ do
 		assert(pickTarget({}) == "Precise")
 		take(workspace.Particles,mark)
 		tracked.precise[mark]=nil
+		do
+			state.precise = true
+			af.farmprecisemark = true
+			bar.Text.Text, buffs.Precision = "x10",bar
+			local function target(id, purple)
+				return {Name=true,ID=id,Mark=purple,Position=point(id,A)}
+			end
+			tracked.precise2 = {target(1,true),target(2,false),target(3,true)}
+			tracked.precisegroup = {11,11,22}
+			assert(pickTarget({}) ~= "Precise2Purple")
+			tracked.precisegroup[3] = 11
+			tracked.precise2[3].Mark = false
+			assert(pickTarget({}) == "Precise2Purple")
+			localPlayer.CoreStats = {Pollen={Value=75},Capacity={Value=100}}
+			cfg.convert.standInPrecise,cfg.convert.standInPreciseAt = true,75
+			assert(pickTarget({}) == "Precise2Convert")
+			assert(pickTarget({precisionPrep=true,nowait=true}) == "Precise2")
+			tracked.showerClock[disk] = now
+			assert(pickTarget({}) == "Shower")
+			tracked.showerClock[disk] = now-2
+			cfg.convert.standInPrecise,localPlayer.CoreStats = false,nil
+			tracked.precise2[2].Touched = true
+			assert(pickTarget({}) == "Precise2All")
+			tracked.precise2[2],tracked.precise2[3] = nil,nil
+			assert(pickTarget({precisionPrep=true,nowait=true}) == "Precise2")
+			buffs.Precision = nil
+			assert(pickTarget({}) == "Precise2")
+			state.precise,af.farmprecisemark = nil,false
+			tracked.precise2,tracked.precisegroup = {},{}
+		end
 		af.farmprecise,af.farmshowers = false,false
 		local combo = {Name=true,Points=5,Position=point(5,A)}
 		tracked.combococonuts[combo]=true
