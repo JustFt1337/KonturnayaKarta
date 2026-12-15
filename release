@@ -47918,6 +47918,7 @@ do
 			local id = string.match(image, "%d+")
 			return id and fieldByImage[id] or nil
 		end
+		local windOwners = {}
 		local function updateFieldBuff(image, text, bar, present)
 			local field = fieldForImage(image)
 			if not field then return false end
@@ -47926,15 +47927,17 @@ do
 				if present then
 					if not text then return false end
 					buffs.Fields[field] = { Text = text, Percent = bar }
-				else
+				elseif buffs.Fields[field] and buffs.Fields[field].Percent == bar then
 					buffs.Fields[field] = nil
 				end
 			elseif color == Color3.fromRGB(231, 248, 255) then
 				if present then
-					local label = type(text) == "table" and text.Text or nil
+					windOwners[field] = bar
+					local label = text and text.Text
 					local amountText = string.gsub(type(label) == "string" and label or "", "x", "")
 					buffs.Winds[field] = tonumber(amountText) or 1
-				else
+				elseif windOwners[field] == bar then
+					windOwners[field] = nil
 					buffs.Winds[field] = nil
 				end
 			else
@@ -48011,7 +48014,15 @@ do
 			"1489734171",
 		}
 
-		connections:Add("boosts", state.boostsgrid.ChildAdded:Connect(function(child)
+		-- Keep the owning tile for boolean buffs as well as label-backed ones.
+		local owners = {}
+		local function ownerKey(id,text)
+			if id == "7052520309" and text and string.find(text.Text,"%",1,true) then return "Surge" end
+			if table.find(ignoredBuffIds,id) then return "Bear" end
+			if id == "3809516302" or id == "3582501342" then return "Cloud" end
+			return id
+		end
+		local function addBuff(child)
 			if child:FindFirstChild("BG") then
 				if child.BG:FindFirstChild("Icon") then
 					local image = type(child.BG.Icon.Image) == "string" and child.BG.Icon.Image or ""
@@ -48019,29 +48030,37 @@ do
 					local buffKey = buffKeys[iconId]
 					local materialKey = materialKeys[iconId]
 					local nectarKey = nectarKeys[iconId]
-					local text = child.BG.Text
-					local bar = child.BG.Bar
+					local text = child.BG:FindFirstChild("Text")
+					local bar = child.BG:FindFirstChild("Bar")
 
+					if buffKey and not text or nectarKey and not bar then return end
+					if (iconId == "8172818074" or iconId == "15460474729" or iconId == "6299503651"
+						or iconId == "6077286858") and not (text and bar) then return end
+					if iconId == "8083443467" and not (text and bar) then return end
+					if iconId == "4097473201" and text and not string.find(text.Text,".",1,true) then return end
+					if (iconId == "4097473201" or iconId == "5144723635" or ownerKey(iconId,text) == "Cloud") and not bar then return end
+					if iconId == "5101329167" and not text then return end
+					if iconId ~= "" and not fieldForImage(image) then owners[ownerKey(iconId,text)] = child end
 					if not (iconId ~= "7052520309" or not text or not string.find(text.Text, "%", 1, true)) then
 						buffs["Tidal Surge"] = true
 					elseif iconId == "5144723635" then
-						buffs.BubbleBloat = child.BG.Bar
-						buffs.Graph.bloat = child.BG.Text
+						buffs.BubbleBloat = bar
+						buffs.Graph.bloat = text
 					elseif table.find(ignoredBuffIds, iconId) then
 						buffs.Bear = true
-						buffs.Graph.bear = child.BG.Text
+						buffs.Graph.bear = text
 					elseif iconId == "5101328809" then
 						buffs["Pop Star Aura"] = true
-						buffs.Graph.popstar = child.BG.Text
+						buffs.Graph.popstar = text
 					elseif iconId == "5101329167" then
-						buffs["Scorching Star Aura"] = child.BG.Text
-						buffs.Graph.scorchingstar = child.BG.Text
+						buffs["Scorching Star Aura"] = text
+						buffs.Graph.scorchingstar = text
 					elseif iconId == "5101329457" then
 						buffs["Gummy Star Aura"] = true
-						buffs.Graph.gummystar = child.BG.Text
+						buffs.Graph.gummystar = text
 					elseif iconId == "1472256444" then
 						buffs.BabyLove = true
-						buffs.Graph.babylove = child.BG.Text
+						buffs.Graph.babylove = text
 					elseif iconId == "8172818074" then
 						if text and bar then
 							buffs.Precision = { Text = text, Percent = bar, Tile = child }
@@ -48062,12 +48081,12 @@ do
 							buffs.Graph.reindeerfetch = text
 						end
 					elseif iconId == "247422112" then
-						buffs.PolarBear = child.BG.Text
+						buffs.PolarBear = text
 					elseif iconId == "3809516302" or iconId == "3582501342" then
-						buffs.Cloud = child.BG.Bar
+						buffs.Cloud = bar
 					elseif iconId == "4097473201" and (not text or string.find(text.Text, ".", 1, true)) then
-						buffs.Flame = child.BG.Bar
-						buffs.Graph.flameheat = child.BG.Text
+						buffs.Flame = bar
+						buffs.Graph.flameheat = text
 					elseif iconId == "15943639398" then
 						buffs["Sticker Stacker"] = true
 					elseif iconId == "1838129169" then
@@ -48079,17 +48098,18 @@ do
 					elseif iconId == "6087969886" then
 						buffs.CoolBreeze = true
 					elseif buffKey then
-						buffs.Graph[buffKey] = child.BG.Text
+						buffs.Graph[buffKey] = text
 					elseif materialKey then
 						buffs.Materials[materialKey] = true
 					elseif nectarKey then
-						buffs.Nectar[nectarKey] = child.BG.Bar
+						buffs.Nectar[nectarKey] = bar
 					else
-						updateFieldBuff(image, child.BG.Text, child.BG.Bar, true)
+						updateFieldBuff(image, text, bar, true)
 					end
 				end
 			end
-		end))
+		end
+		connections:Add("boosts", state.boostsgrid.ChildAdded:Connect(addBuff))
 
 		connections:Add("boosts2", state.boostsgrid.ChildRemoved:Connect(function(child)
 			if child:FindFirstChild("BG") then
@@ -48099,9 +48119,12 @@ do
 					local buffKey = buffKeys[iconId]
 					local materialKey = materialKeys[iconId]
 					local nectarKey = nectarKeys[iconId]
-					local text = child.BG.Text
-					local bar = child.BG.Bar
+					local text = child.BG:FindFirstChild("Text")
+					local bar = child.BG:FindFirstChild("Bar")
 
+					local key = ownerKey(iconId,text)
+					if owners[key] and owners[key] ~= child then return end
+					owners[key] = nil
 					if not (iconId ~= "7052520309" or not text or not string.find(text.Text, "%", 1, true)) then
 						buffs["Tidal Surge"] = nil
 					elseif iconId == "5144723635" then
@@ -48163,91 +48186,13 @@ do
 					elseif nectarKey then
 						buffs.Nectar[nectarKey] = nil
 					else
-						updateFieldBuff(image, child.BG.Text, child.BG.Bar, false)
+						updateFieldBuff(image, text, bar, false)
 					end
 				end
 			end
 		end))
 
-		for _, child in ipairs(state.boostsgrid:GetChildren()) do
-			if child:FindFirstChild("BG") then
-				if child.BG:FindFirstChild("Icon") then
-					local image = type(child.BG.Icon.Image) == "string" and child.BG.Icon.Image or ""
-					local iconId = string.match(image, "%d+") or ""
-					local buffKey = buffKeys[iconId]
-					local materialKey = materialKeys[iconId]
-					local nectarKey = nectarKeys[iconId]
-					local text = child.BG.Text
-					local bar = child.BG.Bar
-
-					if not (iconId ~= "7052520309" or not text or not string.find(text.Text, "%", 1, true)) then
-						buffs["Tidal Surge"] = true
-					elseif iconId == "5144723635" then
-						buffs.BubbleBloat = child.BG.Bar
-						buffs.Graph.bloat = child.BG.Text
-					elseif table.find(ignoredBuffIds, iconId) then
-						buffs.Bear = true
-						buffs.Graph.bear = child.BG.Text
-					elseif iconId == "5101328809" then
-						buffs["Pop Star Aura"] = true
-						buffs.Graph.popstar = child.BG.Text
-					elseif iconId == "5101329167" then
-						buffs["Scorching Star Aura"] = child.BG.Text
-						buffs.Graph.scorchingstar = child.BG.Text
-					elseif iconId == "5101329457" then
-						buffs["Gummy Star Aura"] = true
-						buffs.Graph.gummystar = child.BG.Text
-					elseif iconId == "1472256444" then
-						buffs.BabyLove = true
-						buffs.Graph.babylove = child.BG.Text
-					elseif iconId == "8172818074" then
-						if text and bar then
-							buffs.Precision = { Text = text, Percent = bar, Tile = child }
-							buffs.Graph.precision = text
-						end
-					elseif iconId == "15460474729" then
-						if text and bar then buffs.PuffBlessing = { Text = text, Percent = bar } end
-					elseif iconId == "6299503651" then
-						if text and bar then buffs.NymphBlessing = { Text = text, Percent = bar } end
-					elseif iconId == "8083443467" then
-						if text and bar then
-							buffs.Balloon = { Text = text, Percent = bar }
-							buffs.Graph.blessing = text
-						end
-					elseif iconId == "6077286858" then
-						if text and bar then
-							buffs.ReindeerFetch = { Text = text, Percent = bar }
-							buffs.Graph.reindeerfetch = text
-						end
-					elseif iconId == "247422112" then
-						buffs.PolarBear = child.BG.Text
-					elseif iconId == "3809516302" or iconId == "3582501342" then
-						buffs.Cloud = child.BG.Bar
-					elseif iconId == "4097473201" and (not text or string.find(text.Text, ".", 1, true)) then
-						buffs.Flame = child.BG.Bar
-						buffs.Graph.flameheat = child.BG.Text
-					elseif iconId == "15943639398" then
-						buffs["Sticker Stacker"] = true
-					elseif iconId == "1838129169" then
-						buffs.UnlimitedGumdrops = true
-					elseif iconId == "2652424740" then
-						buffs.FestiveBlessing = true
-					elseif iconId == "2060626811" then
-						buffs.AntChallenge = true
-					elseif iconId == "6087969886" then
-						buffs.CoolBreeze = true
-					elseif buffKey then
-						buffs.Graph[buffKey] = child.BG.Text
-					elseif materialKey then
-						buffs.Materials[materialKey] = true
-					elseif nectarKey then
-						buffs.Nectar[nectarKey] = child.BG.Bar
-					else
-						updateFieldBuff(image, child.BG.Text, child.BG.Bar, true)
-					end
-				end
-			end
-		end
+		for _, child in ipairs(state.boostsgrid:GetChildren()) do addBuff(child) end
 	end
 	-- END BUFF TRACKING
 

@@ -171,8 +171,8 @@ do
 		}
 		function bg:FindFirstChild(name)
 			if name == "Icon" then return self.Icon end
-			if name == "Text" then return self.Text end
-			if name == "Bar" then return self.Bar end
+			if name == "Text" then return rawget(self,"Text") end
+			if name == "Bar" then return rawget(self,"Bar") end
 			return nil
 		end
 		local child = { BG = bg }
@@ -275,7 +275,11 @@ do
 	tidalOnly.BG.Bar = nil
 	grid.ChildAdded:fire(tidalOnly)
 	assert(buffs["Tidal Surge"] == true, "text-only Tidal Surge")
+	local blessing=buffChild("7052520309","x3",nil)
+	grid.ChildAdded:fire(blessing)
 	grid.ChildRemoved:fire(tidalOnly)
+	assert(buffs.Graph.tideblessing==blessing.BG.Text and not buffs["Tidal Surge"])
+	grid.ChildRemoved:fire(blessing)
 	assert(buffs["Tidal Surge"] == nil, "Tidal Surge removal")
 	local precisionPartial = buffChild("rbxassetid://8172818074", "x5", nil)
 	precisionPartial.BG.Bar = nil
@@ -291,6 +295,35 @@ do
 	assert(buffs.Precision.Text == refreshed.BG.Text)
 	grid.ChildRemoved:fire(refreshed)
 	assert(buffs.Precision == nil, "table buff removal")
+	-- Missing Roblox children throw on direct indexing. Plain tables mask this.
+	local red = buffChild("rbxassetid://1442859163","x7",nil)
+	red.BG.Bar=nil
+	setmetatable(red.BG,{__index=function(_,k) error("missing child "..k) end})
+	grid.ChildAdded:fire(red)
+	assert(buffs.Graph.redboost.Text=="x7")
+	local full = buffChild("rbxassetid://1442859163","x10",nil)
+	grid.ChildAdded:fire(full)
+	grid.ChildRemoved:fire(red)
+	assert(buffs.Graph.redboost==full.BG.Text)
+	grid.ChildRemoved:fire(full)
+	assert(not buffs.Graph.redboost)
+	for _,case in ipairs({
+		{"1472256444",function() return buffs.BabyLove end},
+		{"1472425802",function() return buffs.Bear end},
+		{"8083443467",function() return buffs.Balloon end},
+		{"8137322789",function() return buffs.Nectar.Comforting end},
+		{"2908769047",function() return buffs.Fields["Dandelion Field"] end},
+	}) do
+		local first=buffChild(case[1],"x1","255,228,81")
+		local last=buffChild(case[1],"x2","255,228,81")
+		grid.ChildAdded:fire(first)
+		grid.ChildAdded:fire(last)
+		local active=case[2]()
+		grid.ChildRemoved:fire(first)
+		assert(active and case[2]()==active,case[1])
+		grid.ChildRemoved:fire(last)
+		assert(not case[2](),case[1])
+	end
 	print("Unknown, normalized and removed buff icons OK")
 end
 
