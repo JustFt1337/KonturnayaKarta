@@ -34,13 +34,14 @@ do
   showers={},showerClock={},combococonuts={},coconuts={},puppyball={},leaves={}}
  local tokenPriority={autofarm={},sprout={},duped={}}
  local touchedMarks={}
+ local threads={Get=function() return nil end}
  local pickTarget,collectTarget,farmStep,collectObject
- ${section("-- BEGIN FARM PRECISION","-- BEGIN TOKEN INDEX")}
+ ${section("-- BEGIN FARM TRACE","-- BEGIN TOKEN INDEX")}
  ${section("-- BEGIN FARM ENGINE","collectObject = function(")}
  local heartbeat
  local RunService={Heartbeat={Wait=function() now+=0.1 if heartbeat then heartbeat() end return true end}}
  ${section("local function walkOnto(targetObject", "local function collectToken(token,options)")}
- ${section("collectTarget = function(options)", "walkPattern = function()")}
+ ${section("local function dispatchTarget(options,measurement)", "walkPattern = function()")}
  local function expect(kind,opts)
   state.targetFailure=nil
   local actual=pickTarget(opts or {})
@@ -102,6 +103,7 @@ do
  expect("Duped Smiley")
  -- Complete one cached charge, then replace an operation while it waits.
  tracked.dupedsmiley=views.smiley
+ assert(not state.farmTrace and state.toggleFarmTrace())
  smile.ChargeStart=now-2
  farmStep({ignoreflower=true})
  assert(views.smiley[12]==nil,"charge left the same ID selectable")
@@ -113,6 +115,14 @@ do
  farmStep({ignoreflower=true})
  assert(views.smiley[12]==replacement and now-start<0.2,"reused ID blocked the pass")
  buffs["Scorching Star Aura"]=nil
+ assert(state.farmTrace.times["Duped Smiley"].calls==2)
+ assert(state.farmTrace.times.Selection.calls==2)
+ local report=state.farmReport()
+ assert(report[3][2]:find("Duped Smiley") and report[2][2]:find("Smiley on"))
+ heartbeat=function() error("return",0) end
+ local ok,err=pcall(farmStep,{ignoreflower=true})
+ assert(not ok and err=="return" and state.farmTrace.counts["Duped Smiley cancelled"]==1)
+ assert(not state.toggleFarmTrace() and state.farmTrace==nil)
  local expiry={}
  local threads={Launch=function(_,_,_,f) table.insert(expiry,f) end}
  local workspace={ServerTime={Value=0}}

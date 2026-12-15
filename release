@@ -12961,6 +12961,7 @@ end
 			end
 			return merged(table.freeze(result),tracked.precisemark)
 		end
+		function tracked.dupesLive() return slots.dupes and slots.dupes.root == resolve("dupes") end
 		function tracked.dupeViews()
 			local members, slot = tracked.world("dupes")
 			local views = {bear={},smiley={},tokens={}}
@@ -14521,6 +14522,7 @@ do
 			pcall(function() request.humanoid:MoveTo(request.root.Position) end)
 		end
 	end
+	function state.walkOwned() return active ~= nil end
 	function state.cancelWalk()
 		state.walkVersion = (state.walkVersion or 0) + 1
 		retire(active, true)
@@ -52777,6 +52779,52 @@ do
 			["rbxassetid://1442859163"] = "Red Boost",
 			["rbxassetid://1442863423"] = "Blue Boost",
 		}
+		-- BEGIN FARM TRACE
+		do
+			function state.toggleFarmTrace()
+				if state.farmTrace then state.farmTrace=nil return false end
+				state.farmTrace={start=os.clock(),counts={},times={}}
+				return true
+			end
+			function state.farmCount(key)
+				local trace=state.farmTrace
+				if trace then trace.counts[key]=(trace.counts[key] or 0)+1 end
+			end
+			function state.farmTiming(trace,key,started)
+				if trace~=state.farmTrace then return end
+				local elapsed=os.clock()-started
+				local row=trace.times[key] or {calls=0,total=0,max=0}
+				row.calls+=1
+				row.total+=elapsed
+				row.max=math.max(row.max,elapsed)
+				trace.times[key]=row
+			end
+			function state.farmReport()
+				local trace=state.farmTrace
+				if not trace then return end
+				local rows,counts={},{}
+				for key,row in pairs(trace.times) do
+					table.insert(rows,string.format("%s · %d calls · %.2fs total · %.3fs max",key,row.calls,row.total,row.max))
+				end
+				for key,n in pairs(trace.counts) do table.insert(counts,key.." · "..n) end
+				table.sort(rows)
+				table.sort(counts)
+				local function status(flag) return flag and "on" or "off" end
+				local af=cfg.autofarm
+				return {
+					{"Farming · "..math.floor(os.clock()-trace.start).."s", "Pass "..status(state.passOwner).." · Walk "..status(state.walkOwned and state.walkOwned())
+						.." · Convert "..status(state.convertRun).." · Dig held "..status(state.stopdig)},
+					{"Configured / running","Autofarm "..status(af.enabled).." / "..status(threads:Get("Autofarm"))
+						.." · Dig "..status(af.autodig).." / "..status(threads:Get("autodig"))
+						.."\nTrack Precise "..status(af.trackprecise).." · Observer "..status(state.precise).." · Events "..status(next(tracked.precise2))
+						.."\nSmiley "..status(af.farmsmiley).." · Dupe source "..status(tracked.dupesLive and tracked.dupesLive())
+						.." · X-Flame window "..status(state.xflameActive())},
+					{"Elapsed including waits (nested)",table.concat(rows,"\n")},
+					{"Decisions and interruptions",table.concat(counts,"\n")},
+				}
+			end
+		end
+		-- END FARM TRACE
 -- BEGIN FARM PRECISION
 		function state.canUsePreciseMark(opts, autofarm, precision)
 			if opts.precisionPrep or not autofarm.farmprecisemark or not precision or not precision.Text or not precision.Percent or precision.Text.Text ~= "x10" then
@@ -53123,21 +53171,26 @@ do
 				state.checkFarmPass()
 				if not ok then
 					if kind == "return" then error(kind,0) end
+					if state.farmTrace then state.farmCount(name.." exception") end
 					state.targetFailure = name.." · "..tostring(kind)
 					return
 				end
 				if kind then state.targetStage = kind end
 				return kind,item
 			end
+			local function rejected(reason)
+				if state.farmTrace then state.farmCount(reason) end
+				return false
+			end
 			local function smileyReady(views)
 				local af = cfg.autofarm
 				if not af.smileyboosts then return true end
-				if af.smileymorph and not buffs.Bear or af.smileylove and not buffs.BabyLove then return false end
+				if af.smileymorph and not buffs.Bear or af.smileylove and not buffs.BabyLove then return rejected("Smiley morph or love") end
 				for _, name in ipairs({"focus","redboost","blueboost","inspire"}) do
 					local minimum = af["smiley"..name] or 0
 					if minimum > 0 then
 						local label = buffs.Graph[name]
-						if not label or (tonumber(label.Text:match("%d+")) or 1) < minimum then return false end
+						if not label or (tonumber(label.Text:match("%d+")) or 1) < minimum then return rejected("Smiley boost") end
 					end
 				end
 				if (af.smileyduped or 0) > 0 then
@@ -53148,7 +53201,7 @@ do
 							if getFieldAt(item.Position-Vector3.new(0,10,0)) == currentField then count += 1 end
 						end
 					end
-					if count < af.smileyduped then return false end
+					if count < af.smileyduped then return rejected("Smiley dupe count") end
 				end
 				if (af.smileymarks or 0) > 0 then
 					local count = 0
@@ -53162,7 +53215,7 @@ do
 							if base and getFieldAt(base.Position) == currentField then count += 1 end
 						end
 					end
-					if count < af.smileymarks then return false end
+					if count < af.smileymarks then return rejected("Smiley mark count") end
 				end
 				return true
 			end
@@ -53174,7 +53227,10 @@ do
 					for key, entry in pairs(set) do
 						local item = type(entry) == "table" and entry.Name == true and entry or key
 						local born = item.Name == true and item.Start or (ordinary and entry.time or entry)
-						if os.clock()-born <= delay then continue end
+						if os.clock()-born <= delay then
+							if state.farmTrace then state.farmCount(name.." age gate") end
+							continue
+						end
 						if ordinary and not opts.dupedtokensquest then
 							local icon = item.Name == true and item.Icon or entry.decal.Texture
 							if not tokenPriority.duped[icon:match("%d+")] then continue end
@@ -53366,6 +53422,7 @@ do
 				state.checkFarmPass()
 				if not ok then
 					if kind == "return" then error(kind, 0) end
+					if state.farmTrace then state.farmCount("Precision exception") end
 					state.targetFailure = "Precision · " .. tostring(kind)
 					return
 				end
@@ -53478,6 +53535,7 @@ do
 				state.checkFarmPass()
 				if not ok then
 					if kind == "return" then error(kind,0) end
+					if state.farmTrace then state.farmCount(name.." exception") end
 					state.targetFailure = name.." · "..tostring(kind)
 					return
 				end
@@ -53584,6 +53642,7 @@ do
 
 				if trackedKey == "showers" and not state.showerAge(object,os.clock()) then break end
 				if (longTimeout and 5 or 3) < os.clock() - now then
+					if state.farmTrace then state.farmCount("Collection timeout") end
 					break
 				end
 
@@ -54108,7 +54167,11 @@ do
 						local circle = back and back:FindFirstChild("FrontCircle1")
 						if not circle or circle.Rotation < 90 then break end
 					end
-					if os.clock()-now > 6 or not targetObject.Parent and targetObject.Name ~= true
+					if os.clock()-now > 6 then
+						if state.farmTrace then state.farmCount("Dupe timeout") end
+						break
+					end
+					if not targetObject.Parent and targetObject.Name ~= true
 						or targetObject.Name == true and tracked[trackedKey][targetObject.ID] ~= targetObject then
 						break
 					end
@@ -54180,17 +54243,21 @@ do
 			end
 		end
 		-- END PRECISE HOLD
-		collectTarget = function(options)
+		local function dispatchTarget(options,measurement)
 			local interrupt=options.rbc or (options.rbcPrep and "prep")
 			if options.rbc and state.rbc.TakeShower() then return true end
 			if interrupt and state.rbc.Escape() then return true end
 			state.checkFarmPass()
 			if options.checkPuff then options.checkPuff() end
 			state.targetStage = nil
+			local trace = state.farmTrace
+			local started = trace and os.clock()
 			local targetKind, targetObject = pickTarget(options)
+			if trace then state.farmTiming(trace,"Selection",started) end
 			state.checkFarmPass()
 			if options.checkPuff then options.checkPuff() end
-			state.targetStage = state.targetStage or targetKind or "Idle"
+			state.targetStage = targetKind or "Idle"
+			if measurement then measurement.kind = state.targetStage end
 			if targetKind == "Token" then
 				return collectToken(targetObject,options)
 			end
@@ -54288,6 +54355,21 @@ do
 				return
 			end
 			return collectObject(targetObject, nil, nil, nil, nil, nil, nil, nil, interrupt)
+		end
+
+		collectTarget = function(options)
+			local trace = state.farmTrace
+			if not trace then return dispatchTarget(options) end
+			local start = os.clock()
+			local measurement = {}
+			local ok,result = pcall(dispatchTarget,options,measurement)
+			if trace == state.farmTrace then
+				local kind = measurement.kind or "Selection"
+				state.farmTiming(trace,kind,start)
+				if not ok then state.farmCount(kind..(result=="return" and " cancelled" or " exception")) end
+			end
+			if not ok then error(result,0) end
+			return result
 		end
 
 		farmStep = function(options)
@@ -57843,6 +57925,10 @@ do
 		local function finish(run, reason, retired)
 			if state.convertRun ~= run then return end
 			state.convertRun = nil
+			if run.trace and run.trace == state.farmTrace then
+				state.farmTiming(run.trace,"Convert",run.traceStart)
+				state.farmCount("Convert "..tostring(reason))
+			end
 			if reason == "unavailable" then restore(run) return end
 			state.fullBag = nil
 			state.lastConvert = {start=run.reason, finish=reason}
@@ -57911,6 +57997,7 @@ do
 				local run = {owner=coroutine.running(),epoch=state.farmEpoch,character=character,settings=table.clone(c),
 					reason="instant",challenge=gameGui.RBChallenge.Visible and gameGui.RBChallenge.Position.X.Scale <= 0.9}
 				state.convertRun = run
+				if state.farmTrace then run.trace,run.traceStart=state.farmTrace,os.clock() end
 				local ok, result = pcall(instant,run,fill,inField)
 				local active = valid(run)
 				finish(run,not ok and "error" or not active and "cancelled" or result or "unavailable")
@@ -58061,6 +58148,7 @@ do
 				owner=coroutine.running(),epoch=state.farmEpoch,character=localPlayer.Character,
 				challenge=gameGui.RBChallenge.Visible and gameGui.RBChallenge.Position.X.Scale <= 0.9}
 			state.convertRun = run
+			if state.farmTrace then run.trace,run.traceStart=state.farmTrace,os.clock() end
 			if state.releaseFace then state.releaseFace() end
 			logger.log("Convert start",reason)
 			local ok, result = pcall(execute,run)
@@ -66889,7 +66977,10 @@ end
 				end
 
 				if not (not cfg.toys.materials and not options.gooquest) then
+					local trace = state.farmTrace
+					local start = trace and os.clock()
 					useItems({ Gumdrops = options.gooquest })
+					if trace then state.farmTiming(trace,"Materials",start) end
 				end
 
 				if cfg.face.shiftlock then
@@ -67755,6 +67846,8 @@ end
 				end
 
 				state.passOwner, state.passEpoch = coroutine.running(), state.farmEpoch
+				local trace = state.farmTrace
+				local started = trace and os.clock()
 				local n, O = pcall(function()
 					if cfg.rbc.enabled then
 						rbcAmuletCheck()
@@ -67770,6 +67863,10 @@ end
 					state.checkFarmPass()
 					v134()
 				end)
+				if trace and trace == state.farmTrace then
+					state.farmTiming(trace,"Full pass",started)
+					if not n then state.farmCount(O=="return" and "Pass cancelled" or "Pass exception") end
+				end
 				if state.passOwner == coroutine.running() then state.passOwner = nil end
 
 				if not n and O ~= "return" and not string.find(O, "invalid key to 'next'", 1, true) then
@@ -71984,6 +72081,13 @@ Are you sure you want to enable it?]])
 
 				detectedFolder.Toggle(true, true)
 				local Diagnostics = debug_.AddFolder("Diagnostics")
+				Diagnostics.AddButton("Toggle Farming Trace", function()
+					ui.Notify("Farming Trace",state.toggleFarmTrace() and "Recording locally" or "Stopped and cleared")
+				end)
+				Diagnostics.AddButton("Farming Report", function()
+					local report=state.farmReport()
+					if report then ui.ShowScheduler(report) else ui.Notify("Farming Trace","Enable recording first") end
+				end)
 				Diagnostics.AddButton("Field Decision", function()
 		ui.Notify("Field Decision", (currentFieldName or "None").." · "..(state.fieldReason or "Idle")
 			.." · "..(state.targetStage or "Idle")..(state.targetFailure and (" | "..state.targetFailure) or ""))
