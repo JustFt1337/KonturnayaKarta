@@ -42,6 +42,7 @@ for _, name in ipairs({"A","B","C","Coconut Field"}) do
 	availableFields[name] = true
 end
 local A, B, C = workspace.FlowerZones.A, workspace.FlowerZones.B, workspace.FlowerZones.C
+local vectorCreate = vector.create
 local currentField, currentFieldName, vector, position, setField
 local state, tracked = {farmCore=farmCore}, {guiding={},combococonuts={},planters={},sprinklers={}}
 local cfg = {autofarm={field1="A",fieldinterval=1}, misc={farmmultiplefields=true}, sprouts={enabled=true},
@@ -88,8 +89,10 @@ do
 	assert(not range())
 	table.remove(grid.list)
 	state.boostsgrid = {Parent={}}
-	local aura = {Visible=true,IsDescendantOf=function(_,g) return g==state.boostsgrid end}
+	local aura = {Visible=true,IsA=function() return true end,IsDescendantOf=function(_,g) return g==state.boostsgrid end}
 	assert(range(aura)==30 and not range())
+	aura.Visible=false
+	assert(not range(aura))
 	profile = {xflametokens=0}
 	assert(range()==30)
 	x.Text.Text = "22s"
@@ -185,6 +188,60 @@ local function take(root,item)
 	item.Parent = nil
 	root.ChildRemoved:fire(item)
 end
+do
+	local V = vectorCreate
+	local Vector3 = {new=V}
+	local function typeof(v) return type(v)=="vector" and "Vector3" or type(v) end
+	local make=(function()
+-- INSERT MICHAEL ADAPTER
+	end)()
+	local fx, step = signal(),signal()
+	local time = 0
+	workspace.Happenings = folder("Happenings")
+	local root = folder("Puffshrooms")
+	workspace.Happenings.Puffshrooms = root
+	local function spawn(x,generation)
+		local model = folder("Puffshroom")
+		function model:IsA(k) return k=="Model" end
+		function model:GetPivot() return {Position=V(x,2,0)} end
+		function model:GetAttribute(k) assert(k=="Generation") return generation end
+		return put(root,model)
+	end
+	local function bind() return make(tracked,state,fx,function() return time end,step) end
+	local source = spawn(0,0)
+	local watcher = bind()
+	local function predict() return watcher.choose(V(0,0,0)) end
+	local function event(x) return {"PuffshroomSporeThrow",{Start=V(0,7,0),End=V(x,7,0)}} end
+	fx:fire("PuffshroomSporeThrow",{Start=V(5,7,0),End=V(1,7,0)})
+	assert(select(2,predict())==nil)
+	fx:fire("__Batch",{event(3),event(100),event(3),{}})
+	take(root,source)
+	local _,near,due=predict()
+	assert(near.X==3 and math.abs(due-(3^0.7/6+0.5))<1e-5)
+	local wrong=spawn(3,2)
+	assert(watcher.choose(V(0,0,0),wrong)==wrong and select(2,predict())==near)
+	take(root,wrong)
+	time=due
+	local actual=spawn(3,1)
+	step:fire()
+	take(root,actual)
+	local _,far,last=predict()
+	assert(far.X==100)
+	time=last+0.75
+	step:fire()
+	assert(select(2,predict())==nil)
+	spawn(0,0)
+	fx:fire(table.unpack(event(3)))
+	changeProfile()
+	step:fire()
+	assert(not next(fx.live) and not next(step.live) and select(2,predict())==nil)
+	watcher=bind()
+	tracked.world("puffs",false)
+	step:fire()
+	assert(not next(fx.live) and not next(step.live) and not next(root.ChildAdded.live))
+	watcher.close()
+	print("Michael Swarm: batch, real priority, expiry, generation, epoch and shutdown passed")
+end
 -- INSERT PARTICLE EVENTS
 tracked.showers,tracked.showerClock,tracked.meteors = {},{},{}
 do
@@ -257,6 +314,7 @@ do
 		tracked.world(key,false)
 	end
 end
+local farmState = {}
 -- INSERT FARM OVERRIDES
 for _, case in ipairs({{"None","None","AAAAAA"},{"B","None","ABABAB"},
 	{"None","C","ACACAC"},{"B","C","ABCABC"}}) do
@@ -282,6 +340,18 @@ players.P.Character.Parent = workspace
 players.P.Character.HumanoidRootPart = {Position=point(3,B)}
 state.chooseFarmField()
 assert(currentField == B and state.fieldReason == "Follow")
+cfg.misc.sprinkleronly,af.autosprinkler=true,true
+assert(state.chooseFarmField().sprinklerVisit=="B" and state.validSprinklerVisit("B"))
+players.P.Character.HumanoidRootPart.Position = point(2,A)
+assert(not state.validSprinklerVisit("B"))
+players.P.Character.HumanoidRootPart.Position = point(3,B)
+farmState.field = "B"
+assert(state.chooseFarmField().skipSprinklers and currentField==A)
+farmState.field = nil
+assert(state.chooseFarmField().sprinklerVisit=="B")
+af.autosprinkler=false
+assert(not state.chooseFarmField().sprinklerVisit and currentField==A)
+cfg.misc.sprinkleronly=false
 cfg.misc.followfieldblacklist = {B=true}
 state.chooseFarmField()
 assert(currentField == A)
@@ -477,7 +547,7 @@ clean()
 print("Farming: timeout, death, despawn, owner replacement and late movement passed")
 
 workspace.Gadgets = folder("Gadgets")
-local farmState, placed = {}, 0
+local placed = 0
 local gameApi = {Event=function() placed += 1 end}
 local function getRootPart() return body end
 local function disableJumpRequests() end
@@ -539,6 +609,14 @@ do
 		gui.list = {row}
 		return row.Bar.NumberLabel, gui.NameRow.TextLabel
 	end
+	local stump={Name="Stump Field"}
+	availableFields[stump.Name]=true
+	fill(x,stump,"Lvl 3 Puffshroom")
+	assert(not findPuffshroom())
+	crabReady=true
+	assert(findPuffshroom()==x)
+	crabReady=false
+	availableFields[stump.Name]=nil
 	local timer, title = fill(x,A,"Lvl 3 Puffshroom")
 	assert(findPuffshroom() == x)
 	timer.Text = "29s"
@@ -593,7 +671,7 @@ do
 	stopDuringWait(function() workspace.Happenings.Puffshrooms = folder("replacement") end)
 	assert(not next(root.ChildAdded.live) and loot == 1)
 do
-	local tokenPriority = {autofarm={},sprout={}}
+	local tokenPriority = {autofarm={},sprout={},duped={}}
 	local buffNames, buffs = {}, {}
 	local buffIconIds, treatIconIds = {Focus="123"}, {Treat="234"}
 	local priority = -- INSERT PRIORITY
@@ -765,9 +843,22 @@ do
 		same({nowait=true},nil)
 		assert(pickTarget({nowait=true}) == "Precise")
 		cfg.detected.fastshowertween = true
+		local fx={Name=true,Start=1700000000,Position=point(4,A)}
+		tracked.showers[fx],tracked.showerClock[fx]=true,now-1
+		assert(select(2,pickTarget({}))==fx)
+		tracked.showerClock[fx]=now-2
+		assert(select(2,pickTarget({}))==disk)
+		tracked.clearDisk(fx)
+		assert(not tracked.showerClock[fx])
 		same({rbc=true},nil)
 		assert(pickTarget({rbc=true}) == "Precise")
 		cfg.detected.fastshowertween = false
+		human.WalkSpeed=0
+		assert(pickTarget({})=="Precise")
+		human.WalkSpeed=16
+		tracked.showerClock[disk]=now-1.72
+		assert(pickTarget({})=="Precise")
+		tracked.showerClock[disk]=now
 		now += 2
 		assert(pickTarget({}) == "Precise")
 		take(workspace.Particles,mark)
@@ -809,6 +900,14 @@ do
 		same({},nil)
 		same({loot=true,combo=true},nil)
 		assert(pickTarget({})=="Combo Coconut")
+		for _,limit in ipairs({1,20,21,99}) do
+			af.comboamount,combo.Points,tracked.comboamount=limit,limit,nil
+			assert(pickTarget({})=="Combo Coconut")
+			assert(pickTarget({})~="Combo Coconut")
+			tracked.comboamount.time=now-30.1
+			assert(pickTarget({})=="Combo Coconut")
+		end
+		af.comboamount,tracked.comboamount=0,nil
 		tracked.combococonuts[combo]=nil
 		af.farmcombococonuts=false
 		print("Differential: 12 routes x 5 cases + RBC, preparation and Bubble passed")
@@ -882,6 +981,15 @@ do
 		assert(not state.dupeTarget({}))
 		smile.Position = pos(A)
 		assert(state.dupeTarget({}) == "Duped Smiley")
+		priority({})
+		assert(not state.dupeTarget({}))
+		local dupedTokenIconIds = {Smiley="5877939956"}
+		local allowedDupes = -- INSERT DUPED FILTER
+		allowedDupes({Smiley=true})
+		assert(state.dupeTarget({})=="Duped Smiley")
+		allowedDupes(nil)
+		assert(not state.dupeTarget({}))
+		priority({Smiley=true})
 		af.smileyboosts,af.smileylove,af.smileymorph = true,true,true
 		assert(not state.dupeTarget({}))
 		buffs.BabyLove,buffs.Bear,buffs.Graph = true,true,{focus={Text="x3"}}

@@ -397,6 +397,7 @@ local cfg = {
 		rolldouble = false,
 		follow = false,
 		followfieldblacklist = false,
+		sprinkleronly = false,
 		bqbuy = false,
 		bqbuyconf = false,
 		dapperslots = 5,
@@ -1637,6 +1638,9 @@ local K = (function()
 				if result.boosters.allowed and result.boosters.allowed[key] then result.rbc.fieldboosters[key]=true end
 			end
 		end
+		-- Atlas serializes unlimited as 100. Native profiles use 0.
+		local limit = result.autofarm.comboamount
+		result.autofarm.comboamount = limit == 100 and 0 or math.clamp(math.floor(limit),0,99)
 		local order = table.clone(bees)
 		table.sort(order,function(a,b)
 			local x,y = ranks[a] or defaults.rbc.beepriorities[a],ranks[b] or defaults.rbc.beepriorities[b]
@@ -11134,7 +11138,7 @@ end
 	availableFields = {}
 
 -- BEGIN FARM FIELD
-	function state.baseField(now)
+	function state.baseField(now, placed)
 		local settings, misc = cfg.autofarm, cfg.misc
 		local slots = {}
 		for i = 1, (misc.farmmultiplefields and 3 or 1) do
@@ -11144,16 +11148,20 @@ end
 			end
 		end
 		local follow = misc.follow
+		local only = misc.sprinkleronly
 		if follow and follow ~= "None" then
-			state.rotation = nil
+			if not only then state.rotation = nil end
 			local player = getService("Players"):FindFirstChild(follow)
 			local character = player and player.Character
 			local root = character and character:FindFirstChild("HumanoidRootPart")
 			local field = root and character.Parent and getFieldAt(root.Position)
 			if field and availableFields[field.Name] and not (misc.followfieldblacklist and misc.followfieldblacklist[field.Name]) then
-				return field.Name, "Follow", true
+				if not only then return field.Name, "Follow", true end
+				if settings.autosprinkler and placed ~= field.Name then
+					return field.Name, "Follow sprinkler", true, true
+				end
 			end
-			return slots[1] and slots[1].name, "Follow unavailable", true
+			if not only then return slots[1] and slots[1].name, "Follow unavailable", true end
 		end
 		if #slots < 2 then
 			state.rotation = nil
@@ -48264,7 +48272,7 @@ do
 
 								threads:Launch(threadCount, 2, function()
 									if tracked then
-										tracked.showers[showerEntry] = nil
+										tracked.clearDisk(showerEntry)
 									end
 								end)
 							elseif not (effectName ~= "LocalFlames" or effectData.A ~= "N" or effectData.PID ~= localPlayer.UserId) then
@@ -51270,11 +51278,12 @@ do
 		if localPlayer.Character then bindCharacter(localPlayer.Character) end
 
 -- BEGIN FARM SPRINKLERS
-		farmState.Place = function(farm, positions, sprinklerName)
+		farmState.Place = function(farm, positions, sprinklerName, visit)
 			local used, character, field = {}, localPlayer.Character, currentField
 			local version = state.walkVersion
 			local function check()
 				state.checkFarmPass()
+				if visit and not state.validSprinklerVisit(visit) then error("return",0) end
 				if version ~= state.walkVersion or character ~= localPlayer.Character or field ~= currentField
 					or not character or not character:FindFirstChild("Humanoid") or character.Humanoid.Health <= 0
 					or getFieldAt(getRootPart().Position) ~= field then error("return",0) end
@@ -51282,7 +51291,7 @@ do
 			for i, spot in ipairs(positions) do
 				if getFieldAt(getRootPart().Position) ~= currentField then
 					farm.field = nil
-					return
+					return false
 				end
 				local occupied = false
 				for gadget in pairs(tracked.sprinklers) do
@@ -51318,16 +51327,18 @@ do
 					check()
 				end
 			end
+			return true
 		end
 -- END FARM SPRINKLERS
-		farmState.Handle = function(farm)
+		farmState.Handle = function(farm, visit)
 			local EquippedSprinkler = gameApi:Cache("EquippedSprinkler")
 			farm.equipped = EquippedSprinkler
+			local complete
 
 			if EquippedSprinkler == "The Supreme Saturator" or EquippedSprinkler == "Basic Sprinkler" then
-				farm:Place({
+				complete = farm:Place({
 					cfg.autofarm.sprinklerpos == "Top" and position + Vector3.new(0, 0, -vector.Z / 4) or cfg.autofarm.sprinklerpos == "Bottom" and position + Vector3.new(0, 0, vector.Z / 4) or position,
-				}, EquippedSprinkler)
+				}, EquippedSprinkler, visit)
 			elseif EquippedSprinkler == "Silver Soakers" then
 				local place = farm.Place
 				local spots = {}
@@ -51335,7 +51346,7 @@ do
 				local spotB = position + Vector3.new(12, 0, 12)
 				spots[1] = spotA
 				spots[2] = spotB
-				place(farm, spots, EquippedSprinkler)
+				complete = place(farm, spots, EquippedSprinkler, visit)
 			elseif EquippedSprinkler ~= "Golden Gushers" then
 				if EquippedSprinkler == "Diamond Drenchers" then
 					local place = farm.Place
@@ -51348,7 +51359,7 @@ do
 					spots[2] = spotB
 					spots[3] = spotC
 					spots[4] = spotD
-					place(farm, spots, EquippedSprinkler)
+					complete = place(farm, spots, EquippedSprinkler, visit)
 				end
 			else
 				local place = farm.Place
@@ -51359,10 +51370,10 @@ do
 				spots[1] = spotA
 				spots[2] = spotB
 				spots[3] = spotC
-				place(farm, spots, EquippedSprinkler)
+				complete = place(farm, spots, EquippedSprinkler, visit)
 			end
 
-			farm.field = currentFieldName
+			if complete then farm.field = currentFieldName end
 		end
 
 		-- BEGIN FARM OVERLAP
@@ -51548,6 +51559,16 @@ do
 -- END FARM PRECISION
 		-- BEGIN FARM LINEUP
 		-- A snapshot is valid for this decision only. Never carry charge across a missing tile.
+		function state.liveScorchingAura(aura)
+			local root = state.boostsgrid
+			if not (root and root.Parent and aura and aura:IsDescendantOf(root)) then return end
+			local node = aura
+			while node and node ~= root do
+				if node:IsA("GuiObject") and not node.Visible then return end
+				node = node.Parent
+			end
+			return aura
+		end
 		function state.lineupRange(settings, grid, aura)
 			if not grid or not grid.Parent then return end
 			local minimum = tonumber(settings.xflametokens) or 0
@@ -51576,8 +51597,7 @@ do
 				end
 			end
 			if not x or x < 18 or x >= 25 then return end
-			if minimum > 0 and not (aura and state.boostsgrid and state.boostsgrid.Parent
-				and aura:IsDescendantOf(state.boostsgrid) and aura.Visible)
+			if minimum > 0 and not state.liveScorchingAura(aura)
 				and not (scorch and scorch >= minimum and scorch < 30) then return end
 			return x >= 22 and 30 or 40
 		end
@@ -51709,7 +51729,7 @@ do
 				if best then return group,best end
 			end
 			local function flames(opts)
-				local af, aura = cfg.autofarm, buffs["Scorching Star Aura"]
+				local af, aura = cfg.autofarm, state.liveScorchingAura(buffs["Scorching Star Aura"])
 				if not ((af.farmfires and (buffs.Flame and buffs.Flame.Size.Y.Scale or 0) < 0.85)
 					or (af.autoscorchingstar and aura and (af.scorchingscore == 0
 					or (tonumber(aura.Text:match("%d+")) or 0) < af.scorchingscore))) then return end
@@ -51811,7 +51831,7 @@ do
 					if best then return name,best end
 				end
 				if ordinary then return nearestDupe(views.tokens,2,"Duped") end
-				if next(views.smiley) and tokenPriority.autofarm["5877939956"] and smileyReady(views) then
+				if next(views.smiley) and (tokenPriority.autofarm["5877939956"] or tokenPriority.duped["5877939956"]) and smileyReady(views) then
 					local kind,item = nearestDupe(views.smiley,cfg.autofarm.smileytime,"Duped Smiley")
 					if kind then return kind,item end
 				end
@@ -51893,7 +51913,7 @@ do
 				local autofarm = cfg.autofarm
 				local preciseCount = 0
 				local bestPrecise = nil
-				local scorchingStarAura = autofarm.autoscorchingstar and buffs["Scorching Star Aura"]
+				local scorchingStarAura = autofarm.autoscorchingstar and state.liveScorchingAura(buffs["Scorching Star Aura"])
 				local standInPrecise = not opts.precisionPrep and cfg.convert.standInPrecise and localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100 >= cfg.convert.standInPreciseAt
 				local precision, preciseMarkActive, preciseMarkCount
 				local precise2Kind, precise2Distance
@@ -51982,24 +52002,30 @@ do
 				end
 			end
 
+			-- One monotonic time base for both effects and physical warning disks.
+			function state.showerAge(item, now)
+				if item.Name ~= true and not item.Parent then return end
+				local stamp = tracked.showerClock[item]
+				if not stamp then return end
+				local age = now-stamp
+				if age >= 0 and age < 2 then return age end
+			end
 			local function showers(opts)
 				if opts.nowait or not cfg.autofarm.farmshowers then return end
 				local fast = cfg.detected.fastshowertween
 				if opts.rbc and fast then return end
 				local best, score
 				local now = os.clock()
-				for item, start in pairs(tracked.showers) do
-					if item.Name ~= true and not item.Parent then continue end
-					local stamp = tracked.showerClock[item]
-					local age = stamp and now-stamp or os.time()-(item.Name == true and item.Start or start)
-					local value
-					if fast then
-						value = item.Name == true and item.Start or item.Transparency
-					else
-						local travel = distanceTo(item.Position,true)/math.max(1,getHumanoid().WalkSpeed)
-						if travel+age >= 1.9 then continue end
-						value = -age
+				for item in pairs(tracked.showers) do
+					local age = state.showerAge(item,now)
+					if not age then continue end
+					if not fast then
+						local speed = getHumanoid().WalkSpeed
+						local d = distanceTo(item.Position,true)
+						if d > 0 and (speed <= 0 or d/speed+age >= 1.9) then continue end
+						if age >= 1.9 then continue end
 					end
+					local value = -age
 					if (not best or value < score) and eligible(opts,item.Position) then best,score=item,value end
 				end
 				if best then return "Shower",best end
@@ -52177,6 +52203,7 @@ do
 					break
 				end
 
+				if trackedKey == "showers" and not state.showerAge(object,os.clock()) then break end
 				if (longTimeout and 5 or 3) < os.clock() - now then
 					break
 				end
@@ -56820,8 +56847,7 @@ end
 					or data.level < opts.min or data.level > opts.max or data.rank < (rank[opts.rarity] or 1) then continue end
 				local name = data.field.Name
 				if not availableFields[name] or (opts.blacklistedfields and opts.blacklistedfields[name])
-					or (name == "Mountain Top Field" and tracked.mondo)
-					or (name == "Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab)) then continue end
+					or state.blockedFarmEvent(name) then continue end
 				data.priority = quest == name or (opts.priorityfields and opts.priorityfields[name]) or false
 				data.distance = distanceTo(data.position)
 				if item == active then current = data end
@@ -57633,6 +57659,11 @@ do
 	function tracked.skipSprout(item)
 		if feed and item.Parent == root then ignored[item] = true end
 	end
+	function state.blockedFarmEvent(name)
+		return name == "Mountain Top Field" and tracked.mondo
+			or name == "Stump Field" and not mobCooldown(monsterSpawners.StumpSnail)
+			or name == "Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab)
+	end
 	local rank = {["Sage green"]=1, ["Light grey metallic"]=2, ["Medium blue"]=3, Alder=4}
 	local labels = {"Basic", "Rare", "Moon", "Gummy", "Epic+"}
 	function tracked.chooseSprout(previous)
@@ -57648,7 +57679,7 @@ do
 			if field.Name ~= cfg.autofarm.field1 and
 				((options.fieldsblacklist and options.fieldsblacklist[field.Name])
 				or (options.rarity3 and options.rarity3[labels[level]])) then continue end
-			if field.Name == "Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab) then continue end
+			if state.blockedFarmEvent(field.Name) then continue end
 			-- Keep the active target on ties. A nearer low rarity cannot displace it.
 			if not best or level > bestRank or (level == bestRank and best ~= previous and
 				(item == previous or field.Name < bestField.Name or
@@ -57676,7 +57707,7 @@ end
 		local sprout, sproutType, sproutField = findSprout()
 		check()
 
-		if not sprout and not (not cfg.sprouts.plant or not cfg.sprouts.amount or not (not not (cfg.sprouts.left > 0) and (cfg.autofarm.field1 ~= "Mountain Top Field" or not tracked.mondo) and (cfg.autofarm.field1 ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
+		if not sprout and not (not cfg.sprouts.plant or not cfg.sprouts.amount or not (not not (cfg.sprouts.left > 0) and not state.blockedFarmEvent(cfg.autofarm.field1) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
 			local sproutCount = 0
 
 			for k in pairs(tracked.sproutMembers()) do
@@ -57693,7 +57724,7 @@ end
 				goToField()
 
 				check()
-				if not cfg.sprouts.plant or not cfg.sprouts.amount or cfg.sprouts.left <= 0 or findSprout() then return end
+				if not cfg.sprouts.plant or not cfg.sprouts.amount or cfg.sprouts.left <= 0 or state.blockedFarmEvent(cfg.autofarm.field1) or findSprout() then return end
 				if inventory:Use("Magic Bean") then
 					check()
 					local sprouts = cfg.sprouts
@@ -57780,7 +57811,7 @@ end
 				error("return", 0)
 			end
 
-			if not cfg.sprouts.plant or cfg.autofarm.field1 ~= sproutField.Name or not cfg.sprouts.amount or not (not not (cfg.sprouts.left > 0) and (sproutField.Name ~= "Mountain Top Field" or not tracked.mondo) and (sproutField.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5))))) then
+			if not cfg.sprouts.plant or cfg.autofarm.field1 ~= sproutField.Name or not cfg.sprouts.amount or not (not not (cfg.sprouts.left > 0) and not state.blockedFarmEvent(sproutField.Name) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5))))) then
 				local now2 = os.clock()
 
 				while os.clock() - now2 < 20 do
@@ -57807,7 +57838,7 @@ end
 						farmStep({ loot = true })
 					end
 
-					if not (not cfg.sprouts.plant or not (not not (cfg.sprouts.left > 0) and (sproutField.Name ~= "Mountain Top Field" or not tracked.mondo) and (sproutField.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
+					if not (not cfg.sprouts.plant or not (not not (cfg.sprouts.left > 0) and not state.blockedFarmEvent(sproutField.Name) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
 						local sproutInField = nil
 
 						for k in pairs(tracked.sproutMembers()) do
@@ -64788,12 +64819,23 @@ end
 		end,
 	}
 -- BEGIN FARM OVERRIDES
-	function state.chooseFarmField()
+	function state.validSprinklerVisit(field)
+			state.checkFarmPass()
+			local target, _, _, visit = state.baseField(os.clock(),farmState.field)
+			return visit and target == field and currentFieldName == field
+		end
+
+		function state.chooseFarmField()
 			local autofarm, toys = cfg.autofarm, cfg.toys
-			local base, reason, following = state.baseField(os.clock())
+			local base, reason, following, visit = state.baseField(os.clock(),farmState.field)
 			if not base then error("return", 0) end
 			setField(base, reason)
 			local options = { blooms = autofarm.farmblooms }
+			if visit then
+				options.sprinklerVisit = base
+				return options
+			end
+			options.skipSprinklers = cfg.misc.sprinkleronly and cfg.misc.follow and cfg.misc.follow ~= "None"
 			if not following then
 				if autofarm.farmbadges then
 					local badge = state.badge
@@ -65136,6 +65178,15 @@ end
 
 			local options = state.chooseFarmField()
 
+			if options.sprinklerVisit then
+				reportStatus(1, currentFieldName, "Follow · Sprinkler")
+				goToField()
+				if state.validSprinklerVisit(options.sprinklerVisit) then
+					farmState:Handle(options.sprinklerVisit)
+				end
+				return
+			end
+
 			if currentFieldName == "Stump Field" then
 				killStumpSnail(true)
 			end
@@ -65188,7 +65239,7 @@ end
 					end
 				end
 
-				if not (not autofarm.autosprinkler or farmState.field == currentFieldName) then
+				if autofarm.autosprinkler and not options.skipSprinklers and farmState.field ~= currentFieldName then
 					farmState:Handle()
 				end
 
@@ -65983,7 +66034,7 @@ do
 				farmFolder.AddSwitch("Farm Bubbles", nil, "autofarm", "farmbubbles")
 				cocoComboFolder.AddSwitch("Farm Coconuts", nil, "autofarm", "farmcoconuts")
 				cocoComboFolder.AddSwitch("Farm Combo Coconuts", nil, "autofarm", "farmcombococonuts", { Tooltip = "Maximum Combo 0 = No Limit" })
-				cocoComboFolder.AddSlider("Maximum Combo Amount", nil, 0, 20, "autofarm", "comboamount", { Left = true })
+				cocoComboFolder.AddSlider("Maximum Combo Amount", nil, 0, 99, "autofarm", "comboamount", { Left = true })
 				cocoComboFolder.AddSwitch("Change Field During Combo (Alt)", nil, "autofarm", "combofield")
 
 				farmFolder.AddSwitch("Farm Duped Tokens", function(n)
@@ -66383,6 +66434,7 @@ which bees and get all 3 targets if
 			Puffshrooms.AddDropdown("Priority Fields", availableFields, true, nil, "puffshrooms", "priorityfields", { Field = true, Multiple = true })
 			followFolder.AddLabel("This will not work if hide other players is enabled")
 			followFolder.AddDropdown("Follow Player", "Players", nil, nil, "misc", "follow", { Start = "None" })
+				followFolder.AddSwitch("Place Sprinkler Only", nil, "misc", "sprinkleronly", { Tooltip = "Requires Auto Sprinkler. Visit the followed field for placement, then resume normal farming." })
 			followFolder.AddDropdown("Allowed Fields", availableFields, true, nil, "misc", "followfieldblacklist", { Field = true, Multiple = true, Blacklist = true })
 			controls["Farm Badges"] = Badges.AddSwitch("Farm Badges", nil, "autofarm", "farmbadges")
 			Badges.AddSwitch("Auto Claim Badges", nil, "autofarm", "badgesclaim")
@@ -69237,6 +69289,7 @@ Are you sure you want to enable it?]])
 								return
 							end
 
+							if trackedCategory == "showers" and not state.showerAge(target,os.clock()) then break end
 							if not reachedNear and distanceTo(target.Position, true) < 4 then
 								humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
 								reachedNear = true
@@ -69317,10 +69370,10 @@ Are you sure you want to enable it?]])
 
 									if not flying and not (not cfg.detected.fastshowertween or not cfg.autofarm.farmshowers) then
 										for k in pairs(tracked.showers) do
-											local start = k.Name == true and k.Start or k.Transparency
+											local age = state.showerAge(k,os.clock())
 
-											if (not nearest or start < nearest.t) and getFieldAt(k.Position) == field then
-												nearest = { t = start, v = k }
+											if age and (not nearest or age > nearest.t) and getFieldAt(k.Position) == field then
+												nearest = { t = age, v = k }
 											end
 										end
 

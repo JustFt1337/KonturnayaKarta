@@ -127,6 +127,11 @@ c.amulet.cogpools={Gold={P1={A={false,false,0,2},B={true,false,1,1}}}}
 c.amulet.moon4={P1={L={false,true,0}}}
 c.webhook.key="secret-42"
 c.sprouts.left=33
+for _,limit in ipairs({0,1,20,21,99,100}) do
+	local x=k.snapshot({autofarm={comboamount=limit},misc={sprinkleronly=true}})
+	assert(x.autofarm.comboamount==(limit==100 and 0 or limit) and x.misc.sprinkleronly)
+end
+c.autofarm.comboamount,c.misc.sprinkleronly=99,true
 local full=json(k.snapshot(c))
 k.flush(true)
 assert(not files[file]:find("secret%-42") and not files[file]:find('"left"'))
@@ -240,11 +245,13 @@ assert(atlasStatus(migration,"Legacy")=="Available")
 print(migration.migrate())
 assert(atlasStatus(boot(42),"Legacy")=="Imported")
 assert(atlasStatus(migration,"bad")=="Available")
-files["atlas/Solo.json"]=legacy
+files["atlas/Solo.json"]=json({autofarm={comboamount=100},misc={sprinkleronly=true},webhook={key="leak"}})
 assert(atlasStatus(migration,"Solo")=="Available")
 migration.importAtlas("Solo")
 assert(not pcall(migration.importAtlas,"Solo"))
 assert(not files["KK/configs/Solo.json"]:find("leak"))
+local solo=HttpService:JSONDecode(migration.export("Solo")).settings
+assert(solo.autofarm.comboamount==0 and solo.misc.sprinkleronly and not solo.misc.follow)
 migration.rename("Solo","Renamed Atlas")
 assert(atlasStatus(migration,"Solo")=="Imported")
 migration.delete("Renamed Atlas")

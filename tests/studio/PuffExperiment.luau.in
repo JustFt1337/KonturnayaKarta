@@ -1,0 +1,72 @@
+local make=(function()
+-- ADAPTER
+end)()
+local now,batch,scheduled=0,{},{}
+local signal,tickSignal=Instance.new("BindableEvent"),Instance.new("BindableEvent")
+local function bind() return make(tracked,state,signal.Event,function() return now end,tickSignal.Event) end
+local template=game.ServerStorage.PuffshroomModels.Puffshroom
+local mushroom=template:Clone()
+mushroom:PivotTo(CFrame.new(0,0,0))
+mushroom:SetAttribute("Generation",0)
+mushroom.Parent=folder
+local watcher=bind()
+local flowers={}
+for _,x in ipairs({3,100}) do
+ local f=Instance.new("Part",h) f.Position=Vector3.new(x,0,0) table.insert(flowers,f)
+end
+local LocalFX={ServerRun=function(n,p) table.insert(batch,{n,p}) end}
+local initialized,RARITY_INDEX=true,{Common=1}
+local function getSporeCount() return 2 end
+local function chooseSporeDestination(_,used)
+ local i=used.A and 2 or 1
+ return i==1 and "A" or "B",true,flowers[i]
+end
+local function pushVisitedZone() return {} end
+local function nextSporeLevel() return 4 end
+local function chooseRarity() return "Common" end
+local spawned
+local PuffshroomManager={Spawn=function(_,options)
+ local flower,level,model=options.SpawnFlower,options.Level,template:Clone()
+ -- GEOMETRY
+ model:SetAttribute("Generation",options.Generation)
+ model.Parent=folder
+ spawned=model
+end}
+do
+ local task={delay=function(dt,fn) table.insert(scheduled,{dt,fn}) end}
+ -- SPAWN
+ spawnSpores({Model=mushroom,Generation=0,Rarity="Common",EndTime=300})
+end
+assert(#batch==2 and #scheduled==2)
+signal:Fire("__Batch",batch)
+task.wait()
+local function pick(actual) return watcher.choose(Vector3.zero,actual) end
+local _,point,due=pick()
+assert(point==batch[1][2].End and math.abs(due-scheduled[1][1])<1e-5)
+mushroom:Destroy()
+task.wait()
+now=due
+scheduled[1][2]()
+task.wait()
+local xyz=spawned:GetPivot().Position
+assert(math.abs(xyz.X-point.X)<0.01 and math.abs(xyz.Z-point.Z)<0.01)
+assert(pick(spawned)==spawned)
+local _,far,deadline=pick()
+assert(far==batch[2][2].End)
+spawned:Destroy()
+now=deadline+0.75
+tickSignal:Fire()
+task.wait()
+assert(select(2,pick())==nil)
+state.farmEpoch+=1
+assert(not pick())
+watcher.close()
+watcher=bind()
+tracked.world("puffs",false)
+tickSignal:Fire()
+task.wait()
+assert(not pick())
+watcher.close()
+tracked.closeWorld()
+signal:Destroy() tickSignal:Destroy() workspace:Destroy()
+return {due,deadline,tostring(xyz),tostring(point)}
