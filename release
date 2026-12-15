@@ -12,14 +12,6 @@ while not game:IsLoaded() do
 end
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local CharacterLedger = ReplicatedStorage:FindFirstChild("CharacterLedger")
-
-if CharacterLedger then
-    local Ledger = require(CharacterLedger)
-    Ledger.Tally = function()
-        return "1.0.0.0.0"
-    end
-end
 
 print("[DEBUG] 04: game & spoofer loaded; getting services")
 local function getService(serviceName)
