@@ -1,59 +1,231 @@
 -- App host. All data services come from release, no profile IO in the renderer.
 return function(api, logger)
-	local logs = {}
-	local widget, sc
-	function api.PushLog(text, color)
-		table.insert(logs, { text, color })
-		if #logs > 30 then
-			table.remove(logs, 1)
+	-- BEGIN LOCAL CONSOLE
+	local logs, rows = {}, {}
+	local panel, scroll, layout, activity, counter, followButton
+	local width, height, x, y = 410, 410, 12, 64
+	local following, order = true, 0
+	local lastStatus, phase, field, detail, seen
+	local limit = 120
+
+	-- Keep the hot path independent of UI construction, Dashboard and network state.
+	function api.ObserveActivity(kind, location, action)
+		if kind == 1 and not location and not action then return end
+		phase, field, detail, seen = kind, location, action, os.clock()
+	end
+	local function describe(paused, enabled, alive, now)
+		if paused or not enabled or not alive then
+			phase, field, detail, seen = nil, nil, nil, nil
+			return paused and "Paused" or (not enabled and "Idle" or "Waiting for character")
 		end
-		if sc then
-			if #sc:GetChildren() >= 30 then
-				sc:GetChildren()[1]:Destroy()
-				for i, node in sc:GetChildren() do
-					node.Position = UDim2.fromOffset(4, (i - 1) * 23)
-				end
+		if not seen or now - seen > 45 then return "Autofarm enabled" end
+		local verb = detail or (phase == 1 and "Farming" or phase == 2 and "Converting honey" or "Running task")
+		return field and (verb .. " · " .. tostring(field)) or verb
+	end
+	local function bounds(v, left, top, a, h)
+		local maxW, maxH = math.max(1,v.X-12), math.max(1,v.Y-12)
+		a = math.clamp(a, math.min(286,maxW), maxW)
+		h = math.clamp(h, math.min(210,maxH), maxH)
+		return math.clamp(left,6,6+maxW-a), math.clamp(top,6,6+maxH-h), a, h
+	end
+	local function fit(left, top, a, h)
+		local viewport = api.window.gui.AbsoluteSize
+		if viewport.X < 13 or viewport.Y < 13 then return end
+		x,y,width,height = bounds(viewport,left,top,a,h)
+		panel.Position = UDim2.fromOffset(x,y)
+		panel.Size = UDim2.fromOffset(width,height)
+	end
+	local function bottom()
+		return math.max(0, layout.AbsoluteContentSize.Y-scroll.AbsoluteSize.Y)
+	end
+	local function follow(on)
+		following = on
+		followButton.Text = on and "Live" or "Latest ↓"
+	end
+	local function reflow()
+		if not scroll.Parent or not panel.Visible then return end
+		local size = layout.AbsoluteContentSize.Y
+		scroll.CanvasSize = UDim2.fromOffset(0,size)
+		if following then scroll.CanvasPosition = Vector2.new(0,bottom()) end
+	end
+	local function count()
+		counter.Text = string.format("%d / %d entries", #logs, limit)
+	end
+	local function append(entry)
+		local w = api.window
+		local row
+		if #rows == limit then
+			row = table.remove(rows,1)
+			if not following then
+				scroll.CanvasPosition = Vector2.new(0,math.max(0,scroll.CanvasPosition.Y-row.AbsoluteSize.Y-6))
 			end
-			local w = api.window
-			local l = w:label(sc, text, 4, (#logs - 1) * 23, 380, 23, "Caption")
-			w:Tooltip(l, text)
-			sc.CanvasSize = UDim2.fromOffset(0, #logs * 23)
-			sc.CanvasPosition = Vector2.new(0, math.max(0, #logs * 23 - 126))
+		else
+			row = w:label(scroll,"",0,0,1,0,"Caption",function(t)
+				return row and row:GetAttribute("Ink") or t.Text
+			end)
+			row.Size = UDim2.new(1,-10,0,0)
+			row.AutomaticSize = Enum.AutomaticSize.Y
+			row.TextWrapped = true
+			row.TextTruncate = Enum.TextTruncate.None
+			row.TextYAlignment = Enum.TextYAlignment.Top
+			row.RichText = false
 		end
+		order += 1
+		row.LayoutOrder = order
+		row.Text = entry.text
+		row:SetAttribute("Ink", entry.color)
+		row.TextColor3 = entry.color or w.colors.Text
+		table.insert(rows,row)
+	end
+	function api.PushLog(text, color, level)
+		if api.window and api.window.dead then return end
+		local entry = {text=text, color=level == "Warn" and Color3.fromRGB(255,209,111)
+			or level == "Error" and Color3.fromRGB(255,144,148)
+			or level == "Activity" and Color3.fromRGB(130,224,204) or nil}
+		if #logs == limit then table.remove(logs,1) end
+		table.insert(logs,entry)
+		if panel and panel.Visible then
+			append(entry)
+			count()
+		end
+	end
+	function api.UpdateConsole(paused, enabled, alive)
+		local message = describe(paused,enabled,alive,os.clock())
+		if message == lastStatus then return end
+		lastStatus = message
+		if activity then activity.Text = message end
+		api.PushLog("["..os.date("%X").."] "..message,nil,"Activity")
+	end
+	local function clear()
+		for _, row in ipairs(rows) do row:Destroy() end
+		table.clear(rows)
+		table.clear(logs)
+		order = 0
+		follow(true)
+		count()
+	end
+	local function build(w)
+		panel = w:glass(w.gui,x,y,width,height,17,"Glass","Panel",0.025)
+		panel.Name = "KartaConsole"
+		panel.ZIndex = 4
+		panel.Active = true
+		local icon = w:box(panel,13,9,30,30,nil,nil,nil,"ImageLabel")
+		icon.Image = "rbxassetid://15482555065" -- StickerTypes: Forward Facing Aphid
+		icon.ScaleType = Enum.ScaleType.Fit
+		local bar = w:label(panel,"Console",50,0,1,48,"SectionTitle")
+		bar.Size = UDim2.new(1,-180,0,48)
+		w:dragOn(bar,function(pos)
+			local left,top = x,y
+			return function(now) fit(left+now.X-pos.X,top+now.Y-pos.Y,width,height) end
+		end)
+		local function action(name, offset, length, fn)
+			local button = w:button(panel,0,8,length,32,fn,10)
+			button.Position = UDim2.new(1,offset,0,8)
+			return w:label(button,name,0,0,length,32,"Caption","Text","Center")
+		end
+		followButton = action("Live",-132,70,function()
+			follow(true)
+			reflow()
+		end)
+		action("Clear",-61,52,clear)
+		local strip = w:box(panel,10,47,1,40,11,"Active",0.18)
+		strip.Size = UDim2.new(1,-20,0,40)
+		w:box(strip,12,16,8,8,4,"Accent")
+		activity = w:label(strip,lastStatus or "Starting…",28,0,1,40,"Body","Text")
+		activity.Size = UDim2.new(1,-36,0,40)
+		scroll = w:Scroll(panel,15,99,1,1,0)
+		scroll.Size = UDim2.new(1,-26,1,-134)
+		layout = Instance.new("UIListLayout")
+		layout.Padding = UDim.new(0,6)
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Parent = scroll
+		layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(reflow)
+		scroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(reflow)
+		scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+			follow(scroll.CanvasPosition.Y >= bottom()-5)
+		end)
+		counter = w:label(panel,"",0,0,140,30,"Caption")
+		counter.Position = UDim2.new(0,15,1,-32)
+		local reset = w:button(panel,0,0,92,28,function() fit(12,64,410,410) end,9)
+		reset.Position = UDim2.new(1,-128,1,-32)
+		w:label(reset,"Reset size",0,0,92,28,"Caption","Muted","Center")
+		local grip = w:box(panel,0,0,32,32)
+		grip.Position = UDim2.new(1,-33,1,-33)
+		for i=1,3 do
+			local line = w:box(grip,0,0,6*i,2,1,"Accent",0.14)
+			line.Position = UDim2.fromOffset(25-5*i,25-3*i)
+			line.Rotation = -45
+		end
+		w:dragOn(grip,function(pos)
+			local a,h = width,height
+			return function(now)
+				local v = w.gui.AbsoluteSize
+				fit(x,y,math.min(v.X-x-6,a+now.X-pos.X),math.min(v.Y-y-6,h+now.Y-pos.Y))
+			end
+		end)
+		w:listen(w.gui:GetPropertyChangedSignal("AbsoluteSize"),function()
+			if not w.dead then fit(x,y,width,height) end
+		end)
+		fit(x,y,width,height)
 	end
 	function logger.toggle(value)
 		logger.visible = value
 		local w = api.window
-		if not w or w.dead then
-			return
+		if not w or w.dead then return end
+		if value and not panel then build(w) end
+		if not panel then return end
+		if value and not panel.Visible then
+			for _, row in ipairs(rows) do row:Destroy() end
+			table.clear(rows)
+			follow(true)
 		end
-		if value and not widget then
-			widget = w:glass(w.gui, 10, 70, 402, 161, 13, "Glass", "Panel", 0.06)
-			widget.ZIndex = 4
-			local bar = w:label(widget, "Console", 10, 0, 300, 30, "Body")
-			w:dragOn(bar, function(pos)
-				local origin = widget.Position
-				return function(now)
-					widget.Position = origin + UDim2.fromOffset(now.X - pos.X, now.Y - pos.Y)
-				end
-			end)
-			sc = w:Scroll(widget, 6, 30, 390, 126)
-			local old = logs
-			logs = {}
-			for _, entry in old do
-				api.PushLog(table.unpack(entry))
-			end
-		end
-		if widget then
-			widget.Visible = value
+		panel.Visible = value
+		if value and #rows == 0 then
+			for _, entry in ipairs(logs) do append(entry) end
+			count()
+			reflow()
 		end
 	end
 	function logger.size()
-		if widget then
-			return widget.AbsoluteSize, widget.AbsolutePosition
-		end
+		if panel then return panel.AbsoluteSize, panel.AbsolutePosition end
 		return Vector2.zero, Vector2.zero
 	end
+	-- END LOCAL CONSOLE
+	function api.ShowScheduler(sections)
+		local w = api.window
+		local a,h = math.min(490,w.W-32), math.min(495,w.H-32)
+		local p = w:Overlay(a,h)
+		w:label(p,"Scheduler Report",18,6,a-110,46,"SectionTitle")
+		w:Action(p,"Close",a-90,10,76,function() w:Close() end,false,32)
+		local list = w:Scroll(p,18,56,a-32,h-74,0)
+		list.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		local layout = Instance.new("UIListLayout")
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Padding = UDim.new(0,7)
+		layout.Parent = list
+		for i, section in ipairs(sections) do
+			local heading = w:label(list,section[1],0,0,a-48,24,"Body","Accent")
+			heading.LayoutOrder = 2*i
+			local body = w:label(list,section[2],0,0,a-48,0,"Caption","Text")
+			body.LayoutOrder = 2*i+1
+			body.AutomaticSize = Enum.AutomaticSize.Y
+			body.TextTruncate = Enum.TextTruncate.None
+			body.TextWrapped = true
+		end
+	end
+	-- BEGIN SERVICE BINDING
+	api.services = newLocalServices(RunService.Heartbeat, function(fps)
+		local ok, ping = pcall(function() return localPlayer:GetNetworkPing() end)
+		if api.UpdateConsole and cfg and state then
+			api.UpdateConsole(state.stop, cfg.autofarm.enabled, localPlayer.Character ~= nil)
+		end
+		local location = currentFieldName and ("  |  " .. currentFieldName) or ""
+		api.status = string.format("   Konturnaya Karta%s    ·    %d FPS    ·    %s", location, fps, ok and (math.floor(ping * 1000 + 0.5) .. " ms") or "—")
+	end, function()
+		local w = api.window
+		return w and not w.dead and w.current or nil
+	end, nil, api.retryDirty)
+	-- END SERVICE BINDING
 	local mount = api.Mount
 	function api.Mount()
 		local w = mount()

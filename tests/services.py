@@ -20,7 +20,7 @@ for module in ("Diagnostics", "Registry", "Lifecycle", "Scheduler"):
         prefix += "local Registry = (function()\n" + code + "\nend)()\n"
 for section in ("BINDING", "DEBUG"):
     code = source.split(f"-- BEGIN SERVICE {section}\n", 1)[1].split(f"-- END SERVICE {section}", 1)[0]
-    body += f"\nlocal function bind{section}(api, RunService, localPlayer, ui, Debug)\n{code}\nend\n"
+    body += f"\nlocal function bind{section}(api, RunService, localPlayer, ui, Diagnostics)\n{code}\nend\n"
 dirty = source.split("-- BEGIN BRIDGE DIRTY\n", 1)[1].split("-- END BRIDGE DIRTY", 1)[0]
 body += "\nlocal function bridgeDirty(api, warn)\n" + dirty + "\nreturn dirty\nend\n"
 spec = (root / "tests/LocalServices.luau").read_text(encoding="utf-8")
@@ -29,7 +29,17 @@ if "--soak" in sys.argv[1:]:
     body = "local sampleIndex, frameTimes\n" + body.replace("q.frame(time)",
         "local t=os.clock() q.frame(time) if sampleIndex then frameTimes[sampleIndex]=(os.clock()-t)*1000 end")
     spec = (root / "tests/ServicesSoak.luau").read_text(encoding="utf-8")
+host = (root / "KartaUI/integration/Host.luau").read_text(encoding="utf-8")
+assert source.count(host) == 1, "Embedded KartaUI host is stale"
+console = host.split("-- BEGIN LOCAL CONSOLE\n", 1)[1].split("-- END LOCAL CONSOLE", 1)[0]
+assert ":Tooltip(" not in console
+assert source.index('Debug.AddSwitch("Auto Rejoin"') < source.index('debug_.AddFolder("Diagnostics")')
 with tempfile.TemporaryDirectory() as tmp:
+    if "--soak" not in sys.argv:
+        checks = (root / "tests/Console.luau").read_text(encoding="utf-8")
+        path = Path(tmp) / "console.luau"
+        path.write_text(checks.replace("-- CONSOLE SOURCE",console), encoding="utf-8")
+        subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
     path = Path(tmp) / "services.luau"
     path.write_text(prefix + body + "\n" + spec, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv)>1 and sys.argv[1] != "--soak" else "luau", str(path)], check=True, timeout=30)

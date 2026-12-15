@@ -110,12 +110,13 @@ assert(ui.status:find("42 ms", 1, true))
 ui.window.current = {refreshName = "Overview", refreshPeriod = 0.5, ticket = 2,
 	refreshLocal = function() error("synthetic", 0) end}
 signal.fire(0.5)
-actions["Scheduler Status"]()
-assert(title:find("Running #1") and detail:find("1 failed"))
-actions["Scheduler Budget"]()
-assert(title:find("Peak 2") and detail:find("max wait"))
-actions["Last Scheduler Issue"]()
-assert(title:find("Overview") and detail:find("synthetic"))
+local sections
+ui.ShowScheduler = function(rows) sections = rows end
+actions["Scheduler Report"]()
+assert(#sections==4 and sections[1][2]:find("Running #1") and sections[1][2]:find("1 failed"))
+assert(sections[2][2]:find("Peak 2") and sections[2][2]:find("max wait"))
+assert(sections[3][2]:find("restored"))
+assert(sections[4][2]:find("Overview") and sections[4][2]:find("synthetic"))
 local late = signal.fire
 actions["Restart Local Services"]()
 assert(signal.live == 1 and ui.services.snapshot().run == 2)
