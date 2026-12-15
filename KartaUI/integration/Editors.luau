@@ -755,6 +755,114 @@ function E.upgradeRows(api,names)
 	return rows
 end
 
+local function profileSearch(w,parent,x,y,width,hint)
+	local rail=w:box(parent,x,y,width,38,12,"Surface",0.15)
+	w:icon(rail,"Search",12,11,17)
+	local search=w:label(rail,"",38,0,width-76,38,"Body","Text","Left",true)
+	search.PlaceholderText=hint
+	w:label(rail,"×",width-38,0,38,38,"SectionTitle","Muted","Center")
+	w:button(rail,width-38,0,38,38,function() search.Text="" end)
+	return search
+end
+
+local function headshot(w,parent,id,x,y,size)
+	local img=w:box(parent,x,y,size,size,12,"Surface",0.4,"ImageLabel")
+	img.Image="rbxthumb://type=AvatarHeadShot&id="..id.."&w=150&h=150"
+end
+
+function E.profileHome(api,K,state,player,history,parent,y,width)
+	local w=api.window
+	local card=w:box(parent,0,y,width,132,16,"Surface",0.48)
+	local narrow=width<460
+	local split=narrow and width or math.floor(width*0.52)
+	headshot(w,card,player.UserId,14,16,62)
+	w:label(card,player.DisplayName,88,12,split-98,26,"SectionTitle")
+	w:label(card,"@"..player.Name,88,38,split-98,22,"Body","Accent")
+	w:label(card,"User ID · "..player.UserId,88,60,split-98,21,"Description","Muted")
+	local x=narrow and 14 or split
+	local top=narrow and 90 or 12
+	local space=width-x-14
+	w:label(card,"Active profile",x,top,space,20,"Description","Muted")
+	local active=w:label(card,"",x,top+20,space,28,"SectionTitle","Accent")
+	local status=w:label(card,"",x,top+48,space,22,"Description")
+	local h=narrow and 204 or 125
+	card.Size=UDim2.fromOffset(width,h)
+	local auto=w:label(card,"",14,h-38,width-28,28,"Body")
+	K.updateHome=function()
+		if not card.Parent then return end
+		active.Text=state.config or "Session"
+		status.Text=K.status
+		auto.Text="Autoload  ·  "..(K.account.autoload~=false and K.account.profile or "Off")
+	end
+	K.updateHome()
+	w:Action(parent,"Manage profiles",0,y+h+12,width,function()
+		E.profiles(api,K,state,history)
+	end,true)
+	return h+62
+end
+
+function E.atlas(api,K)
+	local w=api.window
+	local a,h=math.min(w.W-28,780),w.H-28
+	local p=w:Overlay(a,h)
+	w:Action(p,"‹ Back",12,12,82,function() w:Close() end)
+	w:label(p,"Atlas Import",108,12,a-124,38,"SectionTitle")
+	w:DragWindow(w:box(p,100,0,a-108,58))
+	local search=profileSearch(w,p,12,62,a-24,"Find Atlas profile")
+	local count=w:label(p,"",16,106,a-32,30,"Description","Muted")
+	local list=w:Scroll(p,12,140,a-24,h-210)
+	local span=a-32
+	local rows,importRow
+	local function draw()
+		list:ClearAllChildren()
+		local q=search.Text:lower()
+		local n,available,done=0,0,0
+		for _,row in ipairs(rows) do
+			if row.status=="Imported" then done+=1 elseif not row.target then available+=1 end
+			if not row.name:lower():find(q,1,true) then continue end
+			local card=w:box(list,0,n*68,span,62,12,"Surface",0.42)
+			local tone=row.target and row.status~="Imported" and "Muted" or "Accent"
+			w:box(card,12,15,4,32,2,tone,0.12)
+			w:label(card,row.name,28,5,span-146,28,"ControlLabel")
+			local sub=row.status=="Name taken" and "Local profile already exists" or row.status=="Imported" and "Local copy" or "Ready to import"
+			if row.target and row.target~=row.name then sub=sub.." → "..row.target end
+			w:label(card,sub,28,32,span-146,22,"Description",tone)
+			if row.target then
+				w:label(card,row.status=="Imported" and "✓ Imported" or "Name taken",span-110,10,102,40,"Body",tone,"Center")
+			else
+				w:Action(card,"Import",span-104,12,92,function() importRow(row.name) end)
+			end
+			n+=1
+		end
+		count.Text=done.." imported  ·  "..available.." available  ·  "..(#rows-done-available).." name conflicts"
+		if n==0 then w:label(list,#rows==0 and "No Atlas profiles found" or "No matches",0,8,span,40,"Body","Muted","Center") end
+		list.CanvasSize=UDim2.fromOffset(0,n*68)
+	end
+	local function refresh()
+		rows=K.atlasRows()
+		draw()
+		if K.updateAtlas then K.updateAtlas(rows) end
+	end
+	local importing=false
+	importRow=function(name)
+		if importing then return end
+		importing=true
+		local ok,message=pcall(function()
+			if name then return K.importAtlas(name) end
+			return K.migrate()
+		end)
+		importing=false
+		refresh()
+		if K.updateHome then K.updateHome() end
+		w:Notify(ok and message or "Import failed · "..tostring(message))
+	end
+	search:GetPropertyChangedSignal("Text"):Connect(draw)
+	local half=math.floor((a-34)/2)
+	w:Action(p,"Refresh",12,h-54,half,refresh)
+	w:Action(p,"Import missing",22+half,h-54,half,function() importRow() end,true)
+	refresh()
+end
+
 -- Device profiles share one ordered list. Only the account file owns autoload.
 function E.profiles(api,K,state,history)
 	local w=api.window
@@ -776,7 +884,7 @@ function E.profiles(api,K,state,history)
 		box.PlaceholderText=hint
 		return box
 	end
-	local search=input(browser,8,6,left-16,"Find profile")
+	local search=profileSearch(w,browser,8,6,left-16,"Find profile")
 	local selected=state.config
 	local names,accounts,confirm,untilTime
 	local creating=false
@@ -790,10 +898,7 @@ function E.profiles(api,K,state,history)
 	end)
 	local title=w:label(p,"Profiles",102,12,a-228,38,"SectionTitle")
 	w:DragWindow(w:box(p,94,0,a-226,58))
-	local function avatar(parent,id,x,y,size)
-		local img=w:box(parent,x,y,size,size,10,"Surface",0.4,"ImageLabel")
-		img.Image="rbxthumb://type=AvatarHeadShot&id="..id.."&w=150&h=150"
-	end
+
 	local function approved(key)
 		if confirm==key and os.clock()<untilTime then confirm=nil return true end
 		confirm,untilTime=key,os.clock()+6
@@ -817,7 +922,7 @@ function E.profiles(api,K,state,history)
 	end
 	local users={}
 	local function identity(id,parent,y)
-		avatar(parent,id,0,y+3,44)
+		headshot(w,parent,id,0,y+3,44)
 		local display=w:label(parent,"User "..id,54,y,width-145,24,"ControlLabel")
 		local handle=w:label(parent,"ID "..id,54,y+24,width-145,22,"Description","Muted")
 		task.spawn(function()
@@ -944,15 +1049,17 @@ function E.profiles(api,K,state,history)
 			local card=w:box(list,0,#rows*54,span,50,12,name==selected and "Accent" or "Surface",name==selected and 0.72 or 0.55)
 			table.insert(rows,card)
 			local ids=accounts[name] or {}
-			if ids[1] then avatar(card,ids[1],34,7,36) end
+			if ids[1] then headshot(w,card,ids[1],34,7,36) end
 			local x=ids[1] and 78 or 38
 			w:label(card,name,x,2,span-x-6,25,"ControlLabel")
 			local sub=#ids>0 and "Autoload · "..#ids or "Local"
 			w:label(card,name==state.config and "Active · "..sub or sub,x,26,span-x-6,20,"Description",name==state.config and "Accent" or "Muted")
-			w:button(card,32,0,span-32,50,function()
+			w:RowHover(card)
+			local inset=q=="" and 32 or 0
+			w:button(card,inset,0,span-inset,50,function()
 				selected,creating,confirm=name,false,nil
 				page(true) draw() render()
-			end)
+			end,12,true)
 			if q~="" then continue end
 			local grip=w:label(card,"≡",0,0,32,50,"SectionTitle","Muted","Center")
 			w:dragOn(grip,function(start)
@@ -988,6 +1095,8 @@ function E.profiles(api,K,state,history)
 	end
 	refresh=function()
 		names,accounts=K.list(),K.accounts()
+		if K.updateAtlas then K.updateAtlas() end
+		if K.updateHome then K.updateHome() end
 		if not selected or not table.find(names,selected) then selected=names[1] end
 		draw() render()
 	end
