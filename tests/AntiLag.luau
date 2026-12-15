@@ -190,6 +190,38 @@ local targets = {
 	blooms=node("B",node("PoppablePlants",node("Happenings",workspace)),"Part"),
 	precise=node("Crosshair",particles,"Part"), stations=mark, tokens=plain, players=body,
 }
+-- Exercise the visual filters and the production membership feeds on the same objects.
+do
+	local state, tracked = {farmCore=farmCore}, {}
+	-- INSERT FARM WORLD
+	local icon=node("FrontDecal",targets.dupedtokens,"Decal")
+	icon.Texture="rbxassetid://5877939956"
+	local ring=node("AreaRing",particles,"Part")
+	local flame=node("Flame",node("PlayerFlames",workspace),"Part")
+	local born=tracked.dupeViews().smiley[targets.dupedtokens]
+	local fireBorn=tracked.fireView()[flame]
+	assert(born and fireBorn)
+	local function verify()
+		assert(tracked.particles("precise")[targets.precise])
+		assert(tracked.particles("marks")[ring])
+		assert(tracked.dupeViews().smiley[targets.dupedtokens]==born)
+		assert(tracked.fireView()[flame]==fireBorn)
+	end
+	verify()
+	for _,on in ipairs({true,false,true,false}) do
+		selectEffects({["Precise Targets"]=true})
+		for _,key in ipairs({"particles","dupedtokens","stations","textures"}) do toggle(key,on) end
+		flushNew()
+		assert(targets.precise.LocalTransparencyModifier==(on and 1 or 0))
+		assert(targets.dupedtokens.LocalTransparencyModifier==(on and 1 or 0))
+		verify()
+	end
+	tracked.closeWorld()
+	remove(ring)
+	remove(flame.Parent)
+	remove(icon)
+	reset()
+end
 toggle("players",true)
 other.Character=avatar
 other.CharacterAdded:fire(avatar)
