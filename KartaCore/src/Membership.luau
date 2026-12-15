@@ -6,11 +6,13 @@ local Lifecycle = require("./Lifecycle")
 
 local function new(subscribe, read)
     local members, count, revision = {}, 0, 0
+    local frozen
     local stale, redundant = 0, 0
     local lifecycle = Lifecycle.new(function(add)
         -- Clear last, even if the source cannot disconnect.
         assert(add("members", function()
             if count > 0 then revision += 1 end
+            frozen = nil
             table.clear(members)
             count = 0
         end))
@@ -28,6 +30,7 @@ local function new(subscribe, read)
                 redundant += 1
                 return
             end
+            frozen = nil
             members[key] = present or nil
             count += (if present then 1 else -1)
             revision += 1
@@ -42,7 +45,8 @@ local function new(subscribe, read)
             local info = lifecycle.snapshot()
             info.count, info.revision = count, revision
             info.stale, info.redundant = stale, redundant
-            info.members = table.freeze(table.clone(members))
+            frozen = frozen or table.freeze(table.clone(members))
+            info.members = frozen
             return table.freeze(info)
         end,
     })

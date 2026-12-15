@@ -82,6 +82,7 @@ local af = cfg.autofarm
 af.farmprecisemark, af.precisemin = true, 29
 assert(state.canUsePreciseMark({}, af, bar))
 assert(not state.canUsePreciseMark({rbc=true}, af, bar))
+assert(not state.canUsePreciseMark({rbcPrep=true}, af, bar))
 assert(not state.canUsePreciseMark({precisionPrep=true}, af, bar))
 af.precisemin = 30
 assert(not state.canUsePreciseMark({}, af, bar))
@@ -217,13 +218,15 @@ root.list = {x}
 enable(true)
 old(y)
 assert(not tracked.sproutMembers()[y] and first.snapshot().stale == 1)
+local original = tracked.sproutMembers()
 root.ChildAdded:fire(x)
+assert(original == tracked.sproutMembers())
 assert(tracked.sproutSession().snapshot().count == 1)
 tracked.skipSprout(x)
 assert(not tracked.chooseSprout() and tracked.sproutMembers()[x])
 x.Parent = nil
 root.ChildRemoved:fire(x)
-assert(not next(tracked.sproutMembers()))
+assert(not next(tracked.sproutMembers()) and original[x])
 x.Parent = root
 root.ChildAdded:fire(x)
 assert(tracked.chooseSprout() == x)

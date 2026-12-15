@@ -10431,11 +10431,13 @@ local Membership = (function()
 -- that throws must undo its own partial work. No consumer writes to the set.
 local function new(subscribe, read)
     local members, count, revision = {}, 0, 0
+    local frozen
     local stale, redundant = 0, 0
     local lifecycle = Lifecycle.new(function(add)
         -- Clear last, even if the source cannot disconnect.
         assert(add("members", function()
             if count > 0 then revision += 1 end
+            frozen = nil
             table.clear(members)
             count = 0
         end))
@@ -10453,6 +10455,7 @@ local function new(subscribe, read)
                 redundant += 1
                 return
             end
+            frozen = nil
             members[key] = present or nil
             count += (if present then 1 else -1)
             revision += 1
@@ -10467,7 +10470,8 @@ local function new(subscribe, read)
             local info = lifecycle.snapshot()
             info.count, info.revision = count, revision
             info.stale, info.redundant = stale, redundant
-            info.members = table.freeze(table.clone(members))
+            frozen = frozen or table.freeze(table.clone(members))
+            info.members = frozen
             return table.freeze(info)
         end,
     })
@@ -51300,6 +51304,7 @@ do
 -- END FARM SPRINKLERS
 		farmState.Handle = function(farm)
 			local EquippedSprinkler = gameApi:Cache("EquippedSprinkler")
+			farm.equipped = EquippedSprinkler
 
 			if EquippedSprinkler == "The Supreme Saturator" or EquippedSprinkler == "Basic Sprinkler" then
 				farm:Place({
@@ -51611,7 +51616,7 @@ do
 				return false
 			end
 			-- Keep the legacy half-bar threshold in RBC. Farming's default is 30/60.
-			local minimum = opts.rbc and 30 or math.clamp(tonumber(autofarm.precisemin) or 30, 0, 60)
+			local minimum = (opts.rbc or opts.rbcPrep) and 30 or math.clamp(tonumber(autofarm.precisemin) or 30, 0, 60)
 			return precision.Percent.Size.Y.Scale * 60 > minimum
 		end
 -- END FARM PRECISION
@@ -57797,6 +57802,7 @@ do
 		end
 
 		farmStep = function(options)
+		state.checkFarmPass()
 		if options.rbc or options.rbcPrep then
 			local regular=state.rbc.FieldLanes(tracked)
 			if regular and regular[1] then
@@ -63021,8 +63027,8 @@ do
 	local rank = {["Sage green"]=1, ["Light grey metallic"]=2, ["Medium blue"]=3, Alder=4}
 	local labels = {"Basic", "Rare", "Moon", "Gummy", "Epic+"}
 	function tracked.chooseSprout(previous)
-		local options = cfg.sprouts
-		if not options.enabled or not feed then return end
+		local options, session, epoch = cfg.sprouts, feed, state.farmEpoch
+		if not options.enabled or not session then return end
 		local best, bestRank, bestField, bestPosition
 		for item in pairs(tracked.sproutMembers()) do
 			if ignored[item] or item.Parent ~= root then continue end
@@ -63042,7 +63048,8 @@ do
 				best, bestRank, bestField, bestPosition = item, level, field, pos
 			end
 		end
-		if best then return best, labels[bestRank], bestField end
+		if session ~= feed or not state or state.farmEpoch ~= epoch then error("return", 0) end
+		if best and best.Parent == root then return best, labels[bestRank], bestField end
 	end
 end
 -- END SPROUT ADAPTER
@@ -63058,6 +63065,7 @@ end
 				or state.farmEpoch ~= epoch then error("return", 0) end
 		end
 		local sprout, sproutType, sproutField = findSprout()
+		check()
 
 		if not sprout and not (not cfg.sprouts.plant or not cfg.sprouts.amount or not (not not (cfg.sprouts.left > 0) and (cfg.autofarm.field1 ~= "Mountain Top Field" or not tracked.mondo) and (cfg.autofarm.field1 ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
 			local sproutCount = 0
@@ -63123,6 +63131,7 @@ end
 				if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
 					check()
 					local nextSprout, _, nextField = findSprout(sprout)
+					check()
 					if nextSprout ~= sprout or nextField ~= sproutField then error("return", 0) end
 
 					reportStatus(1, sproutField.Name, "Farming sprout")
@@ -63130,6 +63139,7 @@ end
 					check()
 					if not tracked.sproutMembers()[sprout] then break end
 					if findSprout(sprout) ~= sprout then error("return", 0) end
+					check()
 
 					if sproutField.Name ~= "Mountain Top Field" or not tracked.mondo then
 						if cfg.combat.avoidmobs then
@@ -71413,7 +71423,7 @@ do
 						connections:Add("sprinklers2", workspace.Gadgets.ChildRemoved:Connect(function(G)
 							if tracked and tracked.sprinklerOwner == stamp and G.Parent ~= source then
 								tracked.sprinklers[G] = nil
-								if farmState then farmState.field = nil end
+								if farmState and farmState.equipped == G.Name then farmState.field = nil end
 							end
 						end))
 
