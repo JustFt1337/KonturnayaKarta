@@ -18,7 +18,7 @@ assert src.split(recommended, 1)[1].lstrip().startswith("antiLagFolder.Toggle(")
 assert src.index('debug_.AddFolder("Diagnostics")') < src.index(visual)
 binding += "\n" + recommended + "\n" + visual + "\n"
 diag = (root / "KartaCore/src/Diagnostics.luau").read_text(encoding="utf-8")
-for forbidden in ("hookfunction", "GetDescendants", "Heartbeat:Wait", "pathLinks", "FireServer", "CanCollide"):
+for forbidden in ("hookfunction", "workspace:GetDescendants", "env.world:GetDescendants", "queue.enqueue", "antiLagFolder.AddLabel", "Heartbeat:Wait", "pathLinks", "FireServer", "CanCollide"):
     assert forbidden not in controller + binding, forbidden
 spec = (root / "tests/AntiLag.luau").read_text(encoding="utf-8")
 assert spec.count("-- BIND VISUALS") == 1

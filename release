@@ -9654,7 +9654,7 @@ local function newLocalServices(heartbeat, status, current, clock, recover)
 			end))
 			view, ticket = active, stamp
 		end
-		if visualInit then visualInit(Registry, q, add) end
+		if visualInit then visualInit(Registry, add) end
 		connection = heartbeat:Connect(function(dt)
 			if not lease.active() then return end
 			time += dt
@@ -72878,10 +72878,10 @@ Are you sure you want to enable it?]])
 				Debug.Toggle(true)
 
 				-- BEGIN ANTILAG CONTROLLER
-				local function AntiLagController(env, Registry, queue)
-					local active, retired, work = {}, {}, {}
-					local job, closed, writing
-					local metrics = {visited=0, peak=0, steps=0, errors=0, changed=0}
+				local function AntiLagController(env, Registry)
+					local active = {}
+					local closed, writing
+					local metrics = {visited=0, peak=0, scans=0, errors=0, changed=0}
 					local paths = {
 						tokens={"Collectibles"}, bees={"Bees"}, flowers={"Flowers"},
 						balloons={"Balloons/FieldBalloons"}, dupedtokens={"Camera/DupedTokens"},
@@ -72898,7 +72898,7 @@ Are you sure you want to enable it?]])
 						metrics.errors += 1
 						pcall(env.error, k, tostring(err))
 					end
-					-- A dense array supports bounded rollback. Swap-delete also handles streaming removals.
+					-- Swap-delete keeps removal constant-time when objects stream out.
 					local function restore(s, obj)
 						local row = s.index[obj]
 						if not row then return end
@@ -72941,25 +72941,13 @@ Are you sure you want to enable it?]])
 						if not s then return end
 						active[k] = nil
 						for _, e in ipairs(s.scope.close()) do report(k, e.message) end
-						s.stack, s.pending, s.roots = {}, {}, {}
-						if s.queued then
-							local index = table.find(work, s)
-							if index then table.remove(work, index) end
-						end
-						if paths[k] or k == "players" then
-							if #s.rows > 0 then table.insert(retired, s) end
-						else
-							while #s.rows > 0 do restore(s, s.rows[#s.rows][1]) end
-						end
+						while #s.rows > 0 do restore(s, s.rows[#s.rows][1]) end
 					end
-					local schedule
 					local function fail(s, err)
 						if active[s.key] ~= s then return end
 						stop(s.key)
 						report(s.key, err)
 						pcall(env.reject, s.key)
-						if job then return end
-						if #retired > 0 then schedule() end
 					end
 					local function listen(s, name, signal, fn)
 						assert(active[s.key] == s, "Inactive visual session")
@@ -73024,83 +73012,20 @@ Are you sure you want to enable it?]])
 						return true
 					end
 
-					-- Each cursor holds one sibling list. No Workspace-wide descendant array.
-					local function visit(s)
-						local stack = s.stack
-						local frame = stack[#stack]
-						local obj = frame.items[frame.i]
-						frame.i += 1
-						if frame.i > #frame.items then table.remove(stack) end
-						if s.roots[frame.root] ~= frame.ticket then return end
-						if not frame.deep then s.pending[obj] = nil end
-						metrics.visited += 1
-						if inspect(s, obj, frame.root) and frame.deep then
-							local children = obj:GetChildren()
-							if #children > 0 then
-								table.insert(stack, {items=children, i=1, deep=true, root=frame.root, ticket=frame.ticket})
-							end
+					-- One synchronous pass over this specific visual container, never the entire world.
+					-- Subscribe first so objects created after the snapshot are also covered.
+					local function scan(s, root, container)
+						local started = os.clock()
+						if relevant(s.key, container) then inspect(s, container, root) end
+						if active[s.key] ~= s then return end
+						local descendants = container:GetDescendants()
+						metrics.scans += 1
+						metrics.visited += #descendants
+						for _, obj in ipairs(descendants) do
+							if active[s.key] ~= s then break end
+							if relevant(s.key, obj) then inspect(s, obj, root) end
 						end
-					end
-					local function one()
-						local old = retired[#retired]
-						if old then
-							restore(old, old.rows[#old.rows][1])
-							if #old.rows == 0 then table.remove(retired) end
-							return true
-						end
-						local s = work[1]
-						if not s then return false end
-						if active[s.key] ~= s or #s.stack == 0 then
-							table.remove(work, 1)
-							s.queued = false
-						else
-							local ok, err = pcall(visit, s)
-							if not ok then fail(s, err) end
-							if work[1] == s and #work > 1 then table.insert(work, table.remove(work, 1)) end
-						end
-						return true
-					end
-					local function step(_, cancelled, shouldYield)
-						local start = os.clock()
-						for _ = 1, 128 do
-							if closed or cancelled() or not one() then break end
-							if os.clock()-start >= 0.001 or (shouldYield and shouldYield()) then break end
-						end
-						metrics.steps += 1
-						metrics.peak = math.max(metrics.peak, os.clock()-start)
-						if not closed and (#retired > 0 or #work > 0) then return "Pending" end
-						job = nil
-						if not closed then pcall(env.status, false, metrics) end
-						return "Completed"
-					end
-					schedule = function()
-						if closed or job or (#work == 0 and #retired == 0) then return end
-						local cancel, reason = queue.enqueue("AntiLag", 0, nil, step, {group="visual"})
-						if not cancel then
-							-- A saturated scheduler cannot own a partial change.
-							job = function() end
-							local failed = work
-							work = {}
-							for _, s in ipairs(failed) do fail(s, reason) end
-							while #retired > 0 do one() end
-							job = nil
-							return
-						end
-						job = cancel
-						pcall(env.status, true, metrics)
-					end
-					local function push(s, root, obj, deep)
-						if active[s.key] ~= s or not s.roots[root] then return end
-						if not deep then
-							if s.pending[obj] then return end
-							s.pending[obj] = true
-						end
-						table.insert(s.stack, {items={obj}, i=1, root=root, ticket=s.roots[root], deep=deep})
-						if not s.queued then
-							s.queued = true
-							table.insert(work, s)
-						end
-						schedule()
+						metrics.peak = math.max(metrics.peak, os.clock()-started)
 					end
 
 					local apply
@@ -73109,18 +73034,29 @@ Are you sure you want to enable it?]])
 						s.serial += 1
 						local id = tostring(s.serial)
 						s.roots[root] = id
+						local function added(obj)
+							if not obj:IsDescendantOf(root) then return end
+							if s.honey and obj.Name == "FrontDecal" and obj.Parent and obj.Parent ~= root then
+								scan(s, root, obj.Parent)
+							else
+								metrics.visited += 1
+								inspect(s, obj, root)
+							end
+						end
 						listen(s, "added"..id, root.DescendantAdded, function(obj)
 							if not relevant(s.key, obj) then return end
-							if s.honey and obj.Name == "FrontDecal" and obj.Parent then
-								push(s, root, obj.Parent, true)
-							else
-								push(s, root, obj, false)
-							end
+							if s.key ~= "textures" and not s.honey then return added(obj) end
+							-- A new object's collision group or decal ID can be assigned just after parenting.
+							env.defer(function()
+								if active[s.key] ~= s then return end
+								local ok, err = pcall(added, obj)
+								if not ok then fail(s, err) end
+							end)
 						end)
 						listen(s, "removed"..id, root.DescendantRemoving, function(obj)
 							restore(s, obj)
 						end)
-						push(s, root, root, true)
+						scan(s, root, root)
 					end
 					local function rebuild(s)
 						if active[s.key] ~= s then return end
@@ -73211,32 +73147,27 @@ Are you sure you want to enable it?]])
 						if s and enabled and (k ~= "tokens" or s.honey == honey) then return true end
 						stop(k)
 						if enabled then
-							s = {key=k, scope=Registry.new(), rows={}, index={}, stack={}, pending={}, roots={},
+							s = {key=k, scope=Registry.new(), rows={}, index={}, roots={},
 								serial=0, honey=k == "tokens" and honey or false}
 							active[k] = s
 							local ok, err = pcall(start, s)
 							if not ok then fail(s, err) end
 						end
-						schedule()
 						return not enabled or active[k] == s
 					end
 					local function destroy()
 						if closed then return end
 						closed = true
-						if job then job("Shutdown") job = nil end
 						for k in pairs(active) do stop(k) end
-						work = {}
-						while #retired > 0 do one() end
 					end
 					local function snapshot()
 						local stats = table.clone(metrics)
-						stats.busy, stats.live, stats.saved, stats.waiting = job ~= nil, 0, 0, 0
+						stats.live, stats.saved, stats.waiting = 0, 0, 0
 						for _, s in pairs(active) do
 							stats.live += s.scope.snapshot().live
 							stats.saved += #s.rows
 							if paths[s.key] and not next(s.roots) then stats.waiting += 1 end
 						end
-						for _, s in ipairs(retired) do stats.saved += #s.rows end
 						return stats
 					end
 					return {apply=apply, destroy=destroy, snapshot=snapshot}
@@ -73246,7 +73177,6 @@ Are you sure you want to enable it?]])
 				do
 					local controller
 					local switches = {}
-					local status = antiLagFolder.AddLabel("Visuals · starting")
 					local settingsOrder = {
 						{"tokens","Hide Tokens","Only hides local geometry. Token tracking stays active."},
 						{"honeytokens","Only Hide Honey Tokens","Limits Hide Tokens to honey. Requires Hide Tokens."},
@@ -73274,22 +73204,14 @@ Are you sure you want to enable it?]])
 							if entry[1] ~= "honeytokens" then refresh(entry[1]) end
 						end
 					end
-					local function show()
-						if not controller then return end
-						local m = controller.snapshot()
-						local message = string.format("%s · %d saved · %d waiting · %d errors",
-							m.busy and "Applying" or "Ready", m.saved, m.waiting, m.errors)
-						if status.Text ~= message then status.Text = message end
-					end
 					for _, entry in ipairs(settingsOrder) do
 						local key = entry[1]
 						switches[key] = antiLagFolder.AddSwitch(entry[2], function()
 							refresh(key)
-							show()
 						end, "antilag", key, {Tooltip=entry[3]})
 					end
-					table.insert(K.refresh, function() sync() show() end)
-					services.bindVisuals(function(Registry, queue, add)
+					table.insert(K.refresh, sync)
+					services.bindVisuals(function(Registry, add)
 						controller = AntiLagController({
 							world=workspace, light=Lighting, me=localPlayer, screen=ScreenGui,
 							players=game.Players, defer=task.defer,
@@ -73305,7 +73227,6 @@ Are you sure you want to enable it?]])
 								frame.Parent = ScreenGui
 							end,
 							render=function(enabled) RunService:Set3dRenderingEnabled(enabled) end,
-							status=function() show() end,
 							error=function(k, err)
 								warn("Anti Lag / " .. k .. " · " .. err)
 								ui.Notify("Anti Lag / " .. k, string.sub(err,1,120))
@@ -73313,17 +73234,15 @@ Are you sure you want to enable it?]])
 							reject=function(k)
 								cfg.antilag[k] = false
 								switches[k].Sync()
-								show()
 								saveConfig()
 							end,
-						}, Registry, queue)
+						}, Registry)
 						assert(add("visuals", function()
 							local owner = controller
 							controller = nil
 							owner.destroy()
 						end))
 						sync()
-						show()
 					end)
 					enableRecommended = function()
 						if not controller then return end
@@ -73337,14 +73256,13 @@ Are you sure you want to enable it?]])
 								end
 							end
 						end
-						show()
 						if #failures > 0 then ui.Notify("Anti Lag", "Failed · "..table.concat(failures,", ")) end
 					end
 					showVisualStatus = function()
 						if not controller then return end
-						show()
 						local m = controller.snapshot()
-						ui.Notify(status.Text, string.format("%d visits · %d resources · peak %.2f ms", m.visited, m.live, m.peak*1000))
+						ui.Notify(string.format("%d saved · %d waiting · %d errors", m.saved, m.waiting, m.errors),
+							string.format("%d visits · %d resources · peak scan %.2f ms", m.visited, m.live, m.peak*1000))
 					end
 				end
 
