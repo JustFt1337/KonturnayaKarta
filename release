@@ -73242,6 +73242,7 @@ Are you sure you want to enable it?]])
 					return {apply=apply, destroy=destroy, snapshot=snapshot}
 				end
 				-- END ANTILAG CONTROLLER
+				local enableRecommended, showVisualStatus
 				do
 					local controller
 					local switches = {}
@@ -73324,7 +73325,7 @@ Are you sure you want to enable it?]])
 						sync()
 						show()
 					end)
-					antiLagFolder.AddButton("Enable Recommended", function()
+					enableRecommended = function()
 						if not controller then return end
 						local failures = {}
 						for _, k in ipairs({"main","textures","particles","bees","flowers"}) do
@@ -73338,13 +73339,13 @@ Are you sure you want to enable it?]])
 						end
 						show()
 						if #failures > 0 then ui.Notify("Anti Lag", "Failed · "..table.concat(failures,", ")) end
-					end, 180)
-					antiLagFolder.AddButton("Visual Status", function()
+					end
+					showVisualStatus = function()
 						if not controller then return end
 						show()
 						local m = controller.snapshot()
 						ui.Notify(status.Text, string.format("%d visits · %d resources · peak %.2f ms", m.visited, m.live, m.peak*1000))
-					end)
+					end
 				end
 
 				antiLagFolder.AddSwitch("Destroy Decorations", function(n)
@@ -73653,6 +73654,7 @@ Are you sure you want to enable it?]])
 						end
 					end
 				end, "antilag", "decorations")
+				antiLagFolder.AddButton("Enable Recommended", enableRecommended, 180)
 				antiLagFolder.Toggle(true, true)
 				detectedFolder.AddLabel("Use this at your own risk")
 				local now2 = nil
@@ -73909,6 +73911,7 @@ Are you sure you want to enable it?]])
 					ui.Notify("Scheduler", ok and "Local services restarted" or reason)
 				end)
 				-- END SERVICE DEBUG
+				Diagnostics.AddButton("Visual Status", showVisualStatus)
 				Diagnostics.AddButton("Profile Status", function()
 					ui.editors.profileHistory(ui, false)
 				end)

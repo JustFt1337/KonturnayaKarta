@@ -120,6 +120,7 @@ AntiLagController = function(...)
 	c = actual(...)
 	return c
 end
+local Diagnostics = {AddButton=function(name, fn) buttons["Diagnostics/"..name]=fn end}
 -- BIND VISUALS
 local function tick() heartbeat:fire(1/60) end
 local function drain()
@@ -137,6 +138,7 @@ local function reset()
 	assert(c.snapshot().saved==0 and connections==1, label.Text)
 end
 assert(services.start())
+buttons["Diagnostics/Visual Status"]()
 assert(c.snapshot().waiting==2)
 local stations = node("Stations",workspace)
 local mark = node("Mark",stations,"Part")

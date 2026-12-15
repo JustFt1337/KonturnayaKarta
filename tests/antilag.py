@@ -9,6 +9,14 @@ src = (root / "release").read_text(encoding="utf-8")
 services = src.split("-- BEGIN LOCAL SERVICES\n", 1)[1].split("-- END LOCAL SERVICES", 1)[0]
 controller = src.split("-- BEGIN ANTILAG CONTROLLER\n", 1)[1].split("-- END ANTILAG CONTROLLER", 1)[0]
 binding = src.split("-- END ANTILAG CONTROLLER\n", 1)[1].split('antiLagFolder.AddSwitch("Destroy Decorations"', 1)[0]
+# Include the actual registrations without executing the legacy decorations handler.
+recommended = 'antiLagFolder.AddButton("Enable Recommended", enableRecommended, 180)'
+visual = 'Diagnostics.AddButton("Visual Status", showVisualStatus)'
+assert src.count('"Enable Recommended"') == src.count('"Visual Status"') == 1
+assert src.index('end, "antilag", "decorations")') < src.index(recommended)
+assert src.split(recommended, 1)[1].lstrip().startswith("antiLagFolder.Toggle(")
+assert src.index('debug_.AddFolder("Diagnostics")') < src.index(visual)
+binding += "\n" + recommended + "\n" + visual + "\n"
 diag = (root / "KartaCore/src/Diagnostics.luau").read_text(encoding="utf-8")
 for forbidden in ("hookfunction", "GetDescendants", "Heartbeat:Wait", "pathLinks", "FireServer", "CanCollide"):
     assert forbidden not in controller + binding, forbidden
