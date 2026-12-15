@@ -48272,7 +48272,7 @@ do
 
 								threads:Launch(threadCount, 2, function()
 									if tracked then
-										tracked.showers[showerEntry] = nil
+										tracked.clearDisk(showerEntry)
 									end
 								end)
 							elseif not (effectName ~= "LocalFlames" or effectData.A ~= "N" or effectData.PID ~= localPlayer.UserId) then
@@ -51559,6 +51559,16 @@ do
 -- END FARM PRECISION
 		-- BEGIN FARM LINEUP
 		-- A snapshot is valid for this decision only. Never carry charge across a missing tile.
+		function state.liveScorchingAura(aura)
+			local root = state.boostsgrid
+			if not (root and root.Parent and aura and aura:IsDescendantOf(root)) then return end
+			local node = aura
+			while node and node ~= root do
+				if node:IsA("GuiObject") and not node.Visible then return end
+				node = node.Parent
+			end
+			return aura
+		end
 		function state.lineupRange(settings, grid, aura)
 			if not grid or not grid.Parent then return end
 			local minimum = tonumber(settings.xflametokens) or 0
@@ -51587,8 +51597,7 @@ do
 				end
 			end
 			if not x or x < 18 or x >= 25 then return end
-			if minimum > 0 and not (aura and state.boostsgrid and state.boostsgrid.Parent
-				and aura:IsDescendantOf(state.boostsgrid) and aura.Visible)
+			if minimum > 0 and not state.liveScorchingAura(aura)
 				and not (scorch and scorch >= minimum and scorch < 30) then return end
 			return x >= 22 and 30 or 40
 		end
@@ -51720,7 +51729,7 @@ do
 				if best then return group,best end
 			end
 			local function flames(opts)
-				local af, aura = cfg.autofarm, buffs["Scorching Star Aura"]
+				local af, aura = cfg.autofarm, state.liveScorchingAura(buffs["Scorching Star Aura"])
 				if not ((af.farmfires and (buffs.Flame and buffs.Flame.Size.Y.Scale or 0) < 0.85)
 					or (af.autoscorchingstar and aura and (af.scorchingscore == 0
 					or (tonumber(aura.Text:match("%d+")) or 0) < af.scorchingscore))) then return end
@@ -51904,7 +51913,7 @@ do
 				local autofarm = cfg.autofarm
 				local preciseCount = 0
 				local bestPrecise = nil
-				local scorchingStarAura = autofarm.autoscorchingstar and buffs["Scorching Star Aura"]
+				local scorchingStarAura = autofarm.autoscorchingstar and state.liveScorchingAura(buffs["Scorching Star Aura"])
 				local standInPrecise = not opts.precisionPrep and cfg.convert.standInPrecise and localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100 >= cfg.convert.standInPreciseAt
 				local precision, preciseMarkActive, preciseMarkCount
 				local precise2Kind, precise2Distance
@@ -51993,24 +52002,30 @@ do
 				end
 			end
 
+			-- One monotonic time base for both effects and physical warning disks.
+			function state.showerAge(item, now)
+				if item.Name ~= true and not item.Parent then return end
+				local stamp = tracked.showerClock[item]
+				if not stamp then return end
+				local age = now-stamp
+				if age >= 0 and age < 2 then return age end
+			end
 			local function showers(opts)
 				if opts.nowait or not cfg.autofarm.farmshowers then return end
 				local fast = cfg.detected.fastshowertween
 				if opts.rbc and fast then return end
 				local best, score
 				local now = os.clock()
-				for item, start in pairs(tracked.showers) do
-					if item.Name ~= true and not item.Parent then continue end
-					local stamp = tracked.showerClock[item]
-					local age = stamp and now-stamp or os.time()-(item.Name == true and item.Start or start)
-					local value
-					if fast then
-						value = item.Name == true and item.Start or item.Transparency
-					else
-						local travel = distanceTo(item.Position,true)/math.max(1,getHumanoid().WalkSpeed)
-						if travel+age >= 1.9 then continue end
-						value = -age
+				for item in pairs(tracked.showers) do
+					local age = state.showerAge(item,now)
+					if not age then continue end
+					if not fast then
+						local speed = getHumanoid().WalkSpeed
+						local d = distanceTo(item.Position,true)
+						if d > 0 and (speed <= 0 or d/speed+age >= 1.9) then continue end
+						if age >= 1.9 then continue end
 					end
+					local value = -age
 					if (not best or value < score) and eligible(opts,item.Position) then best,score=item,value end
 				end
 				if best then return "Shower",best end
@@ -52188,6 +52203,7 @@ do
 					break
 				end
 
+				if trackedKey == "showers" and not state.showerAge(object,os.clock()) then break end
 				if (longTimeout and 5 or 3) < os.clock() - now then
 					break
 				end
@@ -69269,6 +69285,7 @@ Are you sure you want to enable it?]])
 								return
 							end
 
+							if trackedCategory == "showers" and not state.showerAge(target,os.clock()) then break end
 							if not reachedNear and distanceTo(target.Position, true) < 4 then
 								humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
 								reachedNear = true
@@ -69349,10 +69366,10 @@ Are you sure you want to enable it?]])
 
 									if not flying and not (not cfg.detected.fastshowertween or not cfg.autofarm.farmshowers) then
 										for k in pairs(tracked.showers) do
-											local start = k.Name == true and k.Start or k.Transparency
+											local age = state.showerAge(k,os.clock())
 
-											if (not nearest or start < nearest.t) and getFieldAt(k.Position) == field then
-												nearest = { t = start, v = k }
+											if age and (not nearest or age > nearest.t) and getFieldAt(k.Position) == field then
+												nearest = { t = age, v = k }
 											end
 										end
 

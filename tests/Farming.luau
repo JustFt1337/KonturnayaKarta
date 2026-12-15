@@ -88,8 +88,10 @@ do
 	assert(not range())
 	table.remove(grid.list)
 	state.boostsgrid = {Parent={}}
-	local aura = {Visible=true,IsDescendantOf=function(_,g) return g==state.boostsgrid end}
+	local aura = {Visible=true,IsA=function() return true end,IsDescendantOf=function(_,g) return g==state.boostsgrid end}
 	assert(range(aura)==30 and not range())
+	aura.Visible=false
+	assert(not range(aura))
 	profile = {xflametokens=0}
 	assert(range()==30)
 	x.Text.Text = "22s"
@@ -778,9 +780,22 @@ do
 		same({nowait=true},nil)
 		assert(pickTarget({nowait=true}) == "Precise")
 		cfg.detected.fastshowertween = true
+		local fx={Name=true,Start=1700000000,Position=point(4,A)}
+		tracked.showers[fx],tracked.showerClock[fx]=true,now-1
+		assert(select(2,pickTarget({}))==fx)
+		tracked.showerClock[fx]=now-2
+		assert(select(2,pickTarget({}))==disk)
+		tracked.clearDisk(fx)
+		assert(not tracked.showerClock[fx])
 		same({rbc=true},nil)
 		assert(pickTarget({rbc=true}) == "Precise")
 		cfg.detected.fastshowertween = false
+		human.WalkSpeed=0
+		assert(pickTarget({})=="Precise")
+		human.WalkSpeed=16
+		tracked.showerClock[disk]=now-1.72
+		assert(pickTarget({})=="Precise")
+		tracked.showerClock[disk]=now
 		now += 2
 		assert(pickTarget({}) == "Precise")
 		take(workspace.Particles,mark)
