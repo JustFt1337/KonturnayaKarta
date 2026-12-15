@@ -196,6 +196,43 @@ do
 -- INSERT MICHAEL ADAPTER
 	end)()
 	local fx, step = signal(),signal()
+	do
+		local create=(function()
+	-- INSERT ABILITY WINDOWS
+		end)()
+		local clock,server=1,100
+		local watcher=create(state,fx,function() return clock end,function() return server end)
+		local opts={precise=true,score=50}
+		local snap={start=60,stacks=10,aura=true,score=50}
+		local function pick()
+			return watcher.selectTarget(opts,snap,function() return "Precision" end,function(radius) assert(radius==15) return "Cluster" end)
+		end
+		assert(not pick())
+		server=100.01
+		assert(pick()=="Precision")
+		snap.start=server
+		snap.stacks=9
+		assert(pick()=="Precision")
+		snap.stacks=10
+		assert(not pick())
+		fx:fire({["X-Flame"]={Action="Use"}})
+		assert(pick()=="Cluster")
+		opts.rbc=true
+		assert(not pick())
+		opts.rbc=false
+		snap.score=51
+		assert(not pick())
+		snap.score=50
+		clock=12.99
+		fx:fire({["X-Flame"]={Action="Update"}})
+		assert(pick()=="Cluster")
+		clock=13
+		assert(not pick())
+		fx:fire({["X-Flame"]={Action="Use"}})
+		fx:fire({["X-Flame"]={Action="Remove"}})
+		assert(not pick())
+		watcher.close()
+	end
 	local time = 0
 	workspace.Happenings = folder("Happenings")
 	local root = folder("Puffshrooms")
@@ -207,7 +244,7 @@ do
 		function model:GetAttribute(k) assert(k=="Generation") return generation end
 		return put(root,model)
 	end
-	local function bind() return make(tracked,state,fx,function() return time end,step) end
+	local function bind() return make.bind(tracked,state,fx,function() return time end,step) end
 	local source = spawn(0,0)
 	local watcher = bind()
 	local function predict() return watcher.choose(V(0,0,0)) end
@@ -217,7 +254,7 @@ do
 	fx:fire("__Batch",{event(3),event(100),event(3),{}})
 	take(root,source)
 	local _,near,due=predict()
-	assert(near.X==3 and math.abs(due-(3^0.7/6+0.5))<1e-5)
+	assert(near.X==3 and math.abs(due-(3^0.7/6+0.2))<1e-5)
 	local wrong=spawn(3,2)
 	assert(watcher.choose(V(0,0,0),wrong)==wrong and select(2,predict())==near)
 	take(root,wrong)
@@ -230,7 +267,13 @@ do
 	time=last+0.75
 	step:fire()
 	assert(select(2,predict())==nil)
-	spawn(0,0)
+	local missing = spawn(0,nil)
+	fx:fire(table.unpack(event(3)))
+	assert(select(2,predict()).X==3)
+	local confirmation = spawn(3,nil)
+	step:fire()
+	assert(select(2,predict())==nil)
+	take(root,confirmation)
 	fx:fire(table.unpack(event(3)))
 	changeProfile()
 	step:fire()

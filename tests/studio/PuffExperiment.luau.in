@@ -3,7 +3,17 @@ local make=(function()
 end)()
 local now,batch,scheduled=0,{},{}
 local signal,tickSignal=Instance.new("BindableEvent"),Instance.new("BindableEvent")
-local function bind() return make(tracked,state,signal.Event,function() return now end,tickSignal.Event) end
+local toggle, actual
+local function bind()
+	local panel={AddSwitch=function(label,cb,options,key)
+		assert(label=="Predict Puffshroom Spawns (Experimental)" and options[key]==false)
+		toggle=cb
+	end}
+	local session=make.mount(panel,tracked,state,signal.Event,function() return now end,tickSignal.Event,function() return actual end)
+	assert(select(2,session.choose(Vector3.zero))==nil)
+	toggle(true)
+	return session
+end
 local template=game.ServerStorage.PuffshroomModels.Puffshroom
 local mushroom=template:Clone()
 mushroom:PivotTo(CFrame.new(0,0,0))
@@ -40,12 +50,12 @@ end
 assert(#batch==2 and #scheduled==2)
 signal:Fire("__Batch",batch)
 task.wait()
-local function pick(actual) return watcher.choose(Vector3.zero,actual) end
+local function pick(model) actual=model return watcher.choose(Vector3.zero) end
 local _,point,due=pick()
-assert(point==batch[1][2].End and math.abs(due-scheduled[1][1])<1e-5)
+assert(point==batch[1][2].End and math.abs(due-((batch[1][2].Start-point).Magnitude^0.7/6+0.2))<1e-5 and scheduled[1][1]>due)
 mushroom:Destroy()
 task.wait()
-now=due
+now=scheduled[1][1]
 scheduled[1][2]()
 task.wait()
 local xyz=spawned:GetPivot().Position
@@ -58,6 +68,9 @@ now=deadline+0.75
 tickSignal:Fire()
 task.wait()
 assert(select(2,pick())==nil)
+toggle(false)
+assert(not pick())
+toggle(true)
 state.farmEpoch+=1
 assert(not pick())
 watcher.close()

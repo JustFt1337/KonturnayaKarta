@@ -51,7 +51,9 @@ assert 'tracked.flames[k] = nil' not in src and "tracked.puffshrooms[" not in sr
 for key in ("smileyboosts", "smileymorph", "smileylove", "smileyfocus", "smileyredboost",
             "smileyblueboost", "smileyinspire", "smileymarks", "smileyduped", "precisemarkstand"):
     assert f'"autofarm", "{key}"' in src and f'{key} = ' in src
-spec = spec.replace("-- INSERT MICHAEL ADAPTER", (root / "tests/studio/MichaelPuffs.luau").read_text(encoding="utf-8"))
+spec = spec.replace("-- INSERT MICHAEL ADAPTER", (root / "KartaCore/studio/MichaelSwarm.luau").read_text(encoding="utf-8").replace(
+    "require(script.Parent.PuffForecast)", "(function()\n" + (root / "KartaCore/studio/PuffForecast.luau").read_text(encoding="utf-8") + "\nend)()"))
+spec = spec.replace("-- INSERT ABILITY WINDOWS", (root / "KartaCore/studio/AbilityWindows.luau").read_text(encoding="utf-8"))
 spec = spec.replace("-- INSERT EXPIRY", section("PRECISE EXPIRY"))
 spec = spec.replace("-- INSERT DUPED FILTER", between('farmFolder.AddDropdown("Allowed Duped Tokens", dupedTokenIconIds, true, ', ', "autofarm", "dupedtokens", { Multiple = true, ItemIcons = catalog })'))
 spec = spec.replace("-- INSERT PRIORITY", between('farmFolder.AddDropdown("Priority Tokens", combinedIconIds, true, ', ', "autofarm", "prioritytokens", { Multiple = true, ItemIcons = catalog })'))
