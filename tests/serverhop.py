@@ -88,6 +88,12 @@ for event in ("sprout", "vicious", "windy", "fireflies"):
     assert f'Image = "serverhop/{event}"' in src, event
 for icon in ("Sprout", "Waxing Crescent Moon", "Tornado", "Glowing Smile"):
     assert f'Icon = "{icon}"' in src, icon
+# The Server Hop folder must be created beside the other Farming folders while
+# the local `farming` handle is still in scope. The later UI block only uses
+# the captured ServerHop handle.
+assert "local patternFolder, faceFolder, Puffshrooms, followFolder, Badges, ServerHop" in src
+assert 'ServerHop = farming.AddFolder("Server Hop", true)' in src
+assert 'local ServerHop = farming.AddFolder("Server Hop", true)' not in src
 assert 'state.serverHopDiagnostics = ServerHop.AddLabel' in src
 assert 'ServerHop.AddLabel("Priority if several events are present: Vicious > Windy > Sprout > Fireflies")' in src
 for control in ("Sprout Allowed Fields", "Sprout Rarity", "Collect Sprout Loot",
