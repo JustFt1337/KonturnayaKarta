@@ -185,6 +185,8 @@ local cfg = {
 	},
 	antilag = {
 		tokens = false,
+		honeytokens = false,
+		blooms = false,
 		particles = false,
 		precise = false,
 		dupedtokens = false,
@@ -9607,6 +9609,7 @@ end
 return table.freeze({new = new})
 end)()
 local function newLocalServices(heartbeat, status, current, clock, recover)
+	local visualInit
 	local queue, generation, overflow, recovered
 	local lifecycle = Lifecycle.new(function(add)
 		local q = Scheduler.new(32, {
@@ -9651,6 +9654,7 @@ local function newLocalServices(heartbeat, status, current, clock, recover)
 			end))
 			view, ticket = active, stamp
 		end
+		if visualInit then visualInit(Registry, q, add) end
 		connection = heartbeat:Connect(function(dt)
 			if not lease.active() then return end
 			time += dt
@@ -9666,6 +9670,7 @@ local function newLocalServices(heartbeat, status, current, clock, recover)
 		end)
 	end)
 	return table.freeze({
+		bindVisuals = function(init) visualInit = init end,
 		start = lifecycle.start, stop = lifecycle.stop, destroy = lifecycle.destroy,
 		invalidate = function(key, step)
 			if not queue then return nil, "NotStarted" end
@@ -9696,63 +9701,225 @@ end)(Profiles.Diagnostics)
 local Host = (function()
 -- App host. All data services come from release, no profile IO in the renderer.
 return function(api, logger)
-	local logs = {}
-	local widget, sc
-	function api.PushLog(text, color)
-		table.insert(logs, { text, color })
-		if #logs > 30 then
-			table.remove(logs, 1)
+	-- BEGIN LOCAL CONSOLE
+	local logs, rows = {}, {}
+	local panel, scroll, layout, activity, counter, followButton
+	local width, height, x, y = 410, 410, 12, 64
+	local following, order = true, 0
+	local lastStatus, phase, field, detail, seen
+	local limit = 120
+
+	-- Keep the hot path independent of UI construction, Dashboard and network state.
+	function api.ObserveActivity(kind, location, action)
+		if kind == 1 and not location and not action then return end
+		phase, field, detail, seen = kind, location, action, os.clock()
+	end
+	local function describe(paused, enabled, alive, now)
+		if paused or not enabled or not alive then
+			phase, field, detail, seen = nil, nil, nil, nil
+			return paused and "Paused" or (not enabled and "Idle" or "Waiting for character")
 		end
-		if sc then
-			if #sc:GetChildren() >= 30 then
-				sc:GetChildren()[1]:Destroy()
-				for i, node in sc:GetChildren() do
-					node.Position = UDim2.fromOffset(4, (i - 1) * 23)
-				end
+		if not seen or now - seen > 45 then return "Autofarm enabled" end
+		local verb = detail or (phase == 1 and "Farming" or phase == 2 and "Converting honey" or "Running task")
+		return field and (verb .. " · " .. tostring(field)) or verb
+	end
+	local function bounds(v, left, top, a, h)
+		local maxW, maxH = math.max(1,v.X-12), math.max(1,v.Y-12)
+		a = math.clamp(a, math.min(286,maxW), maxW)
+		h = math.clamp(h, math.min(210,maxH), maxH)
+		return math.clamp(left,6,6+maxW-a), math.clamp(top,6,6+maxH-h), a, h
+	end
+	local function fit(left, top, a, h)
+		local viewport = api.window.gui.AbsoluteSize
+		if viewport.X < 13 or viewport.Y < 13 then return end
+		x,y,width,height = bounds(viewport,left,top,a,h)
+		panel.Position = UDim2.fromOffset(x,y)
+		panel.Size = UDim2.fromOffset(width,height)
+	end
+	local function bottom()
+		return math.max(0, layout.AbsoluteContentSize.Y-scroll.AbsoluteSize.Y)
+	end
+	local function follow(on)
+		following = on
+		followButton.Text = on and "Live" or "Latest ↓"
+	end
+	local function reflow()
+		if not scroll.Parent or not panel.Visible then return end
+		local size = layout.AbsoluteContentSize.Y
+		scroll.CanvasSize = UDim2.fromOffset(0,size)
+		if following then scroll.CanvasPosition = Vector2.new(0,bottom()) end
+	end
+	local function count()
+		counter.Text = string.format("%d / %d entries", #logs, limit)
+	end
+	local function append(entry)
+		local w = api.window
+		local row
+		if #rows == limit then
+			row = table.remove(rows,1)
+			if not following then
+				scroll.CanvasPosition = Vector2.new(0,math.max(0,scroll.CanvasPosition.Y-row.AbsoluteSize.Y-6))
 			end
-			local w = api.window
-			local l = w:label(sc, text, 4, (#logs - 1) * 23, 380, 23, "Caption")
-			w:Tooltip(l, text)
-			sc.CanvasSize = UDim2.fromOffset(0, #logs * 23)
-			sc.CanvasPosition = Vector2.new(0, math.max(0, #logs * 23 - 126))
+		else
+			row = w:label(scroll,"",0,0,1,0,"Caption",function(t)
+				return row and row:GetAttribute("Ink") or t.Text
+			end)
+			row.Size = UDim2.new(1,-10,0,0)
+			row.AutomaticSize = Enum.AutomaticSize.Y
+			row.TextWrapped = true
+			row.TextTruncate = Enum.TextTruncate.None
+			row.TextYAlignment = Enum.TextYAlignment.Top
+			row.RichText = false
 		end
+		order += 1
+		row.LayoutOrder = order
+		row.Text = entry.text
+		row:SetAttribute("Ink", entry.color)
+		row.TextColor3 = entry.color or w.colors.Text
+		table.insert(rows,row)
+	end
+	function api.PushLog(text, color, level)
+		if api.window and api.window.dead then return end
+		local entry = {text=text, color=level == "Warn" and Color3.fromRGB(255,209,111)
+			or level == "Error" and Color3.fromRGB(255,144,148)
+			or level == "Activity" and Color3.fromRGB(130,224,204) or nil}
+		if #logs == limit then table.remove(logs,1) end
+		table.insert(logs,entry)
+		if panel and panel.Visible then
+			append(entry)
+			count()
+		end
+	end
+	function api.UpdateConsole(paused, enabled, alive)
+		local message = describe(paused,enabled,alive,os.clock())
+		if message == lastStatus then return end
+		lastStatus = message
+		if activity then activity.Text = message end
+		api.PushLog("["..os.date("%X").."] "..message,nil,"Activity")
+	end
+	local function clear()
+		for _, row in ipairs(rows) do row:Destroy() end
+		table.clear(rows)
+		table.clear(logs)
+		order = 0
+		follow(true)
+		count()
+	end
+	local function build(w)
+		panel = w:glass(w.gui,x,y,width,height,17,"Glass","Panel",0.025)
+		panel.Name = "KartaConsole"
+		panel.ZIndex = 4
+		panel.Active = true
+		local icon = w:box(panel,13,9,30,30,nil,nil,nil,"ImageLabel")
+		icon.Image = "rbxassetid://15482555065" -- StickerTypes: Forward Facing Aphid
+		icon.ScaleType = Enum.ScaleType.Fit
+		local bar = w:label(panel,"Console",50,0,1,48,"SectionTitle")
+		bar.Size = UDim2.new(1,-180,0,48)
+		w:dragOn(bar,function(pos)
+			local left,top = x,y
+			return function(now) fit(left+now.X-pos.X,top+now.Y-pos.Y,width,height) end
+		end)
+		local function action(name, offset, length, fn)
+			local button = w:button(panel,0,8,length,32,fn,10)
+			button.Position = UDim2.new(1,offset,0,8)
+			return w:label(button,name,0,0,length,32,"Caption","Text","Center")
+		end
+		followButton = action("Live",-132,70,function()
+			follow(true)
+			reflow()
+		end)
+		action("Clear",-61,52,clear)
+		local strip = w:box(panel,10,47,1,40,11,"Active",0.18)
+		strip.Size = UDim2.new(1,-20,0,40)
+		w:box(strip,12,16,8,8,4,"Accent")
+		activity = w:label(strip,lastStatus or "Starting…",28,0,1,40,"Body","Text")
+		activity.Size = UDim2.new(1,-36,0,40)
+		scroll = w:Scroll(panel,15,99,1,1,0)
+		scroll.Size = UDim2.new(1,-26,1,-134)
+		layout = Instance.new("UIListLayout")
+		layout.Padding = UDim.new(0,6)
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Parent = scroll
+		layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(reflow)
+		scroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(reflow)
+		scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+			follow(scroll.CanvasPosition.Y >= bottom()-5)
+		end)
+		counter = w:label(panel,"",0,0,140,30,"Caption")
+		counter.Position = UDim2.new(0,15,1,-32)
+		local reset = w:button(panel,0,0,92,28,function() fit(12,64,410,410) end,9)
+		reset.Position = UDim2.new(1,-128,1,-32)
+		w:label(reset,"Reset size",0,0,92,28,"Caption","Muted","Center")
+		local grip = w:box(panel,0,0,32,32)
+		grip.Position = UDim2.new(1,-33,1,-33)
+		for i=1,3 do
+			local line = w:box(grip,0,0,6*i,2,1,"Accent",0.14)
+			line.Position = UDim2.fromOffset(25-5*i,25-3*i)
+			line.Rotation = -45
+		end
+		w:dragOn(grip,function(pos)
+			local a,h = width,height
+			return function(now)
+				local v = w.gui.AbsoluteSize
+				fit(x,y,math.min(v.X-x-6,a+now.X-pos.X),math.min(v.Y-y-6,h+now.Y-pos.Y))
+			end
+		end)
+		w:listen(w.gui:GetPropertyChangedSignal("AbsoluteSize"),function()
+			if not w.dead then fit(x,y,width,height) end
+		end)
+		fit(x,y,width,height)
 	end
 	function logger.toggle(value)
 		logger.visible = value
 		local w = api.window
-		if not w or w.dead then
-			return
+		if not w or w.dead then return end
+		if value and not panel then build(w) end
+		if not panel then return end
+		if value and not panel.Visible then
+			for _, row in ipairs(rows) do row:Destroy() end
+			table.clear(rows)
+			follow(true)
 		end
-		if value and not widget then
-			widget = w:glass(w.gui, 10, 70, 402, 161, 13, "Glass", "Panel", 0.06)
-			widget.ZIndex = 4
-			local bar = w:label(widget, "Console", 10, 0, 300, 30, "Body")
-			w:dragOn(bar, function(pos)
-				local origin = widget.Position
-				return function(now)
-					widget.Position = origin + UDim2.fromOffset(now.X - pos.X, now.Y - pos.Y)
-				end
-			end)
-			sc = w:Scroll(widget, 6, 30, 390, 126)
-			local old = logs
-			logs = {}
-			for _, entry in old do
-				api.PushLog(table.unpack(entry))
-			end
-		end
-		if widget then
-			widget.Visible = value
+		panel.Visible = value
+		if value and #rows == 0 then
+			for _, entry in ipairs(logs) do append(entry) end
+			count()
+			reflow()
 		end
 	end
 	function logger.size()
-		if widget then
-			return widget.AbsoluteSize, widget.AbsolutePosition
-		end
+		if panel then return panel.AbsoluteSize, panel.AbsolutePosition end
 		return Vector2.zero, Vector2.zero
+	end
+	-- END LOCAL CONSOLE
+	function api.ShowScheduler(sections)
+		local w = api.window
+		local a,h = math.min(490,w.W-32), math.min(495,w.H-32)
+		local p = w:Overlay(a,h)
+		w:label(p,"Scheduler Report",18,6,a-110,46,"SectionTitle")
+		w:Action(p,"Close",a-90,10,76,function() w:Close() end,false,32)
+		local list = w:Scroll(p,18,56,a-32,h-74,0)
+		list.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		local layout = Instance.new("UIListLayout")
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Padding = UDim.new(0,7)
+		layout.Parent = list
+		for i, section in ipairs(sections) do
+			local heading = w:label(list,section[1],0,0,a-48,24,"Body","Accent")
+			heading.LayoutOrder = 2*i
+			local body = w:label(list,section[2],0,0,a-48,0,"Caption","Text")
+			body.LayoutOrder = 2*i+1
+			body.AutomaticSize = Enum.AutomaticSize.Y
+			body.TextTruncate = Enum.TextTruncate.None
+			body.TextWrapped = true
+		end
 	end
 	-- BEGIN SERVICE BINDING
 	api.services = newLocalServices(RunService.Heartbeat, function(fps)
 		local ok, ping = pcall(function() return localPlayer:GetNetworkPing() end)
+		if api.UpdateConsole and cfg and state then
+			api.UpdateConsole(state.stop, cfg.autofarm.enabled, localPlayer.Character ~= nil)
+		end
 		local location = currentFieldName and ("  |  " .. currentFieldName) or ""
 		api.status = string.format("   Konturnaya Karta%s    ·    %d FPS    ·    %s", location, fps, ok and (math.floor(ping * 1000 + 0.5) .. " ms") or "—")
 	end, function()
@@ -10055,7 +10222,7 @@ Host(ui,logger)
 			for match in string.gmatch(message, "([^\n]+)") do
 				local text = prefix .. match
 prefix = ""
-ui.PushLog(text,textColor3)
+ui.PushLog(text,textColor3,level)
 				if not state.disconnect and not (not cfg.webhook.dashboard or cfg.webhook.key == "") then
 					local insert = table.insert
 					local v77 = pendingLogs
@@ -46876,9 +47043,11 @@ do
 		},
 		list = {},
 		LocalFX = function(owner, effectName, effectData)
+			-- Visual settings no longer activate the shared FX suppression / tracking path.
+			local legacySuppression = false
 			if effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "Make" or effectData.Player ~= localPlayer then
 				if effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "Touch" then
-					if not ((effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "TurnPurple") and (effectName ~= "PrecisionPopUp" or effectData.Player ~= localPlayer) or cfg.antilag.precise) then
+					if not ((effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "TurnPurple") and (effectName ~= "PrecisionPopUp" or effectData.Player ~= localPlayer) or legacySuppression) then
 						return true
 					end
 
@@ -46897,7 +47066,7 @@ do
 					end
 
 					if not (effectName == "LocalTargetPracticeBeam" or effectName == "Precise Shot" or effectName == "PrecisionPopUp") then
-						if not cfg.antilag.particles then
+						if not legacySuppression then
 							return true
 						end
 
@@ -47041,7 +47210,7 @@ do
 						preciseEntry.Touched = true
 					end
 
-					if not cfg.antilag.precise then
+					if not legacySuppression then
 						return true
 					end
 				end
@@ -47057,7 +47226,7 @@ do
 					end
 				end)
 
-				if not cfg.antilag.precise then
+				if not legacySuppression then
 					return true
 				end
 			end
@@ -49739,7 +49908,8 @@ do
 		end
 	end
 
-	reportStatus = function(laststatus, lastfield)
+	reportStatus = function(laststatus, lastfield, activity)
+		if ui and ui.ObserveActivity then ui.ObserveActivity(laststatus, lastfield, activity) end
 		if cfg.webhook.dashboard and reporting.hourstart then
 			if not (not laststatus or reporting.laststatus == laststatus) then
 				local hourstart = reporting.hourstart
@@ -49810,7 +49980,7 @@ do
 				setTimer(name, os.time() + 300)
 				return
 			end
-			reportStatus(3)
+			reportStatus(3, nil, "Sticker Printer")
 			logger.log("Doing Sticker Printer (" .. eggType .. ")")
 			goTo(workspace.Toys[name].Platform.Position, name)
 			gameApi:Event("StickerPrinterActivate", eggType)
@@ -49882,7 +50052,7 @@ do
 					return
 				end
 			end
-			reportStatus(3)
+			reportStatus(3, nil, "Sticker Stack")
 			logger.log("Doing Sticker Stack", stickerName or method)
 			goTo(workspace.Toys[label].Platform.Position, label)
 			if not ready() or toyUse.StackRemaining(os.time()) > 0 then return true end
@@ -56835,7 +57005,7 @@ do
 				return
 			end
 
-			reportStatus(3)
+			reportStatus(3, nil, "Equipping " .. tostring(label))
 			logger.log("Getting", label)
 			local succeeded = false
 
@@ -56890,7 +57060,7 @@ do
 				return
 			end
 
-			reportStatus(3)
+			reportStatus(3, nil, "Equipping " .. tostring(label))
 			logger.log("Getting", label)
 			local succeeded = false
 
@@ -56996,7 +57166,7 @@ do
 		end
 
 		local function harvestPlanter(planterData)
-			reportStatus(3)
+			reportStatus(3, nil, "Harvesting planter")
 			logger.log("Harvesting", planterData.name, "in", planterData.field)
 			setField(planterData.field)
 			goToField()
@@ -57048,7 +57218,7 @@ do
 			end
 
 			if ok then
-				reportStatus(3)
+				reportStatus(3, nil, "Planting planter")
 				logger.log("Planting", planterName, "in", fieldName, suffix and "(" .. suffix .. ")" or "")
 				setField(fieldName)
 				goToField()
@@ -58405,7 +58575,7 @@ do
 					end
 				end
 			else
-				reportStatus(3, "Ant Field")
+				reportStatus(3, "Ant Field", "Ant Challenge")
 				logger.log("Doing Ant Challenge")
 
 				if not (not cfg.combat.demonmask or not cfg.combat.dmwhitelist or not cfg.combat.dmwhitelist["Ant Challenge"]) then
@@ -58623,7 +58793,7 @@ do
 				end
 
 				local position2 = workspace.NPCs["Wind Shrine"].Platform.Position
-				reportStatus(3)
+				reportStatus(3, nil, "Wind Shrine donation")
 				logger.log("Donating x" .. shrineamount, donateItem)
 				goTo(position2 + Vector3.new(0, 10, 0), "Wind Shrine")
 				setTimer("Wind Shrine", os.time() + 3600)
@@ -58915,7 +59085,7 @@ do
 					end
 				end
 
-				reportStatus(3)
+				reportStatus(3, nil, tostring(name))
 				logger.log("Doing", name)
 
 				if name == "Glue Dispenser" then
@@ -59345,7 +59515,7 @@ do
 						end
 					end
 
-					reportStatus(3)
+					reportStatus(3, nil, tostring(name))
 					logger.log("Doing", name)
 
 					if name == "Glue Dispenser" then
@@ -60697,7 +60867,7 @@ do
 			if not (not field2 or not availableFields[field2.Name]) then
 				local now = os.clock()
 				local seenFireflies = {}
-				reportStatus(3)
+				reportStatus(3, nil, "Fireflies")
 				logger.log("Fireflies: Found in", field2.Name)
 				setField(field2.Name)
 
@@ -60936,7 +61106,7 @@ farmPuffshroom = function(v119)
 								input:handleShiftLock(true)
 							end
 
-							reportStatus(3)
+							reportStatus(3, nil, "Puffshroom")
 							farmStep(farmOptions)
 							continue
 						end
@@ -61060,7 +61230,7 @@ do
 							end
 						end
 
-						reportStatus(3)
+						reportStatus(3, nil, "Stick Bug Challenge")
 						logger.log("Doing Stick Bug Challenge")
 						local stickBug = workspace.NPCs["Stick Bug"]
 						goTo(stickBug.Platform.Position, "Stick Bug")
@@ -61305,7 +61475,7 @@ do
 				end
 
 				if not (not label or not humanoidRootPart) then
-					reportStatus(3)
+					reportStatus(3, nil, "Stick Bug Challenge")
 					setField(label)
 					local v125 = humanoidRootPart.Position.Y < 300 and getFieldAt(humanoidRootPart.Position) == currentField
 					local v126 = true
@@ -61666,7 +61836,7 @@ do
 			local inFarmField = field and field.Name == cfg.autofarm.field1
 
 			if inventory:Has({ ["Magic Bean"] = 1 }, inFarmField, inFarmField) then
-				reportStatus(1, cfg.autofarm.field1)
+				reportStatus(1, cfg.autofarm.field1, "Planting sprout")
 				logger.log("Planting sprout in", cfg.autofarm.field1)
 				setField(cfg.autofarm.field1)
 				goToField()
@@ -61718,7 +61888,7 @@ do
 						error("return", 0)
 					end
 
-					reportStatus(1, sproutField.Name)
+					reportStatus(1, sproutField.Name, "Farming sprout")
 					goToField()
 
 					if sproutField.Name ~= "Mountain Top Field" or not tracked.mondo then
@@ -61894,7 +62064,7 @@ do
 			return
 		end
 
-		reportStatus(3)
+		reportStatus(3, nil, "Commando Chick")
 		logger.log("Killing Commando Chick")
 		position = Vector3.new(530, 48, 160)
 		vector = Vector3.new(75, 0, 75)
@@ -62227,7 +62397,7 @@ do
 			end
 		end
 
-		reportStatus(3)
+		reportStatus(3, nil, "Mondo Chick")
 		setField("Mountain Top Field")
 
 		if not v126 then
@@ -62468,7 +62638,7 @@ do
 					local v132 = "down"
 					local now2 = os.clock()
 					state.stopfasttween = true
-					reportStatus(3)
+					reportStatus(3, nil, "King Beetle")
 
 					while not (not v131.Parent or getHumanoid().Health == 0 or not (os.clock() - now2 < 300)) do
 						if not RunService.Heartbeat:Wait() then
@@ -62575,7 +62745,7 @@ do
 						end
 					end
 
-					reportStatus(3)
+					reportStatus(3, nil, "Tunnel Bear")
 					logger.log("Killing Tunnel Bear")
 					local vector2 = Vector3.new(403, 7, -37)
 					goTo(vector2, "Tunnel Bear")
@@ -62756,7 +62926,7 @@ do
 						local v133 = nil
 						local target2 = nil
 						state.stopfasttween = true
-						reportStatus(3)
+						reportStatus(3, nil, "Coconut Crab")
 
 						while not (not v131.Parent or getHumanoid().Health == 0) do
 							if not RunService.Heartbeat:Wait() then
@@ -62874,7 +63044,7 @@ do
 						end
 
 						state.stopfasttween = true
-						reportStatus(3)
+						reportStatus(3, nil, "Coconut Crab")
 
 						while not (not v131.Parent or getHumanoid().Health == 0) do
 							if not RunService.Heartbeat:Wait() then
@@ -63023,7 +63193,7 @@ do
 						end
 					end
 
-					reportStatus(3)
+					reportStatus(3, nil, "Snowbear")
 					logger.log("Killing Snowbear")
 					local stats = reporting.stats
 					stats["Total Boss Kills"] = stats["Total Boss Kills"] + 1
@@ -63084,7 +63254,7 @@ do
 								return
 							end
 
-							reportStatus(3)
+							reportStatus(3, nil, "Vicious Bee")
 							setField(field.Name)
 							logger.log((v131 == "giftedvicious" and "Gifted " or "") .. "Vicious Bee (lvl", v132 .. "): Found in", field.Name)
 							goToField()
@@ -63153,7 +63323,7 @@ do
 					if not field2 then
 						tracked.windy[k] = nil
 					elseif not (not availableFields[field2.Name] or not ((field2.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) and v130(field2, k.Position))) then
-						reportStatus(3)
+						reportStatus(3, nil, "Windy Bee")
 						logger.log("Windy Bee: Found in", field2.Name)
 						setField(field2.Name)
 						goToField()
@@ -63372,7 +63542,7 @@ do
 				end)
 			end
 
-			reportStatus(3)
+			reportStatus(3, nil, "Fighting mobs")
 			setField(cactusField.Name)
 			logger.log("Killing", table.concat(v142, ", "))
 
@@ -64636,7 +64806,7 @@ do
 																						input:handleShiftLock(true)
 																					end
 
-																					reportStatus(3)
+																					reportStatus(3, nil, "Quest farming")
 																					farmStep(options)
 																					continue
 																				end
@@ -64683,7 +64853,7 @@ do
 																					input:handleShiftLock(true)
 																				end
 
-																				reportStatus(3)
+																				reportStatus(3, nil, "Quest farming")
 																				farmStep(options)
 																				continue
 																			end
@@ -64868,7 +65038,7 @@ do
 																				input:handleShiftLock(true)
 																			end
 
-																			reportStatus(3)
+																			reportStatus(3, nil, "Quest farming")
 																			farmStep(options)
 																			continue
 																		end
@@ -64915,7 +65085,7 @@ do
 																			input:handleShiftLock(true)
 																		end
 
-																		reportStatus(3)
+																		reportStatus(3, nil, "Quest farming")
 																		farmStep(options)
 																		continue
 																	end
@@ -65090,7 +65260,7 @@ do
 																			input:handleShiftLock(true)
 																		end
 
-																		reportStatus(3)
+																		reportStatus(3, nil, "Quest farming")
 																		farmStep(options)
 																		continue
 																	end
@@ -65137,7 +65307,7 @@ do
 																		input:handleShiftLock(true)
 																	end
 
-																	reportStatus(3)
+																	reportStatus(3, nil, "Quest farming")
 																	farmStep(options)
 																	continue
 																end
@@ -66124,7 +66294,7 @@ do
 				if not field or not availableFields[field] then return false end
 				if not farming or lastKind~=kind then
 					if logger and logger.log then logger.log("Preparing",kind=="scorch" and "Scorching Star" or "Star Shower",settings[kind.."threshold"]) end
-					reportStatus(1,field)
+					reportStatus(1,field, kind=="scorch" and "RBC · Scorching Star" or "RBC · Star Shower")
 					setField(field)
 					goToField(rbc)
 					farming=true
@@ -67029,7 +67199,7 @@ do
 			local epoch = state.rbcEpoch
 			local now = os.clock()
 			setField(cogField.Name)
-			reportStatus(3)
+			reportStatus(3, nil, "RBC · Cogmowers")
 
 			while true do
 				if os.clock() - now < (cogType == "goldcogs" and 6 or 1) then
@@ -67502,7 +67672,7 @@ do
 									return not mobCooldown(monsterSpawners[name])
 								end, boosted)
 								if type(target.Field) ~= "string" or not availableFields[target.Field] then error("return", 0) end
-								reportStatus(1, target.Field)
+								reportStatus(1, target.Field, "RBC · Round " .. tostring(currentRound))
 								setField(target.Field)
 								goToField(rbc)
 								if rbc.Escape() then continue end
@@ -67702,7 +67872,7 @@ do
 					end
 					if not RunService.Heartbeat:Wait() or not rbc.PrepStillValid(entry,prepRound) then return false end
 					if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
-						reportStatus(1, "Rose Field")
+						reportStatus(1, "Rose Field", "RBC · Precision")
 						goToField(rbc)
 						if not rbc.PrepStillValid(entry,prepRound) then return false end
 						if rbc.Escape() then continue end
@@ -67846,7 +68016,7 @@ do
 			local field = partyMob.field
 			local name = partyMob.name
 			logger.log("Robo Party: Killing", partyMob.name, "in", field)
-			reportStatus(3)
+			reportStatus(3, nil, "Robo Party")
 			setField(field)
 
 			while os.clock() - now < 4 do
@@ -68858,7 +69028,7 @@ do
 				end
 				logger.log("Meteor Shower: Found in", v136.Name)
 				local now2 = os.clock()
-				reportStatus(1, v136.Name)
+				reportStatus(1, v136.Name, "Meteor Shower")
 				setField(v136.Name)
 				goToField()
 
@@ -72625,67 +72795,8 @@ which bees and get all 3 targets if
 			do
 				local debug_ = controls.debug
 				local Debug = debug_.AddFolder("Debug")
-				-- BEGIN SERVICE DEBUG
 				local services = ui.services
-				Debug.AddButton("Scheduler Status", function()
-					local state = services.snapshot()
-					local q = state.queue
-					if not q then ui.Notify("Scheduler", state.state) return end
-					local counts = q.log.counts
-					ui.Notify(string.format("%s #%d · %d resources · %d registered", state.state, state.run, state.live, #q.active),
-						string.format("%d OK · %d failed · %d timeout · %d cancelled · %d skipped",
-							counts.Completed, counts.Failed, counts.Timeout, counts.Cancelled, counts.Skipped))
-				end)
-				Debug.AddButton("Scheduler Budget", function()
-					local q = services.snapshot().queue
-					if not q then return end
-					local m = q.metrics
-					ui.Notify(string.format("Peak %d · %d merged · %d rejected (%s)", m.peak, m.coalesced,
-						m.rejected, m.lastRejection or "none"),
-						string.format("%.2f ms total · %.1f ms max wait · %d time / %d step stops · %d overruns",
-							m.duration * 1000, m.maxWait * 1000, m.timeStops, m.stepStops, m.overruns))
-				end)
-				Debug.AddButton("Scheduler Recovery", function()
-					local state = services.snapshot()
-					if not state.queue then return end
-					local m = state.queue.metrics
-					ui.Notify(string.format("%d restored · %d retries · %d exhausted", state.recovered, m.retries, m.exhausted),
-						string.format("Last exhausted: %s · timer stops: %d", m.lastExhausted or "none", m.timerStops))
-				end)
-				Debug.AddButton("Last Scheduler Issue", function()
-					local q = services.snapshot().queue
-					local events = q and q.log.events or {}
-					for i = #events, 1, -1 do
-						local event = events[i]
-						if event.outcome == "Failed" or event.outcome == "Timeout" then
-							ui.Notify(event.name .. " · " .. event.outcome,
-								string.format("%.1fs · %s", event.at, string.sub(event.detail or "Deadline reached", 1, 84)))
-							return
-						end
-					end
-					ui.Notify("Scheduler", "No errors or timeouts in recent events")
-				end)
-				Debug.AddButton("Restart Local Services", function()
-					local ok, reason = services.restart()
-					ui.Notify("Scheduler", ok and "Local services restarted" or reason)
-				end)
-				-- END SERVICE DEBUG
-				Debug.AddButton("Profile Status", function()
-					ui.editors.profileHistory(ui, false)
-				end)
-				Debug.AddButton("Profile Error History", function()
-					ui.editors.profileHistory(ui, true)
-				end)
 				local antiLagFolder = debug_.AddFolder("Anti Lag", true)
-				local antiLagSwitches = {}
-				local originalAntiLagAddSwitch = antiLagFolder.AddSwitch
-				antiLagFolder.AddSwitch = function(switchName, callback, configSource, configKey, options)
-					local switchApi = originalAntiLagAddSwitch(switchName, callback, configSource, configKey, options)
-					if configKey then
-						antiLagSwitches[configKey] = switchApi
-					end
-					return switchApi
-				end
 				local detectedFolder = debug_.AddFolder("Detected Features")
 
 				Debug.AddSwitch("Anonymous Mode", function(enabled)
@@ -72748,6 +72859,7 @@ which bees and get all 3 targets if
 				Debug.AddSwitch("Show Atlas Console", function(n)
 					logger.toggle(n)
 				end, "misc", "console")
+				table.insert(K.refresh, function() logger.toggle(cfg.misc.console == true) end)
 
 				local now = nil
 				local rejoinSwitch = nil
@@ -72765,292 +72877,475 @@ Are you sure you want to enable it?]])
 
 				Debug.Toggle(true)
 
-				antiLagFolder.AddSwitch("Hide Tokens", function(n)
-					if n then
-						local n, p = pcall(function()
-							local u = require(ReplicatedStorage.CollectiblesAnimator)
-
-							if not isfunctionhooked(u.Spawn) then
-								local P
-
-								P = hookfunction(u.Spawn, function(...)
-									if not ... or not tracked then
-										return P(...)
-									else
-										tokenFilter.TokenSpawn(...)
-									end
-								end)
-
-								hookfunction(u.AnimateCollect, function()
-								end)
-
-								hookfunction(u.Destroy, function()
-								end)
-
-								hookfunction(u.Update, function()
-								end)
-
-								tokenFilter.list[u.AnimateCollect] = true
-								tokenFilter.list[u.Destroy] = true
-								tokenFilter.list[u.Update] = true
-								tokenFilter.list[u.Spawn] = true
-								local P = workspace:FindFirstChild("Collectibles")
-
-								if P then
-									P:Destroy()
-									tracked.tokenlink = {}
-									tracked.tokens = {}
-								end
-							end
-						end)
-
-						if not n then
-							ui.Notify("Hide Tokens", "Failed to hook function:\n" .. tostring(p))
+				-- BEGIN ANTILAG CONTROLLER
+				local function AntiLagController(env, Registry, queue)
+					local active, retired, work = {}, {}, {}
+					local job, closed, writing
+					local metrics = {visited=0, peak=0, steps=0, errors=0, changed=0}
+					local paths = {
+						tokens={"Collectibles"}, bees={"Bees"}, flowers={"Flowers"},
+						balloons={"Balloons/FieldBalloons"}, dupedtokens={"Camera/DupedTokens"},
+						stations={"Stations", "Particles"}, precise={"Particles"},
+						blooms={"Happenings/PoppablePlants"}, textures={"Map", "Decorations", "FieldDecos"},
+						particles={"Particles", "Bees", "Flowers", "Decorations", "FieldDecos"},
+					}
+					local protected = {
+						Toys=true, Planters=true, Sprouts=true, Honeycombs=true, HivePlatforms=true,
+						Collectibles=true, Stations=true, PuffshroomSpores=true, Signs=true,
+						Sign=true, Balloons=true, ParticleIndicators=true, Stickers=true, NPCs=true,
+					}
+					local function report(k, err)
+						metrics.errors += 1
+						pcall(env.error, k, tostring(err))
+					end
+					-- A dense array supports bounded rollback. Swap-delete also handles streaming removals.
+					local function restore(s, obj)
+						local row = s.index[obj]
+						if not row then return end
+						s.index[obj] = nil
+						local last = table.remove(s.rows)
+						if last ~= row then
+							s.rows[row[2]] = last
+							last[2] = row[2]
+						end
+						for i = 3, #row, 3 do
+							local property = row[i]
+							local ok, err = pcall(function()
+								if obj[property] == row[i+2] then obj[property] = row[i+1] end
+							end)
+							if not ok then report(s.key, err) end
 						end
 					end
-				end, "antilag", "tokens", { Hook = true })
-
-				antiLagFolder.AddSwitch("Hide Particles", function(n)
-					if n then
-						local n, p = pcall(function()
-							local o = require(ReplicatedStorage.LocalAmulets).CreatePlayerAmulets
-
-							if not isfunctionhooked(o) then
-								hookfunction(o, function()
-								end)
-
-								tokenFilter.list[o] = true
-							end
-
-							local o = require(ReplicatedStorage.LocalFX).ClientRun
-
-							if not isfunctionhooked(o) then
-								local l
-
-								l = hookfunction(o, function(...)
-									local G = { ... }
-									local u, y = G[1], G[2]
-									if not u or not y or not tracked or tokenFilter:LocalFX(u, y) then
-										return l(...)
-									end
-								end)
-
-								tokenFilter.list[o] = true
-								state.precise = true
-							end
-						end)
-
-						if not n then
-							ui.Notify("Hide Particles", "Failed to hook function:\n" .. tostring(p))
+					local function set(s, obj, property, value)
+						local old = obj[property]
+						if old == nil or old == value or active[s.key] ~= s then return end
+						local row = s.index[obj]
+						if not row then
+							row = table.create(s.key == "textures" and 8 or 5)
+							row[1], row[2] = obj, #s.rows+1
+							s.index[obj], s.rows[row[2]] = row, row
+						end
+						-- Slots 1 and 2 hold the object and dense index. Flat triples avoid extra per-property tables for large scenery sets.
+						local slot = #row + 1
+						for i = 3, #row, 3 do
+							if row[i] == property then slot = i break end
+						end
+						if slot > #row then row[slot], row[slot+1] = property, old end
+						row[slot+2] = value
+						obj[property] = value
+						row[slot+2] = obj[property]
+						metrics.changed += 1
+					end
+					local function stop(k)
+						local s = active[k]
+						if not s then return end
+						active[k] = nil
+						for _, e in ipairs(s.scope.close()) do report(k, e.message) end
+						s.stack, s.pending, s.roots = {}, {}, {}
+						if s.queued then
+							local index = table.find(work, s)
+							if index then table.remove(work, index) end
+						end
+						if paths[k] or k == "players" then
+							if #s.rows > 0 then table.insert(retired, s) end
+						else
+							while #s.rows > 0 do restore(s, s.rows[#s.rows][1]) end
 						end
 					end
-				end, "antilag", "particles", { Hook = true })
-
-				antiLagFolder.AddSwitch("Hide Precise Targets", function(n)
-					if n then
-						local n, p = pcall(function()
-							local O = require(ReplicatedStorage.LocalFX).ClientRun
-
-							if not isfunctionhooked(O) then
-								local P
-
-								P = hookfunction(O, function(...)
-									local H = { ... }
-									local G, L = H[1], H[2]
-									if not G or not L or not tracked or tokenFilter:LocalFX(G, L) then
-										return P(...)
-									end
-								end)
-
-								tokenFilter.list[O] = true
-								state.precise = true
-							end
-						end)
-
-						if not n then
-							ui.Notify("Hide Precise Targets", "Failed to hook function:\n" .. tostring(p))
-						end
+					local schedule
+					local function fail(s, err)
+						if active[s.key] ~= s then return end
+						stop(s.key)
+						report(s.key, err)
+						pcall(env.reject, s.key)
+						if job then return end
+						if #retired > 0 then schedule() end
 					end
-				end, "antilag", "precise", { Hook = true })
-
-				antiLagFolder.AddSwitch("Hide Duped Tokens", function(n)
-					if n then
-						local n, p = pcall(function()
-							local y = require(ReplicatedStorage.DupedTokensAnimator)
-
-							if not isfunctionhooked(y.Spawn) then
-								local P
-
-								P = hookfunction(y.Spawn, function(H)
-									if not H or not tracked then
-										return P(H)
-									else
-										tokenFilter:DupedTokenSpawn(H)
-									end
-								end)
-
-								tokenFilter.list[y.Spawn] = true
-								local P
-
-								P = hookfunction(y.Destroy, function(H, Z)
-									if not H or not tracked then
-										return P(H, Z)
-									else
-										tokenFilter.DupedTokenDestroy(H)
-									end
-								end)
-
-								tokenFilter.list[y.Destroy] = true
-								local P
-
-								P = hookfunction(y.Charge, function(H)
-									if not H or not tracked then
-										return P(H)
-									else
-										tokenFilter.DupedTokenCharge(H)
-									end
-								end)
-
-								tokenFilter.list[y.Charge] = true
-								local P
-
-								P = hookfunction(y.Uncharge, function(O)
-									if not O or not tracked then
-										return P(O)
-									else
-										tokenFilter.DupedTokenUncharge(O)
-									end
-								end)
-
-								tokenFilter.list[y.Uncharge] = true
-								local P = workspace.Camera:FindFirstChild("DupedTokens")
-
-								if P then
-									P:Destroy()
-									tracked.dupedbear = {}
-									tracked.dupedsmiley = {}
-									tracked.dupedtokens = {}
-								end
-							end
-						end)
-
-						if not n then
-							ui.Notify("Hide Duped Tokens", "Failed to hook function:\n" .. tostring(p))
-						end
-					end
-				end, "antilag", "dupedtokens", { Hook = true })
-
-				antiLagFolder.AddSwitch("Hide Marks", function(n)
-					if n then
-						local n, p = pcall(function()
-							local L = require(ReplicatedStorage.ClientScripts.Listeners.StationsListener).Actions
-
-							if not isfunctionhooked(L.Spawn) then
-								local l
-
-								l = hookfunction(L.Spawn, function(u)
-									if tracked then
-										tokenFilter.StationSpawn(u)
-									else
-										return l(l)
-									end
-								end)
-
-								local l
-
-								l = hookfunction(L.AnimDestroy, function(u)
-									if tracked then
-										tracked.precisemark[u.Id] = nil
-										tracked.marks[u.Id] = nil
-									else
-										return l(l)
-									end
-								end)
-
-								tokenFilter.list[L.AnimDestroy] = true
-								tokenFilter.list[L.Spawn] = true
-								local l = workspace:FindFirstChild("Stations")
-
-								if l then
-									l:Destroy()
-									tracked.precisemark = {}
-									tracked.marks = {}
-								end
-							end
-						end)
-
-						if not n then
-							ui.Notify("Hide Marks", "Failed to hook function:\n" .. tostring(p))
-						end
-					end
-				end, "antilag", "stations", { Hook = true })
-
-				antiLagFolder.AddSwitch("Hide Bees", function(n)
-					if n and not connections:Get("bees") then
-						for n, n in ipairs(workspace.Bees:GetChildren()) do
-							n:Destroy()
-						end
-
-						connections:Add("bees", workspace.Bees.ChildAdded:Connect(function(n)
-							RunService.Heartbeat:Wait()
-							n:Destroy()
+					local function listen(s, name, signal, fn)
+						assert(active[s.key] == s, "Inactive visual session")
+						local connection
+						local lease = assert(s.scope.add(name, function()
+							if connection then connection:Disconnect() end
 						end))
+						connection = signal:Connect(function(...)
+							if not lease.active() or active[s.key] ~= s then return end
+							local ok, err = pcall(fn, ...)
+							if not ok then fail(s, err) end
+						end)
+						return lease
 					end
-				end, "antilag", "bees")
 
-				antiLagFolder.AddSwitch("Hide Flowers", function(n)
-					if n then
-						local n = workspace:FindFirstChild("Flowers")
-
-						if n then
-							n:Destroy()
+					local function relevant(k, obj)
+						if k == "particles" then return obj:IsA("ParticleEmitter") or obj:IsA("Trail") end
+						if obj:IsA("BasePart") or obj:IsA("Decal") then return true end
+						return k ~= "textures" and (obj:IsA("BillboardGui") or obj:IsA("SurfaceGui")
+							or obj:IsA("Beam") or obj:IsA("Trail") or obj:IsA("ParticleEmitter"))
+					end
+					local function inspect(s, obj, root)
+						local k = s.key
+						if obj ~= root and not obj:IsDescendantOf(root) then return false end
+						if root.Name == "Particles" and (k == "stations" or k == "precise") then
+							if obj == root then return true end
+							local first = obj
+							while first.Parent ~= root do first = first.Parent end
+							if first.Name ~= (k == "stations" and "AreaRing" or "Crosshair") then return false end
 						end
-					end
-				end, "antilag", "flowers")
-
-				antiLagFolder.AddSwitch("Destroy Balloons", function(n)
-					if n then
-						local n = workspace.Balloons:FindFirstChild("FieldBalloons")
-
-						if n then
-							n:Destroy()
+						if k == "textures" or k == "particles" then
+							local node = obj
+							while node and node ~= root do
+								if protected[node.Name] or node == env.hive() or (node:IsA("BasePart") and node.CollisionGroup == "BoostBallBarrier") or node.Name == "Crosshair"
+									or node.Name == "AreaRing" or node.Name == "Particles" then return false end
+								node = node.Parent
+							end
+							if k == "particles" then
+								if obj:IsA("ParticleEmitter") or obj:IsA("Trail") then set(s, obj, "Enabled", false) end
+							elseif obj:IsA("BasePart") then
+								-- Material can change physical properties. Only touch visual fields.
+								set(s, obj, "CastShadow", false)
+								set(s, obj, "Reflectance", 0)
+							elseif obj:IsA("Decal") and not string.find(obj.Texture, "3581259086", 1, true) then
+								set(s, obj, "LocalTransparencyModifier", 1)
+							end
+							return true
 						end
-
-						tracked.balloons = {}
+						if k == "tokens" and s.honey and obj ~= root then
+							local token = obj
+							while token.Parent ~= root do token = token.Parent end
+							local icon = token:FindFirstChild("FrontDecal")
+							local id = icon and icon:IsA("Decal") and string.match(icon.Texture, "%d+$")
+							if id ~= "1472135114" and id ~= "2028574353" then return false end
+						end
+						if obj:IsA("BasePart") or obj:IsA("Decal") then
+							set(s, obj, "LocalTransparencyModifier", 1)
+						elseif obj:IsA("BillboardGui") or obj:IsA("SurfaceGui") or obj:IsA("Beam")
+							or ((obj:IsA("ParticleEmitter") or obj:IsA("Trail")) and k ~= "bees" and k ~= "flowers") then
+							set(s, obj, "Enabled", false)
+						end
+						return true
 					end
-				end, "antilag", "balloons")
 
-				local destroyTexturesSwitch = antiLagFolder.AddSwitch("Destroy Textures", function(n)
-					if not n then
-						cfg.antilag.textures = n
-						saveConfig()
-					else
-						local L = workspace.Toys["Sticker Printer"].StickerPrinterModel
-						local y = workspace.Toys["Sticker Stack"].StackModel
-						local o = workspace:FindFirstChild("Collectibles")
-						local Z = workspace.Particles
-
-						for p, p in ipairs(workspace:GetDescendants()) do
-							local P = p.ClassName
-
-							if P == "BasePart" or P == "Part" or P == "WedgePart" or P == "TrussPart" or P == "UnionOperation" or P == "SpawnLocation" then
-								if p.CollisionGroup == "BoostBallBarrier" then
-									p:Destroy()
-								else
-									p.Material = Enum.Material.Plastic
-									p.Reflectance = 0
-								end
-							elseif (P == "Decal" or P == "Texture") and p.Texture ~= "rbxassetid://3581259086" and not p:IsDescendantOf(L) and not p:IsDescendantOf(y) and (not state.hive or not p:IsDescendantOf(state.hive)) and (not o or not p:IsDescendantOf(o)) and not p:IsDescendantOf(Z) then
-								p:Destroy()
-							elseif P == "ParticleEmitter" and p.Name ~= "PuffshroomSpores" and not p:IsDescendantOf(Z) then
-								p:Destroy()
+					-- Each cursor holds one sibling list. No Workspace-wide descendant array.
+					local function visit(s)
+						local stack = s.stack
+						local frame = stack[#stack]
+						local obj = frame.items[frame.i]
+						frame.i += 1
+						if frame.i > #frame.items then table.remove(stack) end
+						if s.roots[frame.root] ~= frame.ticket then return end
+						if not frame.deep then s.pending[obj] = nil end
+						metrics.visited += 1
+						if inspect(s, obj, frame.root) and frame.deep then
+							local children = obj:GetChildren()
+							if #children > 0 then
+								table.insert(stack, {items=children, i=1, deep=true, root=frame.root, ticket=frame.ticket})
 							end
 						end
-
-						cfg.antilag.textures = n
-						saveConfig()
 					end
-				end)
+					local function one()
+						local old = retired[#retired]
+						if old then
+							restore(old, old.rows[#old.rows][1])
+							if #old.rows == 0 then table.remove(retired) end
+							return true
+						end
+						local s = work[1]
+						if not s then return false end
+						if active[s.key] ~= s or #s.stack == 0 then
+							table.remove(work, 1)
+							s.queued = false
+						else
+							local ok, err = pcall(visit, s)
+							if not ok then fail(s, err) end
+							if work[1] == s and #work > 1 then table.insert(work, table.remove(work, 1)) end
+						end
+						return true
+					end
+					local function step(_, cancelled, shouldYield)
+						local start = os.clock()
+						for _ = 1, 128 do
+							if closed or cancelled() or not one() then break end
+							if os.clock()-start >= 0.001 or (shouldYield and shouldYield()) then break end
+						end
+						metrics.steps += 1
+						metrics.peak = math.max(metrics.peak, os.clock()-start)
+						if not closed and (#retired > 0 or #work > 0) then return "Pending" end
+						job = nil
+						if not closed then pcall(env.status, false, metrics) end
+						return "Completed"
+					end
+					schedule = function()
+						if closed or job or (#work == 0 and #retired == 0) then return end
+						local cancel, reason = queue.enqueue("AntiLag", 0, nil, step, {group="visual"})
+						if not cancel then
+							-- A saturated scheduler cannot own a partial change.
+							job = function() end
+							local failed = work
+							work = {}
+							for _, s in ipairs(failed) do fail(s, reason) end
+							while #retired > 0 do one() end
+							job = nil
+							return
+						end
+						job = cancel
+						pcall(env.status, true, metrics)
+					end
+					local function push(s, root, obj, deep)
+						if active[s.key] ~= s or not s.roots[root] then return end
+						if not deep then
+							if s.pending[obj] then return end
+							s.pending[obj] = true
+						end
+						table.insert(s.stack, {items={obj}, i=1, root=root, ticket=s.roots[root], deep=deep})
+						if not s.queued then
+							s.queued = true
+							table.insert(work, s)
+						end
+						schedule()
+					end
+
+					local apply
+					local function mount(s, root)
+						if s.roots[root] then return end
+						s.serial += 1
+						local id = tostring(s.serial)
+						s.roots[root] = id
+						listen(s, "added"..id, root.DescendantAdded, function(obj)
+							if not relevant(s.key, obj) then return end
+							if s.honey and obj.Name == "FrontDecal" and obj.Parent then
+								push(s, root, obj.Parent, true)
+							else
+								push(s, root, obj, false)
+							end
+						end)
+						listen(s, "removed"..id, root.DescendantRemoving, function(obj)
+							restore(s, obj)
+						end)
+						push(s, root, root, true)
+					end
+					local function rebuild(s)
+						if active[s.key] ~= s then return end
+						stop(s.key)
+						apply(s.key, true, s.honey)
+					end
+					local function watch(s, parent, path)
+						local name, rest = string.match(path, "^([^/]+)/?(.*)$")
+						local function attach(child)
+							if child.Name ~= name then return end
+							if rest == "" then mount(s, child) else watch(s, child, rest) end
+						end
+						s.serial += 1
+						local id = tostring(s.serial)
+						listen(s, "join"..id, parent.ChildAdded, attach)
+						listen(s, "leave"..id, parent.ChildRemoved, function(child)
+							if child.Name == name then rebuild(s) end
+						end)
+						local child = parent:FindFirstChild(name)
+						if child then attach(child) end
+					end
+					local function start(s)
+						local k = s.key
+						if paths[k] then
+							for _, path in ipairs(paths[k]) do watch(s, env.world, path) end
+						elseif k == "players" then
+							local function player(p)
+								if p == env.me then return end
+								local id = tostring(p.UserId)
+								listen(s, "spawn"..id, p.CharacterAdded, function(character) mount(s, character) end)
+								listen(s, "despawn"..id, p.CharacterRemoving, function()
+									-- The outgoing character may still be assigned during this signal.
+									env.defer(function()
+										if active[k] == s then rebuild(s) end
+									end)
+								end)
+								if p.Character then mount(s, p.Character) end
+							end
+							listen(s, "joined", env.players.PlayerAdded, player)
+							listen(s, "left", env.players.PlayerRemoving, function()
+								env.defer(function() if active[k] == s then rebuild(s) end end)
+							end)
+							for _, p in ipairs(env.players:GetPlayers()) do player(p) end
+						elseif k == "main" then
+							local light = env.light
+							local values = {GlobalShadows=false, FogEnd=100000, FogStart=99999, Brightness=0}
+							for property, value in pairs(values) do set(s, light, property, value) end
+							local water = env.world:FindFirstChild("Terrain")
+							if water then
+								for _, property in ipairs({"WaterWaveSize","WaterWaveSpeed","WaterReflectance","WaterTransparency"}) do
+									set(s, water, property, 0)
+								end
+							end
+							local ok, rendering, level = pcall(env.quality)
+							if ok and rendering then set(s, rendering, "QualityLevel", level) end
+							listen(s, "lighting", light.Changed, function(property)
+								if values[property] ~= nil and not writing then
+									writing = true
+									local success, err = pcall(set, s, light, property, values[property])
+									writing = false
+									if not success then error(err) end
+								end
+							end)
+						elseif k == "norender" then
+							local frame = env.frame()
+							assert(s.scope.add("backdrop", function() frame:Destroy() end))
+							env.attach(frame)
+							assert(s.scope.add("render", function() env.render(true) end))
+							env.render(false)
+						elseif k == "bssui" then
+							local gui = assert(env.me:FindFirstChild("PlayerGui"), "Missing PlayerGui")
+							local function hide(child)
+								if child.Name == "ScreenGui" and gui:FindFirstChild("ScreenGui") == child and child ~= env.screen and child:IsA("ScreenGui") then
+									set(s, child, "Enabled", false)
+								end
+							end
+							listen(s, "gui", gui.ChildAdded, hide)
+							listen(s, "gone", gui.ChildRemoved, function(child) restore(s, child) end)
+							local child = gui:FindFirstChild("ScreenGui")
+							if child then hide(child) end
+						else
+							error("Unknown visual setting")
+						end
+					end
+					apply = function(k, enabled, honey)
+						if closed then return false end
+						local s = active[k]
+						if s and enabled and (k ~= "tokens" or s.honey == honey) then return true end
+						stop(k)
+						if enabled then
+							s = {key=k, scope=Registry.new(), rows={}, index={}, stack={}, pending={}, roots={},
+								serial=0, honey=k == "tokens" and honey or false}
+							active[k] = s
+							local ok, err = pcall(start, s)
+							if not ok then fail(s, err) end
+						end
+						schedule()
+						return not enabled or active[k] == s
+					end
+					local function destroy()
+						if closed then return end
+						closed = true
+						if job then job("Shutdown") job = nil end
+						for k in pairs(active) do stop(k) end
+						work = {}
+						while #retired > 0 do one() end
+					end
+					local function snapshot()
+						local stats = table.clone(metrics)
+						stats.busy, stats.live, stats.saved, stats.waiting = job ~= nil, 0, 0, 0
+						for _, s in pairs(active) do
+							stats.live += s.scope.snapshot().live
+							stats.saved += #s.rows
+							if paths[s.key] and not next(s.roots) then stats.waiting += 1 end
+						end
+						for _, s in ipairs(retired) do stats.saved += #s.rows end
+						return stats
+					end
+					return {apply=apply, destroy=destroy, snapshot=snapshot}
+				end
+				-- END ANTILAG CONTROLLER
+				do
+					local controller
+					local switches = {}
+					local status = antiLagFolder.AddLabel("Visuals · starting")
+					local settingsOrder = {
+						{"tokens","Hide Tokens","Only hides local geometry. Token tracking stays active."},
+						{"honeytokens","Only Hide Honey Tokens","Limits Hide Tokens to honey. Requires Hide Tokens."},
+						{"particles","Hide Particles","Cosmetic emitters and trails only. Preserves targets and spores."},
+						{"precise","Hide Precise Targets","Hide Crosshair objects, keeping target tracking intact."},
+						{"dupedtokens","Hide Duped Tokens"},
+						{"blooms","Hide Blooms","Hide PoppablePlants locally."},
+						{"stations","Hide Marks"},
+						{"bees","Hide Bees"},
+						{"flowers","Hide Flowers"},
+						{"balloons","Hide Field Balloons"},
+						{"textures","Simplify Textures","Map and scenery only. Reduces shadows, reflections and decals. Keeps mesh assets and physics intact."},
+						{"norender","Disable 3D Rendering","Requires rendering access. Restores rendering on exit."},
+						{"players","Hide Other Players"},
+						{"bssui","Hide BSS UI"},
+						{"main","Anti Lag","Local light, water and available quality settings."},
+					}
+					local function refresh(k)
+						if not controller then return end
+						if k == "honeytokens" then k = "tokens" end
+						return controller.apply(k, cfg.antilag[k] == true, cfg.antilag.honeytokens == true)
+					end
+					local function sync()
+						for _, entry in ipairs(settingsOrder) do
+							if entry[1] ~= "honeytokens" then refresh(entry[1]) end
+						end
+					end
+					local function show()
+						if not controller then return end
+						local m = controller.snapshot()
+						local message = string.format("%s · %d saved · %d waiting · %d errors",
+							m.busy and "Applying" or "Ready", m.saved, m.waiting, m.errors)
+						if status.Text ~= message then status.Text = message end
+					end
+					for _, entry in ipairs(settingsOrder) do
+						local key = entry[1]
+						switches[key] = antiLagFolder.AddSwitch(entry[2], function()
+							refresh(key)
+							show()
+						end, "antilag", key, {Tooltip=entry[3]})
+					end
+					table.insert(K.refresh, function() sync() show() end)
+					services.bindVisuals(function(Registry, queue, add)
+						controller = AntiLagController({
+							world=workspace, light=Lighting, me=localPlayer, screen=ScreenGui,
+							players=game.Players, defer=task.defer,
+							hive=function() return state and state.hive end,
+							quality=function() return settings().Rendering, Enum.QualityLevel.Level01 end,
+							frame=function() return Instance.new("Frame") end,
+							attach=function(frame)
+								frame.Name = "KartaAntiLagBackdrop"
+								frame.Size = UDim2.fromScale(1,1)
+								frame.BackgroundColor3 = Color3.new(0,0,0)
+								frame.BorderSizePixel = 0
+								frame.ZIndex = 0
+								frame.Parent = ScreenGui
+							end,
+							render=function(enabled) RunService:Set3dRenderingEnabled(enabled) end,
+							status=function() show() end,
+							error=function(k, err)
+								warn("Anti Lag / " .. k .. " · " .. err)
+								ui.Notify("Anti Lag / " .. k, string.sub(err,1,120))
+							end,
+							reject=function(k)
+								cfg.antilag[k] = false
+								switches[k].Sync()
+								show()
+								saveConfig()
+							end,
+						}, Registry, queue)
+						assert(add("visuals", function()
+							local owner = controller
+							controller = nil
+							owner.destroy()
+						end))
+						sync()
+						show()
+					end)
+					antiLagFolder.AddButton("Enable Recommended", function()
+						if not controller then return end
+						local failures = {}
+						for _, k in ipairs({"main","textures","particles","bees","flowers"}) do
+							if not cfg.antilag[k] then
+								local ok, err = pcall(switches[k].Set, true)
+								if not ok or not cfg.antilag[k] then
+									table.insert(failures, k)
+									if not ok then warn(err) end
+								end
+							end
+						end
+						show()
+						if #failures > 0 then ui.Notify("Anti Lag", "Failed · "..table.concat(failures,", ")) end
+					end, 180)
+					antiLagFolder.AddButton("Visual Status", function()
+						if not controller then return end
+						show()
+						local m = controller.snapshot()
+						ui.Notify(status.Text, string.format("%d visits · %d resources · peak %.2f ms", m.visited, m.live, m.peak*1000))
+					end)
+				end
 
 				antiLagFolder.AddSwitch("Destroy Decorations", function(n)
 					if n then
@@ -73358,86 +73653,6 @@ Are you sure you want to enable it?]])
 						end
 					end
 				end, "antilag", "decorations")
-
-				destroyTexturesSwitch.Set(cfg.antilag.textures)
-				table.insert(K.refresh,function()
-					ui.registry:Set(destroyTexturesSwitch.id,cfg.antilag.textures)
-				end)
-
-				antiLagFolder.AddSwitch("Disable 3D Rendering", function(n)
-					RunService:Set3dRenderingEnabled(not n)
-
-					if n then
-						local n = Instance.new("Frame")
-						n.Size = UDim2.new(1, 0, 1, 0)
-						n.BackgroundColor3 = Color3.new(0, 0, 0)
-						n.BorderSizePixel = 0
-						n.ZIndex = 0
-						n.Parent = ScreenGui
-					else
-						local n = ScreenGui:FindFirstChild("Frame")
-
-						if n then
-							n:Destroy()
-						end
-					end
-				end, "antilag", "norender")
-
-				antiLagFolder.AddSwitch("Hide Other Players", function(n)
-					if n and not connections:Get("antilagplayers") then
-						for n, n in game.Players:GetPlayers() do
-							if n ~= localPlayer then
-								n.Character:Destroy()
-							end
-						end
-
-						connections:Add("antilagplayers", game.Players.PlayerAdded:Connect(function(n)
-							if n ~= localPlayer then
-								threadCount += 1
-
-								connections:Add(threadCount, n.CharacterAdded:Connect(function(n)
-									n:Destroy()
-								end))
-							end
-						end))
-					end
-				end, "antilag", "players")
-
-				antiLagFolder.AddSwitch("Hide BSS UI", function(n)
-					localPlayer.PlayerGui.ScreenGui.Enabled = not n
-				end, "antilag", "bssui")
-
-				antiLagFolder.AddSwitch("Anti Lag", function(enabled)
-					if not (not enabled or connections:Get("antilag")) then
-						settings().Rendering.QualityLevel = "Level01"
-						workspace.Terrain.WaterWaveSize = 0
-						workspace.Terrain.WaterWaveSpeed = 0
-						workspace.Terrain.WaterReflectance = 0
-						workspace.Terrain.WaterTransparency = 0
-						Lighting.GlobalShadows = false
-						Lighting.FogEnd = math.huge
-						Lighting.FogStart = math.huge
-						Lighting.Brightness = 0
-
-						connections:Add("antilag", Lighting.Changed:Connect(function()
-							Lighting.GlobalShadows = false
-							Lighting.FogEnd = math.huge
-							Lighting.FogStart = math.huge
-							Lighting.Brightness = 0
-						end))
-
-						gameApi:Event("PlayerSettingsEvent", "PollenPopUps", false)
-					end
-				end, "antilag", "main")
-
-				antiLagFolder.AddButton("Enable Recommended", function()
-					for key, switchApi in pairs(antiLagSwitches) do
-						if key ~= "norender" and key ~= "players" then
-							switchApi.Set(true)
-						end
-					end
-					ui.Notify("Anti Lag", "Recommended settings enabled")
-				end, 180)
 				antiLagFolder.Toggle(true, true)
 				detectedFolder.AddLabel("Use this at your own risk")
 				local now2 = nil
@@ -73662,6 +73877,44 @@ Are you sure you want to enable it?]])
 				end, "detected", "rares", { Multiple = true })
 
 				detectedFolder.Toggle(true, true)
+				local Diagnostics = debug_.AddFolder("Diagnostics")
+				-- BEGIN SERVICE DEBUG
+				Diagnostics.AddButton("Scheduler Report", function()
+					local state = ui.services.snapshot()
+					local q = state.queue
+					if not q then ui.Notify("Scheduler", state.state) return end
+					local counts, m = q.log.counts, q.metrics
+					local issue = "No errors or timeouts in recent events"
+					local events = q.log.events
+					for i = #events, 1, -1 do
+						local event = events[i]
+						if event.outcome == "Failed" or event.outcome == "Timeout" then
+							issue = string.format("%s · %s · %.1fs\n%s", event.name, event.outcome, event.at,
+								string.sub(event.detail or "Deadline reached",1,240))
+							break
+						end
+					end
+					ui.ShowScheduler({
+						{"Local services",string.format("%s #%d · %d resources · %d registered\n%d OK · %d failed · %d timeout · %d cancelled · %d skipped",
+							state.state,state.run,state.live,#q.active,counts.Completed,counts.Failed,counts.Timeout,counts.Cancelled,counts.Skipped)},
+						{"Budget",string.format("Peak %d · %d merged · %d rejected (%s)\n%.2f ms total · %.1f ms max wait\n%d time stops · %d step stops · %d overruns",
+							m.peak,m.coalesced,m.rejected,m.lastRejection or "none",m.duration*1000,m.maxWait*1000,m.timeStops,m.stepStops,m.overruns)},
+						{"Recovery",string.format("%d restored · %d retries · %d exhausted · %d timer stops\nLast exhausted · %s",
+							state.recovered,m.retries,m.exhausted,m.timerStops,m.lastExhausted or "none")},
+						{"Last issue",issue},
+					})
+				end)
+				Diagnostics.AddButton("Restart Local Services", function()
+					local ok, reason = ui.services.restart()
+					ui.Notify("Scheduler", ok and "Local services restarted" or reason)
+				end)
+				-- END SERVICE DEBUG
+				Diagnostics.AddButton("Profile Status", function()
+					ui.editors.profileHistory(ui, false)
+				end)
+				Diagnostics.AddButton("Profile Error History", function()
+					ui.editors.profileHistory(ui, true)
+				end)
 K.text = {
 	["Amount To Plant"] = function() return cfg.sprouts.amount or "" end,
 	["Enter craft quantity"] = function() return cfg.autoBlender.count end,

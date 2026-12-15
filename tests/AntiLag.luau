@@ -1,0 +1,310 @@
+-- Fake signals and hierarchies. Exercise the embedded UI callbacks and KartaCore scheduler.
+local connections = 0
+local function signal()
+	local callbacks = {}
+	return {
+		Connect=function(self, fn)
+			assert(not self.fail, "injected connection failure")
+			self.last = fn
+			callbacks[fn] = true
+			connections += 1
+			return {Disconnect=function()
+				assert(callbacks[fn])
+				callbacks[fn] = nil
+				connections -= 1
+			end}
+		end,
+		fire=function(_, ...)
+			for fn in pairs(table.clone(callbacks)) do fn(...) end
+		end,
+	}
+end
+local function add(parent, obj)
+	obj.Parent = parent
+	table.insert(parent.children, obj)
+	parent.ChildAdded:fire(obj)
+	while parent do
+		parent.DescendantAdded:fire(obj)
+		parent = parent.Parent
+	end
+	return obj
+end
+local function remove(obj)
+	local parent = obj.Parent
+	table.remove(parent.children, table.find(parent.children, obj))
+	obj.Parent = nil
+	parent.ChildRemoved:fire(obj)
+	while parent do
+		parent.DescendantRemoving:fire(obj)
+		parent = parent.Parent
+	end
+end
+local methods = {}
+function methods:GetChildren() return table.clone(self.children) end
+function methods:FindFirstChild(name)
+	for _, child in ipairs(self.children) do if child.Name == name then return child end end
+end
+function methods:IsDescendantOf(root)
+	local p = self.Parent
+	while p do
+		if p == root then return true end
+		p = p.Parent
+	end
+	return false
+end
+function methods:IsA(name)
+	return name == self.ClassName or (name == "BasePart" and (self.ClassName=="MeshPart" or self.ClassName=="Part"))
+		or (name=="Decal" and self.ClassName=="Texture")
+end
+local mt = {__index=methods}
+local function node(name, parent, class)
+	local n = setmetatable({Name=name, ClassName=class or "Folder", children={}, Material="Grass", CastShadow=true,
+		Reflectance=0.25, LocalTransparencyModifier=0, Enabled=true, Texture="asset://123"}, mt)
+	if not class or class=="Part" then
+		n.ChildAdded, n.ChildRemoved = signal(), signal()
+		n.DescendantAdded, n.DescendantRemoving = signal(), signal()
+	end
+	if parent then add(parent,n) end
+	return n
+end
+local workspace = node("Workspace")
+local light = {Changed=signal(), FogStart=5, FogEnd=100, GlobalShadows=true, Brightness=3}
+local water = node("Terrain",workspace)
+water.WaterWaveSize, water.WaterWaveSpeed, water.WaterReflectance, water.WaterTransparency = 1,2,0.5,0.8
+local quality = {QualityLevel=7}
+local me = node("Me")
+local gui = node("PlayerGui",me)
+local bss = node("ScreenGui",gui,"ScreenGui")
+local other = {UserId=7, CharacterAdded=signal(), CharacterRemoving=signal()}
+local players = {PlayerAdded=signal(), PlayerRemoving=signal(), GetPlayers=function() return {me,other} end}
+local foreign = {alive=true}
+local frames, rendering, failRender = 0,true,false
+local function frame()
+	frames += 1
+	return {Destroy=function() frames -= 1 end}
+end
+local function render(on)
+	rendering = on
+	if failRender and not on then error("injected rendering failure") end
+end
+local cfg = {antilag={stations=true, textures=true}}
+local K, entries, buttons, label = {refresh={}}, {}, {}, {}
+local antiLagFolder = {
+	AddLabel=function() return label end,
+	AddSwitch=function(_, cb, src, k)
+		assert(src=="antilag")
+		local api = {}
+		api.Sync = function() api.value = cfg.antilag[k] end
+		api.Set = function(v)
+			cfg.antilag[k] = v
+			api.Sync()
+			cb(v)
+		end
+		entries[k] = api
+		if cfg.antilag[k] then cb(true) end
+		return api
+	end,
+	AddButton=function(name, fn) buttons[name]=fn end,
+}
+local heartbeat = signal()
+local services = newLocalServices(heartbeat, function() end)
+local noop = function() end
+local game, localPlayer, Lighting, ScreenGui = {Players=players}, me, light, foreign
+local task, Enum = {defer=function(f) f() end}, {Material={Plastic="Plastic"},QualityLevel={Level01=1}}
+local settings = function() return {Rendering=quality} end
+local Instance, UDim2, Color3 = {new=frame}, {fromScale=noop}, {new=noop}
+local RunService = {Set3dRenderingEnabled=function(_, v) render(v) end}
+local ui, saveConfig, warn = {Notify=noop}, noop, noop
+local actual, c = AntiLagController
+AntiLagController = function(...)
+	c = actual(...)
+	return c
+end
+-- BIND VISUALS
+local function tick() heartbeat:fire(1/60) end
+local function drain()
+	for _ = 1, 2000 do
+		if not c.snapshot().busy then return end
+		tick()
+	end
+	error("did not drain")
+end
+local function toggle(k,v) entries[k].Set(v) end
+local function reset()
+	table.clear(cfg.antilag)
+	K.refresh[1]()
+	drain()
+	assert(c.snapshot().saved==0 and connections==1, label.Text)
+end
+assert(services.start())
+assert(c.snapshot().waiting==2)
+local stations = node("Stations",workspace)
+local mark = node("Mark",stations,"Part")
+local map = node("Map",workspace)
+local mesh = node("Mesh",map,"MeshPart")
+local decal = node("Wall",map,"Texture")
+local protected = node("Toys",map)
+local toy = node("Mesh",protected,"MeshPart")
+local barrier = node("Barrier",map,"Part")
+barrier.CollisionGroup = "BoostBallBarrier"
+drain()
+assert(mark.LocalTransparencyModifier==1 and not mesh.CastShadow and mesh.Material=="Grass" and decal.LocalTransparencyModifier==1)
+assert(toy.CastShadow and barrier.CastShadow)
+reset()
+assert(mark.LocalTransparencyModifier==0 and mesh.Material=="Grass" and mesh.Reflectance==0.25)
+local bees = node("Bees",workspace)
+local particles = node("Particles",workspace)
+local puff = node("PuffshroomSpores",particles,"ParticleEmitter")
+local emitter = node("Dust",particles,"ParticleEmitter")
+local tokens = node("Collectibles",workspace)
+local honey = node("Honey",tokens,"Part")
+node("FrontDecal",honey,"Decal").Texture="rbxassetid://1472135114"
+local plain = node("Other",tokens,"Part")
+local avatar = node("OtherPlayer",workspace)
+local body = node("Head",avatar,"Part")
+local targets = {
+	bees=node("Bee",bees,"Part"), flowers=node("F",node("Flowers",workspace),"Part"),
+	balloons=node("Ball",node("FieldBalloons",node("Balloons",workspace)),"Part"),
+	dupedtokens=node("D",node("DupedTokens",node("Camera",workspace)),"Part"),
+	blooms=node("B",node("PoppablePlants",node("Happenings",workspace)),"Part"),
+	precise=node("Crosshair",particles,"Part"), stations=mark, tokens=plain, players=body,
+}
+toggle("players",true)
+other.Character=avatar
+other.CharacterAdded:fire(avatar)
+drain()
+assert(body.LocalTransparencyModifier==1)
+reset()
+for k in pairs(entries) do
+	toggle(k,true)
+	drain()
+	local live = connections
+	toggle(k,true)
+	drain()
+	assert(connections==live and c.snapshot().errors==0,k)
+	if targets[k] then assert(targets[k].LocalTransparencyModifier==1,k) end
+	if k=="main" then
+		assert(not light.GlobalShadows and water.WaterWaveSize==0 and quality.QualityLevel==1)
+		light.Brightness=2
+		light.Changed:fire("TimeOfDay")
+		assert(light.Brightness==2)
+		light.Changed:fire("Brightness")
+		assert(light.Brightness==0)
+	elseif k=="particles" then assert(not emitter.Enabled and puff.Enabled)
+	elseif k=="bssui" then assert(not bss.Enabled)
+	elseif k=="norender" then assert(not rendering and frames==1)
+	elseif k=="textures" then assert(not mesh.CastShadow) end
+	toggle(k,false)
+	drain()
+	if targets[k] then assert(targets[k].LocalTransparencyModifier==0,k) end
+	assert(light.Brightness==3 and light.GlobalShadows and quality.QualityLevel==7 and water.WaterWaveSize==1)
+	assert(bss.Enabled and rendering and foreign.alive and frames==0 and emitter.Enabled)
+	assert(connections==1 and c.snapshot().saved==0,k)
+end
+toggle("tokens",true)
+toggle("honeytokens",true)
+drain()
+assert(honey.LocalTransparencyModifier==1 and plain.LocalTransparencyModifier==0)
+reset()
+for _=1,100 do
+	toggle("main",true)
+	toggle("main",false)
+	toggle("bees",true)
+	toggle("bees",false)
+	toggle("bees",true)
+	drain()
+	local bee = node("Late",bees,"Part")
+	drain()
+	assert(bee.LocalTransparencyModifier==1)
+	remove(bee)
+	assert(bee.LocalTransparencyModifier==0)
+	toggle("bees",false)
+	drain()
+	light.Changed.last("Brightness")
+	bees.DescendantAdded.last(bee)
+	assert(light.Brightness==3 and connections==1 and not c.snapshot().busy)
+end
+light.Changed.fail=true
+toggle("main",true)
+assert(not entries.main.value and light.Brightness==3 and quality.QualityLevel==7)
+light.Changed.fail=false
+failRender=true
+toggle("norender",true)
+assert(not entries.norender.value and frames==0 and rendering)
+failRender=false
+bees.DescendantRemoving.fail=true
+toggle("bees",true)
+assert(not entries.bees.value and connections==1)
+bees.DescendantRemoving.fail=false
+remove(bees)
+toggle("bees",true)
+add(workspace, bees)
+drain()
+assert(targets.bees.LocalTransparencyModifier==1)
+remove(bees)
+drain()
+assert(targets.bees.LocalTransparencyModifier==0)
+add(workspace, bees)
+drain()
+assert(targets.bees.LocalTransparencyModifier==1)
+reset()
+local recommended = buttons["Enable Recommended"]
+recommended()
+drain()
+local live = connections
+recommended()
+assert(not c.snapshot().busy and connections==live and not cfg.antilag.decorations)
+assert(services.restart())
+drain()
+assert(connections==live and not emitter.Enabled)
+reset()
+print("Visual controls, presets, rollback, stale callbacks, 100 cycles OK")
+
+local batch = {}
+for i=1,10000 do batch[i]=node("M",map,"MeshPart") end
+-- Same synthetic tree for both passes. Original ignores MeshPart, so mix in regular parts.
+for i=1,5000 do batch[i].ClassName="Part" end
+do
+	local world = {GetDescendants=function() return table.clone(batch) end}
+	local function old(workspace)
+		-- BASELINE LOOP
+	end
+	local start = os.clock()
+	old(world)
+	local elapsed = (os.clock()-start)*1000
+	if batch[1].Material=="Plastic" then
+		assert(batch[5001].Material=="Grass")
+		print(string.format("baseline synthetic 10k single pass %.3f ms, 5000 changed",elapsed))
+		for _, obj in ipairs(batch) do obj.Material="Grass" obj.Reflectance=0.25 end
+	end
+end
+local function run()
+	local before = c.snapshot()
+	local t, mem = os.clock(), gcinfo()
+	toggle("textures",true)
+	drain()
+	local m = c.snapshot()
+	print(string.format("10k mixed apply %.3f ms, visits %d, peak %.3f ms, resources %d, heap delta %.1f KiB, steps %d",
+		(os.clock()-t)*1000,m.visited-before.visited,m.peak*1000,m.live,gcinfo()-mem,m.steps-before.steps))
+	for _, obj in ipairs(batch) do assert(not obj.CastShadow and obj.Material=="Grass") end
+	reset()
+end
+run()
+toggle("textures",true)
+tick()
+assert(c.snapshot().busy)
+toggle("textures",false)
+toggle("textures",true)
+tick()
+toggle("textures",false)
+drain()
+for _, n in ipairs(batch) do assert(n.CastShadow and n.Material=="Grass") end
+toggle("norender",true)
+toggle("main",true)
+toggle("textures",true)
+tick()
+assert(c.snapshot().busy)
+assert(services.destroy())
+for _, n in ipairs(batch) do assert(n.CastShadow and n.Material=="Grass") end
+assert(rendering and frames==0 and connections==0 and c.snapshot().saved==0 and light.Brightness==3)
+print("Interrupted batch, destroy, zero residual resources OK")
