@@ -11621,11 +11621,20 @@ end
 			blooms={"Happenings","PoppablePlants"}, puffs={"Happenings","Puffshrooms"},
 			stations={"Stations"}, particles={"Particles"}, flames={"PlayerFlames"}, dupes={"Camera","DupedTokens"},
 		}
-		local groups = {Bubble="bubbles", AreaRing="marks", Crosshair="precise", ["Guiding Star"]="stars"}
+		function tracked.clearDisk(item)
+			for _, name in ipairs({"showers","showerClock","meteors","crabcoconuts","combococonuts","coconuts"}) do
+				if tracked[name] then tracked[name][item] = nil end
+			end
+		end
+		local groups = {DustBunnyInstance="fuzzbombs",Triangle="triangulate",PetalPart="petals",Bubble="bubbles", AreaRing="marks", Crosshair="precise", ["Guiding Star"]="stars"}
 		local function release(key)
 			local old = slots[key]
 			slots[key] = nil
 			if old then
+				if old.disks then
+					for item in pairs(old.disks) do tracked.clearDisk(item) end
+					table.clear(old.disks)
+				end
 				local ok, why = old.feed.destroy()
 				if not ok then warn(key, why) end
 			end
@@ -11648,7 +11657,7 @@ end
 			if slot and slot.root ~= root then release(key) slot = nil end
 			if not root then return empty end
 			if not slot then
-				slot = {root=root, serial=0, order={}, born={}}
+				slot = {root=root, disks=key == "particles" and {} or nil, serial=0, order={}, born={}}
 				local function accept(item)
 					if key == "particles" and not groups[item.Name] then return false end
 					if not slot.order[item] then
@@ -11667,14 +11676,15 @@ end
 						bind("add",root.ChildAdded,function(item)
 							if slots[key] ~= slot or item.Parent ~= root then return end
 							if accept(item) then emit(item,true)
-							elseif key == "particles" then tracked.otherParticleAdded(item) end
+							elseif key == "particles" then tracked.otherParticleAdded(item,slot) end
 						end)
 						bind("remove",root.ChildRemoved,function(item)
 							if slots[key] ~= slot or item.Parent == root then return end
 							if slot.order[item] then
 								slot.order[item], slot.born[item], skipped[item] = nil, nil, nil
+								slot.previous,slot.views,slot.view = nil,nil,nil
 								emit(item,false)
-							elseif key == "particles" then tracked.otherParticleRemoved(item) end
+							elseif key == "particles" then tracked.otherParticleRemoved(item,slot) end
 						end)
 						if root.AncestryChanged then
 							bind("root",root.AncestryChanged,function()
@@ -11687,7 +11697,12 @@ end
 				end,function()
 					local list = {}
 					for _, item in ipairs(root:GetChildren()) do
-						if item.Parent == root and accept(item) then table.insert(list,item) end
+						if item.Parent ~= root then continue end
+						if accept(item) then table.insert(list,item)
+						elseif slot.disks and item.Name == "WarningDisk" and item.Size.X < 10 then
+							slot.disks[item] = {}
+							tracked.showers[item],tracked.showerClock[item] = os.time(),os.clock()
+						end
 					end
 					return list
 				end)
@@ -11708,7 +11723,7 @@ end
 			local members, slot = tracked.world("particles")
 			if not slot then return empty end
 			if members ~= slot.previous then
-				local views = {marks={},bubbles={},precise={},stars={}}
+				local views = {fuzzbombs={},triangulate={},petals={},marks={},bubbles={},precise={},stars={}}
 				for item in pairs(members) do
 					local name = groups[item.Name]
 					if name then views[name][item] = true end
@@ -12280,19 +12295,25 @@ end
 		TeleportService:Teleport(game.PlaceId, localPlayer)
 	end))
 
-	function tracked.otherParticleAdded(n)
+	-- BEGIN PARTICLE EVENTS
+	function tracked.otherParticleAdded(n, owner)
 		local L = n.Name
 
 		if L == "WarningDisk" then
-			local appeared=os.clock()
-			if cfg.autofarm.farmmeteorshowers and RunService.Heartbeat:Wait() and n.BrickColor.Name == "Royal purple" then
-				tracked.meteors[n] = true
+			local ticket = {}
+			owner.disks[n] = ticket
+			local function live()
+				return tracked and owner.disks[n] == ticket and n.Parent == owner.root
 			end
-
-			if n.Size.X < 10 and cfg.autofarm.farmshowers then
-				tracked.showers[n] = os.time()
-				tracked.showerClock[n] = appeared
-			elseif n.Size.X > 38 then
+			if n.Size.X < 10 then
+				tracked.showers[n],tracked.showerClock[n] = os.time(),os.clock()
+			end
+			if cfg.autofarm.farmmeteorshowers then
+				RunService.Heartbeat:Wait()
+				if not live() then return end
+				if n.BrickColor.Name == "Royal purple" then tracked.meteors[n] = true end
+			end
+			if n.Size.X > 38 then
 				tracked.crabcoconuts[n] = os.time()
 
 				if state.coconuts then
@@ -12306,7 +12327,7 @@ end
 					local P
 
 					P = n.ChildAdded:Connect(function(l)
-						if l.Name == "GuiAttach" then
+						if live() and l.Name == "GuiAttach" then
 							tracked.coconuts[n] = nil
 							tracked.combococonuts[n] = true
 							P:Disconnect()
@@ -12322,12 +12343,8 @@ end
 			elseif n.Size.X == 10 and cfg.combat.killvicious then
 				tracked.avoid[n] = 8
 			end
-		elseif L == "DustBunnyInstance" and cfg.autofarm.farmfuzzbombs then
-			tracked.fuzzbombs[n] = true
 		elseif L == "Grenade" and (cfg.combat.killcommando or cfg.combat.commandohelp) then
 			tracked.grenades[n] = true
-		elseif L == "Triangle" and cfg.autofarm.farmtriangulate then
-			tracked.triangulate[n] = true
 		elseif L == "Spinner" and cfg.stickbug.enabled then
 			if n:FindFirstChild("Part") then
 				tracked.avoid[n.Part] = 20
@@ -12353,38 +12370,24 @@ end
 			tracked.stickbugtext[n] = true
 		elseif (L == "Gust" or L == "TornadoInstance") and cfg.combat.killwindy then
 			tracked.avoid[n] = 22
-		elseif L == "PetalPart" and (cfg.autofarm.farmpetals or cfg.autoquest.blooms) then
-			tracked.petals[n] = true
 		end
 	end
-	function tracked.otherParticleRemoved(n)
+	function tracked.otherParticleRemoved(n, owner)
 		local H = n.Name
 
 		if H == "WarningDisk" then
-			if n.BrickColor.Name == "Royal purple" then
-				tracked.meteors[n] = nil
-			end
-
-			if n.Size.X < 10 then
-				tracked.showers[n] = nil
-			elseif n.Size.X > 38 then
-				tracked.crabcoconuts[n] = nil
-			elseif n.Size.X > 20 and n.Size.X < 40 then
-				tracked.combococonuts[n] = nil
-				tracked.coconuts[n] = nil
-			elseif n.Size.X == 10 then
+			local ticket = owner.disks[n]
+			owner.disks[n] = nil
+			tracked.clearDisk(n)
+			if ticket and n.Size.X == 10 then
 				task.wait(2)
 
-				if tracked then
+				if tracked and not owner.disks[n] and not n.Parent then
 					tracked.avoid[n] = nil
 				end
 			end
-		elseif H == "DustBunnyInstance" then
-			tracked.fuzzbombs[n] = nil
 		elseif H == "Grenade" then
 			tracked.grenades[n] = nil
-		elseif H == "Triangle" then
-			tracked.triangulate[n] = nil
 		elseif H == "Spinner" then
 			tracked.avoid[n.Part] = nil
 		elseif H == "StickBugTotem" then
@@ -12393,10 +12396,9 @@ end
 			tracked.stickbugtext[n] = nil
 		elseif H == "Gust" or H == "TornadoInstance" then
 			tracked.avoid[n] = nil
-		elseif H == "PetalPart" then
-			tracked.petals[n] = nil
 		end
 	end
+	-- END PARTICLE EVENTS
 	tracked.world("particles")
 	connections:Add("particleSource", workspace.ChildAdded:Connect(function(child)
 		if tracked and child.Name == "Particles" and child.Parent == workspace then tracked.world("particles") end
@@ -51549,17 +51551,18 @@ do
 		}
 -- BEGIN FARM PRECISION
 		function state.canUsePreciseMark(opts, autofarm, precision)
-			if opts.precisionPrep or not autofarm.farmprecisemark or not precision or precision.Text.Text ~= "x10" then
+			if opts.precisionPrep or not autofarm.farmprecisemark or not precision or not precision.Text or not precision.Percent or precision.Text.Text ~= "x10" then
 				return false
 			end
-			-- Keep the legacy half-bar threshold in RBC. Farming's default is 30/60.
+			-- 60 is the UI normalization scale, not a measured buff duration.
+			-- RBC keeps the legacy half-bar comparison.
 			local minimum = (opts.rbc or opts.rbcPrep) and 30 or math.clamp(tonumber(autofarm.precisemin) or 30, 0, 60)
 			return precision.Percent.Size.Y.Scale * 60 > minimum
 		end
 -- END FARM PRECISION
 		-- BEGIN TOKEN INDEX
 		do
-			local buckets, reverse, outside = {}, {}, {}
+			local buckets, reverse, outside, empty = {}, {}, {}, table.freeze({})
 			local epoch, zones, tickId, expires = nil,nil,0,0
 			local function unlink(item, entry)
 				local bucket = buckets[entry.key]
@@ -51569,12 +51572,32 @@ do
 			end
 			local function update(item,pos)
 				local entry = reverse[item]
-				if entry then unlink(item,entry) end
 				local key = getFieldAt(pos) or outside
-				entry = {position=pos,key=key}
-				reverse[item] = entry
+				if entry then
+					entry.position = pos
+					if entry.key == key then return end
+					local previous = buckets[entry.key]
+					previous[item] = nil
+					if not next(previous) then buckets[entry.key] = nil end
+					entry.key = key
+				else
+					entry = {position=pos,key=key}
+					reverse[item] = entry
+				end
 				buckets[key] = buckets[key] or {}
 				buckets[key][item] = entry
+			end
+			local function reconcile(set)
+				for item in pairs(set) do
+					local entry = reverse[item]
+					local pos = item.Position
+					if not entry or entry.position ~= pos then
+						local ok, why = pcall(update,item,pos)
+						if not ok then state.tokenError = tostring(why) continue end
+						entry = reverse[item]
+					end
+					entry.seen = tickId
+				end
 			end
 			function tracked.fieldTokens(field, ignore)
 				tracked.syncTokens()
@@ -51585,22 +51608,12 @@ do
 					epoch,zones,expires = state.farmEpoch,workspace.FlowerZones,now+2
 				end
 				tickId += 1
-				for _, set in ipairs({tracked.tokenlink,tracked.tokens}) do
-					for item in pairs(set) do
-						local entry = reverse[item]
-						local pos = item.Position
-						if not entry or entry.position ~= pos then
-							local ok, why = pcall(update,item,pos)
-							if not ok then state.tokenError = tostring(why) continue end
-							entry = reverse[item]
-						end
-						entry.seen = tickId
-					end
-				end
+				reconcile(tracked.tokenlink)
+				reconcile(tracked.tokens)
 				for item, entry in pairs(reverse) do
 					if entry.seen ~= tickId then unlink(item,entry) end
 				end
-				return buckets[ignore and outside or field or outside] or {}
+				return buckets[ignore and outside or field or outside] or empty
 			end
 		end
 		-- END TOKEN INDEX
@@ -51660,7 +51673,7 @@ do
 				local objects
 				if group == "Cloud" then objects = tracked.world("clouds")
 				elseif group == "Bubble" then objects = tracked.particles("bubbles")
-				elseif group == "Fuzz" then objects = tracked.fuzzbombs
+				elseif group == "Fuzz" then objects = tracked.particles("fuzzbombs")
 				else objects = tracked.leaves end
 				local best, distance
 				for key, value in pairs(objects) do
@@ -51701,7 +51714,7 @@ do
 				if best then return "Flame",best.item end
 			end
 			local function triangle(opts)
-				for item in pairs(tracked.triangulate) do
+				for item in pairs(tracked.particles("triangulate")) do
 					if allowed(opts,item.Position,true) then return "Triangulate" end
 				end
 			end
@@ -51818,106 +51831,50 @@ do
 			end
 		end
 		-- END FARM ENGINE
-		pickTarget = function(opts)
-			if not opts.stepOwned then
-				opts = table.clone(opts)
-				if opts.avoid then opts.avoid = table.clone(opts.avoid) end
-			end
-			opts.dupeViews = nil
-			if opts.rbc or opts.showerPrep then
-				local token = state.rbc.PriorityToken(opts)
-				if token then return "Token",token end
-				if opts.showerPrep then return end
-			end
-			local bestTarget = nil
-			local flameOverride = nil
-			local autofarm = cfg.autofarm
-
-			if autofarm.autoxflame and state.passivesgrid and not (opts.rbc or opts.nowait or opts.avoid or opts.petals
-				or opts.dupedtokens or opts.ignorefield or opts.range or opts.origin) then
-				for _, child in ipairs(state.passivesgrid:GetChildren()) do
-					local bg = child:FindFirstChild("BG")
-					local icon = bg and bg:FindFirstChild("Icon")
-					if icon and icon.Image == "rbxassetid://2594637519" and icon.ImageTransparency == 0 then
-						local label = bg:FindFirstChild("Text")
-						local count = label and tonumber(label.Text:match("%d+"))
-						if count and count >= 18 then
-							opts.origin,opts.range = position,count >= 22 and 30 or 40
-							flameOverride = true
-						end
-						break
-					end
-				end
+		-- BEGIN FARM SPECIAL
+		do
+			local function eligible(opts,pos)
+				local field = getFieldAt(pos)
+				if opts.ignorefield then
+					if field then return false end
+				elseif field ~= currentField then return false end
+				return not opts.avoid or not isPathClear(pos,opts.avoid)
 			end
 
-
-			if not (not flameOverride and not opts.loot) then
-				if not opts.combo then
-					return state.commonTarget(opts)
-				end
-
-				local comboamount = autofarm.comboamount
-				local comboamount2 = tracked.comboamount
-
-				if not (comboamount == 0 or not comboamount2) then
-					local time = comboamount2.time
-
-					if not (os.clock() - time > 30 or comboamount2.amount < comboamount) then
-						return state.commonTarget(opts)
-					end
-				end
-
-				for k in pairs(tracked.combococonuts) do
-					local comboDistance
-
-					if opts.ignorefield then
-						if not getFieldAt(k.Position) then
-							if not (not opts.avoid or not isPathClear(k.Position, opts.avoid)) then
-								continue
-							end
-							comboDistance = distanceTo(k.Position, true)
-							if not (not bestTarget or comboDistance < bestTarget.d) then
-								continue
-							end
-							bestTarget = { d = comboDistance, v = k }
-							continue
+			local function combo(opts)
+				local limit, counter = cfg.autofarm.comboamount, tracked.comboamount
+				if limit ~= 0 and counter and os.clock()-counter.time <= 30 and counter.amount >= limit then return end
+				local best, distance, points
+				for item in pairs(tracked.combococonuts) do
+					if not eligible(opts,item.Position) then continue end
+					local score = 1
+					if limit ~= 0 then
+						if item.Name == true then score = item.Points or 1
+						else
+							local attach = item:FindFirstChild("GuiAttach")
+							local gui = attach and attach:FindFirstChild("Gui")
+							local label = gui and gui:FindFirstChild("TextLabel")
+							if not label then continue end
+							score = tonumber(label.Text:match("%d+")) or 1
 						end
 					end
-
-					if not opts.ignorefield and getFieldAt(k.Position) == currentField then
-						if not opts.avoid or not isPathClear(k.Position, opts.avoid) then
-							comboDistance = distanceTo(k.Position, true)
-
-							if not bestTarget or comboDistance < bestTarget.d then
-								bestTarget = { d = comboDistance, v = k }
-							end
-						end
-					end
+					local d = distanceTo(item.Position,true)
+					if not best or d < distance then best,distance,points = item,d,score end
 				end
-
-				if not bestTarget then
-					return state.commonTarget(opts)
+				if best then
+					if limit ~= 0 then tracked.comboamount = {time=os.clock(),amount=points} end
+					return "Combo Coconut",best
 				end
-
-				local comboCoconut = bestTarget.v
-
-				if comboamount ~= 0 then
-					tracked.comboamount = {
-						time = os.clock(),
-						amount = comboCoconut.Name == true and comboCoconut.Points or tonumber(string.match(comboCoconut.GuiAttach.Gui.TextLabel.Text, "%d+")) or 1,
-					}
-				end
-
-				return "Combo Coconut", comboCoconut
 			end
 
-			local preciseCount = 0
-			local bestPrecise = nil
-			local scorchingStarAura = autofarm.autoscorchingstar and buffs["Scorching Star Aura"]
-			local standInPrecise = not opts.precisionPrep and cfg.convert.standInPrecise and localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100 >= cfg.convert.standInPreciseAt
-			local precision, preciseMarkActive, preciseMarkCount, name, isPurpleMark, preciseKind, preciseDistance, precise2Kind, ownGroup, otherMark, sameGroupMark, precise2Distance, showerWalkTime, start, showerArrival, showerScore, start2, target3, now, start3, target2, now2, start4, petalDistance, target, now3, start5, duped, match, icon2, dupedDistance, coconutWalkTime, start6, coconutArrival, coconutScore, start7, bestBloom, Stem, bloomDistance
-
-			if not autofarm.farmcombococonuts then
+			local function precise(opts)
+				local autofarm = cfg.autofarm
+				local preciseCount = 0
+				local bestPrecise = nil
+				local scorchingStarAura = autofarm.autoscorchingstar and buffs["Scorching Star Aura"]
+				local standInPrecise = not opts.precisionPrep and cfg.convert.standInPrecise and localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100 >= cfg.convert.standInPreciseAt
+				local precision, preciseMarkActive, preciseMarkCount, name, isPurpleMark, preciseKind, preciseDistance
+				local precise2Kind, ownGroup, otherMark, sameGroupMark, precise2Distance
 				if opts.precisionPrep or not (not standInPrecise and not autofarm.farmprecise and not autofarm.farmprecisemark) then
 					precision = buffs.Precision
 					preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)
@@ -52016,48 +51973,39 @@ do
 						end
 					end
 				end
+				if bestPrecise and (bestPrecise.name == "Precise" or preciseCount > 2) then
+					return bestPrecise.name,bestPrecise.v
+				end
+			end
 
-				if not opts.nowait and autofarm.farmshowers and not (opts.rbc and cfg.detected.fastshowertween) then
-					if not cfg.detected.fastshowertween then
-						for k, shower in pairs(tracked.showers) do
-							showerWalkTime = distanceTo(k.Position, true) / getHumanoid().WalkSpeed
-							start = k.Name == true and k.Start or shower
-							showerArrival = os.time() + showerWalkTime
-
-							if showerArrival < start + 1.9 then
-								showerScore = start + showerWalkTime + (start + 1.9 - showerArrival)
-
-								if (not bestTarget or showerScore < bestTarget.score) and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
-									bestTarget = { v = k, score = showerScore }
-								end
-							end
-						end
+			local function showers(opts)
+				if opts.nowait or not cfg.autofarm.farmshowers then return end
+				local fast = cfg.detected.fastshowertween
+				if opts.rbc and fast then return end
+				local best, score
+				local now = os.clock()
+				for item, start in pairs(tracked.showers) do
+					if item.Name ~= true and not item.Parent then continue end
+					local stamp = tracked.showerClock[item]
+					local age = stamp and now-stamp or os.time()-(item.Name == true and item.Start or start)
+					local value
+					if fast then
+						value = item.Name == true and item.Start or item.Transparency
 					else
-						for k in pairs(tracked.showers) do
-							start2 = k.Name == true and k.Start or k.Transparency
-
-							if (not bestTarget or start2 < bestTarget.t) and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
-								bestTarget = { t = start2, v = k }
-							end
-						end
+						local travel = distanceTo(item.Position,true)/math.max(1,getHumanoid().WalkSpeed)
+						if travel+age >= 1.9 then continue end
+						value = -age
 					end
-
-					if bestTarget then
-						return "Shower", bestTarget.v
-					end
+					if (not best or value < score) and eligible(opts,item.Position) then best,score=item,value end
 				end
+				if best then return "Shower",best end
+			end
 
-				if not (not bestPrecise or not (bestPrecise.name == "Precise" or not not (preciseCount > 2))) then
-					return bestPrecise.name, bestPrecise.v
-				end
-
-				if autofarm.farmdupedtokens or opts.dupedtokensquest then
-					local kind,item = state.dupeTarget(opts,false)
-					if kind then return kind,item end
-				end
-
+			local function petals(opts)
+				local autofarm,bestTarget,petalDistance = cfg.autofarm
 				if not (not autofarm.farmblooms and not autofarm.farmpetals and not opts.petals) then
-					for k in pairs(tracked.petals) do
+					for k in pairs(tracked.particles("petals")) do
+						if tracked.cooling(k) then continue end
 						if not touchedMarks[k] then
 							if (not opts.ignorefield or getFieldAt(k.Position)) and (k.Name ~= true or k.ZoneName ~= currentFieldName) then
 								if k.Name == true or not (not opts.ignorefield and getFieldAt(k.Position) == currentField) then
@@ -52079,12 +52027,9 @@ do
 						return "Petal", bestTarget.v
 					end
 				end
-
-				if autofarm.farmdupedtokens or opts.dupedtokensquest then
-					local kind,item = state.dupeTarget(opts,true)
-					if kind then return kind,item end
-				end
-
+			end
+			local function puppy(opts)
+				local autofarm = cfg.autofarm
 				if not (not autofarm.farmpuppyball or not (not buffs.ReindeerFetch or buffs.ReindeerFetch.Text.Text ~= "x10" or buffs.ReindeerFetch.Percent.Size.Y.Scale < 0.5)) then
 					for k in pairs(tracked.puppyball) do
 						if not touchedMarks[k] and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
@@ -52092,7 +52037,9 @@ do
 						end
 					end
 				end
-
+			end
+			local function coconuts(opts)
+				local autofarm,bestTarget,coconutWalkTime,start6,coconutArrival,coconutScore = cfg.autofarm
 				if not opts.nowait and autofarm.farmcoconuts or not (not cfg.convert.coconut or not (cfg.convert.coconutAt <= localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100)) then
 										for k, coconut in pairs(tracked.coconuts) do
 						coconutWalkTime = distanceTo(k.Position, true) / math.max(getHumanoid().WalkSpeed, 1)
@@ -52111,510 +52058,96 @@ do
 						return "Coconut", bestTarget.v
 					end
 				end
-
-				if not opts.blooms or not (not opts.origin and not opts.range and (not autofarm.autoscorchingstar or not buffs["Scorching Star Aura"])) then
-					return state.commonTarget(opts)
-				end
-
-				bestBloom = nil
-
-				for k in pairs(tracked.world("blooms")) do
-					Stem = k:FindFirstChild("Stem")
-
-					if not (not Stem or (not opts.ignorefield or getFieldAt(Stem.Position)) and not (not opts.ignorefield and getFieldAt(Stem.Position) == currentField) or not (not opts.avoid or not isPathClear(Stem.Position, opts.avoid))) then
-						bloomDistance = distanceTo(Stem.Position, true)
-
-						if not bestBloom or bloomDistance < bestBloom.d then
-							bestBloom = { d = bloomDistance, v = Stem }
-						end
+			end
+			local function bloom(opts)
+				if not opts.blooms or opts.origin or opts.range or (cfg.autofarm.autoscorchingstar and buffs["Scorching Star Aura"]) then return end
+				local best, distance
+				for plant in pairs(tracked.world("blooms")) do
+					local stem = plant:FindFirstChild("Stem")
+					if stem and eligible(opts,stem.Position) then
+						local d = distanceTo(stem.Position,true)
+						if not best or d < distance then best,distance = stem,d end
 					end
 				end
-
-				if not bestBloom then
-					return state.commonTarget(opts)
+				if best then opts.origin,opts.range = best.Position,25 end
+			end
+			local function decide(name,fn,opts)
+				state.checkFarmPass()
+				local ok,kind,item = pcall(fn,opts)
+				state.checkFarmPass()
+				if not ok then
+					if kind == "return" then error(kind,0) end
+					state.targetFailure = name.." · "..tostring(kind)
+					return
 				end
-
-				opts.origin = bestBloom.v.Position
-				opts.range = 25
-
+				return kind,item
+			end
+			function state.specialTarget(opts,short)
+				local kind,item
+				if (short and opts.combo) or (not short and cfg.autofarm.farmcombococonuts) then
+					kind,item = decide("Combo",combo,opts)
+					if kind then return kind,item end
+				end
+				if not short then
+					-- Precision populates avoidance first. A reachable shower wins dispatch.
+					local mark,target = decide("Precision",precise,opts)
+					kind,item = decide("Shower",showers,opts)
+					if kind then return kind,item end
+					if mark then return mark,target end
+					local dupes = cfg.autofarm.farmdupedtokens or opts.dupedtokensquest
+					if dupes then
+						kind,item = state.dupeTarget(opts,false)
+						if kind then return kind,item end
+					end
+					kind,item = decide("Petal",petals,opts)
+					if kind then return kind,item end
+					if dupes then
+						kind,item = state.dupeTarget(opts,true)
+						if kind then return kind,item end
+					end
+					kind,item = decide("Puppy",puppy,opts)
+					if kind then return kind,item end
+					kind,item = decide("Coconut",coconuts,opts)
+					if kind then return kind,item end
+					decide("Bloom",bloom,opts)
+				end
 				return state.commonTarget(opts)
 			end
+		end
+		-- END FARM SPECIAL
+		pickTarget = function(opts)
+			if not opts.stepOwned then
+				opts = table.clone(opts)
+				if opts.avoid then opts.avoid = table.clone(opts.avoid) end
+			end
+			opts.dupeViews = nil
+			if opts.rbc or opts.showerPrep then
+				local token = state.rbc.PriorityToken(opts)
+				if token then return "Token",token end
+				if opts.showerPrep then return end
+			end
+			local flameOverride = nil
+			local autofarm = cfg.autofarm
 
-			local comboamount = autofarm.comboamount
-			local comboamount2 = tracked.comboamount
-
-			if comboamount ~= 0 then
-				if comboamount2 then
-					local time = comboamount2.time
-
-					if not (os.clock() - time > 30 or comboamount2.amount < comboamount) then
-						if opts.precisionPrep or not (not standInPrecise and not autofarm.farmprecise and not autofarm.farmprecisemark) then
-							precision = buffs.Precision
-							preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)
-							preciseMarkCount = 0
-
-							if scorchingStarAura then
-								for k in pairs(tracked.precisionStations()) do
-									preciseMarkCount += 1
-								end
-
-								if preciseMarkCount < 3 then
-									scorchingStarAura = false
-								end
-							end
-
-							if not state.precise then
-								for k in pairs(tracked.particles("precise")) do
-									if tracked.cooling(k) then continue end
-									preciseCount += 1
-									name = k.BrickColor.Name
-
-									if not (name == "Flint" or touchedMarks[k]) then
-										isPurpleMark = name == "Alder"
-										preciseKind = standInPrecise and "Precise Convert" or isPurpleMark and preciseMarkActive and not scorchingStarAura and "Precise Purple" or (not preciseMarkActive or scorchingStarAura) and "Precise"
-
-										if (not preciseKind or preciseKind == "Precise") and not isPurpleMark and not (not preciseMarkActive or scorchingStarAura) then
-											if not opts.avoid then
-												opts.avoid = {}
-											end
-
-											opts.avoid[k] = 7
-										end
-
-										if preciseKind then
-											if not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
-												preciseDistance = distanceTo(k.Position, true)
-
-												if not bestPrecise or preciseDistance < bestPrecise.d then
-													bestPrecise = { name = preciseKind, d = preciseDistance, v = k }
-												end
-											end
-										end
-									end
-								end
-							else
-								for k, preciseMark in pairs(tracked.precise2) do
-									preciseCount += 1
-
-									if not preciseMark.Touched and not touchedMarks[preciseMark] then
-										precise2Kind = standInPrecise and "Precise2Convert" or preciseMark.Mark and preciseMarkActive and not scorchingStarAura and "Precise2Purple" or (not preciseMarkActive or scorchingStarAura) and "Precise2"
-
-										if precise2Kind ~= "Precise2Convert" then
-											ownGroup = tracked.precisegroup[k]
-
-											for k2, groupValue in pairs(tracked.precisegroup) do
-												if ownGroup ~= groupValue then
-													if not (not preciseMarkActive or scorchingStarAura) then
-														otherMark = tracked.precise2[k2]
-
-														if not (not otherMark or not (not otherMark.Mark and not otherMark.Touched and not touchedMarks[otherMark])) then
-															if not opts.avoid then
-																opts.avoid = {}
-															end
-
-															opts.avoid[otherMark] = 7
-														end
-													end
-												else
-													sameGroupMark = tracked.precise2[k2]
-
-													if not (not sameGroupMark or not (not sameGroupMark.Mark and sameGroupMark.Touched)) then
-														precise2Kind = "Precise2All"
-													end
-												end
-											end
-										end
-
-										if (not precise2Kind or precise2Kind == "Precise2") and not preciseMark.Mark and not (not preciseMarkActive or scorchingStarAura) then
-											if not opts.avoid then
-												opts.avoid = {}
-											end
-
-											opts.avoid[preciseMark] = 7
-										end
-
-										if precise2Kind then
-											if not ((not opts.ignorefield or getFieldAt(preciseMark.Position)) and not (not opts.ignorefield and getFieldAt(preciseMark.Position) == currentField) or not (not opts.avoid or not isPathClear(preciseMark.Position, opts.avoid))) then
-												precise2Distance = distanceTo(preciseMark.Position, true)
-
-												if not bestPrecise or precise2Distance < bestPrecise.d then
-													bestPrecise = { name = precise2Kind, d = precise2Distance, v = preciseMark }
-												end
-											end
-										end
-									end
-								end
-							end
+			if autofarm.autoxflame and state.passivesgrid and not (opts.rbc or opts.nowait or opts.avoid or opts.petals
+				or opts.dupedtokens or opts.ignorefield or opts.range or opts.origin) then
+				for _, child in ipairs(state.passivesgrid:GetChildren()) do
+					local bg = child:FindFirstChild("BG")
+					local icon = bg and bg:FindFirstChild("Icon")
+					if icon and icon.Image == "rbxassetid://2594637519" and icon.ImageTransparency == 0 then
+						local label = bg:FindFirstChild("Text")
+						local count = label and tonumber(label.Text:match("%d+"))
+						if count and count >= 18 then
+							opts.origin,opts.range = position,count >= 22 and 30 or 40
+							flameOverride = true
 						end
-
-						if not opts.nowait and autofarm.farmshowers and not (opts.rbc and cfg.detected.fastshowertween) then
-							if not cfg.detected.fastshowertween then
-								for k, shower in pairs(tracked.showers) do
-									showerWalkTime = distanceTo(k.Position, true) / getHumanoid().WalkSpeed
-									start = k.Name == true and k.Start or shower
-									showerArrival = os.time() + showerWalkTime
-
-									if showerArrival < start + 1.9 then
-										showerScore = start + showerWalkTime + (start + 1.9 - showerArrival)
-
-										if (not bestTarget or showerScore < bestTarget.score) and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
-											bestTarget = { v = k, score = showerScore }
-										end
-									end
-								end
-							else
-								for k in pairs(tracked.showers) do
-									start2 = k.Name == true and k.Start or k.Transparency
-
-									if (not bestTarget or start2 < bestTarget.t) and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
-										bestTarget = { t = start2, v = k }
-									end
-								end
-							end
-
-							if bestTarget then
-								return "Shower", bestTarget.v
-							end
-						end
-
-						if not (not bestPrecise or not (bestPrecise.name == "Precise" or not not (preciseCount > 2))) then
-							return bestPrecise.name, bestPrecise.v
-						end
-
-						if autofarm.farmdupedtokens or opts.dupedtokensquest then
-							local kind,item = state.dupeTarget(opts,false)
-							if kind then return kind,item end
-						end
-
-						if not (not autofarm.farmblooms and not autofarm.farmpetals and not opts.petals) then
-							for k in pairs(tracked.petals) do
-								if not touchedMarks[k] then
-									if (not opts.ignorefield or getFieldAt(k.Position)) and (k.Name ~= true or k.ZoneName ~= currentFieldName) then
-										if k.Name == true or not (not opts.ignorefield and getFieldAt(k.Position) == currentField) then
-											continue
-										end
-									end
-
-									if not opts.avoid or not isPathClear(k.Position, opts.avoid) then
-										petalDistance = distanceTo(k.Position, true)
-
-										if not bestTarget or petalDistance < bestTarget.d then
-											bestTarget = { d = petalDistance, v = k }
-										end
-									end
-								end
-							end
-
-							if bestTarget then
-								return "Petal", bestTarget.v
-							end
-						end
-
-						if autofarm.farmdupedtokens or opts.dupedtokensquest then
-							local kind,item = state.dupeTarget(opts,true)
-							if kind then return kind,item end
-						end
-
-						if not (not autofarm.farmpuppyball or not (not buffs.ReindeerFetch or buffs.ReindeerFetch.Text.Text ~= "x10" or buffs.ReindeerFetch.Percent.Size.Y.Scale < 0.5)) then
-							for k in pairs(tracked.puppyball) do
-								if not touchedMarks[k] and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
-									return "Puppy Ball", k
-								end
-							end
-						end
-
-						if not opts.nowait and autofarm.farmcoconuts or not (not cfg.convert.coconut or not (cfg.convert.coconutAt <= localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100)) then
-														for k, coconut in pairs(tracked.coconuts) do
-								coconutWalkTime = distanceTo(k.Position, true) / math.max(getHumanoid().WalkSpeed, 1)
-								start6 = k.Name == true and (k.End or (k.Start + 2.4)) or (os.clock() + math.max(0, coconut + 2.4 - os.time()))
-								coconutArrival = os.clock() + coconutWalkTime
-								-- Start approaching earlier so more tracked coconuts are reached before they disappear.
-								if coconutArrival >= start6 - 0.20 then
-									coconutScore = math.abs(coconutArrival - start6)
-									if (not bestTarget or coconutScore < bestTarget.score) and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
-										bestTarget = { v = k, score = coconutScore }
-									end
-								end
-							end
-
-							if bestTarget then
-								return "Coconut", bestTarget.v
-							end
-						end
-
-						if not opts.blooms or not (not opts.origin and not opts.range and (not autofarm.autoscorchingstar or not buffs["Scorching Star Aura"])) then
-							return state.commonTarget(opts)
-						end
-
-						bestBloom = nil
-
-						for k in pairs(tracked.world("blooms")) do
-							Stem = k:FindFirstChild("Stem")
-
-							if not (not Stem or (not opts.ignorefield or getFieldAt(Stem.Position)) and not (not opts.ignorefield and getFieldAt(Stem.Position) == currentField) or not (not opts.avoid or not isPathClear(Stem.Position, opts.avoid))) then
-								bloomDistance = distanceTo(Stem.Position, true)
-
-								if not bestBloom or bloomDistance < bestBloom.d then
-									bestBloom = { d = bloomDistance, v = Stem }
-								end
-							end
-						end
-
-						if not bestBloom then
-							return state.commonTarget(opts)
-						end
-
-						opts.origin = bestBloom.v.Position
-						opts.range = 25
-
-						return state.commonTarget(opts)
+						break
 					end
 				end
 			end
 
-			for k in pairs(tracked.combococonuts) do
-				if not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
-					local distance = distanceTo(k.Position, true)
 
-					if not bestTarget or distance < bestTarget.d then
-						bestTarget = { d = distance, v = k }
-					end
-				end
-			end
-
-			if bestTarget then
-				local comboCoconut = bestTarget.v
-
-				if comboamount ~= 0 then
-					tracked.comboamount = {
-						time = os.clock(),
-						amount = comboCoconut.Name == true and comboCoconut.Points or tonumber(string.match(comboCoconut.GuiAttach.Gui.TextLabel.Text, "%d+")) or 1,
-					}
-				end
-
-				return "Combo Coconut", comboCoconut
-			end
-
-			if opts.precisionPrep or not (not standInPrecise and not autofarm.farmprecise and not autofarm.farmprecisemark) then
-				precision = buffs.Precision
-				preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)
-				preciseMarkCount = 0
-
-				if scorchingStarAura then
-					for k in pairs(tracked.precisionStations()) do
-						preciseMarkCount += 1
-					end
-
-					if preciseMarkCount < 3 then
-						scorchingStarAura = false
-					end
-				end
-
-				if not state.precise then
-					for k in pairs(tracked.particles("precise")) do
-						if tracked.cooling(k) then continue end
-						preciseCount += 1
-						name = k.BrickColor.Name
-
-						if not (name == "Flint" or touchedMarks[k]) then
-							isPurpleMark = name == "Alder"
-							preciseKind = standInPrecise and "Precise Convert" or isPurpleMark and preciseMarkActive and not scorchingStarAura and "Precise Purple" or (not preciseMarkActive or scorchingStarAura) and "Precise"
-
-							if (not preciseKind or preciseKind == "Precise") and not isPurpleMark and not (not preciseMarkActive or scorchingStarAura) then
-								if not opts.avoid then
-									opts.avoid = {}
-								end
-
-								opts.avoid[k] = 7
-							end
-
-							if preciseKind then
-								if not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
-									preciseDistance = distanceTo(k.Position, true)
-
-									if not bestPrecise or preciseDistance < bestPrecise.d then
-										bestPrecise = { name = preciseKind, d = preciseDistance, v = k }
-									end
-								end
-							end
-						end
-					end
-				else
-					for k, preciseMark in pairs(tracked.precise2) do
-						preciseCount += 1
-
-						if not preciseMark.Touched and not touchedMarks[preciseMark] then
-							precise2Kind = standInPrecise and "Precise2Convert" or preciseMark.Mark and preciseMarkActive and not scorchingStarAura and "Precise2Purple" or (not preciseMarkActive or scorchingStarAura) and "Precise2"
-
-							if precise2Kind ~= "Precise2Convert" then
-								ownGroup = tracked.precisegroup[k]
-
-								for k2, groupValue in pairs(tracked.precisegroup) do
-									if ownGroup ~= groupValue then
-										if not (not preciseMarkActive or scorchingStarAura) then
-											otherMark = tracked.precise2[k2]
-
-											if not (not otherMark or not (not otherMark.Mark and not otherMark.Touched and not touchedMarks[otherMark])) then
-												if not opts.avoid then
-													opts.avoid = {}
-												end
-
-												opts.avoid[otherMark] = 7
-											end
-										end
-									else
-										sameGroupMark = tracked.precise2[k2]
-
-										if not (not sameGroupMark or not (not sameGroupMark.Mark and sameGroupMark.Touched)) then
-											precise2Kind = "Precise2All"
-										end
-									end
-								end
-							end
-
-							if (not precise2Kind or precise2Kind == "Precise2") and not preciseMark.Mark and not (not preciseMarkActive or scorchingStarAura) then
-								if not opts.avoid then
-									opts.avoid = {}
-								end
-
-								opts.avoid[preciseMark] = 7
-							end
-
-							if precise2Kind then
-								if not ((not opts.ignorefield or getFieldAt(preciseMark.Position)) and not (not opts.ignorefield and getFieldAt(preciseMark.Position) == currentField) or not (not opts.avoid or not isPathClear(preciseMark.Position, opts.avoid))) then
-									precise2Distance = distanceTo(preciseMark.Position, true)
-
-									if not bestPrecise or precise2Distance < bestPrecise.d then
-										bestPrecise = { name = precise2Kind, d = precise2Distance, v = preciseMark }
-									end
-								end
-							end
-						end
-					end
-				end
-			end
-
-			if not opts.nowait and autofarm.farmshowers and not (opts.rbc and cfg.detected.fastshowertween) then
-				if not cfg.detected.fastshowertween then
-					for k, shower in pairs(tracked.showers) do
-						showerWalkTime = distanceTo(k.Position, true) / getHumanoid().WalkSpeed
-						start = k.Name == true and k.Start or shower
-						showerArrival = os.time() + showerWalkTime
-
-						if showerArrival < start + 1.9 then
-							showerScore = start + showerWalkTime + (start + 1.9 - showerArrival)
-
-							if (not bestTarget or showerScore < bestTarget.score) and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
-								bestTarget = { v = k, score = showerScore }
-							end
-						end
-					end
-				else
-					for k in pairs(tracked.showers) do
-						start2 = k.Name == true and k.Start or k.Transparency
-
-						if (not bestTarget or start2 < bestTarget.t) and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
-							bestTarget = { t = start2, v = k }
-						end
-					end
-				end
-
-				if bestTarget then
-					return "Shower", bestTarget.v
-				end
-			end
-
-			if not (not bestPrecise or not (bestPrecise.name == "Precise" or not not (preciseCount > 2))) then
-				return bestPrecise.name, bestPrecise.v
-			end
-
-			if autofarm.farmdupedtokens or opts.dupedtokensquest then
-				local kind,item = state.dupeTarget(opts,false)
-				if kind then return kind,item end
-			end
-
-			if not (not autofarm.farmblooms and not autofarm.farmpetals and not opts.petals) then
-				for k in pairs(tracked.petals) do
-					if not touchedMarks[k] then
-						if (not opts.ignorefield or getFieldAt(k.Position)) and (k.Name ~= true or k.ZoneName ~= currentFieldName) then
-							if k.Name == true or not (not opts.ignorefield and getFieldAt(k.Position) == currentField) then
-								continue
-							end
-						end
-
-						if not opts.avoid or not isPathClear(k.Position, opts.avoid) then
-							petalDistance = distanceTo(k.Position, true)
-
-							if not bestTarget or petalDistance < bestTarget.d then
-								bestTarget = { d = petalDistance, v = k }
-							end
-						end
-					end
-				end
-
-				if bestTarget then
-					return "Petal", bestTarget.v
-				end
-			end
-
-			if autofarm.farmdupedtokens or opts.dupedtokensquest then
-				local kind,item = state.dupeTarget(opts,true)
-				if kind then return kind,item end
-			end
-
-			if not (not autofarm.farmpuppyball or not (not buffs.ReindeerFetch or buffs.ReindeerFetch.Text.Text ~= "x10" or buffs.ReindeerFetch.Percent.Size.Y.Scale < 0.5)) then
-				for k in pairs(tracked.puppyball) do
-					if not touchedMarks[k] and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
-						return "Puppy Ball", k
-					end
-				end
-			end
-
-			if not opts.nowait and autofarm.farmcoconuts or not (not cfg.convert.coconut or not (cfg.convert.coconutAt <= localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100)) then
-								for k, coconut in pairs(tracked.coconuts) do
-					coconutWalkTime = distanceTo(k.Position, true) / math.max(getHumanoid().WalkSpeed, 1)
-					start6 = k.Name == true and (k.End or (k.Start + 2.4)) or (os.clock() + math.max(0, coconut + 2.4 - os.time()))
-					coconutArrival = os.clock() + coconutWalkTime
-					-- Start approaching earlier so more tracked coconuts are reached before they disappear.
-					if coconutArrival >= start6 - 0.20 then
-						coconutScore = math.abs(coconutArrival - start6)
-						if (not bestTarget or coconutScore < bestTarget.score) and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
-							bestTarget = { v = k, score = coconutScore }
-						end
-					end
-				end
-
-				if bestTarget then
-					return "Coconut", bestTarget.v
-				end
-			end
-
-			if not opts.blooms or not (not opts.origin and not opts.range and (not autofarm.autoscorchingstar or not buffs["Scorching Star Aura"])) then
-				return state.commonTarget(opts)
-			end
-
-			bestBloom = nil
-
-			for k in pairs(tracked.world("blooms")) do
-				Stem = k:FindFirstChild("Stem")
-
-				if not (not Stem or (not opts.ignorefield or getFieldAt(Stem.Position)) and not (not opts.ignorefield and getFieldAt(Stem.Position) == currentField) or not (not opts.avoid or not isPathClear(Stem.Position, opts.avoid))) then
-					bloomDistance = distanceTo(Stem.Position, true)
-
-					if not bestBloom or bloomDistance < bestBloom.d then
-						bestBloom = { d = bloomDistance, v = Stem }
-					end
-				end
-			end
-
-			if not bestBloom then
-				return state.commonTarget(opts)
-			end
-
-			opts.origin = bestBloom.v.Position
-			opts.range = 25
-
-			return state.commonTarget(opts)
+			return state.specialTarget(opts,flameOverride or opts.loot)
 		end
 
 		collectObject = function(object, trackedKey, reachDistance, longTimeout, keepMoving, useTween, cloudMode, hasId, interruptForStar)
@@ -52669,7 +52202,7 @@ do
 				task.delay(3, function()
 					touchedMarks[object] = nil
 				end)
-			elseif (trackedKey == "precise" or trackedKey == "bubbles") and object.Name ~= true then
+			elseif (trackedKey == "precise" or trackedKey == "bubbles" or trackedKey == "fuzzbombs" or trackedKey == "petals") and object.Name ~= true then
 				tracked.deferTarget(object)
 			elseif trackedKey ~= "flames" then
 				tracked[trackedKey][object.Name == true and hasId and object.ID or object] = nil
@@ -53147,7 +52680,7 @@ do
 				task.wait(0.2)
 				triangulating = nil
 
-				for k in pairs(tracked.triangulate) do
+				for k in pairs(tracked.particles("triangulate")) do
 					triangulating = true
 				end
 			end

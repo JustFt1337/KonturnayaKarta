@@ -1,0 +1,45 @@
+		do
+			local buckets, reverse, outside = {}, {}, {}
+			local epoch, zones, tickId, expires = nil,nil,0,0
+			local function unlink(item, entry)
+				local bucket = buckets[entry.key]
+				bucket[item] = nil
+				if not next(bucket) then buckets[entry.key] = nil end
+				reverse[item] = nil
+			end
+			local function update(item,pos)
+				local entry = reverse[item]
+				if entry then unlink(item,entry) end
+				local key = getFieldAt(pos) or outside
+				entry = {position=pos,key=key}
+				reverse[item] = entry
+				buckets[key] = buckets[key] or {}
+				buckets[key][item] = entry
+			end
+			function tracked.fieldTokens(field, ignore)
+				tracked.syncTokens()
+				local now = os.clock()
+				if epoch ~= state.farmEpoch or zones ~= workspace.FlowerZones or now >= expires then
+					table.clear(buckets)
+					table.clear(reverse)
+					epoch,zones,expires = state.farmEpoch,workspace.FlowerZones,now+2
+				end
+				tickId += 1
+				for _, set in ipairs({tracked.tokenlink,tracked.tokens}) do
+					for item in pairs(set) do
+						local entry = reverse[item]
+						local pos = item.Position
+						if not entry or entry.position ~= pos then
+							local ok, why = pcall(update,item,pos)
+							if not ok then state.tokenError = tostring(why) continue end
+							entry = reverse[item]
+						end
+						entry.seen = tickId
+					end
+				end
+				for item, entry in pairs(reverse) do
+					if entry.seen ~= tickId then unlink(item,entry) end
+				end
+				return buckets[ignore and outside or field or outside] or {}
+			end
+		end
