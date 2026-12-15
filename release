@@ -68341,7 +68341,7 @@ do
 				return
 			end
 			updateAvailableFields()
-			local patternFolder, faceFolder, Puffshrooms, followFolder, Badges
+			local patternFolder, faceFolder, Puffshrooms, followFolder, Badges, ServerHop
 
 			do
 				local farming = controls.farming
@@ -68356,6 +68356,7 @@ do
 				Puffshrooms = farming.AddFolder("Puffshrooms", true)
 				followFolder = farming.AddFolder("Follow Player", true)
 				Badges = farming.AddFolder("Badges", true)
+				ServerHop = farming.AddFolder("Server Hop", true)
 
 				controls.Field = Farming.AddDropdown("Field", availableFields, true, function(n, l)
 					if l ~= n and threads:Get("Autofarm") then
@@ -68850,7 +68851,6 @@ which bees and get all 3 targets if
 			Badges.AddDropdown("Priority", { "Highest Level", "Lowest Level", "Lowest Pollen Needed" }, nil, nil, "autofarm", "badgep")
 
 			do
-				local ServerHop = farming.AddFolder("Server Hop", true)
 				local enableServerHop
 				local function refreshHopWatchers()
 					if state.serverHop then state.serverHop:refreshWatchers() end
