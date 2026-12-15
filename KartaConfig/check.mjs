@@ -93,6 +93,31 @@ local k,c,s,save = boot(42)
 local file="KK/configs/Preset 1.json"
 assert(s.config=="Preset 1" and files[file], k.status)
 for _,n in ipairs({"configs","accounts","cache","timers","backups"}) do assert(dirs["KK/"..n]) end
+do
+	local account="KK/accounts/812.json"
+	local backup="KK/backups/accounts_812.1.json"
+	local good=json({profile="Preset 1",extra="preserved"})
+	for _,bad in ipairs({"{","[1]",'{"profile":42}','{"key":true}'}) do
+		files[account]=bad
+		local session=boot(812)
+		assert(session.failed and files[account]==bad)
+		files[account]=good
+		assert(not pcall(session.bindAccount,nil) and files[account]==good)
+	end
+	files[account]=nil
+	files[backup]="{"
+	local blocked=boot(812)
+	assert(blocked.failed and not files[account] and files[backup]=="{")
+	files[backup]=good
+	local restored=boot(812)
+	assert(restored.account.extra=="preserved" and files[account]==good)
+	files[account]="{"
+	assert(not pcall(restored.bindAccount,nil) and files[account]=="{" and files[backup]==good)
+	files[account]=good
+	restored.bindAccount(nil)
+	assert(HttpService:JSONDecode(files[account]).extra=="preserved")
+	files[account],files[backup]=nil,nil
+end
 local function count(t)
 	local n=0
 	for key,v in pairs(t) do
