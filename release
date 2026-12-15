@@ -57761,7 +57761,7 @@ do
 				if not RunService.Heartbeat:Wait() then
 					break
 				end
-
+				if options.checkPuff then options.checkPuff() end
 				if not ((interval or 1.2) < os.clock() - now) then
 					if getHumanoid().Health == 0 then
 						error("return", 0)
@@ -61924,215 +61924,145 @@ do
 	end
 end
 
-local function findPuffshroom(v118, v119, v120)
-	if not v118 and not (not cfg.puffshrooms.maintain or not buffs.PuffBlessing or buffs.PuffBlessing.Text.Text ~= "x100" or not (buffs.PuffBlessing.Percent.Size.Y.Scale > 0.3)) then
-		return
-	end
-	local bestPuffshroom = nil
-
-	for k in pairs(tracked.puffshrooms) do
-		local PuffballTop = k:FindFirstChild("Puffball Top")
-		if not PuffballTop or not PuffballTop:FindFirstChild("Attachment") then
-			continue
-		end
-
-		if not PuffballTop.Attachment:FindFirstChild("Gui") then
-			continue
-		end
-
-		if not PuffballTop.Attachment.Gui:FindFirstChild("NameRow") then
-			continue
-		end
-		local remainingSeconds = 0
-
-		for _, child in pairs(PuffballTop.Attachment.Gui:GetChildren()) do
-			if not (child.Name ~= "BarRow" or not child:FindFirstChild("Bar")) then
-				local NumberLabel = child.Bar:FindFirstChild("NumberLabel")
-
-				if NumberLabel then
-					local text = NumberLabel.Text
-					local v123, colonCount = string.gsub(text, ":", "")
-
-					if colonCount > 0 or string.find(text, "s") then
-						local minutesPart = nil
-						local secondsPart
-
-						if colonCount ~= 1 then
-							secondsPart = string.match(text, "%d+")
-						else
-							minutesPart, secondsPart = string.match(text, "(%d+):(%d+)")
-						end
-
-						if minutesPart then
-							remainingSeconds += tonumber(minutesPart) * 60
-						end
-
-						if secondsPart then
-							remainingSeconds += tonumber(secondsPart)
-						end
-
-						break
-					end
+	-- BEGIN PUFF DECISION
+	local findPuffshroom
+	do
+		local rank = {Common=1, Rare=2, Epic=3, Legendary=4, Mythic=5}
+		local function seconds(gui)
+			for _, row in ipairs(gui:GetChildren()) do
+				local bar = row.Name == "BarRow" and row:FindFirstChild("Bar")
+				local label = bar and bar:FindFirstChild("NumberLabel")
+				if label then
+					local m,s = label.Text:match("(%d+):(%d%d)")
+					if m then return tonumber(m)*60 + tonumber(s) end
+					local n = label.Text:match("(%d+)%s*s")
+					if n then return tonumber(n) end
 				end
 			end
 		end
-
-		if not (cfg.puffshrooms.mintime < remainingSeconds) then
-			tracked.puffshrooms[k] = nil
-			continue
+		local function read(item, slot)
+			local stem = item:FindFirstChild("Puffball Stem")
+			local top = item:FindFirstChild("Puffball Top")
+			local attach = top and top:FindFirstChild("Attachment")
+			local gui = attach and attach:FindFirstChild("Gui")
+			local row = gui and gui:FindFirstChild("NameRow")
+			local label = row and row:FindFirstChild("TextLabel")
+			if not stem or not label or item.Parent ~= slot.root then return end
+			local level = tonumber(label.Text:match("Lvl%.?%s*(%d+)"))
+			local rarity = label.Text:match("(%a+)%s+Puffshroom") or "Common"
+			local remaining = seconds(gui)
+			if not level or not label.Text:find("Puffshroom") or not rank[rarity] or not remaining then return end
+			return {item=item, position=stem.Position, level=level, rarity=rarity, rank=rank[rarity],
+				remaining=remaining, order=slot.order[item], field=getFieldAt(stem.Position)}
 		end
-		local text = PuffballTop.Attachment.Gui.NameRow.TextLabel.Text
-		local puffRarity = string.match(text, "(%a*)%s+Puffshroom") or "Common"
-		local puffLevel = tonumber(string.match(text, "Lvl (%d+)")) or 1
+		local function better(a,b,high)
+			if not b then return true end
+			if a.rank ~= b.rank then return a.rank > b.rank end
+			if a.priority ~= b.priority then return a.priority end
+			if high and a.level ~= b.level then return a.level > b.level end
+			if a.distance ~= b.distance then return a.distance < b.distance end
+			return a.order < b.order
+		end
+		function tracked.puffEnabled(quest)
+			if quest then return cfg.autoquest.enabled and cfg.autoquest.puffshrooms end
+			return cfg.puffshrooms.enabled
+		end
+		findPuffshroom = function(quest, active)
+			if not tracked.puffEnabled(quest) then return end
+			local opts, blessing = cfg.puffshrooms, buffs.PuffBlessing
+			if not quest and opts.maintain and blessing and blessing.Text.Text == "x100"
+				and blessing.Percent.Size.Y.Scale > 0.3 then return end
+			local members, slot = tracked.world("puffs")
+			local best, current
+			for item in pairs(members) do
+				local ok, data = pcall(read,item,slot)
+				if not ok then state.puffError = tostring(data) continue end
+				if not data or not data.field or data.remaining <= 0 or (item ~= active and data.remaining < opts.mintime)
+					or data.level < opts.min or data.level > opts.max or data.rank < (rank[opts.rarity] or 1) then continue end
+				local name = data.field.Name
+				if not availableFields[name] or (opts.blacklistedfields and opts.blacklistedfields[name])
+					or (name == "Mountain Top Field" and tracked.mondo)
+					or (name == "Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab)) then continue end
+				data.priority = quest == name or (opts.priorityfields and opts.priorityfields[name]) or false
+				data.distance = distanceTo(data.position)
+				if item == active then current = data end
+				if better(data,best,opts.highlvlpriority) then best = data end
+			end
+			if current and current.rank == best.rank and current.priority == best.priority
+				and (not opts.highlvlpriority or current.level == best.level) then best = current end
+			if best then return best.item,best.rarity,best.level,best,slot end
+		end
+	end
+	-- END PUFF DECISION
 
-		if puffLevel <= cfg.puffshrooms.max and cfg.puffshrooms.min <= puffLevel and k:FindFirstChild("Puffball Stem") then
-			local field = getFieldAt(k["Puffball Stem"].Position)
-			if not field or not availableFields[field.Name] or not ((not cfg.puffshrooms.blacklistedfields or not cfg.puffshrooms.blacklistedfields[field.Name]) and (field.Name ~= "Mountain Top Field" or not tracked.mondo)) then
+	-- BEGIN PUFF RUN
+	local function farmPuffshroom(quest)
+		local epoch = state.farmEpoch
+		local puffshroom, puffRarity, puffLevel, data, session = findPuffshroom(quest)
+		if not puffshroom then return end
+		local position2, field = data.position, data.field
+		local function check()
+			if not tracked or not state or not cfg or epoch ~= state.farmEpoch or not tracked.puffEnabled(quest)
+				or select(2,tracked.world("puffs")) ~= session then error("return",0) end
+			state.checkFarmPass()
+		end
+		local function valid()
+			check()
+			if puffshroom.Parent ~= session.root then return false end
+			local item, _, _, latest = findPuffshroom(quest,puffshroom)
+			check()
+			if item ~= puffshroom or latest.field ~= field or latest.position ~= position2 then error("return",0) end
+			return true
+		end
+		check()
+		if (cfg.convert.convertHoney or cfg.convert.convertHiveBalloon) and shouldConvert(true) then
+			if shouldConvert() then convertHoney() end
+			error("return",0)
+		end
+		logger.log(puffRarity, "Puffshroom (lvl:", puffLevel .. "): Found in", field.Name)
+		setField(field.Name, "Puffshrooms")
+		local function approach()
+			if (cfg.convert.autoHoneyMask or cfg.combat.demonmask)
+				and (cfg.vars.movement == "Tween" or cfg.convert.defaultMask ~= "Demon Mask")
+				and not localPlayer.Character:FindFirstChild(cfg.convert.defaultMask) then
+				equipAccessory(cfg.convert.defaultMask)
+			end
+			if not valid() then return false end
+			if getFieldAt(getRootPart().Position) ~= field then goTo(position2,field.Name) end
+			return valid()
+		end
+		if not approach() then error("return",0) end
+		walkTo(position2,true,10)
+		if not valid() then error("return",0) end
+		if cfg.autofarm.autosprinkler and farmState.field ~= field.Name then
+			farmState:Place({position2})
+			check()
+			farmState.field = field.Name
+		end
+		local options = {loot=true,origin=position2,range=25,checkPuff=check}
+		local deadline = os.clock()+300
+		while os.clock() < deadline do
+			RunService.Heartbeat:Wait()
+			if not valid() then
+				local rare = data.rank > 2
+				farmFor(options, rare and 14 or 8, rare and 6 or 2)
+				break
+			end
+			if (cfg.convert.convertHoney or cfg.convert.convertHiveBalloon) and shouldConvert(true) then
+				if shouldConvert() then convertHoney() end
+				check()
 				continue
 			end
-
-			if not (not v120 and (cfg.puffshrooms.rarity == "Common" or not ((cfg.puffshrooms.rarity ~= "Rare" or puffRarity == "Common") and (cfg.puffshrooms.rarity ~= "Epic" or puffRarity == "Common" or puffRarity == "Rare")))) then
-				if not v120 or not (v119 ~= k and not ((v120 ~= "Common" or puffRarity == "Common") and (v120 ~= "Rare" or puffRarity == "Common" or puffRarity == "Rare") and (v120 ~= "Epic" or puffRarity == "Common" or puffRarity == "Rare" or puffRarity == "Epic") and (v120 ~= "Legendary" or puffRarity == "Common" or puffRarity == "Rare" or puffRarity == "Epic" or puffRarity == "Legendary"))) then
-					continue
-				end
-				return true
-			end
-
-			local distance = distanceTo(PuffballTop.Position)
-
-			if not bestPuffshroom then
-				bestPuffshroom = { d = distance, rarity = puffRarity, lvl = puffLevel, v = k }
-			elseif not (puffRarity ~= "Rare" or bestPuffshroom.rarity ~= "Common") then
-				bestPuffshroom = { d = distance, rarity = puffRarity, lvl = puffLevel, v = k }
-			elseif not (puffRarity ~= "Epic" or not (bestPuffshroom.rarity == "Common" or bestPuffshroom.rarity == "Rare")) then
-				bestPuffshroom = { d = distance, rarity = puffRarity, lvl = puffLevel, v = k }
-			elseif not (puffRarity ~= "Legendary" or not (bestPuffshroom.rarity == "Common" or bestPuffshroom.rarity == "Rare" or bestPuffshroom.rarity == "Epic")) then
-				bestPuffshroom = { d = distance, rarity = puffRarity, lvl = puffLevel, v = k }
-			elseif puffRarity ~= "Mythic" or not (bestPuffshroom.rarity == "Common" or bestPuffshroom.rarity == "Rare" or bestPuffshroom.rarity == "Epic" or bestPuffshroom.rarity == "Legendary") then
-				if puffRarity == bestPuffshroom.rarity then
-					local priorityfields = v118 == field.Name or cfg.puffshrooms.priorityfields and cfg.puffshrooms.priorityfields[field.Name]
-
-					if not ((not priorityfields or not (not bestPuffshroom.priofield or not cfg.puffshrooms.highlvlpriority and distance < bestPuffshroom.d or not (not cfg.puffshrooms.highlvlpriority or not (bestPuffshroom.lvl < puffLevel) and (puffLevel ~= bestPuffshroom.lvl or not (distance < bestPuffshroom.d))))) and not (not priorityfields and not bestPuffshroom.priofield and (not cfg.puffshrooms.highlvlpriority and distance < bestPuffshroom.d or not (not cfg.puffshrooms.highlvlpriority or not (bestPuffshroom.lvl < puffLevel) and (puffLevel ~= bestPuffshroom.lvl or not (distance < bestPuffshroom.d)))))) then
-						bestPuffshroom = { d = distance, rarity = puffRarity, lvl = puffLevel, v = k, priofield = priorityfields }
-					end
-				end
-			else
-				bestPuffshroom = { d = distance, rarity = puffRarity, lvl = puffLevel, v = k }
-			end
+			if getFieldAt(getRootPart().Position) ~= field and not approach() then break end
+			if cfg.combat.avoidmobs then getAggroMobs() end
+			if cfg.face.shiftlock then input:handleShiftLock(true) end
+			check()
+			reportStatus(3,nil,"Puffshroom")
+			farmStep(options)
 		end
+		error("return",0)
 	end
-
-	if not bestPuffshroom then
-		return
-	end
-	return bestPuffshroom.v, bestPuffshroom.rarity, bestPuffshroom.lvl
-end
-
-local farmPuffshroom
-
-farmPuffshroom = function(v119)
-	local puffshroom, puffRarity, puffLevel = findPuffshroom(v119)
-	if not puffshroom then
-		return
-	end
-	local position2 = puffshroom["Puffball Stem"].Position
-	local field = getFieldAt(position2)
-
-	if not field or not availableFields[field.Name] then
-		tracked.puffshrooms[puffshroom] = nil
-	else
-		if not (field.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) then
-			logger.log("Puffshroom: Cannot farm in Coconut Field: Coconut Crab is alive")
-			tracked.puffshrooms[puffshroom] = nil
-			error("return", 0)
-		end
-
-		if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
-			logger.log(puffRarity, "Puffshroom (lvl:", puffLevel .. "): Found in", field.Name)
-			setField(field.Name, "Puffshrooms")
-
-			if not (not cfg.convert.autoHoneyMask and not cfg.combat.demonmask or not (cfg.vars.movement == "Tween" or cfg.convert.defaultMask ~= "Demon Mask")) then
-				if not localPlayer.Character:FindFirstChild(cfg.convert.defaultMask) then
-					equipAccessory(cfg.convert.defaultMask)
-				end
-			end
-
-			if getFieldAt(getRootPart().Position) ~= field then
-				goTo(position2, field.Name)
-			end
-
-			walkTo(position2, true, 10)
-
-			if not (not cfg.autofarm.autosprinkler or farmState.field == field.Name) then
-				farmState:Place({ position2 })
-				farmState.field = field.Name
-			end
-
-			local farmOptions = { loot = true, origin = position2, range = 25 }
-			local now = os.clock()
-			local exitTo = nil
-
-			while true do
-				if not puffshroom.Parent or not (os.clock() - now < 300) then
-					exitTo = 1
-					break
-				else
-					if not RunService.Heartbeat:Wait() then
-						exitTo = 1
-						break
-					elseif not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
-						if not findPuffshroom(v119, puffshroom, puffRarity) then
-							if not (not cfg.convert.autoHoneyMask and not cfg.combat.demonmask or not (cfg.vars.movement == "Tween" or cfg.convert.defaultMask ~= "Demon Mask")) then
-								if not localPlayer.Character:FindFirstChild(cfg.convert.defaultMask) then
-									equipAccessory(cfg.convert.defaultMask)
-								end
-							end
-
-							if getFieldAt(getRootPart().Position) ~= field then
-								goTo(position2, field.Name)
-							end
-
-							if cfg.combat.avoidmobs then
-								getAggroMobs()
-							end
-
-							if cfg.face.shiftlock then
-								input:handleShiftLock(true)
-							end
-
-							reportStatus(3, nil, "Puffshroom")
-							farmStep(farmOptions)
-							continue
-						end
-					else
-						if shouldConvert() then
-							convertHoney()
-						end
-
-						continue
-					end
-
-					break
-				end
-			end
-
-			if exitTo ~= 1 then
-				farmPuffshroom(v119)
-				return
-			end
-
-			if os.clock() - now >= 300 then
-				tracked.puffshrooms[puffshroom] = nil
-			else
-				farmFor(farmOptions, puffRarity ~= "Common" and puffRarity ~= "Rare" and 14 or 8, puffRarity ~= "Common" and puffRarity ~= "Rare" and 6 or 2)
-			end
-		elseif shouldConvert() then
-			convertHoney()
-		end
-	end
-
-	error("return", 0)
-end
+	-- END PUFF RUN
 
 local function destroyTotems()
 	for k in pairs(tracked.totems) do
@@ -71693,31 +71623,16 @@ which bees and get all 3 targets if
 			faceFolder.AddDropdown("Face Method", { "Shift Lock", "BodyGyro" }, nil, nil, "face", "method")
 			faceFolder.AddDropdown("Shift Lock Direction", { "North", "East", "South", "West" }, nil, nil, "face", "sldirection")
 
-			Puffshrooms.AddSwitch("Farm Puffshrooms", function(n)
-				if n and not connections:Get("puffshrooms") then
-					connections:Add("puffshrooms", workspace.Happenings.Puffshrooms.ChildAdded:Connect(function(G)
-						tracked.puffshrooms[G] = true
-					end))
-
-					connections:Add("puffshrooms2", workspace.Happenings.Puffshrooms.ChildRemoved:Connect(function(G)
-						tracked.puffshrooms[G] = nil
-					end))
-
-					for G, G in ipairs(workspace.Happenings.Puffshrooms:GetChildren()) do
-						tracked.puffshrooms[G] = true
-					end
-				elseif not n then
-					connections:Cancel("puffshrooms")
-					connections:Cancel("puffshrooms2")
-				end
-			end, "puffshrooms", "enabled")
+	Puffshrooms.AddSwitch("Farm Puffshrooms", function(on)
+		tracked.world("puffs", on or (cfg.autoquest.enabled and cfg.autoquest.puffshrooms) or false)
+	end, "puffshrooms", "enabled")
 
 			Puffshrooms.AddSwitch("High Level Priority", nil, "puffshrooms", "highlvlpriority")
 			Puffshrooms.AddSwitch("Maintain 100x Blessing", nil, "puffshrooms", "maintain")
 			Puffshrooms.AddSlider("Minimum Level", nil, 1, 30, "puffshrooms", "min", { Left = true })
 			Puffshrooms.AddSlider("Maximum Level", nil, 1, 30, "puffshrooms", "max", { Left = true })
 			Puffshrooms.AddSlider("Minimum Time (seconds)", nil, 1, 60, "puffshrooms", "mintime", { Left = true })
-			Puffshrooms.AddDropdown("Minimum Rarity", { "Common", "Rare", "Epic" }, nil, nil, "puffshrooms", "rarity")
+			Puffshrooms.AddDropdown("Minimum Rarity", { "Common", "Rare", "Epic", "Legendary", "Mythic" }, nil, nil, "puffshrooms", "rarity")
 			Puffshrooms.AddDropdown("Allowed Fields", availableFields, true, nil, "puffshrooms", "blacklistedfields", { Field = true, Multiple = true, Blacklist = true })
 			Puffshrooms.AddDropdown("Priority Fields", availableFields, true, nil, "puffshrooms", "priorityfields", { Field = true, Multiple = true })
 			followFolder.AddLabel("This will not work if hide other players is enabled")
@@ -71944,7 +71859,9 @@ which bees and get all 3 targets if
 				end, "autoquest", "ants")
 
 				questSettingsFolder.AddSwitch("Farm Rage Tokens", nil, "autoquest", "ragetokens")
-				questSettingsFolder.AddSwitch("Farm Puffshrooms", nil, "autoquest", "puffshrooms")
+	questSettingsFolder.AddSwitch("Farm Puffshrooms", function(on)
+		tracked.world("puffs", cfg.puffshrooms.enabled or (on and cfg.autoquest.enabled) or false)
+	end, "autoquest", "puffshrooms")
 				questSettingsFolder.AddSwitch("Farm Blooms", nil, "autoquest", "blooms")
 
 				questSettingsFolder.AddSwitch("Do Duped Tokens", function(n)

@@ -407,3 +407,83 @@ assert(not pcall(farmState.Place, farmState, {point(6,A)}, "Basic"))
 assert(placed == 3)
 task.wait = wait
 print("Farming: occupied slots, identity and partial sprinkler layout passed")
+
+do
+	local buffs, logger = {}, {log=function() end}
+	local steps, loot = 0, 0
+	local function farmStep() steps += 1 end
+	local function farmFor(options) options.checkPuff() loot += 1 end
+	local function reportStatus() end
+	local walkTo = function() end
+	-- INSERT PUFF DECISION
+	-- INSERT PUFF RUN
+	local root = folder("Puffshrooms")
+	workspace.Happenings.Puffshrooms = root
+	local opts = {enabled=true, min=1,max=20,mintime=30,rarity="Common"}
+	cfg.puffshrooms, cfg.face = opts, {}
+	local x = put(root,folder("x"))
+	assert(not findPuffshroom() and tracked.world("puffs")[x])
+	local function fill(item, field, title)
+		local gui = folder("Gui")
+		local top = folder("Puffball Top")
+		item["Puffball Top"] = top
+		item["Puffball Stem"] = {Position=point(6,field)}
+		top.Attachment = folder("Attachment")
+		top.Attachment.Gui = gui
+		gui.NameRow = folder("NameRow")
+		gui.NameRow.TextLabel = {Text=title}
+		local row = folder("BarRow")
+		row.Bar = folder("Bar")
+		row.Bar.NumberLabel = {Text="0:30"}
+		gui.list = {row}
+		return row.Bar.NumberLabel, gui.NameRow.TextLabel
+	end
+	local timer, title = fill(x,A,"Lvl 3 Puffshroom")
+	assert(findPuffshroom() == x)
+	timer.Text = "29s"
+	assert(not findPuffshroom() and findPuffshroom(nil,x) == x)
+	timer.Text = "1:03"
+	local y = put(root,folder("y"))
+	fill(y,B,"Lvl 7 Puffshroom")
+	assert(findPuffshroom() == x)
+	opts.highlvlpriority = true
+	assert(findPuffshroom() == y)
+	opts.priorityfields = {A=true}
+	assert(findPuffshroom() == x)
+	local ranks = {"Common","Rare","Epic","Legendary","Mythic"}
+	for i, r in ipairs(ranks) do
+		title.Text = "Lvl 3 "..r.." Puffshroom"
+		for j, threshold in ipairs(ranks) do
+			opts.rarity = threshold
+			assert((findPuffshroom() == x) == (i >= j))
+		end
+	end
+	opts.blacklistedfields = {A=true}
+	assert(not findPuffshroom() and tracked.world("puffs")[x])
+	opts.blacklistedfields = nil
+	opts.enabled, cfg.autoquest.enabled, cfg.autoquest.puffshrooms = false,true,true
+	assert(not findPuffshroom() and findPuffshroom("A") == x)
+	opts.enabled, af.autosprinkler = true,false
+	body.Position = point(6,A)
+	local function stopDuringWait(fn)
+		local co = coroutine.create(farmPuffshroom)
+		run(co)
+		assert(coroutine.status(co) == "suspended")
+		fn()
+		aborted(co)
+		assert(steps == 0)
+	end
+	stopDuringWait(changeProfile)
+	stopDuringWait(function() opts.enabled = false end)
+	opts.enabled = true
+	stopDuringWait(function() opts.max=2 end)
+	opts.max=20
+	stopDuringWait(function() take(root,x) end)
+	assert(loot == 1)
+	put(root,x)
+	stopDuringWait(function() workspace.Happenings.Puffshrooms = folder("replacement") end)
+	assert(not next(root.ChildAdded.live) and loot == 1)
+	tracked.closeWorld()
+	assert(not next(workspace.Particles.ChildRemoved.live))
+	print("Farming: live world feeds, puff ordering, rebind, loot and cancellation passed")
+end
