@@ -6953,6 +6953,15 @@ return function(UI, env, editors, views)
 					if row.children then
 						for _, update in row.children do update() end
 					end
+					if row.depth then
+						local w = api.window
+						if not w or w.dead then return end
+						local view = w.cache[f.tab .. "/" .. f.section]
+						if view and view.reflow then
+							view.reflow(view == w.current)
+							return
+						end
+					end
 					dirty(f)
 				end
 				if parent then
@@ -8775,7 +8784,7 @@ function V.page(api, w, v, f)
 	local nested = false
 	local stats, data
 	for _, row in f.rows do
-		if not row.hidden then
+		if not row.hidden or row.depth then
 			table.insert(rows, row)
 			if row.stats then
 				stats = row
@@ -8900,11 +8909,32 @@ function V.page(api, w, v, f)
 	local O = UDim2.fromOffset
 	local groups, owners = {}, {}
 	local parent, group, prefix = sc, nil, 0
+	local segments, offsets = {}, {}
 	local function layout(animated)
-		local top = prefix
 		local function move(node, props)
 			w:animate(node,props,animated and "Normal" or 0)
 		end
+		local removed = 0
+		local section
+		for _, segment in ipairs(segments) do
+			if section ~= segment.group then
+				section, removed = segment.group, 0
+			end
+			local top = segment.y - removed
+			if segment.clip then
+				local h = segment.height
+				local size = segment.row.hidden and 0 or h
+				move(segment.clip,{Position=O(0,top), Size=O(a,size)})
+				move(segment.body,{Position=O(0,size-h)})
+				segment.clip.Interactable = size > 0
+				removed += h - size
+			else
+				move(segment.body,{Position=O(0,top)})
+			end
+			offsets[section or sc] = removed
+			segment.top = top
+		end
+		local top = prefix - (offsets[sc] or 0)
 		for _,g in ipairs(groups) do
 			local folded = g.row.collapsed
 			if not folded and g.row.content and not g.loaded then
@@ -8915,7 +8945,7 @@ function V.page(api, w, v, f)
 				g.body.Position = O(0,-g.height)
 				folded = g.row.collapsed
 			end
-			local size = folded and 0 or g.height
+			local size = folded and 0 or g.height - (offsets[g] or 0)
 			top += 7
 			move(g.bar,{Position=O(0,top)})
 			move(g.arrow,{Rotation=folded and 0 or 90})
@@ -8936,7 +8966,31 @@ function V.page(api, w, v, f)
 			prefix = y
 		end
 	end
+	-- Keep nested controls mounted. Each clip slides its contents from behind
+	-- the parent while the following block moves by the same distance.
+	local tail, locations = nil, {}
 	for _, row in rows do
+		local outer, start = parent, y
+		if row.group then
+			tail = nil
+		elseif row.depth then
+			local h = w.compact and 44 or 48
+			local clip = w:box(parent,0,y,a,h)
+			clip.ClipsDescendants = true
+			parent = w:box(clip,0,0,a,h)
+			local segment = {row=row,group=group,clip=clip,body=parent,y=y,height=h}
+			table.insert(segments,segment)
+			locations[row.d.id] = segment
+			y, tail = 0, true
+		elseif tail then
+			if tail == true then
+				tail = {group=group,body=w:box(parent,0,y,a,0),y=y}
+				table.insert(segments,tail)
+			end
+			parent, y = tail.body, y - tail.y
+			if row.d then locations[row.d.id] = tail end
+			if row.command then locations[row.command.id] = tail end
+		end
 		if row.group then
 			finish()
 			y = 0
@@ -8987,16 +9041,24 @@ function V.page(api, w, v, f)
 			v.rows[row.command.id] = w:Action(parent, row.title, (a - width) / 2, y + 10, width, row.activate).Parent
 			y += 56
 		end
+		if row.depth then
+			parent, y = outer, start + y
+		elseif tail and not row.group then
+			tail.body.Size = O(a,y)
+			parent, y = outer, tail.y + y
+		end
 	end
 	finish()
-	if #groups > 0 then
+	if nested then v.reflow = layout end
+	if #groups > 0 or nested then
 		layout(false)
 		v.reveal = function(id)
 			local g = owners[id]
-			if not g then return end
-			g.row.collapsed = false
+			local segment = locations[id]
+			if not g and not segment then return end
+			if g then g.row.collapsed = false end
 			layout(false)
-			sc.CanvasPosition = Vector2.new(0,math.max(0,g.top+v.rows[id].Position.Y.Offset-52)*w.scale.Scale)
+			sc.CanvasPosition = Vector2.new(0,math.max(0,(g and g.top or 0)+(segment and segment.top or 0)+v.rows[id].Position.Y.Offset-52)*w.scale.Scale)
 		end
 	else
 		sc.CanvasSize = O(0,y+3)

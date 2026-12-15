@@ -410,6 +410,15 @@ return function(UI, env, editors, views)
 					if row.children then
 						for _, update in row.children do update() end
 					end
+					if row.depth then
+						local w = api.window
+						if not w or w.dead then return end
+						local view = w.cache[f.tab .. "/" .. f.section]
+						if view and view.reflow then
+							view.reflow(view == w.current)
+							return
+						end
+					end
 					dirty(f)
 				end
 				if parent then
