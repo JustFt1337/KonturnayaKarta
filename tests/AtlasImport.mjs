@@ -331,6 +331,7 @@ local function importedFarm(input)
  return migration.snapshot(migration.parse(HttpService:JSONEncode({autofarm=input}))).autofarm
 end
 assert(snap.autofarm.prioritytokens.Link)
+assert(importedFarm({dupedtokens=true,smileytime=6}).smileytime==6)
 assert(not importedFarm({prioritytokens={Focus=true}}).prioritytokens.Link)
 local list=importedFarm({priority={"Focus"}}).prioritytokens
 assert(list.Focus and list.Link)

@@ -5,7 +5,7 @@ return `
 do
  local cfg=mc
  local now=10
- local os={clock=function() return now end}
+ local os={clock=function() return now end,time=function() return now end}
  local state={ability={},farmEpoch=1,checkFarmPass=function() end,boostsgrid={Parent=true}}
  local localPlayer={Character={},CoreStats={Pollen={Value=0},Capacity={Value=100}}}
  local currentField=true
@@ -34,6 +34,15 @@ do
   showers={},showerClock={},combococonuts={},coconuts={},puppyball={},leaves={}}
  local tokenPriority={autofarm={},sprout={},duped={}}
  local touchedMarks={}
+ local gameApi={BuffTile=true}
+ local reads,remaining=0,0
+ local function secureCall(_,name)
+  assert(name=="Focus")
+  reads+=1
+  if remaining=="failed" then error("timer unavailable") end
+  if remaining then return {TimerDur=20,TimerStart=now-20+remaining} end
+ end
+ ${section("local buffNames = {","-- BEGIN FARM TRACE")}
  local threads={Get=function() return nil end}
  local pickTarget,collectTarget,farmStep,collectObject
  ${section("-- BEGIN FARM TRACE","-- BEGIN TOKEN INDEX")}
@@ -134,11 +143,39 @@ do
  events:DupedTokenSpawn(data)
  expiry[1]()
  assert(views.smiley.abc,"old expiry removed replacement")
+ assert(af.smileytime==0)
+ expect("Duped Smiley")
+ af.smileytime=4
  expect(nil)
  now+=af.smileytime+0.1
  expect("Duped Smiley")
  expiry[2]()
  expect(nil)
+ -- Link and selected abilities must also respect the horizontal line-up radius.
+ local drops={}
+ tracked.tokenlink={}
+ tracked.fieldTokens=function() return drops end
+ local function drop(id,x)
+  local item={Name=true,Icon="rbxassetid://"..id}
+  drops[item]={position=Vector3.new(x,0,0)}
+  return item
+ end
+ local link=drop("1629547638",31)
+ tokenPriority.autofarm["1629547638"]=true
+ tokenPriority.autofarm["4519549299"]=true
+ drop("4519549299",32)
+ expect(nil)
+ drops[link].position=Vector3.new(30,0,0)
+ expect("Token")
+ drops[link]=nil
+ local ordinary=drop("999",1)
+ local focus=drop("1629649299",6)
+ drop("1629649299",9)
+ for _,sample in ipairs({{false,focus},{4,focus},{5,ordinary},{"failed",ordinary}}) do
+  reads,remaining=0,sample[1]
+  local kind,item=pickTarget({})
+  assert(kind=="Token" and item==sample[2] and reads==1,"buff timer arbitration")
+ end
 end
 `;
 }

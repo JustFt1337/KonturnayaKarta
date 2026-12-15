@@ -1667,6 +1667,8 @@ local LegacyImport = (function()
 		-- that same key for the allow-list, so consume the switch first.
 		if type(t.dupedtokens) == "boolean" and (t.farmdupedtokens == nil or t.dupedtokens2 ~= nil) then
 			if t.farmsmiley == nil then t.farmsmiley = t.dupedtokens end
+			-- Only ordinary R6 dupes have an age gate. Smiley waits for boosts.
+			if t.farmsmiley and t.smileytime == nil then t.smileytime = 0 end
 			move(t, "dupedtokens", "farmdupedtokens")
 		end
 		move(t, "dupedtokens2", "dupedtokens")
@@ -52992,8 +52994,15 @@ do
 		-- END TOKEN INDEX
 		-- BEGIN FARM ENGINE
 		do
+			function state.outsideLineup(opts,pos)
+				if not opts.xflame or not opts.range then return false end
+				local dx,dz = opts.origin.X-pos.X,opts.origin.Z-pos.Z
+				return dx*dx+dz*dz > opts.range*opts.range
+			end
 			local function allowed(opts,pos,range)
-				if range and opts.range and (opts.origin-pos).magnitude >= opts.range then return false end
+				if opts.xflame then
+					if state.outsideLineup(opts,pos) then return false end
+				elseif range and opts.range and (opts.origin-pos).magnitude >= opts.range then return false end
 				if opts.avoid and isPathClear(pos,opts.avoid) then return false end
 				local field = getFieldAt(pos)
 				if opts.ignorefield then return not field end
@@ -53002,13 +53011,14 @@ do
 			local function chooseTokens(opts)
 				local set = tracked.fieldTokens(currentField,opts.ignorefield)
 				local rules = opts.loot and tokenPriority.sprout or tokenPriority.autofarm
-				local link, priority, fallback
+				local link, priority, fallback, timers
 				for item, entry in pairs(set) do
 					local cached = item.Name == true
 					if tracked.cooling(item) or (not cached and not item.Parent) then continue end
 					local decal = not cached and item:FindFirstChild("FrontDecal")
 					local pos, icon = entry.position, cached and item.Icon or (decal and decal.Texture)
 					if not icon or icon == "" then continue end
+					if opts.xflame and state.outsideLineup(opts,pos) then continue end
 					if opts.checkheight and math.abs(pos.Y-getRootPart().Position.Y) >= 6 then continue end
 					if opts.avoid and isPathClear(pos,opts.avoid) then continue end
 					local d = distanceTo(pos,true)
@@ -53021,22 +53031,35 @@ do
 					if (opts.loot or cfg.autofarm.ignorehoneytokens) and not opts.loot2 and
 						(icon == "rbxassetid://1472135114" or icon == "rbxassetid://2028574353") then continue end
 					local special = (item.Name == true and item.Rainbow) or (item.Name ~= true and item:FindFirstChild("Spots"))
-					if not opts.ignoreprio and (special or rules[icon:match("%d+")]) then
+					local urgent
+					local buff = buffNames[icon]
+					if buff and not opts.ignoreprio and not opts.loot then
+						-- Like R6, a missing or expiring buff can beat ordinary drops.
+						-- Read each timer once per decision, never across profile switches.
+						timers = timers or {}
+						if timers[buff] == nil then
+							local ok,tile = pcall(secureCall,gameApi.BuffTile,buff)
+							if not ok then
+								if tile == "return" then error(tile,0) end
+								if state.farmTrace then state.farmCount("Buff timer exception") end
+								timers[buff] = false
+							elseif not tile then
+								timers[buff] = true
+							else
+								local duration,start = tonumber(tile.TimerDur),tonumber(tile.TimerStart)
+								timers[buff] = duration and duration > 0 and start and duration-(os.time()-start) <= 4 or false
+							end
+						end
+						urgent = timers[buff]
+					end
+					if not opts.ignoreprio and (special or urgent or rules[icon:match("%d+")]) then
 						if not priority or d < priority.d then priority = {v=item,d=d} end
 						continue
 					end
-					if opts.range and (opts.origin-pos).magnitude >= opts.range then continue end
+					if not opts.xflame and opts.range and (opts.origin-pos).magnitude >= opts.range then continue end
 					if not opts.loot and not opts.skipoverlap and (cfg.autofarm.farmballoons2 or cfg.autofarm.farmmarks)
 						and not questTasks:check(pos) then continue end
-					local buff, left = buffNames[icon], nil
-					if buff then
-						local tile = secureCall(gameApi.BuffTile,buff)
-						if tile and tile.TimerDur and tile.TimerDur > 0 and tile.TimerStart then
-							left = 1-(os.time()-tile.TimerStart)/tile.TimerDur
-						end
-					end
-					if not fallback or (left and (not fallback.left or left < fallback.left))
-						or (not fallback.left and d < fallback.d) then fallback = {v=item,d=d,left=left} end
+					if not fallback or d < fallback.d then fallback = {v=item,d=d} end
 				end
 				if link then return "Link",link.v end
 				if priority then return "Priority",priority.v end
@@ -53191,7 +53214,7 @@ do
 					for key, entry in pairs(set) do
 						local item = type(entry) == "table" and entry.Name == true and entry or key
 						local born = item.Name == true and item.Start or (ordinary and entry.time or entry)
-						if os.clock()-born <= delay then
+						if os.clock()-born < delay then
 							if state.farmTrace then state.farmCount(name.." age gate") end
 							continue
 						end
@@ -53253,7 +53276,7 @@ do
 		-- BEGIN FARM SPECIAL
 		do
 			local function eligible(opts,pos)
-				if opts.xflame and opts.range and (opts.origin-pos).magnitude >= opts.range then return false end
+				if state.outsideLineup(opts,pos) then return false end
 				local field = getFieldAt(pos)
 				if opts.ignorefield then
 					if field then return false end
