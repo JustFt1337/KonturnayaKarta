@@ -609,6 +609,14 @@ do
 		gui.list = {row}
 		return row.Bar.NumberLabel, gui.NameRow.TextLabel
 	end
+	local stump={Name="Stump Field"}
+	availableFields[stump.Name]=true
+	fill(x,stump,"Lvl 3 Puffshroom")
+	assert(not findPuffshroom())
+	crabReady=true
+	assert(findPuffshroom()==x)
+	crabReady=false
+	availableFields[stump.Name]=nil
 	local timer, title = fill(x,A,"Lvl 3 Puffshroom")
 	assert(findPuffshroom() == x)
 	timer.Text = "29s"
@@ -976,9 +984,7 @@ do
 		priority({})
 		assert(not state.dupeTarget({}))
 		local dupedTokenIconIds = {Smiley="5877939956"}
-		local allowedDupes = function(n)
-			-- INSERT DUPED FILTER
-		end
+		local allowedDupes = -- INSERT DUPED FILTER
 		allowedDupes({Smiley=true})
 		assert(state.dupeTarget({})=="Duped Smiley")
 		allowedDupes(nil)

@@ -56847,8 +56847,7 @@ end
 					or data.level < opts.min or data.level > opts.max or data.rank < (rank[opts.rarity] or 1) then continue end
 				local name = data.field.Name
 				if not availableFields[name] or (opts.blacklistedfields and opts.blacklistedfields[name])
-					or (name == "Mountain Top Field" and tracked.mondo)
-					or (name == "Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab)) then continue end
+					or state.blockedFarmEvent(name) then continue end
 				data.priority = quest == name or (opts.priorityfields and opts.priorityfields[name]) or false
 				data.distance = distanceTo(data.position)
 				if item == active then current = data end
@@ -57660,6 +57659,11 @@ do
 	function tracked.skipSprout(item)
 		if feed and item.Parent == root then ignored[item] = true end
 	end
+	function state.blockedFarmEvent(name)
+		return name == "Mountain Top Field" and tracked.mondo
+			or name == "Stump Field" and not mobCooldown(monsterSpawners.StumpSnail)
+			or name == "Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab)
+	end
 	local rank = {["Sage green"]=1, ["Light grey metallic"]=2, ["Medium blue"]=3, Alder=4}
 	local labels = {"Basic", "Rare", "Moon", "Gummy", "Epic+"}
 	function tracked.chooseSprout(previous)
@@ -57675,7 +57679,7 @@ do
 			if field.Name ~= cfg.autofarm.field1 and
 				((options.fieldsblacklist and options.fieldsblacklist[field.Name])
 				or (options.rarity3 and options.rarity3[labels[level]])) then continue end
-			if field.Name == "Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab) then continue end
+			if state.blockedFarmEvent(field.Name) then continue end
 			-- Keep the active target on ties. A nearer low rarity cannot displace it.
 			if not best or level > bestRank or (level == bestRank and best ~= previous and
 				(item == previous or field.Name < bestField.Name or
@@ -57703,7 +57707,7 @@ end
 		local sprout, sproutType, sproutField = findSprout()
 		check()
 
-		if not sprout and not (not cfg.sprouts.plant or not cfg.sprouts.amount or not (not not (cfg.sprouts.left > 0) and (cfg.autofarm.field1 ~= "Mountain Top Field" or not tracked.mondo) and (cfg.autofarm.field1 ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
+		if not sprout and not (not cfg.sprouts.plant or not cfg.sprouts.amount or not (not not (cfg.sprouts.left > 0) and not state.blockedFarmEvent(cfg.autofarm.field1) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
 			local sproutCount = 0
 
 			for k in pairs(tracked.sproutMembers()) do
@@ -57720,7 +57724,7 @@ end
 				goToField()
 
 				check()
-				if not cfg.sprouts.plant or not cfg.sprouts.amount or cfg.sprouts.left <= 0 or findSprout() then return end
+				if not cfg.sprouts.plant or not cfg.sprouts.amount or cfg.sprouts.left <= 0 or state.blockedFarmEvent(cfg.autofarm.field1) or findSprout() then return end
 				if inventory:Use("Magic Bean") then
 					check()
 					local sprouts = cfg.sprouts
@@ -57807,7 +57811,7 @@ end
 				error("return", 0)
 			end
 
-			if not cfg.sprouts.plant or cfg.autofarm.field1 ~= sproutField.Name or not cfg.sprouts.amount or not (not not (cfg.sprouts.left > 0) and (sproutField.Name ~= "Mountain Top Field" or not tracked.mondo) and (sproutField.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5))))) then
+			if not cfg.sprouts.plant or cfg.autofarm.field1 ~= sproutField.Name or not cfg.sprouts.amount or not (not not (cfg.sprouts.left > 0) and not state.blockedFarmEvent(sproutField.Name) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5))))) then
 				local now2 = os.clock()
 
 				while os.clock() - now2 < 20 do
@@ -57834,7 +57838,7 @@ end
 						farmStep({ loot = true })
 					end
 
-					if not (not cfg.sprouts.plant or not (not not (cfg.sprouts.left > 0) and (sproutField.Name ~= "Mountain Top Field" or not tracked.mondo) and (sproutField.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
+					if not (not cfg.sprouts.plant or not (not not (cfg.sprouts.left > 0) and not state.blockedFarmEvent(sproutField.Name) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
 						local sproutInField = nil
 
 						for k in pairs(tracked.sproutMembers()) do
