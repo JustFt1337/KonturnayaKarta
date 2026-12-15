@@ -190,6 +190,38 @@ local targets = {
 	blooms=node("B",node("PoppablePlants",node("Happenings",workspace)),"Part"),
 	precise=node("Crosshair",particles,"Part"), stations=mark, tokens=plain, players=body,
 }
+-- Exercise the visual filters and the production membership feeds on the same objects.
+do
+	local state, tracked = {farmCore=farmCore}, {}
+	-- INSERT FARM WORLD
+	local icon=node("FrontDecal",targets.dupedtokens,"Decal")
+	icon.Texture="rbxassetid://5877939956"
+	local ring=node("AreaRing",particles,"Part")
+	local flame=node("Flame",node("PlayerFlames",workspace),"Part")
+	local born=tracked.dupeViews().smiley[targets.dupedtokens]
+	local fireBorn=tracked.fireView()[flame]
+	assert(born and fireBorn)
+	local function verify()
+		assert(tracked.particles("precise")[targets.precise])
+		assert(tracked.particles("marks")[ring])
+		assert(tracked.dupeViews().smiley[targets.dupedtokens]==born)
+		assert(tracked.fireView()[flame]==fireBorn)
+	end
+	verify()
+	for _,on in ipairs({true,false,true,false}) do
+		selectEffects({["Precise Targets"]=true})
+		for _,key in ipairs({"particles","dupedtokens","stations","textures"}) do toggle(key,on) end
+		flushNew()
+		assert(targets.precise.LocalTransparencyModifier==(on and 1 or 0))
+		assert(targets.dupedtokens.LocalTransparencyModifier==(on and 1 or 0))
+		verify()
+	end
+	tracked.closeWorld()
+	remove(ring)
+	remove(flame.Parent)
+	remove(icon)
+	reset()
+end
 toggle("players",true)
 other.Character=avatar
 other.CharacterAdded:fire(avatar)
@@ -378,6 +410,30 @@ for _=1,2 do
 end
 local flowers = targets.flowers.Parent
 for i=2,30673 do node("F",flowers,"MeshPart") end
+do
+	-- Other Effects outside Particles only needs emitters and trails.
+	local visits=0
+	local probe=flowers.children[1]
+	function probe:IsDescendantOf(root)
+		visits+=1
+		return methods.IsDescendantOf(self,root)
+	end
+	local plume=node("Test",probe,"ParticleEmitter")
+	selectEffects({["Other Effects"]=true})
+	toggle("particles",true)
+	local tail=node("Trail",probe,"Trail")
+	flushNew()
+	assert(not plume.Enabled and not tail.Enabled)
+	assert(visits==0,"particle filter inspected ordinary flower geometry")
+	local metrics=c.snapshot()
+	assert(metrics.peakKey and metrics.peakSize and metrics.scans>0)
+	toggle("particles",false)
+	assert(plume.Enabled and tail.Enabled)
+	remove(tail)
+	remove(plume)
+	probe.IsDescendantOf=nil
+	reset()
+end
 local start = os.clock()
 recommended()
 local elapsed = (os.clock()-start)*1000

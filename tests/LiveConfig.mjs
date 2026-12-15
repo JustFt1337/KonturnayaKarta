@@ -404,6 +404,44 @@ assert(threads:Get("autodig") and threads:Get("Autofarm") and connections:Get("s
 assert(not pcall(K.switch,"No such profile"), "missing profile rejected")
 check("after invalid load", A)
 assert(#warnings == 0, "unexpected warnings: "..table.concat(warnings," | "))
+do
+	local live,tokenPriority=false,{autofarm={},sprout={},duped={}}
+	function tracked.world(name,on) assert(name=="dupes") live=on end
+	local watchDupedTokens
+	${section("watchDupedTokens = function(enable)", "watchStations = function(enable)")}
+	local smile=farm.AddSwitch("Farm Smiley Tokens",watchDupedTokens,"autofarm","farmsmiley")
+	local dupes=farm.AddSwitch("Farm Duped Tokens",watchDupedTokens,"autofarm","farmdupedtokens")
+	local buffIconIds,treatIconIds,dupedTokenIconIds={Focus="1629649299"},{},{Focus="1629649299"}
+	local priority=farm.AddDropdown("Priority Tokens",{Focus=true,Link=true},true,
+		${callback('farmFolder.AddDropdown("Priority Tokens",')}, "autofarm","prioritytokens",{Multiple=true})
+	local allowed=farm.AddDropdown("Allowed Duped Tokens",dupedTokenIconIds,true,
+		${callback('farmFolder.AddDropdown("Allowed Duped Tokens",')}, "autofarm","dupedtokens",{Multiple=true})
+	local function checkProjected()
+		assert(live and smile.Get() and dupes.Get(),"dupe source did not start")
+		assert(tokenPriority.duped["1629649299"],"Focus missing from live dupe filter")
+		assert(tokenPriority.autofarm["1629649299"],"Focus missing from live priority filter")
+		assert(tokenPriority.autofarm["1629547638"],"R6 always schedules Link")
+	end
+	K.create("R6 switches",K.parse([[{"autofarm":{"dupedtokens":true,"dupedtokens2":{"Focus":true},"priority":{"Focus":true}}}]]))
+	K.switch("R6 switches")
+	checkProjected()
+	dupes.Set(false)
+	assert(live,"Smiley still requires the source")
+	smile.Set(false)
+	assert(not live)
+	priority.Set({})
+	allowed.Set({})
+	assert(not tokenPriority.autofarm["1629547638"] and not tokenPriority.duped["1629649299"])
+	priority.Set({Focus=true,Link=true})
+	allowed.Set({Focus=true})
+	smile.Set(true)
+	dupes.Set(true)
+	checkProjected()
+	K.switch("Live C")
+	assert(not tokenPriority.autofarm["1629547638"] and not tokenPriority.duped["1629649299"])
+	K.switch("R6 switches")
+	checkProjected()
+end
 print("Live configuration: Movement, Walk Speed, Auto Dig, Autofarm, rollback and 50 profile switches OK")
 `,"LiveConfig",true);
     await test();

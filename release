@@ -1592,7 +1592,7 @@ local LegacyImport = (function()
 			end
 		end
 		if any(src.autofarm, {
-			"sprinklers", "scorching", "guiding", "guidingfieldsbl", "xflame", "xflametokens",
+			"sprinklers", "scorching", "guiding", "guidingfieldsbl", "xflame",
 			"pop", "gummy", "flames", "petals", "blooms", "bubbles", "coconuts", "combococonuts",
 			"smileyboosts2", "fuzzbombs", "marks", "showers", "clouds", "balloons", "ignorehoney",
 			"priority", "dupedtokens2", "multiplefields", "badges", "badgesbl", "badgesp",
@@ -1645,18 +1645,33 @@ local LegacyImport = (function()
 	local function migrateAutofarm(src, tolerant, report)
 		local t = src.autofarm
 		if type(t) ~= "table" then return end
+		-- R6 schedules Token Link separately and never offers it in Priority.
+		-- Preserve a native selection, including an explicit opt-out.
+		if t.prioritytokens == nil and (t.priority == false or type(t.priority) == "table") then
+			if t.priority == false then t.priority = {} end
+			if t.priority.Link == nil then t.priority.Link = true end
+		end
 		local aliases = {
 			sprinklers = "autosprinkler", scorching = "autoscorchingstar", guiding = "autoguidingstar",
 			guidingfieldsbl = "guidingfieldblacklist", xflame = "autoxflame", pop = "autopopstar",
 			gummy = "autogummystar", flames = "farmfires", petals = "farmpetals", blooms = "farmblooms",
 			bubbles = "farmbubbles", coconuts = "farmcoconuts", combococonuts = "farmcombococonuts",
-			dupedtokens = "farmdupedtokens", fuzzbombs = "farmfuzzbombs", marks = "farmmarks",
+			fuzzbombs = "farmfuzzbombs", marks = "farmmarks",
 			precise = "farmprecise", precisemark = "farmprecisemark", showers = "farmshowers",
 			clouds = "farmclouds", balloons = "farmballoons2", ignorehoney = "ignorehoneytokens",
 			badges = "farmbadges", badgesbl = "badgebl", badgesp = "badgep",
-			priority = "prioritytokens", dupedtokens2 = "dupedtokens",
+			priority = "prioritytokens",
 		}
 		for from, to in pairs(aliases) do move(t, from, to) end
+		-- R6 uses dupedtokens as a switch for both jobs. Native profiles use
+		-- that same key for the allow-list, so consume the switch first.
+		if type(t.dupedtokens) == "boolean" and (t.farmdupedtokens == nil or t.dupedtokens2 ~= nil) then
+			if t.farmsmiley == nil then t.farmsmiley = t.dupedtokens end
+			-- Only ordinary R6 dupes have an age gate. Smiley waits for boosts.
+			if t.farmsmiley and t.smileytime == nil then t.smileytime = 0 end
+			move(t, "dupedtokens", "farmdupedtokens")
+		end
+		move(t, "dupedtokens2", "dupedtokens")
 		local smiley = t.smileyboosts2
 		if smiley ~= nil then
 			t.smileyboosts2 = nil
@@ -1692,13 +1707,6 @@ local LegacyImport = (function()
 				end
 			elseif smiley ~= false and tolerant then
 				add(report, "defaults", "autofarm.smileyboosts2", "expected an object of Smiley requirements")
-			end
-		end
-		if t.xflametokens ~= nil then
-			local value = t.xflametokens
-			t.xflametokens = nil
-			if t.autoxflame == true then
-				add(report, "unsupported", "autofarm.xflametokens", "Karta has no X-Flame token threshold setting")
 			end
 		end
 		if t.multiplefields ~= nil then
@@ -12831,6 +12839,15 @@ end
 			blooms={"Happenings","PoppablePlants"}, puffs={"Happenings","Puffshrooms"},
 			stations={"Stations"}, particles={"Particles"}, flames={"PlayerFlames"}, dupes={"Camera","DupedTokens"},
 		}
+		-- GuiAttach can arrive before Gui and TextLabel. Skip incomplete
+		-- scores for this pass without losing the disk or aborting the field.
+		function tracked.comboScore(item)
+			if item.Name == true then return tonumber(item.Points) end
+			local attach = item:FindFirstChild("GuiAttach")
+			local gui = attach and attach:FindFirstChild("Gui")
+			local label = gui and gui:FindFirstChild("TextLabel")
+			if label then return tonumber(label.Text:match("%d+")) end
+		end
 		function tracked.clearDisk(item)
 			for _, name in ipairs({"showers","showerClock","meteors","crabcoconuts","combococonuts","coconuts"}) do
 				if tracked[name] then tracked[name][item] = nil end
@@ -12909,6 +12926,10 @@ end
 					for _, item in ipairs(root:GetChildren()) do
 						if item.Parent ~= root then continue end
 						if accept(item) then table.insert(list,item)
+						elseif slot.disks and item.Name == "WarningDisk" and item.Size.X > 20
+							and item.Size.X <= 38 and item:FindFirstChild("GuiAttach") then
+							slot.disks[item] = {}
+							tracked.combococonuts[item] = true
 						elseif slot.disks and item.Name == "WarningDisk" and item.Size.X < 10 then
 							slot.disks[item] = {}
 							tracked.showers[item],tracked.showerClock[item] = os.time(),os.clock()
@@ -12961,6 +12982,7 @@ end
 			end
 			return merged(table.freeze(result),tracked.precisemark)
 		end
+		function tracked.dupesLive() return slots.dupes and slots.dupes.root == resolve("dupes") end
 		function tracked.dupeViews()
 			local members, slot = tracked.world("dupes")
 			local views = {bear={},smiley={},tokens={}}
@@ -14521,6 +14543,7 @@ do
 			pcall(function() request.humanoid:MoveTo(request.root.Position) end)
 		end
 	end
+	function state.walkOwned() return active ~= nil end
 	function state.cancelWalk()
 		state.walkVersion = (state.walkVersion or 0) + 1
 		retire(active, true)
@@ -47903,6 +47926,7 @@ do
 			local id = string.match(image, "%d+")
 			return id and fieldByImage[id] or nil
 		end
+		local windOwners = {}
 		local function updateFieldBuff(image, text, bar, present)
 			local field = fieldForImage(image)
 			if not field then return false end
@@ -47911,15 +47935,17 @@ do
 				if present then
 					if not text then return false end
 					buffs.Fields[field] = { Text = text, Percent = bar }
-				else
+				elseif buffs.Fields[field] and buffs.Fields[field].Percent == bar then
 					buffs.Fields[field] = nil
 				end
 			elseif color == Color3.fromRGB(231, 248, 255) then
 				if present then
-					local label = type(text) == "table" and text.Text or nil
+					windOwners[field] = bar
+					local label = text and text.Text
 					local amountText = string.gsub(type(label) == "string" and label or "", "x", "")
 					buffs.Winds[field] = tonumber(amountText) or 1
-				else
+				elseif windOwners[field] == bar then
+					windOwners[field] = nil
 					buffs.Winds[field] = nil
 				end
 			else
@@ -47996,7 +48022,15 @@ do
 			"1489734171",
 		}
 
-		connections:Add("boosts", state.boostsgrid.ChildAdded:Connect(function(child)
+		-- Keep the owning tile for boolean buffs as well as label-backed ones.
+		local owners = {}
+		local function ownerKey(id,text)
+			if id == "7052520309" and text and string.find(text.Text,"%",1,true) then return "Surge" end
+			if table.find(ignoredBuffIds,id) then return "Bear" end
+			if id == "3809516302" or id == "3582501342" then return "Cloud" end
+			return id
+		end
+		local function addBuff(child)
 			if child:FindFirstChild("BG") then
 				if child.BG:FindFirstChild("Icon") then
 					local image = type(child.BG.Icon.Image) == "string" and child.BG.Icon.Image or ""
@@ -48004,29 +48038,37 @@ do
 					local buffKey = buffKeys[iconId]
 					local materialKey = materialKeys[iconId]
 					local nectarKey = nectarKeys[iconId]
-					local text = child.BG.Text
-					local bar = child.BG.Bar
+					local text = child.BG:FindFirstChild("Text")
+					local bar = child.BG:FindFirstChild("Bar")
 
+					if buffKey and not text or nectarKey and not bar then return end
+					if (iconId == "8172818074" or iconId == "15460474729" or iconId == "6299503651"
+						or iconId == "6077286858") and not (text and bar) then return end
+					if iconId == "8083443467" and not (text and bar) then return end
+					if iconId == "4097473201" and text and not string.find(text.Text,".",1,true) then return end
+					if (iconId == "4097473201" or iconId == "5144723635" or ownerKey(iconId,text) == "Cloud") and not bar then return end
+					if iconId == "5101329167" and not text then return end
+					if iconId ~= "" and not fieldForImage(image) then owners[ownerKey(iconId,text)] = child end
 					if not (iconId ~= "7052520309" or not text or not string.find(text.Text, "%", 1, true)) then
 						buffs["Tidal Surge"] = true
 					elseif iconId == "5144723635" then
-						buffs.BubbleBloat = child.BG.Bar
-						buffs.Graph.bloat = child.BG.Text
+						buffs.BubbleBloat = bar
+						buffs.Graph.bloat = text
 					elseif table.find(ignoredBuffIds, iconId) then
 						buffs.Bear = true
-						buffs.Graph.bear = child.BG.Text
+						buffs.Graph.bear = text
 					elseif iconId == "5101328809" then
 						buffs["Pop Star Aura"] = true
-						buffs.Graph.popstar = child.BG.Text
+						buffs.Graph.popstar = text
 					elseif iconId == "5101329167" then
-						buffs["Scorching Star Aura"] = child.BG.Text
-						buffs.Graph.scorchingstar = child.BG.Text
+						buffs["Scorching Star Aura"] = text
+						buffs.Graph.scorchingstar = text
 					elseif iconId == "5101329457" then
 						buffs["Gummy Star Aura"] = true
-						buffs.Graph.gummystar = child.BG.Text
+						buffs.Graph.gummystar = text
 					elseif iconId == "1472256444" then
 						buffs.BabyLove = true
-						buffs.Graph.babylove = child.BG.Text
+						buffs.Graph.babylove = text
 					elseif iconId == "8172818074" then
 						if text and bar then
 							buffs.Precision = { Text = text, Percent = bar, Tile = child }
@@ -48047,12 +48089,12 @@ do
 							buffs.Graph.reindeerfetch = text
 						end
 					elseif iconId == "247422112" then
-						buffs.PolarBear = child.BG.Text
+						buffs.PolarBear = text
 					elseif iconId == "3809516302" or iconId == "3582501342" then
-						buffs.Cloud = child.BG.Bar
+						buffs.Cloud = bar
 					elseif iconId == "4097473201" and (not text or string.find(text.Text, ".", 1, true)) then
-						buffs.Flame = child.BG.Bar
-						buffs.Graph.flameheat = child.BG.Text
+						buffs.Flame = bar
+						buffs.Graph.flameheat = text
 					elseif iconId == "15943639398" then
 						buffs["Sticker Stacker"] = true
 					elseif iconId == "1838129169" then
@@ -48064,17 +48106,18 @@ do
 					elseif iconId == "6087969886" then
 						buffs.CoolBreeze = true
 					elseif buffKey then
-						buffs.Graph[buffKey] = child.BG.Text
+						buffs.Graph[buffKey] = text
 					elseif materialKey then
 						buffs.Materials[materialKey] = true
 					elseif nectarKey then
-						buffs.Nectar[nectarKey] = child.BG.Bar
+						buffs.Nectar[nectarKey] = bar
 					else
-						updateFieldBuff(image, child.BG.Text, child.BG.Bar, true)
+						updateFieldBuff(image, text, bar, true)
 					end
 				end
 			end
-		end))
+		end
+		connections:Add("boosts", state.boostsgrid.ChildAdded:Connect(addBuff))
 
 		connections:Add("boosts2", state.boostsgrid.ChildRemoved:Connect(function(child)
 			if child:FindFirstChild("BG") then
@@ -48084,9 +48127,12 @@ do
 					local buffKey = buffKeys[iconId]
 					local materialKey = materialKeys[iconId]
 					local nectarKey = nectarKeys[iconId]
-					local text = child.BG.Text
-					local bar = child.BG.Bar
+					local text = child.BG:FindFirstChild("Text")
+					local bar = child.BG:FindFirstChild("Bar")
 
+					local key = ownerKey(iconId,text)
+					if owners[key] and owners[key] ~= child then return end
+					owners[key] = nil
 					if not (iconId ~= "7052520309" or not text or not string.find(text.Text, "%", 1, true)) then
 						buffs["Tidal Surge"] = nil
 					elseif iconId == "5144723635" then
@@ -48148,91 +48194,13 @@ do
 					elseif nectarKey then
 						buffs.Nectar[nectarKey] = nil
 					else
-						updateFieldBuff(image, child.BG.Text, child.BG.Bar, false)
+						updateFieldBuff(image, text, bar, false)
 					end
 				end
 			end
 		end))
 
-		for _, child in ipairs(state.boostsgrid:GetChildren()) do
-			if child:FindFirstChild("BG") then
-				if child.BG:FindFirstChild("Icon") then
-					local image = type(child.BG.Icon.Image) == "string" and child.BG.Icon.Image or ""
-					local iconId = string.match(image, "%d+") or ""
-					local buffKey = buffKeys[iconId]
-					local materialKey = materialKeys[iconId]
-					local nectarKey = nectarKeys[iconId]
-					local text = child.BG.Text
-					local bar = child.BG.Bar
-
-					if not (iconId ~= "7052520309" or not text or not string.find(text.Text, "%", 1, true)) then
-						buffs["Tidal Surge"] = true
-					elseif iconId == "5144723635" then
-						buffs.BubbleBloat = child.BG.Bar
-						buffs.Graph.bloat = child.BG.Text
-					elseif table.find(ignoredBuffIds, iconId) then
-						buffs.Bear = true
-						buffs.Graph.bear = child.BG.Text
-					elseif iconId == "5101328809" then
-						buffs["Pop Star Aura"] = true
-						buffs.Graph.popstar = child.BG.Text
-					elseif iconId == "5101329167" then
-						buffs["Scorching Star Aura"] = child.BG.Text
-						buffs.Graph.scorchingstar = child.BG.Text
-					elseif iconId == "5101329457" then
-						buffs["Gummy Star Aura"] = true
-						buffs.Graph.gummystar = child.BG.Text
-					elseif iconId == "1472256444" then
-						buffs.BabyLove = true
-						buffs.Graph.babylove = child.BG.Text
-					elseif iconId == "8172818074" then
-						if text and bar then
-							buffs.Precision = { Text = text, Percent = bar, Tile = child }
-							buffs.Graph.precision = text
-						end
-					elseif iconId == "15460474729" then
-						if text and bar then buffs.PuffBlessing = { Text = text, Percent = bar } end
-					elseif iconId == "6299503651" then
-						if text and bar then buffs.NymphBlessing = { Text = text, Percent = bar } end
-					elseif iconId == "8083443467" then
-						if text and bar then
-							buffs.Balloon = { Text = text, Percent = bar }
-							buffs.Graph.blessing = text
-						end
-					elseif iconId == "6077286858" then
-						if text and bar then
-							buffs.ReindeerFetch = { Text = text, Percent = bar }
-							buffs.Graph.reindeerfetch = text
-						end
-					elseif iconId == "247422112" then
-						buffs.PolarBear = child.BG.Text
-					elseif iconId == "3809516302" or iconId == "3582501342" then
-						buffs.Cloud = child.BG.Bar
-					elseif iconId == "4097473201" and (not text or string.find(text.Text, ".", 1, true)) then
-						buffs.Flame = child.BG.Bar
-						buffs.Graph.flameheat = child.BG.Text
-					elseif iconId == "15943639398" then
-						buffs["Sticker Stacker"] = true
-					elseif iconId == "1838129169" then
-						buffs.UnlimitedGumdrops = true
-					elseif iconId == "2652424740" then
-						buffs.FestiveBlessing = true
-					elseif iconId == "2060626811" then
-						buffs.AntChallenge = true
-					elseif iconId == "6087969886" then
-						buffs.CoolBreeze = true
-					elseif buffKey then
-						buffs.Graph[buffKey] = child.BG.Text
-					elseif materialKey then
-						buffs.Materials[materialKey] = true
-					elseif nectarKey then
-						buffs.Nectar[nectarKey] = child.BG.Bar
-					else
-						updateFieldBuff(image, child.BG.Text, child.BG.Bar, true)
-					end
-				end
-			end
-		end
+		for _, child in ipairs(state.boostsgrid:GetChildren()) do addBuff(child) end
 	end
 	-- END BUFF TRACKING
 
@@ -49677,11 +49645,12 @@ do
 		DupedTokenSpawn = function(owner, tokenData)
 			local tokenEntry = { Name = true, ID = tokenData.ID, Position = tokenData.Pos, Icon = tokenData.Icon, Start = os.clock() }
 			local listName = owner.dupedmap[tokenData.Icon] or "dupedtokens"
+			if tostring(tokenData.Icon):match("%d+") == "5877939956" then listName = "dupedsmiley" end
 			tracked[listName][tokenData.ID] = tokenEntry
 			threadCount += 1
 
 			threads:Launch(threadCount, tokenData.EndTime - workspace.ServerTime.Value, function()
-				if tracked then
+				if tracked and tracked[listName][tokenData.ID] == tokenEntry then
 					tracked[listName][tokenData.ID] = nil
 				end
 			end)
@@ -52776,6 +52745,52 @@ do
 			["rbxassetid://1442859163"] = "Red Boost",
 			["rbxassetid://1442863423"] = "Blue Boost",
 		}
+		-- BEGIN FARM TRACE
+		do
+			function state.toggleFarmTrace()
+				if state.farmTrace then state.farmTrace=nil return false end
+				state.farmTrace={start=os.clock(),counts={},times={}}
+				return true
+			end
+			function state.farmCount(key)
+				local trace=state.farmTrace
+				if trace then trace.counts[key]=(trace.counts[key] or 0)+1 end
+			end
+			function state.farmTiming(trace,key,started)
+				if trace~=state.farmTrace then return end
+				local elapsed=os.clock()-started
+				local row=trace.times[key] or {calls=0,total=0,max=0}
+				row.calls+=1
+				row.total+=elapsed
+				row.max=math.max(row.max,elapsed)
+				trace.times[key]=row
+			end
+			function state.farmReport()
+				local trace=state.farmTrace
+				if not trace then return end
+				local rows,counts={},{}
+				for key,row in pairs(trace.times) do
+					table.insert(rows,string.format("%s · %d calls · %.2fs total · %.3fs max",key,row.calls,row.total,row.max))
+				end
+				for key,n in pairs(trace.counts) do table.insert(counts,key.." · "..n) end
+				table.sort(rows)
+				table.sort(counts)
+				local function status(flag) return flag and "on" or "off" end
+				local af=cfg.autofarm
+				return {
+					{"Farming · "..math.floor(os.clock()-trace.start).."s", "Pass "..status(state.passOwner).." · Walk "..status(state.walkOwned and state.walkOwned())
+						.." · Convert "..status(state.convertRun).." · Dig held "..status(state.stopdig)},
+					{"Configured / running","Autofarm "..status(af.enabled).." / "..status(threads:Get("Autofarm"))
+						.." · Dig "..status(af.autodig).." / "..status(threads:Get("autodig"))
+						.."\nTrack Precise "..status(af.trackprecise).." · Observer "..status(state.precise).." · Events "..status(next(tracked.precise2))
+						.."\nSmiley "..status(af.farmsmiley).." · Dupe source "..status(tracked.dupesLive and tracked.dupesLive())
+						.." · X-Flame window "..status(state.xflameActive())},
+					{"Elapsed including waits (nested)",table.concat(rows,"\n")},
+					{"Decisions and interruptions",table.concat(counts,"\n")},
+				}
+			end
+		end
+		-- END FARM TRACE
 -- BEGIN FARM PRECISION
 		function state.canUsePreciseMark(opts, autofarm, precision)
 			if opts.precisionPrep or not autofarm.farmprecisemark or not precision or not precision.Text or not precision.Percent or precision.Text.Text ~= "x10" then
@@ -52979,8 +52994,15 @@ do
 		-- END TOKEN INDEX
 		-- BEGIN FARM ENGINE
 		do
+			function state.outsideLineup(opts,pos)
+				if not opts.xflame or not opts.range then return false end
+				local dx,dz = opts.origin.X-pos.X,opts.origin.Z-pos.Z
+				return dx*dx+dz*dz > opts.range*opts.range
+			end
 			local function allowed(opts,pos,range)
-				if range and opts.range and (opts.origin-pos).magnitude >= opts.range then return false end
+				if opts.xflame then
+					if state.outsideLineup(opts,pos) then return false end
+				elseif range and opts.range and (opts.origin-pos).magnitude >= opts.range then return false end
 				if opts.avoid and isPathClear(pos,opts.avoid) then return false end
 				local field = getFieldAt(pos)
 				if opts.ignorefield then return not field end
@@ -52989,13 +53011,14 @@ do
 			local function chooseTokens(opts)
 				local set = tracked.fieldTokens(currentField,opts.ignorefield)
 				local rules = opts.loot and tokenPriority.sprout or tokenPriority.autofarm
-				local link, priority, fallback
+				local link, priority, fallback, timers
 				for item, entry in pairs(set) do
 					local cached = item.Name == true
 					if tracked.cooling(item) or (not cached and not item.Parent) then continue end
 					local decal = not cached and item:FindFirstChild("FrontDecal")
 					local pos, icon = entry.position, cached and item.Icon or (decal and decal.Texture)
 					if not icon or icon == "" then continue end
+					if opts.xflame and state.outsideLineup(opts,pos) then continue end
 					if opts.checkheight and math.abs(pos.Y-getRootPart().Position.Y) >= 6 then continue end
 					if opts.avoid and isPathClear(pos,opts.avoid) then continue end
 					local d = distanceTo(pos,true)
@@ -53008,22 +53031,35 @@ do
 					if (opts.loot or cfg.autofarm.ignorehoneytokens) and not opts.loot2 and
 						(icon == "rbxassetid://1472135114" or icon == "rbxassetid://2028574353") then continue end
 					local special = (item.Name == true and item.Rainbow) or (item.Name ~= true and item:FindFirstChild("Spots"))
-					if not opts.ignoreprio and (special or rules[icon:match("%d+")]) then
+					local urgent
+					local buff = buffNames[icon]
+					if buff and not opts.ignoreprio and not opts.loot then
+						-- Like R6, a missing or expiring buff can beat ordinary drops.
+						-- Read each timer once per decision, never across profile switches.
+						timers = timers or {}
+						if timers[buff] == nil then
+							local ok,tile = pcall(secureCall,gameApi.BuffTile,buff)
+							if not ok then
+								if tile == "return" then error(tile,0) end
+								if state.farmTrace then state.farmCount("Buff timer exception") end
+								timers[buff] = false
+							elseif not tile then
+								timers[buff] = true
+							else
+								local duration,start = tonumber(tile.TimerDur),tonumber(tile.TimerStart)
+								timers[buff] = duration and duration > 0 and start and duration-(os.time()-start) <= 4 or false
+							end
+						end
+						urgent = timers[buff]
+					end
+					if not opts.ignoreprio and (special or urgent or rules[icon:match("%d+")]) then
 						if not priority or d < priority.d then priority = {v=item,d=d} end
 						continue
 					end
-					if opts.range and (opts.origin-pos).magnitude >= opts.range then continue end
+					if not opts.xflame and opts.range and (opts.origin-pos).magnitude >= opts.range then continue end
 					if not opts.loot and not opts.skipoverlap and (cfg.autofarm.farmballoons2 or cfg.autofarm.farmmarks)
 						and not questTasks:check(pos) then continue end
-					local buff, left = buffNames[icon], nil
-					if buff then
-						local tile = secureCall(gameApi.BuffTile,buff)
-						if tile and tile.TimerDur and tile.TimerDur > 0 and tile.TimerStart then
-							left = 1-(os.time()-tile.TimerStart)/tile.TimerDur
-						end
-					end
-					if not fallback or (left and (not fallback.left or left < fallback.left))
-						or (not fallback.left and d < fallback.d) then fallback = {v=item,d=d,left=left} end
+					if not fallback or d < fallback.d then fallback = {v=item,d=d} end
 				end
 				if link then return "Link",link.v end
 				if priority then return "Priority",priority.v end
@@ -53081,7 +53117,7 @@ do
 				local af, aura = cfg.autofarm, state.liveScorchingAura(buffs["Scorching Star Aura"])
 				if not aura then return end
 				local score = tonumber(aura.Text and aura.Text:match("%d+") or nil)
-				if af.scorchingscore ~= 0 and (not score or score < af.scorchingscore) then return end
+				if af.scorchingscore ~= 0 and (not score or score > af.scorchingscore) then return end
 				local points = {}
 				for key, value in pairs(tracked.fireView()) do
 					local cached = type(value) ~= "number"
@@ -53097,6 +53133,10 @@ do
 				local bestPoint, bestCount, bestDistance
 				for x = position.X-halfX, position.X+halfX, 3 do
 					for z = position.Z-halfZ, position.Z+halfZ, 3 do
+						if opts.range and opts.origin then
+							local dx,dz = opts.origin.X-x,opts.origin.Z-z
+							if dx*dx+dz*dz > opts.range*opts.range then continue end
+						end
 						local count, distance = 0, 0
 						for _, p in ipairs(points) do
 							local dx, dz = p.X-x, p.Z-z
@@ -53122,32 +53162,37 @@ do
 				state.checkFarmPass()
 				if not ok then
 					if kind == "return" then error(kind,0) end
+					if state.farmTrace then state.farmCount(name.." exception") end
 					state.targetFailure = name.." · "..tostring(kind)
 					return
 				end
 				if kind then state.targetStage = kind end
 				return kind,item
 			end
+			local function rejected(reason)
+				if state.farmTrace then state.farmCount(reason) end
+				return false
+			end
 			local function smileyReady(views)
 				local af = cfg.autofarm
 				if not af.smileyboosts then return true end
-				if af.smileymorph and not buffs.Bear or af.smileylove and not buffs.BabyLove then return false end
+				if af.smileymorph and not buffs.Bear or af.smileylove and not buffs.BabyLove then return rejected("Smiley morph or love") end
 				for _, name in ipairs({"focus","redboost","blueboost","inspire"}) do
 					local minimum = af["smiley"..name] or 0
 					if minimum > 0 then
 						local label = buffs.Graph[name]
-						if not label or (tonumber(label.Text:match("%d+")) or 1) < minimum then return false end
+						if not label or (tonumber(label.Text:match("%d+")) or 1) < minimum then return rejected("Smiley boost") end
 					end
 				end
 				if (af.smileyduped or 0) > 0 then
 					local count = 0
 					for _, set in pairs(views) do
 						for key, value in pairs(set) do
-							local item = type(key) == "number" and value or key
+							local item = type(value) == "table" and value.Name == true and value or key
 							if getFieldAt(item.Position-Vector3.new(0,10,0)) == currentField then count += 1 end
 						end
 					end
-					if count < af.smileyduped then return false end
+					if count < af.smileyduped then return rejected("Smiley dupe count") end
 				end
 				if (af.smileymarks or 0) > 0 then
 					local count = 0
@@ -53161,7 +53206,7 @@ do
 							if base and getFieldAt(base.Position) == currentField then count += 1 end
 						end
 					end
-					if count < af.smileymarks then return false end
+					if count < af.smileymarks then return rejected("Smiley mark count") end
 				end
 				return true
 			end
@@ -53171,15 +53216,18 @@ do
 				local function nearestDupe(set, delay, name)
 					local best, distance
 					for key, entry in pairs(set) do
-						local item = type(key) == "number" and entry or key
+						local item = type(entry) == "table" and entry.Name == true and entry or key
 						local born = item.Name == true and item.Start or (ordinary and entry.time or entry)
-						if os.clock()-born <= delay then continue end
+						if os.clock()-born < delay then
+							if state.farmTrace then state.farmCount(name.." age gate") end
+							continue
+						end
 						if ordinary and not opts.dupedtokensquest then
 							local icon = item.Name == true and item.Icon or entry.decal.Texture
 							if not tokenPriority.duped[icon:match("%d+")] then continue end
 						end
 						local pos = item.Position-Vector3.new(0,10,0)
-						if allowed(opts,pos,false) then
+						if allowed(opts,pos,opts.xflame) then
 							local d = distanceTo(pos,true)
 							if not best or d < distance then best,distance = item,d end
 						end
@@ -53232,7 +53280,7 @@ do
 		-- BEGIN FARM SPECIAL
 		do
 			local function eligible(opts,pos)
-				if opts.xflame and opts.range and (opts.origin-pos).magnitude >= opts.range then return false end
+				if state.outsideLineup(opts,pos) then return false end
 				local field = getFieldAt(pos)
 				if opts.ignorefield then
 					if field then return false end
@@ -53246,17 +53294,8 @@ do
 				local best, distance, points
 				for item in pairs(tracked.combococonuts) do
 					if not eligible(opts,item.Position) then continue end
-					local score = 1
-					if limit ~= 0 then
-						if item.Name == true then score = item.Points or 1
-						else
-							local attach = item:FindFirstChild("GuiAttach")
-							local gui = attach and attach:FindFirstChild("Gui")
-							local label = gui and gui:FindFirstChild("TextLabel")
-							if not label then continue end
-							score = tonumber(label.Text:match("%d+")) or 1
-						end
-					end
+					local score = limit == 0 and 1 or tracked.comboScore(item)
+					if not score then continue end
 					local d = distanceTo(item.Position,true)
 					if not best or d < distance then best,distance,points = item,d,score end
 				end
@@ -53291,7 +53330,8 @@ do
 
 					local purple = preciseMarkActive and not scorchingStarAura and not standInPrecise
 					-- Populate avoidance before scoring any path, independent of pairs order.
-					if not state.precise then
+					-- A shared observer can be active for RBC without any Precise events.
+					if not (autofarm.trackprecise and state.precise and next(tracked.precise2)) then
 						local marks = tracked.particles("precise")
 						if purple then
 							for item in pairs(marks) do
@@ -53364,6 +53404,7 @@ do
 				state.checkFarmPass()
 				if not ok then
 					if kind == "return" then error(kind, 0) end
+					if state.farmTrace then state.farmCount("Precision exception") end
 					state.targetFailure = "Precision · " .. tostring(kind)
 					return
 				end
@@ -53405,7 +53446,7 @@ do
 				if not (not autofarm.farmblooms and not autofarm.farmpetals and not opts.petals) then
 					for k in pairs(tracked.particles("petals")) do
 						if tracked.cooling(k) then continue end
-						if not touchedMarks[k] then
+						if not touchedMarks[k] and (not opts.xflame or eligible(opts,k.Position)) then
 							if (not opts.ignorefield or getFieldAt(k.Position)) and (k.Name ~= true or k.ZoneName ~= currentFieldName) then
 								if k.Name == true or not (not opts.ignorefield and getFieldAt(k.Position) == currentField) then
 									continue
@@ -53431,7 +53472,7 @@ do
 				local autofarm = cfg.autofarm
 				if not (not autofarm.farmpuppyball or not (not buffs.ReindeerFetch or buffs.ReindeerFetch.Text.Text ~= "x10" or buffs.ReindeerFetch.Percent.Size.Y.Scale < 0.5)) then
 					for k in pairs(tracked.puppyball) do
-						if not touchedMarks[k] and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
+						if not touchedMarks[k] and (not opts.xflame or eligible(opts,k.Position)) and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
 							return "Puppy Ball", k
 						end
 					end
@@ -53445,7 +53486,7 @@ do
 						start6 = k.Name == true and (k.End or (k.Start + 2.4)) or (os.clock() + math.max(0, coconut + 2.4 - os.time()))
 						coconutArrival = os.clock() + coconutWalkTime
 						-- Start approaching earlier so more tracked coconuts are reached before they disappear.
-						if coconutArrival >= start6 - 0.20 then
+						if coconutArrival >= start6 - 0.20 and (not opts.xflame or eligible(opts,k.Position)) then
 							coconutScore = math.abs(coconutArrival - start6)
 							if (not bestTarget or coconutScore < bestTarget.score) and not ((not opts.ignorefield or getFieldAt(k.Position)) and not (not opts.ignorefield and getFieldAt(k.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Position, opts.avoid))) then
 								bestTarget = { v = k, score = coconutScore }
@@ -53476,6 +53517,7 @@ do
 				state.checkFarmPass()
 				if not ok then
 					if kind == "return" then error(kind,0) end
+					if state.farmTrace then state.farmCount(name.." exception") end
 					state.targetFailure = name.." · "..tostring(kind)
 					return
 				end
@@ -53525,29 +53567,32 @@ do
 				if token then return "Token",token end
 				if opts.showerPrep then return end
 			end
-			local flameOverride = nil
 			local autofarm = cfg.autofarm
-			local lineupReady = autofarm.autoxflame and state.passivesgrid
-				and not (opts.rbc or opts.nowait or opts.avoid or opts.petals
-				or opts.dupedtokens or opts.ignorefield or opts.range or opts.origin)
+			-- A user field position is a movement bound, not a separate job.
+			-- Keep explicit quest/loot ranges isolated and never recenter a side.
 			local free = not (opts.rbc or opts.rbcPrep or opts.precisionPrep or opts.showerPrep or opts.nowait
-				or opts.avoid or opts.petals or opts.dupedtokens or opts.ignorefield or opts.range or opts.origin
-				or opts.loot)
+				or opts.avoid or opts.petals or opts.dupedtokens or opts.ignorefield or opts.loot
+				or (opts.range or opts.origin) and not opts.fieldPosition)
+			local lineupReady = free and autofarm.autoxflame and state.passivesgrid
+				and (not opts.fieldPosition or opts.fieldPosition == "Center")
 			local range = lineupReady and state.lineupRange(autofarm,state.passivesgrid,buffs["Scorching Star Aura"])
 			if range then
-				opts.origin,opts.range,opts.xflame = position,range,true
-				flameOverride = true
+				opts.origin,opts.range,opts.xflame = position,math.min(range,opts.range or range),true
 			end
 			local window = autofarm.autoxflame and state.xflameActive and state.xflameActive()
 			if free and (window or range) then
 				local kind,item = state.precisionMaintainTarget(opts)
 				if kind then return kind,item end
 			end
+			if window and state.farmTrace then
+				state.farmCount(free and "X-Flame eligible" or "X-Flame constrained")
+			end
 			if free and window then
 				local kind,item = state.xflameTarget(opts)
 				if kind then return kind,item end
 			end
-			return state.specialTarget(opts,flameOverride or opts.loot)
+			-- Line-up constrains position. Only loot visits skip special tasks.
+			return state.specialTarget(opts,opts.loot)
 		end
 
 		collectObject = function(object, trackedKey, reachDistance, longTimeout, keepMoving, useTween, cloudMode, hasId, interruptForStar)
@@ -53583,6 +53628,7 @@ do
 
 				if trackedKey == "showers" and not state.showerAge(object,os.clock()) then break end
 				if (longTimeout and 5 or 3) < os.clock() - now then
+					if state.farmTrace then state.farmCount("Collection timeout") end
 					break
 				end
 
@@ -54107,8 +54153,12 @@ do
 						local circle = back and back:FindFirstChild("FrontCircle1")
 						if not circle or circle.Rotation < 90 then break end
 					end
-					if os.clock()-now > 6 or not targetObject.Parent and targetObject.Name ~= true
-						or targetObject.Name == true and not tracked[trackedKey][targetObject.ID] then
+					if os.clock()-now > 6 then
+						if state.farmTrace then state.farmCount("Dupe timeout") end
+						break
+					end
+					if not targetObject.Parent and targetObject.Name ~= true
+						or targetObject.Name == true and tracked[trackedKey][targetObject.ID] ~= targetObject then
 						break
 					end
 
@@ -54122,7 +54172,9 @@ do
 				end
 			end
 
-			if targetObject.Name == true then tracked[trackedKey][targetObject] = nil
+			if targetObject.Name == true then
+				local records = tracked[trackedKey]
+				if records[targetObject.ID] == targetObject then records[targetObject.ID] = nil end
 			else tracked.deferTarget(targetObject) end
 			return true
 		end
@@ -54177,17 +54229,21 @@ do
 			end
 		end
 		-- END PRECISE HOLD
-		collectTarget = function(options)
+		local function dispatchTarget(options,measurement)
 			local interrupt=options.rbc or (options.rbcPrep and "prep")
 			if options.rbc and state.rbc.TakeShower() then return true end
 			if interrupt and state.rbc.Escape() then return true end
 			state.checkFarmPass()
 			if options.checkPuff then options.checkPuff() end
 			state.targetStage = nil
+			local trace = state.farmTrace
+			local started = trace and os.clock()
 			local targetKind, targetObject = pickTarget(options)
+			if trace then state.farmTiming(trace,"Selection",started) end
 			state.checkFarmPass()
 			if options.checkPuff then options.checkPuff() end
-			state.targetStage = state.targetStage or targetKind or "Idle"
+			state.targetStage = targetKind or "Idle"
+			if measurement then measurement.kind = state.targetStage end
 			if targetKind == "Token" then
 				return collectToken(targetObject,options)
 			end
@@ -54285,6 +54341,21 @@ do
 				return
 			end
 			return collectObject(targetObject, nil, nil, nil, nil, nil, nil, nil, interrupt)
+		end
+
+		collectTarget = function(options)
+			local trace = state.farmTrace
+			if not trace then return dispatchTarget(options) end
+			local start = os.clock()
+			local measurement = {}
+			local ok,result = pcall(dispatchTarget,options,measurement)
+			if trace == state.farmTrace then
+				local kind = measurement.kind or "Selection"
+				state.farmTiming(trace,kind,start)
+				if not ok then state.farmCount(kind..(result=="return" and " cancelled" or " exception")) end
+			end
+			if not ok then error(result,0) end
+			return result
 		end
 
 		farmStep = function(options)
@@ -57840,6 +57911,10 @@ do
 		local function finish(run, reason, retired)
 			if state.convertRun ~= run then return end
 			state.convertRun = nil
+			if run.trace and run.trace == state.farmTrace then
+				state.farmTiming(run.trace,"Convert",run.traceStart)
+				state.farmCount("Convert "..tostring(reason))
+			end
 			if reason == "unavailable" then restore(run) return end
 			state.fullBag = nil
 			state.lastConvert = {start=run.reason, finish=reason}
@@ -57908,6 +57983,7 @@ do
 				local run = {owner=coroutine.running(),epoch=state.farmEpoch,character=character,settings=table.clone(c),
 					reason="instant",challenge=gameGui.RBChallenge.Visible and gameGui.RBChallenge.Position.X.Scale <= 0.9}
 				state.convertRun = run
+				if state.farmTrace then run.trace,run.traceStart=state.farmTrace,os.clock() end
 				local ok, result = pcall(instant,run,fill,inField)
 				local active = valid(run)
 				finish(run,not ok and "error" or not active and "cancelled" or result or "unavailable")
@@ -58058,6 +58134,7 @@ do
 				owner=coroutine.running(),epoch=state.farmEpoch,character=localPlayer.Character,
 				challenge=gameGui.RBChallenge.Visible and gameGui.RBChallenge.Position.X.Scale <= 0.9}
 			state.convertRun = run
+			if state.farmTrace then run.trace,run.traceStart=state.farmTrace,os.clock() end
 			if state.releaseFace then state.releaseFace() end
 			logger.log("Convert start",reason)
 			local ok, result = pcall(execute,run)
@@ -66651,7 +66728,7 @@ end
 
 			if not (not autofarm.farmcombococonuts or not autofarm.combofield) then
 				for k in pairs(tracked.combococonuts) do
-					if (k.Name == true and k.Points or tonumber(string.match(k.GuiAttach.Gui.TextLabel.Text, "%d+")) or 0) > 0 then
+					if (tracked.comboScore(k) or 0) > 0 then
 						state.combococonut = os.clock()
 						break
 					end
@@ -66886,7 +66963,10 @@ end
 				end
 
 				if not (not cfg.toys.materials and not options.gooquest) then
+					local trace = state.farmTrace
+					local start = trace and os.clock()
 					useItems({ Gumdrops = options.gooquest })
+					if trace then state.farmTiming(trace,"Materials",start) end
 				end
 
 				if cfg.face.shiftlock then
@@ -66941,6 +67021,7 @@ end
 						end
 
 						options.origin = origin
+						options.fieldPosition = farmposition or "Center"
 						options.range = 40
 						farmStep(options)
 					end
@@ -67752,6 +67833,8 @@ end
 				end
 
 				state.passOwner, state.passEpoch = coroutine.running(), state.farmEpoch
+				local trace = state.farmTrace
+				local started = trace and os.clock()
 				local n, O = pcall(function()
 					if cfg.rbc.enabled then
 						rbcAmuletCheck()
@@ -67767,6 +67850,10 @@ end
 					state.checkFarmPass()
 					v134()
 				end)
+				if trace and trace == state.farmTrace then
+					state.farmTiming(trace,"Full pass",started)
+					if not n then state.farmCount(O=="return" and "Pass cancelled" or "Pass exception") end
+				end
 				if state.passOwner == coroutine.running() then state.passOwner = nil end
 
 				if not n and O ~= "return" and not string.find(O, "invalid key to 'next'", 1, true) then
@@ -71113,7 +71200,12 @@ Are you sure you want to enable it?]])
 						end
 						return categories[first.Name]
 					end
-					local function relevant(k, obj)
+					local function relevant(k, obj, root)
+						-- Outside Particles, Other Effects only modifies these two classes.
+						-- Skip ancestry and collision checks for every ordinary flower.
+						if k == "particles" and root.Name ~= "Particles" then
+							return obj:IsA("ParticleEmitter") or obj:IsA("Trail")
+						end
 						if k == "particles" and (obj:IsA("Light") or obj:IsA("Sparkles")) then return true end
 						if obj:IsA("BasePart") or obj:IsA("Decal") then return true end
 						return k ~= "textures" and (obj:IsA("BillboardGui") or obj:IsA("SurfaceGui")
@@ -71178,16 +71270,19 @@ Are you sure you want to enable it?]])
 					-- Subscribe first so objects created after the snapshot are also covered.
 					local function scan(s, root, container)
 						local started = os.clock()
-						if relevant(s.key, container) then inspect(s, container, root) end
+						if relevant(s.key, container, root) then inspect(s, container, root) end
 						if active[s.key] ~= s then return end
 						local descendants = container:GetDescendants()
 						metrics.scans += 1
 						metrics.visited += #descendants
 						for _, obj in ipairs(descendants) do
 							if active[s.key] ~= s then break end
-							if relevant(s.key, obj) then inspect(s, obj, root) end
+							if relevant(s.key, obj, root) then inspect(s, obj, root) end
 						end
-						metrics.peak = math.max(metrics.peak, os.clock()-started)
+						local elapsed = os.clock()-started
+						if not metrics.peakKey or elapsed > metrics.peak then
+							metrics.peak, metrics.peakKey, metrics.peakSize = elapsed, s.key, #descendants
+						end
 					end
 
 					local apply
@@ -71206,7 +71301,7 @@ Are you sure you want to enable it?]])
 							end
 						end
 						listen(s, "added"..id, root.DescendantAdded, function(obj)
-							if not relevant(s.key, obj) then return end
+							if not relevant(s.key, obj, root) then return end
 							if s.key ~= "textures" and not s.honey and not (s.key == "particles" and root.Name == "Particles") then return added(obj) end
 							-- A new object's collision group or decal ID can be assigned just after parenting.
 							env.defer(function()
@@ -71443,8 +71538,9 @@ Are you sure you want to enable it?]])
 					showVisualStatus = function()
 						if not controller then return end
 						local m = controller.snapshot()
-						ui.Notify(string.format("%d saved · %d waiting · %d errors", m.saved, m.waiting, m.errors),
-							string.format("%d visits · %d resources · peak scan %.2f ms", m.visited, m.live, m.peak*1000))
+						ui.Notify(string.format("Anti-Lag · %d saved · %d waiting · %d errors", m.saved, m.waiting, m.errors),
+							string.format("%d visits · %d scans · %d resources\nPeak %.2f ms · %s · %d descendants",
+								m.visited, m.scans, m.live, m.peak*1000, m.peakKey or "none", m.peakSize or 0))
 					end
 				end
 
@@ -71862,7 +71958,7 @@ Are you sure you want to enable it?]])
 												if comboamount ~= 0 then
 													tracked.comboamount = {
 														time = os.clock(),
-														amount = nearestTarget.Name == true and nearestTarget.Points or tonumber(string.match(nearestTarget.GuiAttach.Gui.TextLabel.Text, "%d+")) or 1,
+														amount = tracked.comboScore(nearestTarget) or 1,
 													}
 												end
 
@@ -71981,6 +72077,13 @@ Are you sure you want to enable it?]])
 
 				detectedFolder.Toggle(true, true)
 				local Diagnostics = debug_.AddFolder("Diagnostics")
+				Diagnostics.AddButton("Toggle Farming Trace", function()
+					ui.Notify("Farming Trace",state.toggleFarmTrace() and "Recording locally" or "Stopped and cleared")
+				end)
+				Diagnostics.AddButton("Farming Report", function()
+					local report=state.farmReport()
+					if report then ui.ShowScheduler(report) else ui.Notify("Farming Trace","Enable recording first") end
+				end)
 				Diagnostics.AddButton("Field Decision", function()
 		ui.Notify("Field Decision", (currentFieldName or "None").." · "..(state.fieldReason or "Idle")
 			.." · "..(state.targetStage or "Idle")..(state.targetFailure and (" | "..state.targetFailure) or ""))

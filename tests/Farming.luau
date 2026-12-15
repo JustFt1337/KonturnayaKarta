@@ -311,8 +311,18 @@ do
 	local original = tracked.particles("bubbles")
 	assert(original == tracked.particles("bubbles"))
 	workspace.Particles = folder("Particles")
+	local combo=folder("WarningDisk")
+	combo.Size,combo.GuiAttach={X=26},folder("GuiAttach")
+	put(workspace.Particles,combo)
 	tracked.world("particles")
 	assert(not tracked.showers[disk] and not next(source.ChildAdded.live))
+	assert(tracked.combococonuts[combo] and not tracked.comboScore(combo))
+	combo.GuiAttach.Gui=folder("Gui")
+	assert(not tracked.comboScore(combo))
+	combo.GuiAttach.Gui.TextLabel={Text="x12"}
+	assert(tracked.comboScore(combo)==12)
+	take(workspace.Particles,combo)
+	assert(not tracked.combococonuts[combo])
 end
 do
 	local source = workspace.Particles
@@ -433,6 +443,13 @@ cfg.toys.farmwinds = true
 state.chooseFarmField()
 assert(state.fieldReason == "Boosters")
 af.farmcombococonuts, af.combofield = true, true
+do
+	local incomplete=folder("WarningDisk")
+	incomplete.GuiAttach=folder("GuiAttach")
+	tracked.combococonuts[incomplete]=true
+	assert(not state.chooseFarmField().combo)
+	tracked.combococonuts[incomplete]=nil
+end
 state.combofield = "C"
 tracked.combococonuts[{Name=true,Points=1}] = true
 assert(state.chooseFarmField().combo and currentField == C and state.fieldReason == "CocoCombo")
@@ -956,7 +973,7 @@ do
 		take(workspace.Particles,mark)
 		tracked.precise[mark]=nil
 		do
-			state.precise = true
+			state.precise,af.trackprecise = true,false
 			af.farmprecisemark = true
 			bar.Text.Text, buffs.Precision = "x10",bar
 			local function target(id, purple)
@@ -966,6 +983,8 @@ do
 			tracked.precisegroup = {11,11,22}
 			assert(pickTarget({}) ~= "Precise2Purple")
 			tracked.precisegroup[3] = 11
+			assert(pickTarget({}) ~= "Precise2Purple", "RBC observer alone must not select event targets")
+			af.trackprecise = true
 			tracked.precise2[3].Mark = false
 			assert(pickTarget({}) == "Precise2Purple")
 			localPlayer.CoreStats = {Pollen={Value=75},Capacity={Value=100}}
@@ -989,7 +1008,7 @@ do
 			assert(pickTarget({}) == "Precise2")
 			state.clearAbilityWindows()
 			af.autoxflame, buffs.Precision = false, nil
-			state.precise,af.farmprecisemark = nil,false
+			state.precise,af.farmprecisemark,af.trackprecise = nil,false,false
 			tracked.precise2,tracked.precisegroup = {},{}
 		end
 		af.farmprecise,af.farmshowers = false,false

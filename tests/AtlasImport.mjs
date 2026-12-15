@@ -1,3 +1,4 @@
+import {farmingRuntime} from "./FarmingRuntime.mjs";
 // Atlas 1.2 Rewrite R6 import compatibility. No application startup.
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -40,6 +41,10 @@ cases.fullAmulet.amulet = {
     cog: true, cog2: {Type: "Gold", P1: {["+ Bee Attack"]: [true, false, 0, 2]}}, cogold: true,
 };
 cases.oldKeys = clone(defaults);
+Object.assign(cases.oldKeys.autofarm, {
+  xflame:true, xflametokens:23, dupedtokens:true, dupedtokens2:{Focus:true},
+  smileyboosts:true, smileyboosts2:{red:[true,8],focus:[false,10]},
+});
 cases.oldKeys.rbc.minround = 9;
 cases.oldKeys.rbc.quitround = true;
 cases.oldKeys.rbc.disableround = true;
@@ -315,6 +320,26 @@ assert(migration.lastImport and #migration.lastImport.errors==0)
 assert(files["KK/configs/Preset 1.json"]==kartaBefore)
 local r6=migration.parse(migration.export("R6Legacy")).rbc
 assert(r6.maxround==8 and r6.stoproundend and r6.upgradesenabled and r6.beepriorities.Bomber==1)
+migration.switch("R6Legacy")
+local af=mc.autofarm
+assert(af.autoxflame and af.xflametokens==23,"lost Scorching threshold")
+assert(af.farmdupedtokens and af.dupedtokens.Focus,"lost allowed tokens")
+assert(af.farmsmiley and af.smileyboosts and af.smileyredboost==8 and af.smileyfocus==0,"lost Smiley")
+assert(not has(report.unsupported,"autofarm.xflametokens"))
+assert(snap.autofarm.xflametokens==25 and snap.autofarm.farmsmiley)
+local function importedFarm(input)
+ return migration.snapshot(migration.parse(HttpService:JSONEncode({autofarm=input}))).autofarm
+end
+assert(snap.autofarm.prioritytokens.Link)
+assert(importedFarm({dupedtokens=true,smileytime=6}).smileytime==6)
+assert(not importedFarm({prioritytokens={Focus=true}}).prioritytokens.Link)
+local list=importedFarm({priority={"Focus"}}).prioritytokens
+assert(list.Focus and list.Link)
+local off=importedFarm({dupedtokens=false,dupedtokens2={Focus=true},xflame=true,xflametokens=0})
+assert(not off.farmsmiley and not off.farmdupedtokens and off.dupedtokens.Focus and off.xflametokens==0)
+local nativeFarm=importedFarm({farmdupedtokens=true,farmsmiley=false,dupedtokens={Focus=true},xflametokens=12})
+assert(nativeFarm.dupedtokens.Focus and not nativeFarm.farmsmiley and nativeFarm.xflametokens==12)
+${farmingRuntime(section)}
 print("Atlas import checks passed")
 `);
     await test();

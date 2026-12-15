@@ -22,6 +22,9 @@ for forbidden in ("hookfunction", "workspace:GetDescendants", "env.world:GetDesc
     assert forbidden not in controller + binding, forbidden
 spec = (root / "tests/AntiLag.luau").read_text(encoding="utf-8")
 assert spec.count("-- BIND VISUALS") == 1
+world = src.split("-- BEGIN FARM WORLD", 1)[1].split("-- END FARM WORLD", 1)[0]
+assert spec.count("-- INSERT FARM WORLD") == 1
+spec = spec.replace("-- INSERT FARM WORLD", world)
 body = "local Profiles = {Diagnostics=(function()\n" + diag + "\nend)()}\n"
 body += "local UDim2 = {fromOffset=function(x,y) return {x,y} end}\n"
 for module in ("Bridge", "Views"):
