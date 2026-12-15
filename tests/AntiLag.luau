@@ -414,13 +414,32 @@ do
 	assert(not child.IsVisible() and not list.IsVisible())
 	main.Set(true)
 	assert(list.IsVisible() and folder.rows[3].depth==2)
+	local after=folder.AddSwitch("After",nil,nil,nil)
+	main.Set(false)
 	local view={rows={},width=500,height=300}
-	folder.build({glass=noop,Scroll=function() return {} end,box=noop,
-		Setting=function(_,_,id,x,y,width)
+	local animated=0
+	folder.build({glass=noop,Scroll=function() return {} end,box=function(p,parent) return {Parent=parent} end,
+		animate=function(_,obj,props,t)
+			if t=="Normal" then animated+=1 end
+			for k,value in props do obj[k]=value end
+		end,
+		Setting=function(_,parent,id,x,y,width)
 			assert(x+width==466)
-			return {x=x,y=y}
+			return {Parent=parent,x=x,y=y}
 		end}, view)
 	assert(view.rows[main.id].x==0 and view.rows[child.id].x==24 and view.rows[list.id].x==48)
+	api.window={current=view,cache={["1/1"]=view}}
+	local clip=view.rows[child.id].Parent.Parent
+	local tail=view.rows[after.id].Parent
+	assert(clip.Size[2]==0 and not clip.Interactable and tail.Position[2]==48)
+	for _=1,10 do
+		main.Set(true)
+		assert(clip.Size[2]==48 and clip.Interactable and tail.Position[2]==144)
+		main.Set(false)
+		assert(clip.Size[2]==0 and tail.Position[2]==48)
+	end
+	assert(animated>0)
+	main.Set(true)
 	child.SetVisible(false)
 	main.Set(false)
 	main.Set(true)
