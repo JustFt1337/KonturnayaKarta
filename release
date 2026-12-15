@@ -71200,7 +71200,12 @@ Are you sure you want to enable it?]])
 						end
 						return categories[first.Name]
 					end
-					local function relevant(k, obj)
+					local function relevant(k, obj, root)
+						-- Outside Particles, Other Effects only modifies these two classes.
+						-- Skip ancestry and collision checks for every ordinary flower.
+						if k == "particles" and root.Name ~= "Particles" then
+							return obj:IsA("ParticleEmitter") or obj:IsA("Trail")
+						end
 						if k == "particles" and (obj:IsA("Light") or obj:IsA("Sparkles")) then return true end
 						if obj:IsA("BasePart") or obj:IsA("Decal") then return true end
 						return k ~= "textures" and (obj:IsA("BillboardGui") or obj:IsA("SurfaceGui")
@@ -71265,16 +71270,19 @@ Are you sure you want to enable it?]])
 					-- Subscribe first so objects created after the snapshot are also covered.
 					local function scan(s, root, container)
 						local started = os.clock()
-						if relevant(s.key, container) then inspect(s, container, root) end
+						if relevant(s.key, container, root) then inspect(s, container, root) end
 						if active[s.key] ~= s then return end
 						local descendants = container:GetDescendants()
 						metrics.scans += 1
 						metrics.visited += #descendants
 						for _, obj in ipairs(descendants) do
 							if active[s.key] ~= s then break end
-							if relevant(s.key, obj) then inspect(s, obj, root) end
+							if relevant(s.key, obj, root) then inspect(s, obj, root) end
 						end
-						metrics.peak = math.max(metrics.peak, os.clock()-started)
+						local elapsed = os.clock()-started
+						if not metrics.peakKey or elapsed > metrics.peak then
+							metrics.peak, metrics.peakKey, metrics.peakSize = elapsed, s.key, #descendants
+						end
 					end
 
 					local apply
@@ -71293,7 +71301,7 @@ Are you sure you want to enable it?]])
 							end
 						end
 						listen(s, "added"..id, root.DescendantAdded, function(obj)
-							if not relevant(s.key, obj) then return end
+							if not relevant(s.key, obj, root) then return end
 							if s.key ~= "textures" and not s.honey and not (s.key == "particles" and root.Name == "Particles") then return added(obj) end
 							-- A new object's collision group or decal ID can be assigned just after parenting.
 							env.defer(function()
@@ -71530,8 +71538,9 @@ Are you sure you want to enable it?]])
 					showVisualStatus = function()
 						if not controller then return end
 						local m = controller.snapshot()
-						ui.Notify(string.format("%d saved · %d waiting · %d errors", m.saved, m.waiting, m.errors),
-							string.format("%d visits · %d resources · peak scan %.2f ms", m.visited, m.live, m.peak*1000))
+						ui.Notify(string.format("Anti-Lag · %d saved · %d waiting · %d errors", m.saved, m.waiting, m.errors),
+							string.format("%d visits · %d scans · %d resources\nPeak %.2f ms · %s · %d descendants",
+								m.visited, m.scans, m.live, m.peak*1000, m.peakKey or "none", m.peakSize or 0))
 					end
 				end
 

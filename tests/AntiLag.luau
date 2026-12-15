@@ -410,6 +410,30 @@ for _=1,2 do
 end
 local flowers = targets.flowers.Parent
 for i=2,30673 do node("F",flowers,"MeshPart") end
+do
+	-- Other Effects outside Particles only needs emitters and trails.
+	local visits=0
+	local probe=flowers.children[1]
+	function probe:IsDescendantOf(root)
+		visits+=1
+		return methods.IsDescendantOf(self,root)
+	end
+	local plume=node("Test",probe,"ParticleEmitter")
+	selectEffects({["Other Effects"]=true})
+	toggle("particles",true)
+	local tail=node("Trail",probe,"Trail")
+	flushNew()
+	assert(not plume.Enabled and not tail.Enabled)
+	assert(visits==0,"particle filter inspected ordinary flower geometry")
+	local metrics=c.snapshot()
+	assert(metrics.peakKey and metrics.peakSize and metrics.scans>0)
+	toggle("particles",false)
+	assert(plume.Enabled and tail.Enabled)
+	remove(tail)
+	remove(plume)
+	probe.IsDescendantOf=nil
+	reset()
+end
 local start = os.clock()
 recommended()
 local elapsed = (os.clock()-start)*1000
