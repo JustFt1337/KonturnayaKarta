@@ -640,6 +640,18 @@ local cfg = {
 		amount = false,
 		left = 0,
 	},
+	serverhop = {
+		enabled = false,
+		waitforworld = true,
+		mindelay = 10,
+		maxfailures = 5,
+		avoidvisited = true,
+		resethistory = 50,
+		sprout = { enabled = false },
+		vicious = { enabled = false },
+		windy = { enabled = false },
+		fireflies = { enabled = false, fieldsblacklist = false },
+	},
 	stickbug = {
 		enabled = false,
 		circle = true,
@@ -1210,6 +1222,8 @@ local limits = {
 	["rbc.precisemin"] = {1, 15}, ["rbc.highestcogmax"] = {1, 15},
 	["rbc.rerollmin"] = {4, 25}, ["rbc.rerollupgmax"] = {0, 5},
 	["rbc.rerollbeesmax"] = {0, 5},
+	["serverhop.mindelay"] = {0, 120}, ["serverhop.maxfailures"] = {1, 20},
+	["serverhop.resethistory"] = {0, 500},
 }
 
 local function inspect(schema, values, path, depth)
@@ -3460,6 +3474,36 @@ local K = (function()
 		return LegacyImport.describe(report)
 	end
 	K.default = function() return K.snapshot(defaults) end
+	-- Server Hop keeps only its short-lived session cache here. This is not a
+	-- profile: the visited-job list has to survive the teleport that reloads
+	-- the script, while profile switches must not replay it into settings.
+	local serverHopFile = path("cache", uid.."-serverhop")
+	function K.readServerHopSession()
+		if not isfile(serverHopFile) then return nil end
+		local ok, data = pcall(function() return decode(readfile(serverHopFile)) end)
+		if not ok or type(data) ~= "table" then return nil end
+		return data
+	end
+	function K.writeServerHopSession(data)
+		if type(data) ~= "table" then return false end
+		local raw = encode(data)
+		local previous = isfile(serverHopFile) and readfile(serverHopFile) or nil
+		local ok, err = pcall(verified, serverHopFile, raw)
+		if not ok then
+			if previous then pcall(writefile, serverHopFile, previous) end
+			warn("KartaConfig", "Server Hop session: "..tostring(err))
+		end
+		return ok
+	end
+	function K.clearServerHopSession()
+		if isfile(serverHopFile) then
+			pcall(delfile, serverHopFile)
+		end
+		for i = 1, 3 do
+			local old = backup(serverHopFile, i)
+			if isfile(old) then pcall(delfile, old) end
+		end
+	end
 	return K
 end)()
 
@@ -4031,6 +4075,9 @@ local Icons = (function()
 		Map = "1 4 7 1 13 4 19 1 19 16 13 19 7 16 1 19 1 4;7 1 7 16;13 4 13 19",
 		Home = "2 9 10 2 18 9 18 18 12 18 12 12 8 12 8 18 2 18 2 9",
 		Sprout = "10 19 10 10 6 10 3 8 2 5 2 2 6 2 9 4 10 7 10 14 14 14 17 12 18 9 18 7 15 7 12 8 10 11",
+		["Waxing Crescent Moon"] = "7 2 4 4 2 7 2 11 4 14 7 16 11 17 8 13 7 9 8 5 12 2 7 2",
+		Tornado = "1 3 19 3;4 7 16 7;2 11 16 11;6 15 14 15;8 18 12 18",
+		["Glowing Smile"] = "6 2 10 1 14 2 17 5 18 9 17 13 14 16 10 18 6 17 3 14 2 10 3 6 6 2;6 8 6 10;14 8 14 10;6 13 8 15 10 15 12 15 14 13",
 		Combat = "3 18 17 3 11 3;17 3 17 9;2 12 8 18",
 		Quests = "4 2 16 2 16 18 4 18 4 2;7 6 13 6;7 10 13 10;7 14 11 14",
 		Planters = "2 10 18 10 15 18 5 18 2 10;10 10 10 6 5 5 3 2 8 2 10 5 13 2 17 2 15 5 10 7",
@@ -6628,8 +6675,10 @@ local Widgets = (function()
 							else
 								w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1), d.tint)
 							end
+						elseif d.icon then
+							w:icon(sc, d.icon, 14, y + 11, 24)
 						end
-						local x = (sticker or d.image or d.slot) and 56 or 12
+						local x = (sticker or d.image or d.slot or d.icon) and 56 or 12
 						w:label(sc, d.name, x, y, a - x - (multiple and 34 or 88), command and 30 or step, "ControlLabel")
 						if command then
 							w:label(sc, d.path, x, y + 26, a - x - 88, 25, "Caption")
@@ -6891,7 +6940,29 @@ local Widgets = (function()
 				end
 			end
 			local cut = d.kind == "T" and 72 or math.min(a * 0.49, 218)
-			local l = w:label(b, d.name, 5, 0, a - cut - 10, h, "ControlLabel", function(t)
+			local labelX = 5
+			if d.image or d.icon then
+				local alt = d.icon and "" or tostring(d.name):sub(1, 1)
+				local tile
+				if d.background then
+					tile = w:box(b, 2, (h - 28) / 2, 28, 28, 5)
+					tile.BackgroundColor3 = d.background
+					tile.BackgroundTransparency = 0
+				end
+				if d.icon then
+					local parent = tile or b
+					w:icon(parent, d.icon, 2, tile and 2 or (h - 28) / 2, tile and 24 or 28, "Accent")
+				end
+				if d.image then
+					if tile then
+						w:Thumbnail(tile, d.image, 2, 2, 24, alt, d.tint)
+					else
+						w:Thumbnail(b, d.image, 2, (h - 28) / 2, 28, alt, d.tint)
+					end
+				end
+				labelX = 36
+			end
+			local l = w:label(b, d.name, labelX, 0, a - cut - labelX - 10, h, "ControlLabel", function(t)
 				return reg:Enabled(id) and t.Text or t.Muted
 			end)
 			l.TextWrapped = true
@@ -8129,6 +8200,13 @@ return function(UI, env, editors, views)
 				d.section = f.section
 				d.description = o.Tooltip
 				d.secret = title == "API Key"
+				-- Optional artwork is shared by ordinary settings and the command
+				-- palette. ItemIcons remains the dropdown-specific API.
+				d.image = o.Image
+				d.icon = o.Icon
+				d.tint = o.Tint
+				d.background = o.Background
+				d.slot = o.Slot
 				local function normalize(v)
 					if kind == "S" then
 						local n = math.clamp(tonumber(v) or 0, d.min, d.max)
@@ -11926,6 +12004,30 @@ local function iconOf(entry)
     if tonumber(icon) then return "rbxassetid://"..icon end
     return icon
 end
+-- BEGIN SERVER HOP ICONS
+-- Use the game's own sticker artwork instead of bee faces. StickerTypes is
+-- already the authoritative client catalog for these four names.
+do
+    local names={
+        sprout="Sprout",
+        vicious="Waxing Crescent Moon",
+        windy="Tornado",
+        fireflies="Glowing Smile",
+    }
+    local ok,types=pcall(function()
+        local stickers=ReplicatedStorage:FindFirstChild("Stickers")
+        local module=stickers and stickers:FindFirstChild("StickerTypes")
+        if not module then return end
+        local getTypes=require(module).GetTypes
+        if type(getTypes)~="function" then return end
+        return getTypes()
+    end)
+    if ok and type(types)=="table" then
+        for key,stickerName in pairs(names) do
+            register("serverhop",key,iconOf(types[stickerName]))
+        end
+    end
+end
 local okItems,items = pcall(secureCall,gameApi.EggTypes)
 if okItems and type(items)=="table" then
     for _,entry in pairs(items) do
@@ -13132,7 +13234,9 @@ end
 	end
 
 	-- BEGIN RBC TELEPORT FLOW
-	local function newRBCRejoinFlow(env)
+	-- Shared by RBC Auto Rejoin and Server Hop. Callers supply the active
+	-- predicate and, for Server Hop, one-shot routes to a chosen public job.
+	local function newTeleportFlow(env)
 		local flow = {}
 		local state = assert(env.state, "Missing teleport state")
 		local service = assert(env.service, "Missing TeleportService")
@@ -13150,8 +13254,12 @@ end
 		local maxSameAttempts = env.maxSameAttempts or 2
 		local waitStep = env.waitStep or 0.25
 		local newTeleportOptions = env.newTeleportOptions
+		local transferKey = env.transferField or "rbcTransfer"
+		local logLabel = env.logLabel or "RBC Rejoin"
+		local customActive = env.active
 
 		local function active()
+			if customActive then return customActive() end
 			local cfg = getConfig()
 			return cfg and cfg.rbc and cfg.rbc.enabled and cfg.rbc.autorejoin
 		end
@@ -13219,6 +13327,11 @@ end
 			local route = request.route
 			if route.kind == "same" then
 				return pcall(function() service:TeleportToPlaceInstance(route.place, route.job, player) end)
+			elseif route.kind == "job" then
+				if type(route.job) ~= "string" or route.job == "" then
+					return false, "Missing target JobId"
+				end
+				return pcall(function() service:TeleportToPlaceInstance(route.place, route.job, player) end)
 			elseif route.kind == "vip" or route.kind == "reserved" then
 				return pcall(function()
 					local options = newTeleportOptions()
@@ -13241,7 +13354,7 @@ end
 			local deadline = clock() + timeout
 			local iterations = 0
 			local maxIterations = math.max(1, math.ceil(timeout / waitStep) + 4)
-			while state.rbcTransfer == request and not request.started and not request.failed and active()
+			while state[transferKey] == request and not request.started and not request.failed and active()
 				and clock() < deadline and iterations < maxIterations do
 				task.wait(waitStep)
 				iterations += 1
@@ -13255,7 +13368,7 @@ end
 
 		function flow.onTeleportInitFailed(who, teleportResult, errorMessage, place, options)
 			if who ~= player then return false end
-			local request = state.rbcTransfer
+			local request = state[transferKey]
 			if not request then return false end
 			if place == nil or request.place == nil or place == request.place then
 				request.result = teleportResult
@@ -13268,7 +13381,7 @@ end
 		end
 
 		function flow.onTeleportState(teleportState, place, spawn)
-			local request = state.rbcTransfer
+			local request = state[transferKey]
 			if not request then return false end
 			if place ~= nil and request.place ~= nil and place ~= request.place then return false end
 			if stateIs(teleportState, "Started", 1) or stateIs(teleportState, "WaitingForServer", 2)
@@ -13282,18 +13395,18 @@ end
 			return true
 		end
 
-		function flow.rejoin(reason)
+		function flow.rejoin(reason, selectedRoutes)
 			if not active() then return { status = "disabled" } end
-			if state.rbcTransfer then return { status = "busy" } end
+			if state[transferKey] then return { status = "busy" } end
 			local attempts = {}
 			local last
 			local status = "failed"
 			local ok, err = pcall(function()
-				for _, route in ipairs(routes()) do
+				for _, route in ipairs(selectedRoutes or routes()) do
 					if not active() then break end
 					for attempt = 1, (route.attempts or 1) do
 						if not active() then return end
-						if state.rbcTransfer then return end
+						if state[transferKey] then return end
 						if attempt > 1 then
 							task.wait(retryDelay)
 							if not active() then return end
@@ -13309,9 +13422,9 @@ end
 							started = false,
 							failed = false,
 						}
-						state.rbcTransfer = request
+						state[transferKey] = request
 						last = request
-						log("RBC Rejoin", reason, route.kind, attempt)
+						log(logLabel, reason, route.kind, attempt)
 						local sent, sendResult = send(request)
 						request.accepted = sent
 						if not sent then
@@ -13321,10 +13434,10 @@ end
 						end
 						local outcome = request.failed and "failed" or awaitOutcome(request, route.timeout or publicTimeout)
 						request.outcome = outcome
-						if state.rbcTransfer == request then state.rbcTransfer = nil end
+						if state[transferKey] == request then state[transferKey] = nil end
 						if outcome == "timeout" and request.accepted then cancel() end
 						table.insert(attempts, request)
-						log("RBC Rejoin", reason, route.kind, attempt, outcome, request.resultName or "", request.message or "")
+						log(logLabel, reason, route.kind, attempt, outcome, request.resultName or "", request.message or "")
 						if outcome == "started" then
 							status = "started"
 							return
@@ -13335,7 +13448,7 @@ end
 					end
 				end
 			end)
-			state.rbcTransfer = nil
+			state[transferKey] = nil
 			flow.lastRequest = last
 			flow.attempts = attempts
 			if not ok then return { status = "error", error = err, attempts = attempts, request = last } end
@@ -13343,8 +13456,11 @@ end
 			return { status = status, route = last and last.kind, request = last, attempts = attempts }
 		end
 
-		function flow.current() return state.rbcTransfer end
+		function flow.current() return state[transferKey] end
 		return flow
+	end
+	local function newRBCRejoinFlow(env)
+		return newTeleportFlow(env)
 	end
 	-- END RBC TELEPORT FLOW
 	local rbcTeleportFlow = newRBCRejoinFlow({
@@ -13360,10 +13476,14 @@ end
 		log = function(...) logger.log(...) end,
 	})
 	state.rbcRejoinFlow = rbcTeleportFlow
+	state.newTeleportFlow = newTeleportFlow
 	if localPlayer.OnTeleport then
 		pcall(function()
 			connections:Add("teleportstate", localPlayer.OnTeleport:Connect(function(teleportState, placeId, spawnName)
 				rbcTeleportFlow.onTeleportState(teleportState, placeId, spawnName)
+				if state.serverHopTeleportFlow then
+					state.serverHopTeleportFlow.onTeleportState(teleportState, placeId, spawnName)
+				end
 			end))
 		end)
 	end
@@ -13386,7 +13506,7 @@ end
 		stats.Disconnects = stats.Disconnects + 1
 		state.disconnect = true
 
-		if cfg.misc.autorejoin2 and not state.rbcTransfer then
+		if cfg.misc.autorejoin2 and not state.rbcTransfer and not state.serverHopTransfer and not state.serverHopActive then
 			task.wait(3)
 			TeleportService:TeleportCancel()
 			TeleportService:Teleport(game.PlaceId, localPlayer)
@@ -13396,9 +13516,11 @@ end
 	connections:Add("reconnect", TeleportService.TeleportInitFailed:Connect(function(player, result, message, place, options)
 		if player ~= localPlayer then return end
 		if rbcTeleportFlow.onTeleportInitFailed(player, result, message, place, options) then return end
+		if state.serverHopTeleportFlow and state.serverHopTeleportFlow.onTeleportInitFailed(player, result, message, place, options) then return end
+		if state.serverHopActive then return end
 		if not cfg.misc.autorejoin2 then return end
 		task.wait(3)
-		if state.rbcTransfer or not cfg.misc.autorejoin2 then return end
+		if state.rbcTransfer or state.serverHopTransfer or state.serverHopActive or not cfg.misc.autorejoin2 then return end
 		TeleportService:TeleportCancel()
 		TeleportService:Teleport(game.PlaceId, localPlayer)
 	end))
@@ -13718,40 +13840,46 @@ end
 	end
 
 	watchNpcBees = function(enable)
-		if not enable or connections:Get("npcbees") then
-			if not enable and not cfg.combat.killwindy and not cfg.autofarm.farmfireflies then
-				connections:Cancel("npcbees")
-				connections:Cancel("npcbees2")
-			end
-		else
-			connections:Add("npcbees", workspace.NPCBees.ChildAdded:Connect(function(child)
-				if child.Name ~= "Windy" or not cfg.combat.killwindy then
-					if not (child.Name ~= "Firefly" or not cfg.autofarm.farmfireflies) then
-						tracked.fireflies[child] = true
-					end
-				else
-					tracked.windy[child] = true
-				end
-			end))
-
-			connections:Add("npcbees2", workspace.NPCBees.ChildRemoved:Connect(function(child)
-				if child.Name ~= "Windy" or not cfg.combat.killwindy then
-					if not (child.Name ~= "Firefly" or not cfg.autofarm.farmfireflies) then
-						tracked.fireflies[child] = nil
-					end
+		local hop = cfg.serverhop
+		local function wantsWindy()
+			return cfg.combat.killwindy or (hop and hop.enabled and hop.windy.enabled)
+		end
+		local function wantsFireflies()
+			return cfg.autofarm.farmfireflies or (hop and hop.enabled and hop.fireflies.enabled)
+		end
+		local function trackChild(child, present)
+			if child.Name == "Windy" then
+				if present then
+					if wantsWindy() then tracked.windy[child] = true end
 				else
 					tracked.windy[child] = nil
 				end
+			elseif child.Name == "Firefly" then
+				if present then
+					if wantsFireflies() then tracked.fireflies[child] = true end
+				else
+					tracked.fireflies[child] = nil
+				end
+			end
+		end
+		if not enable or connections:Get("npcbees") then
+			if not enable and not wantsWindy() and not wantsFireflies() then
+				connections:Cancel("npcbees")
+				connections:Cancel("npcbees2")
+				table.clear(tracked.windy)
+				table.clear(tracked.fireflies)
+			end
+		else
+			connections:Add("npcbees", workspace.NPCBees.ChildAdded:Connect(function(child)
+				trackChild(child, true)
+			end))
+
+			connections:Add("npcbees2", workspace.NPCBees.ChildRemoved:Connect(function(child)
+				trackChild(child, false)
 			end))
 
 			for _, child in ipairs(workspace.NPCBees:GetChildren()) do
-				if child.Name ~= "Windy" or not cfg.combat.killwindy then
-					if not (child.Name ~= "Firefly" or not cfg.autofarm.farmfireflies) then
-						tracked.fireflies[child] = true
-					end
-				else
-					tracked.windy[child] = true
-				end
+				trackChild(child, true)
 			end
 		end
 	end
@@ -50020,6 +50148,7 @@ do
 			local finished = nil
 
 			while not (not RunService.Heartbeat:Wait() or finished) do
+				if state.serverHopActive then task.wait(0.25) continue end
 				local ok, result = pcall(function()
 					if not cfg.amulet.star3 or not cfg.amulet.star4 then
 						ui.Notify("Auto Star Amulet", "No amulet config set")
@@ -50101,6 +50230,7 @@ do
 			local finished = nil
 
 			while not (not RunService.Heartbeat:Wait() or finished) do
+				if state.serverHopActive then task.wait(0.25) continue end
 				local ok, result = pcall(function()
 					if not cfg.amulet.moon4 then
 						ui.Notify("Auto Moon Amulet", "No amulet config set")
@@ -50399,6 +50529,7 @@ do
 			if not RunService.Heartbeat:Wait() then
 				break
 			end
+			if state.serverHopActive then task.wait(0.25) continue end
 
 			local ok, result = pcall(function()
 				local cellX = tonumber(string.match(cfg.hive.bee, "(%d+),"))
@@ -50488,6 +50619,7 @@ do
 			if not RunService.Heartbeat:Wait() then
 				break
 			end
+			if state.serverHopActive then task.wait(0.25) continue end
 
 			local ok, result = pcall(function()
 				local selectedMutaCount = 0
@@ -50734,6 +50866,7 @@ do
 			if not RunService.Heartbeat:Wait() then
 				break
 			end
+			if state.serverHopActive then task.wait(0.25) continue end
 
 			local ok, result = pcall(function()
 				local selectionCount = 0
@@ -54463,6 +54596,7 @@ do
 					threads:Cancel("face")
 					if not (active and active.quest) then releaseFace() end
 				elseif not threads:Get("face") then
+					if state.serverHopActive then return end
 					threads:Add("face",function()
 						worker = coroutine.running()
 						while RunService.Heartbeat:Wait() do
@@ -57937,10 +58071,13 @@ do
 		-- END CONVERT
 	end
 
-	local function findFirefly(recentlySeen)
+	local function findFirefly(recentlySeen, fieldFilter)
 		local closestFirefly = nil
 
 		for k in pairs(tracked.fireflies) do
+			if fieldFilter and not fieldFilter(k) then
+				continue
+			end
 			local seenClock = recentlySeen and recentlySeen[k]
 
 			if not seenClock or os.clock() - seenClock > 2 then
@@ -57958,9 +58095,10 @@ do
 
 		return closestFirefly and closestFirefly.v
 	end
+	state.findFirefly = findFirefly
 
-	nightMemoryMatch = function()
-		if not (not cfg.toys.enabled or not cfg.memorymatch.night or not (not not (state.bees >= 30) and not not (localPlayer.CoreStats.Honey.Value > 5000000))) then
+	nightMemoryMatch = function(force, fieldFilter)
+		if not force and not (not cfg.toys.enabled or not cfg.memorymatch.night or not (not not (state.bees >= 30) and not not (localPlayer.CoreStats.Honey.Value > 5000000))) then
 			local ok = not getTimer("Night Memory Match")
 
 			if not ok then
@@ -57973,19 +58111,28 @@ do
 			end
 		end
 
-		local firefly = findFirefly()
+		local function activeFirefly()
+			if fieldFilter then
+				return findFirefly(nil, fieldFilter) ~= nil
+			end
+			return true
+		end
+		local firefly = findFirefly(nil, fieldFilter)
 
 		if firefly then
 			local field2 = getFieldAt(firefly.Position)
 
-			if not (not field2 or not availableFields[field2.Name]) then
+			if field2 and availableFields[field2.Name] and (not fieldFilter or fieldFilter(firefly)) then
 				local now = os.clock()
 				local seenFireflies = {}
 				reportStatus(3, nil, "Fireflies")
 				logger.log("Fireflies: Found in", field2.Name)
 				setField(field2.Name, "Fireflies")
 
-				while not (not cfg.autofarm.farmfireflies or not ((Lighting.ClockTime >= 19 or not not (Lighting.ClockTime <= 5)) and os.clock() - now < 120)) do
+				while (force or cfg.autofarm.farmfireflies)
+					and (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)
+					and os.clock() - now < 120
+					and (not force or activeFirefly()) do
 					if not RunService.Heartbeat:Wait() then
 						break
 					end
@@ -57997,7 +58144,7 @@ do
 							if firefly then
 								local field = getFieldAt(firefly.Position)
 
-								if not (not field or not availableFields[field.Name]) then
+								if field and availableFields[field.Name] and (not fieldFilter or fieldFilter(firefly)) then
 									if field2.Name ~= field.Name then
 										logger.log("Fireflies: Found in", field.Name)
 									end
@@ -58013,7 +58160,7 @@ do
 									walkTo(firefly.Position, true, 5)
 									now = os.clock()
 									seenFireflies[firefly] = now
-									firefly = findFirefly(seenFireflies)
+									firefly = findFirefly(seenFireflies, fieldFilter)
 									v126 = true
 								end
 							end
@@ -58026,7 +58173,7 @@ do
 								end
 
 								farmStep({ loot = true })
-								firefly = findFirefly(seenFireflies)
+								firefly = findFirefly(seenFireflies, fieldFilter)
 							end
 						elseif shouldConvert() then
 							convertHoney()
@@ -59098,10 +59245,11 @@ do
 	local rank = {["Sage green"]=1, ["Light grey metallic"]=2, ["Medium blue"]=3, Alder=4}
 	local labels = {"Basic", "Rare", "Moon", "Gummy", "Epic+"}
 	function tracked.plantOnly()
-		return cfg.sprouts.plant and cfg.sprouts.plantonly
+		return cfg.sprouts.plant and cfg.sprouts.plantonly and not state.serverHopActive
 	end
 	function tracked.canPlant(hour)
 		local s = cfg.sprouts
+		if state.serverHopActive then return false end
 		if not s.plant or not s.amount or s.left < 1 or state.blockedFarmEvent(cfg.autofarm.field1) then return false end
 		local night = hour >= 19 or hour <= 5
 		if s.plantday and night or s.plantnight and not night then return false end
@@ -59113,7 +59261,8 @@ do
 	end
 	function tracked.chooseSprout(previous)
 		local options, session, epoch = cfg.sprouts, feed, state.farmEpoch
-		if not options.enabled or tracked.plantOnly() or not session then return end
+		local hop = cfg.serverhop
+		if not (options.enabled or (hop and hop.enabled and hop.sprout.enabled)) or tracked.plantOnly() or not session then return end
 		local best, bestRank, bestField, bestPosition
 		for item in pairs(tracked.sproutMembers()) do
 			if ignored[item] or item.Parent ~= root then continue end
@@ -59145,9 +59294,13 @@ end
 	farmSprouts = function()
 		local mode, enabled, planting, fieldName = tracked.plantOnly(), cfg.sprouts.enabled, cfg.sprouts.plant, cfg.autofarm.field1
 		local session, epoch = tracked.sproutSession(), state.farmEpoch
-		if not session then return end
+		local function active()
+			local hop = cfg.serverhop
+			return cfg.sprouts.enabled or cfg.sprouts.plant or (hop and hop.enabled and hop.sprout.enabled)
+		end
+		if not session or not active() then return end
 		local function check()
-			if not tracked or not cfg or not (cfg.sprouts.enabled or cfg.sprouts.plant) or session ~= tracked.sproutSession()
+			if not tracked or not cfg or not active() or session ~= tracked.sproutSession()
 				or mode ~= tracked.plantOnly() or enabled ~= cfg.sprouts.enabled or planting ~= cfg.sprouts.plant or fieldName ~= cfg.autofarm.field1
 				or state.farmEpoch ~= epoch then error("return", 0) end
 		end
@@ -59919,15 +60072,59 @@ end
 			end
 		end
 
+		-- Server Hop only reports targets the existing branches can act on.
+		-- Farming still goes through v127, so level/field/cooldown policy is
+		-- shared with normal Combat instead of being reimplemented here.
+		function state.serverHopScanVicious()
+			for _, kind in ipairs({ "vicious", "giftedvicious" }) do
+				if kind == "giftedvicious" or not cfg.combat.giftedvicious then
+					for k in pairs(tracked[kind]) do
+						local level = tonumber(string.match(k.Name, "%d+"))
+						local root = k:FindFirstChild("HumanoidRootPart")
+						if not root or not level or level < cfg.combat.viciousmin or level > cfg.combat.viciousmax then
+							continue
+						end
+						local field = getFieldAt(root.Position)
+						if field and availableFields[field.Name] then
+							return {
+								kind = kind == "giftedvicious" and "giftedvicious" or "vicious",
+								field = field.Name,
+								level = level,
+								target = k,
+							}
+						end
+					end
+				end
+			end
+		end
+
+		function state.serverHopScanWindy()
+			for k in pairs(tracked.windy) do
+				local field = getFieldAt(k.Position)
+				if field and availableFields[field.Name]
+					and (field.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab))
+					and v130(field, k.Position) then
+					return { kind = "windy", field = field.Name, target = k }
+				end
+			end
+		end
+
 		v127 = function()
 			local combat = cfg.combat
 			local bees = state.bees
+			-- Server Hop owns this dispatcher while an event is active. It sets
+			-- serverHopAction so the existing branches below run unchanged but
+			-- only for the chosen event, even when Combat's own switch is off.
+			local only = state.serverHopAction
+			local function allowed(kind)
+				return not only or only == kind
+			end
 
-			if not (not cfg.stickbug.enabled or cfg.vars.movement ~= "Tween") then
+			if allowed("stickbug") and not (not cfg.stickbug.enabled or cfg.vars.movement ~= "Tween") then
 				stickBugChallenge()
 			end
 
-			if not (not combat.killkingbeetle or not (not combat.babylove or buffs.BabyLove)) then
+			if allowed("kingbeetle") and not (not combat.killkingbeetle or not (not combat.babylove or buffs.BabyLove)) then
 				local ok5 = not toyUse.time.kingbeetle
 
 				if not ok5 then
@@ -60049,7 +60246,7 @@ end
 				end
 			end
 
-			if not (not combat.killtunnelbear or not (not not (bees >= 15) and (not combat.babylove or buffs.BabyLove))) then
+			if allowed("tunnelbear") and not (not combat.killtunnelbear or not (not not (bees >= 15) and (not combat.babylove or buffs.BabyLove))) then
 				local ok3 = not toyUse.time.tunnelbear
 
 				if not ok3 then
@@ -60216,7 +60413,7 @@ end
 				end
 			end
 
-			if not (not combat.killcrab or bees ~= 35) then
+			if allowed("crab") and not (not combat.killcrab or bees ~= 35) then
 				local ok = not toyUse.time.crab
 
 				if not ok then
@@ -60451,11 +60648,11 @@ end
 				end
 			end
 
-			if not (not combat.killcommando and not combat.commandohelp or cfg.vars.movement ~= "Tween") then
+			if allowed("commando") and not (not combat.killcommando and not combat.commandohelp or cfg.vars.movement ~= "Tween") then
 				killCommando()
 			end
 
-			if not (not cfg.beesmas.snowbear or not (bees >= 5)) then
+			if allowed("snowbear") and not (not cfg.beesmas.snowbear or not (bees >= 5)) then
 				local v131 = nil
 				local v132 = nil
 
@@ -60567,15 +60764,15 @@ end
 				end
 			end
 
-			if not (not cfg.ant.enabled or not (bees >= 20)) then
+			if allowed("ant") and not (not cfg.ant.enabled or not (bees >= 20)) then
 				doAntChallenge()
 			end
 
-			if not (not combat.killmondochick or not (bees >= 25)) then
+			if allowed("mondo") and not (not combat.killmondochick or not (bees >= 25)) then
 				killMondo()
 			end
 
-			if combat.killvicious then
+			if allowed("vicious") and (combat.killvicious or only == "vicious") then
 				for _, v131 in ipairs({ "vicious", "giftedvicious" }) do
 					if v131 == "giftedvicious" or not cfg.combat.giftedvicious then
 						for k in pairs(tracked[v131]) do
@@ -60647,7 +60844,7 @@ end
 				end
 			end
 
-			if combat.killwindy then
+			if allowed("windy") and (combat.killwindy or only == "windy") then
 				for k in pairs(tracked.windy) do
 					local field2 = getFieldAt(k.Position)
 					local v132 = false
@@ -60783,7 +60980,7 @@ end
 								field2 = nil
 							end)
 
-							while not (not cfg.combat.killwindy or not k.Parent or not field2) do
+							while (combat.killwindy or only == "windy") and k.Parent and field2 do
 								if not RunService.Heartbeat:Wait() then
 									break
 								end
@@ -66503,6 +66700,9 @@ end
 -- END FARM OVERRIDES
 
 	local function v134()
+		-- Server Hop is the exclusive owner of the main cycle while enabled.
+		-- Every Farming, Combat, Quests, Planters and Toys action lives below.
+		if state.serverHopActive then return end
 		if cfg.beesmas.roboparty then
 			doRoboParty()
 		end
@@ -66761,9 +66961,787 @@ end
 		end
 	end
 
+	-- BEGIN SERVER HOP
+	do
+		-- BEGIN SERVER HOP CORE
+		-- Controller and session rules have no Roblox dependencies. The host
+		-- supplies clock, scanning, farming, teleport and persistence adapters.
+		local function createServerHop(env)
+			local MAX_HISTORY = 200
+			local client = {
+				active = false,
+				stopRequested = false,
+				failureStop = false,
+				failureReason = nil,
+				state = "Idle",
+				reason = "Disabled",
+				currentEvent = nil,
+				lastCompleted = "",
+				lastSkipped = "",
+				lastResult = "",
+				farmFailures = 0,
+				priority = { "vicious", "windy", "sprout", "fireflies" },
+				names = {
+					vicious = "Vicious Bee",
+					windy = "Windy Bee",
+					sprout = "Sprout",
+					fireflies = "Fireflies",
+				},
+			}
+			local function settings()
+				return env.getConfig() or {}
+			end
+			local function finite(value)
+				return type(value) == "number" and value == value and math.abs(value) < math.huge
+			end
+			local function clampInt(value, low, high, default)
+				if not finite(value) then return default end
+				return math.clamp(math.floor(value), low, high)
+			end
+			local function validJob(id)
+				return type(id) == "string" and #id > 0 and #id <= 128
+			end
+			local function emptySession(place, now)
+				return {
+					version = 1,
+					place = place,
+					jobs = {},
+					hops = 0,
+					hopsSinceReset = 0,
+					failures = 0,
+					pending = false,
+					eventsFound = 0,
+					lastEvent = "",
+					lastHopAt = 0,
+					updatedAt = now,
+				}
+			end
+			local function recordJob(session, id, now)
+				if not validJob(id) then return end
+				for index = #session.jobs, 1, -1 do
+					if session.jobs[index].id == id then
+						table.remove(session.jobs, index)
+					end
+				end
+				table.insert(session.jobs, { id = id, at = now })
+				while #session.jobs > MAX_HISTORY do
+					table.remove(session.jobs, 1)
+				end
+			end
+			local function sanitizeSession(raw, place, now)
+				local session = emptySession(place, now)
+				if type(raw) ~= "table" or raw.version ~= 1 or raw.place ~= place then
+					return session
+				end
+				session.hops = clampInt(raw.hops, 0, 1000000000, 0)
+				session.hopsSinceReset = clampInt(raw.hopsSinceReset, 0, 1000000000, 0)
+				session.failures = clampInt(raw.failures, 0, 1000000, 0)
+				session.eventsFound = clampInt(raw.eventsFound, 0, 1000000000, 0)
+				session.lastEvent = type(raw.lastEvent) == "string" and raw.lastEvent or ""
+				session.lastHopAt = finite(raw.lastHopAt) and raw.lastHopAt or 0
+				session.pending = false
+				if type(raw.pending) == "table" and validJob(raw.pending.fromJob) and finite(raw.pending.at) then
+					session.pending = {
+						fromJob = raw.pending.fromJob,
+						target = type(raw.pending.target) == "string" and raw.pending.target or "",
+						at = raw.pending.at,
+					}
+				end
+				if type(raw.jobs) == "table" then
+					for _, item in ipairs(raw.jobs) do
+						if type(item) == "table" and validJob(item.id) and finite(item.at) then
+							recordJob(session, item.id, item.at)
+						end
+					end
+				end
+				return session
+			end
+			function client:save()
+				local session = self.session
+				if not session then return end
+				session.updatedAt = env.now()
+				if env.saveSession then env.saveSession(session) end
+			end
+			function client:update()
+				if env.onUpdate then pcall(env.onUpdate, self) end
+			end
+			function client:diagnostics()
+				local session = self.session or emptySession(env.placeId(), env.now())
+				local current = self.currentEvent and self.names[self.currentEvent] or "—"
+				local completed = self.names[self.lastCompleted] or "—"
+				return table.concat({
+					"State: " .. tostring(self.state),
+					"Reason: " .. tostring(self.reason),
+					"Current event: " .. current,
+					string.format("Visited: %d · Hops: %d · Found: %d · Failures: %d",
+						#session.jobs, session.hops, session.eventsFound, session.failures),
+					"Last completed: " .. completed,
+					"Skipped: " .. (self.lastSkipped ~= "" and self.lastSkipped or "—"),
+					"Last result: " .. (self.lastResult ~= "" and self.lastResult or "—"),
+					"Priority: Vicious > Windy > Sprout > Fireflies",
+				}, "\n")
+			end
+			function client:setState(state, reason)
+				self.state = state
+				if reason then self.reason = reason end
+				self:update()
+			end
+			function client:selected(id)
+				local config = settings()
+				local block = config[id]
+				return config.enabled == true and type(block) == "table" and block.enabled == true
+			end
+			function client:selectedCount()
+				local count = 0
+				for _, id in ipairs(self.priority) do
+					if self:selected(id) then count += 1 end
+				end
+				return count
+			end
+			function client:refreshWatchers()
+				if env.refreshWatchers then env.refreshWatchers() end
+			end
+			function client:start()
+				if self.active then return false, "Already running" end
+				local now = env.now()
+				local session = sanitizeSession(env.loadSession and env.loadSession(), env.placeId(), now)
+				local current = env.currentJobId()
+				if session.pending then
+					if current ~= session.pending.fromJob then
+						session.hops += 1
+						session.hopsSinceReset += 1
+						session.failures = 0
+						session.pending = false
+						local threshold = clampInt(settings().resethistory, 0, 500, 50)
+						if threshold > 0 and session.hopsSinceReset >= threshold then
+							session.jobs = {}
+							session.hopsSinceReset = 0
+							self.lastSkipped = "Visited history reset after " .. threshold .. " hops"
+						end
+					else
+						session.pending = false
+						session.failures += 1
+					end
+				end
+				recordJob(session, current, now)
+				self.session = session
+				self.active = true
+				self.stopRequested = false
+				self.failureStop = false
+				self.failureReason = nil
+				self.currentEvent = nil
+				self.farmFailures = 0
+				self.tried = {}
+				self.lastCompleted = session.lastEvent
+				self.state = "Starting"
+				self.reason = "Server Hop enabled"
+				env.setAction(nil)
+				local ok, err = pcall(function()
+					if env.suspendNormal then env.suspendNormal() end
+					self:refreshWatchers()
+					self:save()
+				end)
+				if not ok then
+					self.active = false
+					self.stopRequested = true
+					env.setAction(nil)
+					if env.resumeNormal then pcall(env.resumeNormal) end
+					if env.clearSession then pcall(env.clearSession) end
+					self.state = "Stopped"
+					self.reason = "Start failed: " .. tostring(err)
+					self:update()
+					return false, self.reason
+				end
+				self:update()
+				return true
+			end
+			function client:stop(reason)
+				if not self.active then return end
+				self.active = false
+				self.stopRequested = true
+				self.currentEvent = nil
+				self.state = "Stopped"
+				self.reason = tostring(reason or "Disabled")
+				env.setAction(nil)
+				if env.resumeNormal then env.resumeNormal() end
+				self:refreshWatchers()
+				if env.clearSession then env.clearSession() end
+				if self.session then self.session.pending = false end
+				self:update()
+				if env.onStop then pcall(env.onStop, self.reason, self) end
+			end
+			function client:abort(reason)
+				if not self.active then return end
+				self.failureReason = tostring(reason or "Stopped")
+				self.failureStop = true
+				self:stop(self.failureReason)
+				if env.onAutoDisable then pcall(env.onAutoDisable, self.failureReason) end
+			end
+			function client:shutdown()
+				if not self.active then return end
+				self.active = false
+				self.stopRequested = true
+				self.currentEvent = nil
+				self.state = "Stopped"
+				self.reason = "Script shutdown"
+				env.setAction(nil)
+				self:refreshWatchers()
+				if env.clearSession then env.clearSession() end
+				self:update()
+				if env.onShutdown then pcall(env.onShutdown) end
+			end
+			function client:resetSession()
+				if not self.active or not self.session then return false end
+				self.session.jobs = {}
+				self.session.hopsSinceReset = 0
+				if self.active then recordJob(self.session, env.currentJobId(), env.now()) end
+				self.lastSkipped = "Visited history reset manually"
+				self:save()
+				self:update()
+				return true
+			end
+			function client:sleep(seconds)
+				if seconds <= 0 then return self.active and not self.stopRequested end
+				local finish = env.clock() + seconds
+				while self.active and not self.stopRequested do
+					local remaining = finish - env.clock()
+					if remaining <= 0 then return true end
+					local waited = env.wait(math.min(0.25, remaining))
+					if waited == false then return false end
+				end
+				return false
+			end
+			function client:waitForWorld()
+				local started = env.clock()
+				while self.active and not self.stopRequested do
+					if env.worldReady() then return true end
+					if env.clock() - started >= 60 then
+						return false, "Timed out waiting for the world to load"
+					end
+					if not self:sleep(0.25) then return false, "Cancelled" end
+				end
+				return false, "Cancelled"
+			end
+			function client:waitForDelay()
+				local session = self.session
+				local delay = clampInt(settings().mindelay, 0, 120, 10)
+				local elapsed = env.now() - (session.lastHopAt or 0)
+				if elapsed >= delay then return true end
+				self:setState("Cooldown", string.format("Waiting %.1f s before the next hop", delay - elapsed))
+				return self:sleep(delay - elapsed)
+			end
+			function client:scan()
+				local result = { any = false, events = {} }
+				for _, id in ipairs(self.priority) do
+					if self:selected(id) then
+						local ok, detail = pcall(env.scanEvent, id)
+						if ok and detail then
+							result.any = true
+							result.events[id] = detail
+						elseif not ok then
+							env.log("Server Hop scan error (" .. id .. "): " .. tostring(detail))
+						end
+					end
+				end
+				return result
+			end
+			function client:chooseEvent(scan)
+				local present = {}
+				for _, id in ipairs(self.priority) do
+					if scan.events[id] then table.insert(present, id) end
+				end
+				local chosen = present[1]
+				if not chosen then return nil end
+				local reason = "Found " .. self.names[chosen]
+				if #present > 1 then
+					local names = {}
+					for _, id in ipairs(present) do table.insert(names, self.names[id]) end
+					reason = "Found " .. table.concat(names, " + ") .. "; priority chose " .. self.names[chosen]
+				end
+				return chosen, scan.events[chosen], reason
+			end
+			function client:chooseServer(candidates, currentJob)
+				candidates = type(candidates) == "table" and candidates or {}
+				local session = self.session
+				local history = {}
+				for index, item in ipairs(session and session.jobs or {}) do
+					history[item.id] = index
+				end
+				local fresh, visited, attempted = {}, {}, {}
+				local skippedCurrent, skippedVisited, skippedTried, invalid = 0, 0, 0, 0
+				local samples = {}
+				local function noteSkip(id, why)
+					if #samples < 3 then
+						table.insert(samples, tostring(id) .. " (" .. why .. ")")
+					end
+				end
+				local avoid = settings().avoidvisited ~= false
+				for _, candidate in ipairs(candidates) do
+					local id = type(candidate) == "table" and candidate.id or nil
+					if not validJob(id) then
+						invalid += 1
+					elseif id == currentJob then
+						skippedCurrent += 1
+						noteSkip(id, "current")
+					elseif self.tried[id] then
+						if avoid then skippedTried += 1 end
+						noteSkip(id, "previously tried")
+						table.insert(attempted, candidate)
+					elseif history[id] then
+						if avoid then skippedVisited += 1 end
+						noteSkip(id, "visited")
+						table.insert(visited, { candidate = candidate, order = history[id] })
+					else
+						table.insert(fresh, candidate)
+					end
+				end
+				local parts = {}
+				if skippedCurrent > 0 then table.insert(parts, skippedCurrent .. " current") end
+				if skippedVisited > 0 then table.insert(parts, skippedVisited .. " visited") end
+				if skippedTried > 0 then table.insert(parts, skippedTried .. " previously tried") end
+				if invalid > 0 then table.insert(parts, invalid .. " invalid") end
+				self.lastSkipped = #parts > 0 and table.concat(parts, ", ") or "no alternate servers"
+				if #samples > 0 then
+					self.lastSkipped ..= " · " .. table.concat(samples, ", ")
+				end
+				local function pick(list)
+					if #list == 0 then return nil end
+					local index = env.random and env.random(#list) or math.random(#list)
+					index = clampInt(index, 1, #list, 1)
+					return list[index]
+				end
+				if avoid then
+					local selected = pick(fresh)
+					if selected then return selected.id, "new server", self.lastSkipped end
+					if #visited > 0 then
+						table.sort(visited, function(a, b) return a.order < b.order end)
+						return visited[1].candidate.id, "all available JobIds were visited; reusing the oldest", self.lastSkipped
+					end
+					local retry = pick(attempted)
+					if retry then return retry.id, "retrying a previously failed JobId", self.lastSkipped end
+				else
+					local all = {}
+					for _, candidate in ipairs(candidates) do
+						local id = type(candidate) == "table" and candidate.id or nil
+						if validJob(id) and id ~= currentJob then table.insert(all, candidate) end
+					end
+					local selected = pick(fresh)
+					if not selected then
+						local visitedCandidates = {}
+						for _, item in ipairs(visited) do
+							table.insert(visitedCandidates, item.candidate)
+						end
+						selected = pick(visitedCandidates)
+					end
+					if not selected then selected = pick(attempted) end
+					if not selected then selected = pick(all) end
+					if selected then return selected.id, "visited-history avoidance is disabled", self.lastSkipped end
+				end
+				return nil, "no different public JobId", self.lastSkipped
+			end
+			function client:sendHop(target, why)
+				local session = self.session
+				if target then self.tried[target] = true end
+				session.pending = {
+					fromJob = env.currentJobId(),
+					target = target or "",
+					at = env.now(),
+				}
+				session.lastHopAt = env.now()
+				self:save()
+				self:setState("Hopping", target
+					and ("Teleporting to " .. target .. " — " .. why)
+					or ("Falling back to a public server — " .. why))
+				local ok, result = pcall(env.hop, target, why)
+				if not self.active then return "cancelled" end
+				if not ok then
+					session.pending = false
+					self:noteHopFailure("Teleport error: " .. tostring(result))
+					return "failed"
+				end
+				local status = type(result) == "table" and result.status or "failed"
+				if status == "started" then
+					self:setState("Hopping", "Teleport started; waiting for the next server")
+					return "started"
+				elseif status == "busy" then
+					session.pending = false
+					self:save()
+					self:setState("Retrying", "Teleport service is busy")
+					return "busy"
+				elseif status == "disabled" or status == "cancelled" then
+					session.pending = false
+					self:save()
+					return "cancelled"
+				end
+				session.pending = false
+				local message = type(result) == "table"
+					and (result.error or result.status or "failed")
+					or "failed"
+				self:noteHopFailure("Teleport " .. tostring(status) .. ": " .. tostring(message))
+				return "failed"
+			end
+			function client:noteHopFailure(reason)
+				local session = self.session
+				session.failures += 1
+				local maximum = clampInt(settings().maxfailures, 1, 20, 5)
+				self.lastResult = tostring(reason)
+				if session.failures >= maximum then
+					self:save()
+					self:abort("Maximum consecutive hop failures reached (" .. session.failures .. "/" .. maximum .. "): " .. tostring(reason))
+					return true
+				end
+				self:save()
+				self:setState("Retrying", tostring(reason) .. " (" .. session.failures .. "/" .. maximum .. ")")
+				return false
+			end
+			function client:hop()
+				if not self:waitForDelay() then return "cancelled" end
+				if not self.active then return "cancelled" end
+				self:setState("Selecting server", "Requesting the public server list")
+				local candidates, errorMessage = env.fetchServers()
+				if not self.active then return "cancelled" end
+				local current = env.currentJobId()
+				local target, why = self:chooseServer(candidates, current)
+				if target then
+					self:setState("Selecting server", "Chose " .. target .. " — " .. why)
+					return self:sendHop(target, why)
+				end
+				return self:sendHop(nil, errorMessage or why or "no other public JobId")
+			end
+			function client:run()
+				if not self.active then return end
+				local maximum = clampInt(settings().maxfailures, 1, 20, 5)
+				if self.session.failures >= maximum then
+					self:abort("Maximum consecutive hop failures reached (" .. self.session.failures .. "/" .. maximum .. ")")
+					return
+				end
+				if settings().waitforworld then
+					self:setState("Waiting for world", "Waiting for the world to load")
+					local ready, why = self:waitForWorld()
+					if not ready then
+						if self.active then self:abort(why or "World did not load") end
+						return
+					end
+					if not self:sleep(1) then
+						if self.active then self:stop("Stopped") end
+						return
+					end
+				end
+				while self.active and not self.stopRequested do
+					if env.isBlocked and env.isBlocked() then
+						local why = env.blockedReason and env.blockedReason() or "Waiting for the game to be ready"
+						self:setState("Paused", why)
+						if not self:sleep(0.5) then break end
+						continue
+					end
+					if self:selectedCount() == 0 then
+						self:setState("Waiting", "Select at least one event type")
+						if not self:sleep(1) then break end
+						continue
+					end
+					self:setState("Scanning", "Checking " .. self:selectedCount() .. " selected event type(s)")
+					local scan = self:scan()
+					if not self.active then break end
+					if not scan.any then self.farmFailures = 0 end
+					if scan.any then
+						local id, detail, reason = self:chooseEvent(scan)
+						self.currentEvent = id
+						self:setState("Farming", reason)
+						self.session.eventsFound += 1
+						self:save()
+						env.setAction(id)
+						local ok, result = pcall(env.farmEvent, id, detail)
+						env.setAction(nil)
+						if not self.active then break end
+						self.currentEvent = nil
+						if not ok then
+							if tostring(result) ~= "return" then
+								env.log("Server Hop event error (" .. id .. "): " .. tostring(result))
+							end
+							self.farmFailures += 1
+							if self.farmFailures >= 3 then
+								self:abort("Repeated event handler failures: " .. tostring(result))
+								break
+							end
+							self:setState("Scanning", "Event interrupted: " .. tostring(result))
+							if not self:sleep(1) then break end
+						else
+							self.farmFailures = 0
+							self.lastCompleted = id
+							self.session.lastEvent = id
+							self:save()
+							self:setState("Scanning", self.names[id] .. " finished; checking this server again")
+						end
+					else
+						local result = self:hop()
+						if result == "started" then
+							-- The new server relaunches the script. If this instance
+							-- is still here after the departure window, treat the
+							-- attempt as failed and recover instead of hanging in
+							-- the Hopping state forever.
+							local deadline = env.clock() + 30
+							while self.active and not self.stopRequested and env.clock() < deadline do
+								if not self:sleep(0.5) then break end
+							end
+							if not self.active or self.stopRequested then break end
+							self.session.pending = false
+							self:noteHopFailure("Teleport started but the server did not change")
+							if not self.active then break end
+							if not self:sleep(1) then break end
+							continue
+						end
+						if result == "cancelled" then break end
+						if result == "busy" then
+							if not self:sleep(1) then break end
+						elseif result == "failed" then
+							if not self.active then break end
+							if not self:sleep(1) then break end
+						end
+					end
+				end
+				if self.active then self:stop("Stopped") end
+			end
+			return client
+		end
+		-- END SERVER HOP CORE
+
+		local serverHopAutofarmRunning = false
+		local serverHop
+		local function cancelServerHopTransfer()
+			if not state.serverHopTransfer then return end
+			pcall(function()
+				if type(TeleportService.TeleportCancel) == "function" then
+					TeleportService:TeleportCancel()
+				end
+			end)
+			state.serverHopTransfer = nil
+		end
+		local function serverHopWantsNpcWatcher()
+			local hop = cfg.serverhop
+			return cfg.combat.killwindy or cfg.autofarm.farmfireflies
+				or (hop.enabled and (hop.windy.enabled or hop.fireflies.enabled))
+		end
+		local function serverHopFireflyFilter()
+			return function(firefly)
+				local field = getFieldAt(firefly.Position)
+				if not field or not availableFields[field.Name] then return false end
+				local blacklist = cfg.serverhop.fireflies.fieldsblacklist
+				return not (blacklist and blacklist[field.Name])
+			end
+		end
+		local function fetchServerCandidates()
+			local function page(cursor)
+				local url = "https://games.roblox.com/v1/games/" .. tostring(game.PlaceId)
+					.. "/servers/Public?sortOrder=Asc&limit=100&excludeFullGames=true"
+				if cursor and cursor ~= "" then
+					local encoded = cursor
+					local ok, value = pcall(function() return HttpService:UrlEncode(cursor) end)
+					if ok and type(value) == "string" then encoded = value end
+					url ..= "&cursor=" .. encoded
+				end
+				local body
+				if type(game.HttpGet) == "function" then
+					local ok, result = pcall(game.HttpGet, game, url)
+					if ok and type(result) == "string" and #result > 0 then body = result end
+				end
+				if not body and type(http_request) == "function" then
+					local ok, result = pcall(http_request, { Url = url, Method = "GET" })
+					if ok and type(result) == "table" and type(result.Body) == "string" then body = result.Body end
+				end
+				if not body then return nil, "HTTP GET is unavailable" end
+				local decodedOkay, decoded = pcall(HttpService.JSONDecode, HttpService, body)
+				if not decodedOkay or type(decoded) ~= "table" or type(decoded.data) ~= "table" then
+					return nil, "Server list response was not valid JSON"
+				end
+				return decoded
+			end
+			local candidates, seen, cursor = {}, {}, nil
+			for _ = 1, 3 do
+				local data, why = page(cursor)
+				if not data then
+					if #candidates > 0 then break end
+					return candidates, why
+				end
+				for _, entry in ipairs(data.data) do
+					if type(entry) == "table" and type(entry.id) == "string" and #entry.id > 0 and not seen[entry.id] then
+						seen[entry.id] = true
+						table.insert(candidates, entry)
+					end
+				end
+				cursor = data.nextPageCursor
+				if type(cursor) ~= "string" or cursor == "" then break end
+			end
+			return candidates
+		end
+		local function scanServerHopEvent(id)
+			if id == "sprout" then
+				local sprout, rarity, field = tracked.chooseSprout()
+				if sprout and field then
+					return { name = "Sprout", rarity = rarity, field = field.Name, target = sprout }
+				end
+			elseif id == "vicious" then
+				local found = state.serverHopScanVicious and state.serverHopScanVicious()
+				if found then
+					found.name = found.kind == "giftedvicious" and "Gifted Vicious Bee" or "Vicious Bee"
+					return found
+				end
+			elseif id == "windy" then
+				local found = state.serverHopScanWindy and state.serverHopScanWindy()
+				if found then found.name = "Windy Bee" return found end
+			elseif id == "fireflies" then
+				local filter = serverHopFireflyFilter()
+				local firefly = state.findFirefly(nil, filter)
+				if firefly then
+					local field = getFieldAt(firefly.Position)
+					if field then return { name = "Fireflies", field = field.Name, target = firefly } end
+				end
+			end
+		end
+		local function farmServerHopEvent(id)
+			if id == "sprout" then
+				farmSprouts()
+			elseif id == "vicious" or id == "windy" then
+				v127()
+			elseif id == "fireflies" then
+				nightMemoryMatch(true, serverHopFireflyFilter())
+			else
+				error("Unknown Server Hop event: " .. tostring(id))
+			end
+		end
+		local function hopViaSharedFlow(targetJob, why)
+			local flow = state.serverHopTeleportFlow
+			if not flow then return { status = "error", error = "Teleport flow unavailable" } end
+			local waited = 0
+			while serverHop.active and (state.rbcTransfer or state.serverHopTransfer) and waited < 30 do
+				task.wait(0.5)
+				waited += 0.5
+			end
+			if not serverHop.active then return { status = "disabled" } end
+			if state.rbcTransfer or state.serverHopTransfer then
+				return { status = "failed", error = "Teleport service remained busy" }
+			end
+			local routes = {}
+			if type(targetJob) == "string" and targetJob ~= "" then
+				table.insert(routes, {
+					kind = "job",
+					place = game.PlaceId,
+					job = targetJob,
+					timeout = 10,
+					attempts = 2,
+				})
+			end
+			table.insert(routes, { kind = "public", place = game.PlaceId, timeout = 10, attempts = 1 })
+			return flow.rejoin(why or "Server Hop", routes)
+		end
+		local serverHopEnv = {
+			getConfig = function() return cfg and cfg.serverhop end,
+			clock = os.clock,
+			now = os.time,
+			wait = task.wait,
+			random = math.random,
+			currentJobId = function() return game.JobId end,
+			placeId = function() return game.PlaceId end,
+			fetchServers = fetchServerCandidates,
+			loadSession = function() return K.readServerHopSession() end,
+			saveSession = function(data) K.writeServerHopSession(data) end,
+			clearSession = function() K.clearServerHopSession() end,
+			worldReady = function()
+				if not game:IsLoaded() then return false end
+				local character = localPlayer.Character
+				if not character or not character:FindFirstChild("HumanoidRootPart") then return false end
+				return workspace:FindFirstChild("FlowerZones") ~= nil
+			end,
+			isBlocked = function() return state.stop == true or state.disconnect == true end,
+			blockedReason = function()
+				if state.stop then return "Stop Everything is active" end
+				return "Waiting for disconnect handling"
+			end,
+			scanEvent = scanServerHopEvent,
+			farmEvent = farmServerHopEvent,
+			hop = hopViaSharedFlow,
+			refreshWatchers = function()
+				local hop = cfg.serverhop
+				local sprout = cfg.sprouts.enabled or cfg.sprouts.plant
+					or (hop.enabled and hop.sprout.enabled)
+				tracked.watchSprouts(sprout)
+				watchNpcBees(serverHopWantsNpcWatcher())
+			end,
+			suspendNormal = function()
+				state.serverHopActive = true
+				state.serverHopAction = nil
+				serverHopAutofarmRunning = threads:Get("Autofarm") ~= nil
+				threads:Cancel("Autofarm")
+				threads:Cancel("windyfield")
+				threads:Cancel("stickbugfield")
+				threads:Cancel("Lawnmower")
+				threads:Cancel("face")
+				if state.releaseFace then state.releaseFace() end
+				stopMovement()
+			end,
+			resumeNormal = function()
+				cancelServerHopTransfer()
+				state.serverHopActive = nil
+				state.serverHopAction = nil
+				threads:Cancel("windyfield")
+				if serverHopAutofarmRunning and cfg.autofarm.enabled and not state.stop and not threads:Get("Autofarm") then
+					threads:Add("Autofarm", autofarmLoop)
+				end
+				if state.syncFace then state.syncFace() end
+			end,
+			setAction = function(action) state.serverHopAction = action end,
+			notify = function(title, message)
+				if ui and ui.Notify then ui.Notify(title, message) end
+			end,
+			log = function(...) logger.log(...) end,
+			onUpdate = function(hop)
+				if state.serverHopDiagnostics then
+					state.serverHopDiagnostics.Text = hop:diagnostics()
+				end
+			end,
+			onAutoDisable = function(reason)
+				cfg.serverhop.enabled = false
+				saveConfig()
+				if state.serverHopControl then state.serverHopControl.Set(false) end
+				if ui and ui.Notify then ui.Notify("Server Hop", "Stopped: " .. tostring(reason)) end
+			end,
+			onShutdown = cancelServerHopTransfer,
+		}
+		serverHop = createServerHop(serverHopEnv)
+		state.serverHop = serverHop
+		state.serverHopTeleportFlow = state.newTeleportFlow and state.newTeleportFlow({
+			state = state,
+			service = TeleportService,
+			player = localPlayer,
+			game = game,
+			task = task,
+			clock = os.clock,
+			teleportStates = Enum.TeleportState,
+			newTeleportOptions = function() return Instance.new("TeleportOptions") end,
+			transferField = "serverHopTransfer",
+			logLabel = "Server Hop",
+			active = function()
+				return serverHop.active and not serverHop.stopRequested and cfg.serverhop.enabled
+			end,
+			log = function(...) logger.log(...) end,
+		}) or nil
+		function serverHop.launch()
+			if not serverHop.active then return end
+			threads:Add("ServerHop", function()
+				local ok, err = pcall(serverHop.run, serverHop)
+				if not ok and serverHop.active then
+					serverHop:abort("Unexpected error: " .. tostring(err))
+				end
+			end)
+		end
+		function serverHop.statusText()
+			return serverHop:diagnostics()
+		end
+	end
+	-- END SERVER HOP
+
 	autofarmLoop = function()
 		while RunService.Heartbeat:Wait() do
-			if not state.stop and not state.fasttween then
+			if not state.stop and not state.fasttween and not state.serverHopActive then
 				if getHumanoid().Health == 0 then
 					localPlayer.CharacterAdded:Wait()
 					task.wait(1)
@@ -66802,6 +67780,8 @@ end
 end
 
 ScreenGui.Destroying:Connect(function()
+	if state.serverHop then state.serverHop:shutdown() end
+	state.serverHopTeleportFlow = nil
 		if tracked and tracked.closeWorld then tracked.closeWorld() end
 	if tracked and tracked.closeSprouts then tracked.closeSprouts() end
 	if state.clearAbilityWindows then state.clearAbilityWindows() end
@@ -66888,7 +67868,7 @@ threads:Add("antistuck", function()
 	local position2 = nil
 
 	while task.wait(60) do
-		if not cfg.autofarm.enabled or not (not state.stop and not not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9) and not getFieldAt(getRootPart().Position) and (not cfg.combat.killcrab or not not (distanceTo(Vector3.new(-258, 106, 483)) > 30)) and (not cfg.combat.killcommando or not not (distanceTo(Vector3.new(530, 68, 160)) > 50)) and (not cfg.toys.windshrine and not cfg.combat.donatevials and not cfg.autoquest.windshrine or not not (distanceTo(workspace.NPCs["Wind Shrine"].Platform.Position) > 15)) and (not cfg.toys.enabled or not gameGui.MinigameLayer.Visible) and (not cfg.combat.commandohelp or not not (distanceTo(Vector3.new(470, 49, 165)) > 15))) then
+		if state.serverHopActive or not cfg.autofarm.enabled or not (not state.stop and not not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9) and not getFieldAt(getRootPart().Position) and (not cfg.combat.killcrab or not not (distanceTo(Vector3.new(-258, 106, 483)) > 30)) and (not cfg.combat.killcommando or not not (distanceTo(Vector3.new(530, 68, 160)) > 50)) and (not cfg.toys.windshrine and not cfg.combat.donatevials and not cfg.autoquest.windshrine or not not (distanceTo(workspace.NPCs["Wind Shrine"].Platform.Position) > 15)) and (not cfg.toys.enabled or not gameGui.MinigameLayer.Visible) and (not cfg.combat.commandohelp or not not (distanceTo(Vector3.new(470, 49, 165)) > 15))) then
 			position2 = nil
 		elseif not position2 or not (distanceTo(position2) < 8) then
 			position2 = getRootPart().Position
@@ -66918,6 +67898,7 @@ threads:Add("Auto Glitter", function()
 
 		if settings.enabled
 			and cfg.autofarm.enabled
+			and not state.serverHopActive
 			and not (cfg.rbc.enabled and state.rbc and state.rbc.challenge.Visible and state.rbc.challenge.Position.X.Scale < 0.9)
 			and os.time() - (type(cache.Materials.glitter) == "table" and tonumber(cache.Materials.glitter.time) or 0) >= interval
 			and os.clock() - lastUse >= interval
@@ -67004,7 +67985,7 @@ do
 
 	while task.wait(5) do
 		local settings = cfg.autoBlender
-		if settings and not gameGui.MinigameLayer.Visible then
+		if settings and not gameGui.MinigameLayer.Visible and not state.serverHopActive then
 			local recipe = settings.recipe or "Gumdrops"
 			local requested = math.clamp(math.floor(tonumber(settings.count) or 1), 1, 10000)
 			local playerCache = gameApi:Cache()
@@ -67451,7 +68432,7 @@ do
 					if n and not threads:Get("autodig") then
 						threads:Add("autodig", function()
 							while RunService.Heartbeat:Wait() do
-								if not state.stop and not state.stopdig then
+								if not state.stop and not state.stopdig and not state.serverHopActive then
 									secureCall(gameApi.LocalCollect)
 									task.wait(0.1)
 								end
@@ -67867,6 +68848,101 @@ which bees and get all 3 targets if
 			Badges.AddSwitch("Auto Claim Badges", nil, "autofarm", "badgesclaim")
 			Badges.AddDropdown("Allowed Badges", availableFields, true, nil, "autofarm", "badgebl", { Field = true, Multiple = true, Blacklist = true })
 			Badges.AddDropdown("Priority", { "Highest Level", "Lowest Level", "Lowest Pollen Needed" }, nil, nil, "autofarm", "badgep")
+
+			do
+				local ServerHop = farming.AddFolder("Server Hop", true)
+				local enableServerHop
+				local function refreshHopWatchers()
+					if state.serverHop then state.serverHop:refreshWatchers() end
+				end
+				local function startOrStop(on)
+					local hop = state.serverHop
+					if not hop then return end
+					if on then
+						if hop.active then return end
+						local ok, started, reason = pcall(hop.start, hop)
+						if not ok or not started then
+							if enableServerHop then enableServerHop.Set(false) end
+							ui.Notify("Server Hop", tostring(ok and reason or started or "Could not start"))
+							return
+						end
+						local launched, launchError = pcall(hop.launch, hop)
+						if not launched then
+							pcall(hop.stop, hop, "Launch failed")
+							ui.Notify("Server Hop", tostring(launchError or "Could not launch"))
+						end
+					else
+						local stopped, stopError = pcall(hop.stop, hop, "Disabled")
+						if not stopped then logger.warn("Server Hop stop", stopError) end
+						threads:Cancel("ServerHop")
+					end
+				end
+				enableServerHop = ServerHop.AddSwitch("Enable Server Hop", startOrStop, "serverhop", "enabled", {
+					Tooltip = "Server Hop owns the main cycle while enabled. Farming, Combat, Quests, Planters and Toys stay paused.",
+				})
+				controls["Enable Server Hop"] = enableServerHop
+				state.serverHopControl = enableServerHop
+				ServerHop.AddSwitch("Wait For World Load", nil, "serverhop", "waitforworld")
+				ServerHop.AddSlider("Minimum Delay Between Hops", nil, 0, 120, "serverhop", "mindelay", { Left = true })
+				ServerHop.AddSlider("Maximum Consecutive Hop Failures", nil, 1, 20, "serverhop", "maxfailures", { Left = true })
+				ServerHop.AddSwitch("Avoid Previously Visited Servers", nil, "serverhop", "avoidvisited")
+				ServerHop.AddSlider("Reset Visited Server History After N Hops", nil, 0, 500, "serverhop", "resethistory", { Left = true })
+				ServerHop.AddButton("Reset Visited Server History", function()
+					if not state.serverHop or not state.serverHop:resetSession() then
+						ui.Notify("Server Hop", "Enable Server Hop first")
+					end
+				end)
+				ServerHop.AddLabel("Diagnostics / Current State")
+				state.serverHopDiagnostics = ServerHop.AddLabel(state.serverHop and state.serverHop:diagnostics() or "State: Idle")
+				state.serverHopDiagnostics.TextWrapped = true
+				state.serverHopDiagnostics.Size = UDim2.new(1, 0, 0, 220)
+				ServerHop.AddLabel("Priority if several events are present: Vicious > Windy > Sprout > Fireflies")
+
+				local sproutHop = ServerHop.AddSwitch("Sprout Hop", function()
+					refreshHopWatchers()
+				end, cfg.serverhop.sprout, "enabled", {
+					Image = "serverhop/sprout",
+					Icon = "Sprout",
+					Tooltip = "Hops to servers with a Sprout. Field, rarity and loot filters come from Sprout Settings.",
+				})
+				ServerHop.AddDropdown("Sprout Allowed Fields", availableFields, true, nil, "sprouts", "fieldsblacklist", {
+					Field = true, Multiple = true, Blacklist = true, ParentSwitch = sproutHop,
+				})
+				ServerHop.AddDropdown("Sprout Rarity", { "Basic", "Rare", "Moon", "Gummy", "Epic+" }, nil, nil, "sprouts", "rarity3", {
+					Multiple = true, Blacklist = true, ParentSwitch = sproutHop,
+				})
+				ServerHop.AddSwitch("Collect Sprout Loot", nil, "sprouts", "collect", { ParentSwitch = sproutHop })
+
+				local viciousHop = ServerHop.AddSwitch("Vicious Hop", nil, cfg.serverhop.vicious, "enabled", {
+					Image = "serverhop/vicious",
+					Icon = "Waxing Crescent Moon",
+					Tooltip = "Hops to servers with a Vicious Bee and reuses Combat's level and Gifted filters.",
+				})
+				ServerHop.AddSwitch("Gifted Vicious Only", nil, "combat", "giftedvicious", { ParentSwitch = viciousHop })
+				ServerHop.AddSlider("Minimum Vicious Level", nil, 1, 12, "combat", "viciousmin", { Left = true, ParentSwitch = viciousHop })
+				ServerHop.AddSlider("Maximum Vicious Level", nil, 1, 12, "combat", "viciousmax", { Left = true, ParentSwitch = viciousHop })
+
+				local windyHop = ServerHop.AddSwitch("Windy Hop", function()
+					refreshHopWatchers()
+				end, cfg.serverhop.windy, "enabled", {
+					Image = "serverhop/windy",
+					Icon = "Tornado",
+					Tooltip = "Hops to servers with Windy Bee activity and reuses Combat's level range.",
+				})
+				ServerHop.AddSlider("Minimum Windy Level", nil, 1, 25, "combat", "windymin", { Left = true, ParentSwitch = windyHop })
+				ServerHop.AddSlider("Maximum Windy Level", nil, 1, 25, "combat", "windymax", { Left = true, ParentSwitch = windyHop })
+
+				local firefliesHop = ServerHop.AddSwitch("Fireflies Hop", function()
+					refreshHopWatchers()
+				end, cfg.serverhop.fireflies, "enabled", {
+					Image = "serverhop/fireflies",
+					Icon = "Glowing Smile",
+					Tooltip = "Hops to night servers with Fireflies and reuses the existing Fireflies farm handler.",
+				})
+				ServerHop.AddDropdown("Fireflies Allowed Fields", availableFields, true, nil, cfg.serverhop.fireflies, "fieldsblacklist", {
+					Field = true, Multiple = true, Blacklist = true, ParentSwitch = firefliesHop,
+				})
+			end
 
 			do
 				local combat = controls.combat
@@ -70749,7 +71825,7 @@ Are you sure you want to enable it?]])
 					else
 						threads:Add("fasttween", function()
 							while RunService.Heartbeat:Wait() do
-								if not state.stop and not state.fasttween and not cfg.autofarm.enabled then
+								if not state.stop and not state.fasttween and not state.serverHopActive and not cfg.autofarm.enabled then
 									if getHumanoid().Health == 0 then
 										localPlayer.CharacterAdded:Wait()
 										task.wait(1)
@@ -70940,6 +72016,13 @@ Are you sure you want to enable it?]])
 					ui.Notify("Scheduler", ok and "Local services restarted" or reason)
 				end)
 				-- END SERVICE DEBUG
+				Diagnostics.AddButton("Server Hop", function()
+					local hop = state.serverHop
+					if not hop then return end
+					local text = hop:diagnostics()
+					logger.log("Server Hop diagnostics:\n" .. text)
+					ui.Notify("Server Hop", string.gsub(text, "\n", " · "))
+				end)
 				Diagnostics.AddButton("Visual Status", showVisualStatus)
 				Diagnostics.AddButton("Profile Status", function()
 					ui.editors.profileHistory(ui, false)
