@@ -131,6 +131,7 @@ for _,limit in ipairs({0,1,20,21,99,100}) do
 	local x=k.snapshot({autofarm={comboamount=limit},misc={sprinkleronly=true}})
 	assert(x.autofarm.comboamount==(limit==100 and 0 or limit) and x.misc.sprinkleronly)
 end
+c.autofarm.comboamount,c.misc.sprinkleronly=99,true
 local full=json(k.snapshot(c))
 k.flush(true)
 assert(not files[file]:find("secret%-42") and not files[file]:find('"left"'))

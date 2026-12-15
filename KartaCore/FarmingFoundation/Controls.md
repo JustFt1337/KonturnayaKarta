@@ -1,4 +1,211 @@
-# Реестр элементов Farming
+# Farming · сверка Phase 5.3
+
+[Матрица и ограничения](Farming.md) · [release](../../release) · [Atlas R6](../../DeobfAttempt/rewrite/atlas_v1.2_rewrite_review_r6.lua.txt)
+
+Срез [c62a7b2](https://github.com/JustFt1337/KonturnayaKarta/blob/c62a7b2eb9f9153d30f339326a8cfb8e778964f9/release). Проверены 123 объявления Карты, включая подписи, редакторы и сезонные элементы. В столбцах UI и исполнения указаны номера строк. Исполнение указывает на чтение, обработчик или начало соответствующей ветви. Для динамических ключей приведены общие обработчики. Прочерк в исполнении R6 означает, что самостоятельное чтение в review не подтверждено. Это сравнение кода, не результат прогона клиента.
+
+- **П** — полностью перенесено.
+- **Э** — функционально эквивалентная альтернативная реализация.
+- **К** — собственное преимущество Карты.
+- **Н** — незавершённая функция.
+- **И** — реализовано, но требует игрового подтверждения.
+- **О** — намеренно исключено или отложено.
+
+## Farming
+
+| Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
+|---|---|---|---|---|
+| Field | `autofarm.field1` | 65930 → 11145 | 66825 → 57718 | Э |
+| Field 2 | `autofarm.field2` | 65938 → 11145 | 66828 → 57697 | Э |
+| Field 3 | `autofarm.field3` | 65949 → 11145 | 66832 → 57707 | Э |
+| Field Interval (minutes) | `autofarm.fieldinterval` | 65959 → 11170 | 66836 → 57695 | П |
+| Autofarm | `autofarm.enabled` | 65963 → 65963 | 66839 → 66839 | Э |
+| Auto Sprinkler | `autofarm.autosprinkler` | 65972 → 65242 | 66844 → 58936 | Э |
+| Auto Dig | `autofarm.autodig` | 66001 → 66003 | 66847 → 66847 | П |
+## Farm Settings
+
+| Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
+|---|---|---|---|---|
+| Auto Pop Star | `autofarm.autopopstar` | 66018 → 51858 | 66885 → 60787 | Э |
+| Auto Scorching Star | `autofarm.autoscorchingstar` | 66020 → 51734 | 66869 → 59246 | Э |
+| Maximum Scorching Score | `autofarm.scorchingscore` | 66024 → 51735 | 66874 → 60975 | И |
+| Auto Line Up X-Flame | `autofarm.autoxflame` | 66025 → 52162 | 66877 → 59148 | И |
+| Minimum Scorching Tokens To Line Up | `autofarm.xflametokens` | 66026 → 51574 | 66882 → 59156 | И |
+| Auto Gummy Star | `autofarm.autogummystar` | 66027 → 56405 | 66890 → 60788 | Э |
+| Farm Blooms | `autofarm.farmblooms` | 66029 → 52093 | 66891 → 60176 | Э |
+| Farm Petals | `autofarm.farmpetals` | 66033 → 52036 | 66895 → 60177 | Э |
+| Farm Bubbles | `autofarm.farmbubbles` | 66034 → 51858 | 66896 → 60895 | Э |
+| Farm Duped Tokens | `autofarm.farmdupedtokens` | 66040 → 52127 | 66918 → 59728 | Э |
+| Smiley Token Wait Duration (secs) | `autofarm.smileytime` | 66044 → 51835 | — | К |
+| Farm Fires | `autofarm.farmfires` | 66058 → 51733 | 66924 → 60974 | Э |
+| Farm Fireflies | `autofarm.farmfireflies` | 66062 → 65122 | — | К |
+| Farm Fuzz Bombs | `autofarm.farmfuzzbombs` | 66066 → 51854 | 66929 → 60891 | Э |
+| Farm Leaves | `autofarm.farmleaves` | 66068 → 51872 | 66930 → 61552 | Э |
+| Farm Marks | `autofarm.farmmarks` | 66072 → 51413 | 66931 → 61726 | Э |
+| Farm Meteor Showers | `autofarm.farmmeteorshowers` | 66076 → 65068 | — | К |
+| Farm Precise | `autofarm.farmprecise` | 66078 → 51920 | 66935 → 59231 | И |
+| Farm Precise Mark | `autofarm.farmprecisemark` | 66082 → 51547 | 66940 → 59260 | И |
+| Stand In Mark To Build Scorching Boost Tokens | `autofarm.precisemarkstand` | 66085 → 52780 | 66948 → 59626 | И |
+| Track Precise | `autofarm.trackprecise` | 66087 → 10960 | — | К |
+| Minimum Time Left To Farm Precise (secs) | `autofarm.precisemin` | 66100 → 51556 | — | К |
+| Farm Puppy Ball | `autofarm.farmpuppyball` | 66102 → 52063 | — | К |
+| Farm Showers | `autofarm.farmshowers` | 66121 → 52014 | 66951 → 59379 | И |
+| Farm Triangulate | `autofarm.farmtriangulate` | 66122 → 51866 | — | К |
+| Farm Under Clouds | `autofarm.farmclouds` | 66124 → 51850 | 66956 → 60773 | Э |
+| Farm Under Balloons | `autofarm.farmballoons2` | 66128 → 51402 | 66957 → 61726 | Э |
+| Ignore Honey Tokens | `autofarm.ignorehoneytokens` | 66133 → 51690 | 66961 → 61227 | П |
+| Farm Near Position | `autofarm.farmposenabled` | 66134 → 65255 | — | К |
+| Field Position | `autofarm.farmposition` | 66135 → 65258 | — | К |
+## Priority Tokens
+
+| Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
+|---|---|---|---|---|
+| Priority Tokens | `autofarm.prioritytokens` | 66186 → 51685 | 67008 → 41681 | Э |
+| Allowed Duped Tokens | `autofarm.dupedtokens` | 66211 → 51823, 51834 | 67036 → 60247 | Э |
+## Smiley Requirements
+
+| Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
+|---|---|---|---|---|
+| Require Boosts For Smiley | `autofarm.smileyboosts` | 66047 → 51777 | 66922 → 59732 | П |
+| Bear Morph | `autofarm.smileymorph` | 66048 → 51778 | 66923 → 59735 | Э |
+| Baby Love | `autofarm.smileylove` | 66049 → 51778 | 66923 → 59752 | П |
+| Focus | `autofarm.smileyfocus` | 66050 → 51780 | 66923 → 59757 | П |
+| Red Boost | `autofarm.smileyredboost` | 66051 → 51780 | 66923 → 59757 | П |
+| Blue Boost | `autofarm.smileyblueboost` | 66052 → 51780 | 66923 → 59757 | П |
+| Inspire | `autofarm.smileyinspire` | 66053 → 51780 | 66923 → 59757 | П |
+| Duped Tokens In Field | `autofarm.smileyduped` | 66054 → 51786 | 66923 → 59766 | Э |
+| Marks In Field | `autofarm.smileymarks` | 66055 → 51796 | 66923 → 59789 | Э |
+## Coco Combo
+
+| Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
+|---|---|---|---|---|
+| Farm Coconuts | `autofarm.farmcoconuts` | 66035 → 52073 | 66901 → 60355 | Э |
+| Farm Combo Coconuts | `autofarm.farmcombococonuts` | 66036 → 52117 | 66906 → 58652 | Э |
+| Maximum Combo Amount | `autofarm.comboamount` | 66037 → 51887 | 66914 → 58655 | Э |
+| Change Field During Combo (Alt) | `autofarm.combofield` | 66038 → 65013 | 66911 → 56866 | Э |
+## Convert Settings
+
+| Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
+|---|---|---|---|---|
+| Convert Honey | `convert.convertHoney` | 66218 → 56421 | 67066 → 58110 | Э |
+| Bag Threshold (%) | `convert.convertHoneyAt` | 66219 → 56413 | 67067 → 58111 | Э |
+| Convert Hive Balloon | `convert.convertHiveBalloon` | 66220 → 56514 | 67070 → 58198 | Э |
+| Convert Balloon At (blessing minutes) | `convert.convertHiveBalloonAt` | 66221 → 56410 | 67072 → 57883 | И |
+| Wait Before Converting | `convert.waitBeforeConverting` | 66222 → 56414 | 67075 → 58103 | Э |
+| Time To Wait (seconds) | `convert.timeToWait` | 66223 → 56414 | 67076 → 58104 | П |
+| Stand In Precise Crosshair | `convert.standInPrecise` | 66225 → 51917 | 67079 → 59592 | Э |
+| Stand In Precise Crosshair At | `convert.standInPreciseAt` | 66229 → 51917 | 67085 → 59594 | П |
+| Coconut Convert | `convert.coconut` | 66230 → 52073 | 67088 → 60351 | Э |
+| Use Coconut At Percentage | `convert.coconutAt` | 66231 → 52073 | 67089 → 60353 | П |
+| Use Snowflake To Convert | `beesmas.snowflake` | 66234 → 56518 | 67094 → 58001 | Э |
+| Use Snowflake At Percentage | `beesmas.snowflakeAt` | 66235 → 56495 | 67096 → 58002 | П |
+| Instant Convert | `convert.instantToggle` | 66238 → 56489 | 67101 → 58093 | Э |
+| Instant Convert Type | `convert.instantType` | 66245 → 56497 | 67118 → 58137 | Э |
+| Auto Honey Mask | `convert.autoHoneyMask` | 66246 → 56551 | 67122 → 58126 | Э |
+| Default Mask | `convert.defaultMask` | 66247 → 65173 | 67129 → 58298 | Э |
+| Auto Honey Mask For Honey Wreath | `beesmas.honeymaskforwreath` | 66250 → 56491 | 67126 → 58290 | Э |
+| Collect Festive Blessing | `convert.festivegift` | 66253 → 56605 | 67155 → — | К |
+| Field Only (Bag Triggers) | `convert.convertField` | 66254 → 56413 | 67156 → 58113 | Э |
+| Convert Balloon At Bag Threshold (Any Bloat) | `convert.alwaysConvertBalloon` | 66255 → 56416 | 67151 → 58119 | Э |
+| Convert Balloon At Bag Threshold With Bloat > 80% | `convert.convert6xBubbleBloat` | 66256 → 56417 | 67152 → 58146 | Э |
+| Maintain Cool Breeze When Converting | `beesmas.coolbreeze` | 66259 → 56583 | 67159 → 58239 | Э |
+| Use Enzymes For Converting Balloon | `convert.useEnzymesBalloon` | 66262 → 56578 | 67162 → 58232 | Э |
+| Reset When Converting | `convert.resetWhenConverting` | 66263 → 56540 | 67163 → — | К |
+## Guiding Star
+
+| Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
+|---|---|---|---|---|
+| Auto Guiding Star | `autofarm.autoguidingstar` | 66264 → 64987 | 67173 → 57029 | Э |
+| Allowed Fields | `autofarm.guidingfieldblacklist` | 66265 → 64990 | 67185 → 57054 | П |
+## Sprouts
+
+| Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
+|---|---|---|---|---|
+| Farm Sprouts | `sprouts.enabled` | 66267 → 65126 | 67194 → 50839 | Э |
+| Allowed Fields | `sprouts.fieldsblacklist` | 66272 → 57680 | 67195 → 50801 | П |
+| Sprout Rarity | `sprouts.rarity3` | 66273 → 57681 | 67200 → 50811 | Э |
+| Auto Plant Sprouts | `sprouts.plant` | 66274 → 57710 | 67219 → 51163 | Н |
+| Collect Tokens | `sprouts.collect` | 66275 → 57837 | 67226 → 50971 | Э |
+| Plant During Day Only | `sprouts.plantday` | 66276 → 57710 | 67220 → 51178 | П |
+| Plant During Night Only | `sprouts.plantnight` | 66277 → 57710 | 67223 → 51179 | П |
+| Amount To Plant | `sprouts.amount` | 66279 → 57731 | 67227 → 51164 | Э |
+| Sprouts Left | `sprouts.left` | 66295 → 57732 | 67243 → 51035 | Э |
+## Puffshrooms
+
+| Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
+|---|---|---|---|---|
+| Farm Puffshrooms | `puffshrooms.enabled` | 66423 → 65114 | 67285 → 51701 | Э |
+| High Level Priority | `puffshrooms.highlvlpriority` | 66427 → 56854 | 67286 → 51286 | Э |
+| Maintain 100x Blessing | `puffshrooms.maintain` | 66428 → 56839 | 67287 → 51701 | И |
+| Minimum Level | `puffshrooms.min` | 66429 → 56847 | 67288 → 51249 | П |
+| Maximum Level | `puffshrooms.max` | 66430 → 56847 | 67291 → 51249 | П |
+| Minimum Time (seconds) | `puffshrooms.mintime` | 66431 → 56846 | 67294 → 51249 | Э |
+| Minimum Rarity | `puffshrooms.rarity` | 66432 → 56847 | 67297 → 51266 | Э |
+| Allowed Fields | `puffshrooms.blacklistedfields` | 66433 → 56849 | 67302 → 51265 | П |
+| Priority Fields | `puffshrooms.priorityfields` | 66434 → 56851 | 67308 → 51280 | Э |
+## Face Settings
+
+| Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
+|---|---|---|---|---|
+| Face Balloons During Tidal Surge | `face.balloons` | 66386 → 53064 | 67251 → 43226 | Э |
+| Face Golden Balloons During Tidal Surge | `face.gballoons` | 66391 → 53064 | 67255 → 43234 | Э |
+| Face Bubbles | `face.bubbles` | 66396 → 53055 | 67259 → 43194 | Э |
+| Face Golden Bubbles | `face.gbubbles` | 66400 → 53055 | 67260 → 43194 | Э |
+| Face Blooms | `face.blooms` | 66404 → 53072 | 67261 → 43437 | Э |
+| Face Center | `face.center` | 66409 → 53099 | 67265 → 43384 | Э |
+| Face Fires | `face.fires` | 66413 → 53078 | 67266 → 43355 | Э |
+| Refresh Flames | `face.refresh` | 66418 → 53092 | 67267 → 43303 | И |
+| Farm With Shift Lock | `face.shiftlock` | 66419 → 65250 | 67271 → — | К |
+| Face Method | `face.method` | 66420 → 53127 | 67272 → 43394 | Э |
+| Shift Lock Direction | `face.sldirection` | 66421 → 53160 | 67276 → — | К |
+## Follow Player
+
+| Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
+|---|---|---|---|---|
+| This will not work if hide other players is enabled | Подпись | 66435 → 11155 | 67316 → 56872 | Э |
+| Follow Player | `misc.follow` | 66436 → 11150 | 67317 → 56872 | Э |
+| Place Sprinkler Only | `misc.sprinkleronly` | 66437 → 64824 | 67355 → 56888 | Э |
+| Allowed Fields | `misc.followfieldblacklist` | 66438 → 11158 | 67350 → 56880 | П |
+## Badges
+
+| Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
+|---|---|---|---|---|
+| Farm Badges | `autofarm.farmbadges` | 66439 → 64840 | 67360 → 57527 | Э |
+| Auto Claim Badges | `autofarm.badgesclaim` | 66440 → 64934 | 67371 → 57502 | П |
+| Allowed Badges | `autofarm.badgebl` | 66441 → 64866 | 67361 → 57552 | Э |
+| Priority | `autofarm.badgep` | 66442 → 64902 | 67366 → 57563 | Э |
+## Sprinklers
+
+| Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
+|---|---|---|---|---|
+| Sprinkler Position | `autofarm.sprinklerpos` | 66315 → 51340 | 67052 → 58947 | П |
+## Natro Patterns
+
+| Элемент | Ключ Карты | UI → исполнение | R6 UI → исполнение | Статус |
+|---|---|---|---|---|
+| Use Pattern | `autofarm.patternenabled` | 66299 → 65254 | — | К |
+| Pattern | `autofarm.pattern` | 66300 → 52942 | — | К |
+| Pattern Start | `autofarm.patternstart` | 66314 → 52943 | — | К |
+| Allowed Fields | `autofarm.patternblacklist` | 66316 → 65254 | — | К |
+| Import Pattern | `misc.custompatterns` | 66318 → 66318 | — | К |
+| Delete Pattern | `misc.custompatterns` | 66358 → 66358 | — | К |
+| Export Pattern | `misc.custompatterns` | 66370 → 66370 | — | К |
+
+## Связанные элементы и исключения
+
+| Элемент | Карта | R6 | Статус |
+|---|---|---|---|
+| Farm Multiple Fields | Debug 68455 → 11144 | 70728, 57695 | Э |
+| Подсказка лимита Coco | 66036, 51887 | 66917 | Э |
+| Подпись о стандартных приоритетах | Предустановки 51457 | 67007 | О |
+| Configure Boosts | 66046–55 → 51775 | 66923, 66523 → 59732 | Э |
+| Опережающий выбор поля спор | Только tests/studio/MichaelPuffs.luau | 41320 → 51302 | Н |
+| Отдельная задача поддержания Precision | Обычная оценка цели и отдельная подготовка RBC | 59355 | Н |
+| Boost Assist | Вне итерации | 71390, 71462–63 | О |
+
+Ниже сохранён исторический реестр с исходными именами ключей R6. Ссылки на строки прежнего release относятся к первоначальному срезу.
+
+# Исторический реестр элементов Farming
 
 [Сравнение поведения](Farming.md) · [границы исследования](README.md)
 
