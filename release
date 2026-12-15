@@ -983,10 +983,11 @@ httprequest = function(requestOptions, v25)
 end
 
 stopMovement = function()
-	local humanoid = getHumanoid()
-
-	if humanoid.health ~= 0 then
-		local rootPart = getRootPart()
+	if state and state.cancelWalk then state.cancelWalk() end
+	local character = localPlayer.Character
+	local humanoid = character and character:FindFirstChild("Humanoid")
+	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+	if humanoid and rootPart and humanoid.Health ~= 0 then
 		humanoid:MoveTo(rootPart.Position)
 
 		if cfg.vars.movement ~= "Tween" then
@@ -1023,7 +1024,7 @@ gameApi.SetupSecureCall = function()
 			local q
 			threadCount += 1
 
-			threads.list[threadCount] = task.spawn(function(...)
+			threads:Add(threadCount, function(...)
 				setthreadidentity(5)
 
 				Z, p = pcall(function(...)
@@ -2231,6 +2232,9 @@ local K = (function()
 		local before = clone(cfg)
 		local previousName = state.config
 		local previousSeason = K.season
+		state.farmEpoch = (state.farmEpoch or 0) + 1
+		state.rotation, state.badge, state.combofield, state.combococonut = nil, nil, nil, nil
+		if state.cancelWalk then state.cancelWalk() end
 		local ok,err = pcall(function()
 			K.import(cfg,data.settings)
 			runtimeValues(cfg,{},defaults)
@@ -2566,69 +2570,66 @@ serializeTable = function(value, depth)
 	return table.concat(lines, "\n")
 end
 
-threads.Add = function(manager, threadId, callback)
-	local thread = task.spawn(callback)
+-- BEGIN FARM OWNERS
+function threads:Cancel(id)
+	local worker = self.list[id]
+	if not worker then return end
+	self.list[id] = nil
+	if self.retire then self.retire(worker) end
+	if worker ~= coroutine.running() then pcall(task.cancel, worker) end
+end
 
-	if thread then
-		manager.list[threadId] = thread
+function threads:Launch(id, delay, callback, ...)
+	self:Cancel(id)
+	-- Publish before spawn, which may run to completion synchronously.
+	local worker = coroutine.create(function(...)
+		local ok, err = pcall(callback, ...)
+		local current = coroutine.running()
+		if self.list[id] == current then self.list[id] = nil end
+		if self.retire then self.retire(current) end
+		if not ok then error(err, 0) end
+	end)
+	self.list[id] = worker
+	if delay == nil then
+		task.spawn(worker, ...)
+	else
+		task.delay(delay, worker, ...)
 	end
 end
 
-threads.Get = function(manager, threadId)
-	return manager.list[threadId]
+function threads:Add(id, callback, ...)
+	self:Launch(id, nil, callback, ...)
 end
 
-threads.Cancel = function(manager, threadId)
-	local thread = manager.list[threadId]
-
-	if thread then
-		pcall(function()
-			task.cancel(thread)
-		end)
-
-		manager.list[threadId] = nil
-	end
+function threads:Get(id)
+	return self.list[id]
 end
 
-threads.CancelAll = function(manager)
-	for k, thread in pairs(manager.list) do
-		pcall(function()
-			task.cancel(thread)
-		end)
-
-		manager.list[k] = nil
-	end
+function threads:CancelAll()
+	for id in pairs(self.list) do self:Cancel(id) end
 end
 
-connections.Add = function(manager, connectionId, connection)
-	manager.list[connectionId] = connection
+function connections:Add(id, connection)
+	local old = self.list[id]
+	if old == connection then return end
+	self.list[id] = connection
+	if old then pcall(function() old:Disconnect() end) end
 end
 
-connections.Get = function(manager, connectionId)
-	return manager.list[connectionId]
+function connections:Get(id)
+	return self.list[id]
 end
 
-connections.Cancel = function(manager, connectionId)
-	local connection = manager.list[connectionId]
-
-	if connection then
-		pcall(function()
-			connection:Disconnect()
-		end)
-
-		manager.list[connectionId] = nil
-	end
+function connections:Cancel(id)
+	local old = self.list[id]
+	self.list[id] = nil
+	if old then pcall(function() old:Disconnect() end) end
 end
 
-connections.CancelAll = function(manager)
-	for k, connection in pairs(connections.list) do
-		pcall(function()
-			connection:Disconnect()
-		end)
-
-		manager.list[k] = nil
-	end
+function connections:CancelAll()
+	for id in pairs(self.list) do self:Cancel(id) end
 end
+-- END FARM OWNERS
 
 local ui = {}
 local uiParts = {}
@@ -2645,7 +2646,7 @@ end
 local ScreenGui = Instance.new("ScreenGui")
 local mobileToggleButton, controls, currentField, position, currentFieldName, vector, availableFields, setField, getFieldAt, isPathClear
 local randomFieldPosition, updateAvailableFields, tracked, watchBalloons, watchClouds, watchDupedTokens, watchStations, watchAlerts, watchFlames, watchFlowers
-local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor
+local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor, tokenFilter
 
 do
 	ScreenGui.ScreenInsets = Enum.ScreenInsets.None
@@ -9702,7 +9703,7 @@ return V
 
 end)()
 -- BEGIN LOCAL SERVICES
-local newLocalServices = (function(Diagnostics)
+local newLocalServices, farmCore = (function(Diagnostics)
 local Registry = (function()
 -- One owner per key. A lease identifies a registration, never just a name.
 local function new()
@@ -10423,9 +10424,65 @@ local function newLocalServices(heartbeat, status, current, clock, recover)
 		end,
 	})
 end
-return newLocalServices
+local Membership = (function()
+-- One source per instance. subscribe(emit) returns a disconnect function.
+-- read() returns a fresh dense array of current identities after subscription.
+-- Source callbacks must be synchronous, non-yielding and ordered. Acquisition
+-- that throws must undo its own partial work. No consumer writes to the set.
+local function new(subscribe, read)
+    local members, count, revision = {}, 0, 0
+    local frozen
+    local stale, redundant = 0, 0
+    local lifecycle = Lifecycle.new(function(add)
+        -- Clear last, even if the source cannot disconnect.
+        assert(add("members", function()
+            if count > 0 then revision += 1 end
+            frozen = nil
+            table.clear(members)
+            count = 0
+        end))
+        local disconnect
+        local lease = assert(add("subscription", function()
+            if disconnect then disconnect() end
+        end))
+        local function emit(key, present)
+            if not lease.active() then
+                stale += 1
+                return
+            end
+            assert(key ~= nil and type(present) == "boolean")
+            if (members[key] == true) == present then
+                redundant += 1
+                return
+            end
+            frozen = nil
+            members[key] = present or nil
+            count += (if present then 1 else -1)
+            revision += 1
+        end
+        disconnect = subscribe(emit)
+        assert(type(disconnect) == "function")
+        for _, key in ipairs(read()) do emit(key, true) end
+    end)
+    return table.freeze({
+        start = lifecycle.start, stop = lifecycle.stop, destroy = lifecycle.destroy,
+        snapshot = function()
+            local info = lifecycle.snapshot()
+            info.count, info.revision = count, revision
+            info.stale, info.redundant = stale, redundant
+            frozen = frozen or table.freeze(table.clone(members))
+            info.members = frozen
+            return table.freeze(info)
+        end,
+    })
+end
+
+return table.freeze({new = new})
+end)()
+return newLocalServices, table.freeze({Lifecycle=Lifecycle, Registry=Registry, Membership=Membership})
 end)(Profiles.Diagnostics)
 -- END LOCAL SERVICES
+state.farmCore = farmCore
 local Host = (function()
 -- App host. All data services come from release, no profile IO in the renderer.
 return function(api, logger)
@@ -11060,7 +11117,54 @@ end
 	vector = nil
 	availableFields = {}
 
-	setField = function(fieldName)
+-- BEGIN FARM FIELD
+	function state.baseField(now)
+		local settings, misc = cfg.autofarm, cfg.misc
+		local slots = {}
+		for i = 1, (misc.farmmultiplefields and 3 or 1) do
+			local name = settings["field"..i]
+			if name and name ~= "" and name ~= "None" and workspace.FlowerZones:FindFirstChild(name) then
+				table.insert(slots, {name=name, index=i})
+			end
+		end
+		local follow = misc.follow
+		if follow and follow ~= "None" then
+			state.rotation = nil
+			local player = getService("Players"):FindFirstChild(follow)
+			local character = player and player.Character
+			local root = character and character:FindFirstChild("HumanoidRootPart")
+			local field = root and character.Parent and getFieldAt(root.Position)
+			if field and availableFields[field.Name] and not (misc.followfieldblacklist and misc.followfieldblacklist[field.Name]) then
+				return field.Name, "Follow", true
+			end
+			return slots[1] and slots[1].name, "Follow unavailable", true
+		end
+		if #slots < 2 then
+			state.rotation = nil
+			return slots[1] and slots[1].name, "Primary"
+		end
+		local period = math.max(1, tonumber(settings.fieldinterval) or 1) * 60
+		local rotation = state.rotation
+		if not rotation or rotation.period ~= period or rotation.epoch ~= state.farmEpoch
+			or rotation.first ~= settings.field1 or rotation.second ~= settings.field2
+			or rotation.third ~= settings.field3 or now < rotation.start then
+			rotation = {period=period, epoch=state.farmEpoch, start=now, first=settings.field1,
+				second=settings.field2, third=settings.field3}
+			state.rotation = rotation
+		end
+		local slot = slots[math.floor((now - rotation.start) / period) % #slots + 1]
+		return slot.name, "Rotation "..slot.index
+	end
+
+	function state.checkFarmPass()
+		if state.passOwner == coroutine.running() and state.passEpoch ~= state.farmEpoch then
+			error("return", 0)
+		end
+	end
+	setField = function(fieldName, reason)
+		state.checkFarmPass()
+		if not fieldName or fieldName == "None" then error("return", 0) end
+		state.fieldReason = reason or "Other"
 		if currentFieldName ~= fieldName then
 			currentField = workspace.FlowerZones[fieldName]
 			position = currentField.Position
@@ -11117,6 +11221,7 @@ end
 			vector = Vector3.new(x - 5, nil, z - 5)
 		end
 	end
+-- END FARM FIELD
 
 	getFieldAt = function(point)
 		local raycastParams = RaycastParams.new()
@@ -11460,7 +11565,7 @@ end
 		slots = {},
 		snowbear = {},
 		sprinklers = {},
-		sprouts = {},
+
 		stickers = {},
 		stumpsnail = {},
 		triangulate = {},
@@ -13145,60 +13250,78 @@ local function findPath(from, to, useCannon, nodes, links)
 	return pathPoints
 end
 
-local function walkTo(target, timeout, range)
-	if getHumanoid().Health == 0 then
-		error("return", 0)
-	end
-
-	if range ~= 0 then
-		if distanceTo(target, true) < (range or 5) then
-			return
+-- BEGIN FARM WALK
+do
+	local active
+	local function retire(request, halt)
+		if not request or active ~= request then return end
+		active = nil
+		for _, err in ipairs(request.scope.close()) do warn("Walk", err.message) end
+		if halt and request.humanoid.Parent and request.root.Parent and localPlayer.Character == request.character then
+			pcall(function() request.humanoid:MoveTo(request.root.Position) end)
 		end
 	end
-
-	getHumanoid():MoveTo(target)
-	local now, finished = os.clock()
-
-	connections:Add("movetofinished", getHumanoid().MoveToFinished:Connect(function()
-		finished = true
-		connections:Cancel("movetofinished")
-	end))
-
-	if timeout == true then
-		timeout = 2 + distanceTo(target, true) / getHumanoid().WalkSpeed
+	function state.cancelWalk()
+		retire(active, true)
 	end
-
-	while not finished do
-		if not (not (os.clock() - now < (timeout or 5)) or not (getHumanoid().Health > 0)) then
-			if range == 0 then
-				RunService.Heartbeat:Wait()
-				continue
-			elseif (range or 5) < distanceTo(target, true) then
-				RunService.Heartbeat:Wait()
-				continue
+	threads.retire = function(worker)
+		if active and active.owner == worker then retire(active, true) end
+		if state and state.passOwner == worker then state.passOwner = nil end
+	end
+	function state.walk(target, timeout, range)
+		state.checkFarmPass()
+		local character = localPlayer.Character
+		local humanoid = character and character:FindFirstChild("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not root or not humanoid or humanoid.Health <= 0 then error("return", 0) end
+		local function distance()
+			local pos = root.Position
+			return math.sqrt((pos.X-target.X)^2 + (pos.Z-target.Z)^2)
+		end
+		local radius = range or 5
+		retire(active, true)
+		if radius ~= 0 and distance() < radius then return end
+		local limit = timeout
+		if limit == true then limit = 2 + distance() / math.max(humanoid.WalkSpeed, 1) end
+		local request = {scope=state.farmCore.Registry.new(), owner=coroutine.running(),
+			character=character, humanoid=humanoid, root=root}
+		active = request
+		local ok, err = pcall(function()
+			local done = false
+			local function listen(key, signal, callback)
+				local connection
+				local lease = assert(request.scope.add(key, function()
+					if connection then connection:Disconnect() end
+				end))
+				connection = signal:Connect(function(...)
+					if active == request and lease.active() then callback(...) end
+				end)
 			end
-		end
-
-		break
-	end
-
-	if range == 0 then
-		local elapsed = os.clock() - now
-		local timeLimit = timeout or 5
-
-		if timeLimit <= elapsed then
-			error("return", 0)
-		end
-	elseif not ((range or 5) < distanceTo(target, true)) then
-		if (timeout or 5) <= os.clock() - now then
-			error("return", 0)
-			return
-		end
-	else
-		error("return", 0)
-		return
+			listen("finished", humanoid.MoveToFinished, function(reached)
+				-- The signal carries no request ID. Check the current destination as well.
+				if reached and distance() <= (radius == 0 and 1.5 or radius) then done = true end
+			end)
+			listen("death", humanoid.Died, function() retire(request, false) end)
+			listen("removal", localPlayer.CharacterRemoving, function(old)
+				if old == character then retire(request, false) end
+			end)
+			local deadline = os.clock() + (limit or 5)
+			humanoid:MoveTo(target)
+			while true do
+				if active ~= request or localPlayer.Character ~= character or humanoid.Parent ~= character
+					or root.Parent ~= character or humanoid.Health <= 0 or os.clock() >= deadline then
+					error("return", 0)
+				end
+				if done or (radius ~= 0 and distance() <= radius) then return end
+				RunService.Heartbeat:Wait()
+			end
+		end)
+		retire(request, not ok)
+		if not ok then error(err, 0) end
 	end
 end
+local walkTo = state.walk
+-- END FARM WALK
 
 local useToyAt
 
@@ -13267,7 +13390,7 @@ local function setJumpPaths(enable)
 end
 
 local tweenTo
-local goTo, goToField, buffs, pickBoostedField, tokenFilter, memoryMatch, handleAmuletPopup, autoStarAmulet, autoMoonAmulet, skipDialog
+local goTo, goToField, buffs, pickBoostedField, memoryMatch, handleAmuletPopup, autoStarAmulet, autoMoonAmulet, skipDialog
 local closePopups, claimHive, autoGiftedBasic, autoMutations, autoRoyalJelly, reportStatus, useToyTimed, farmState, nextMoveTime, tokenPriority
 local patterns, pickTarget, collectObject, collectTarget, farmStep, walkPattern, farmFor, setFacing, equipAccessory, equipCollector
 local getAggroMobs, findPlanter, planterRewards, useItems, doAntChallenge, windShrine, useBlender, useDispensers, bagPercent, shouldConvert
@@ -46975,7 +47098,7 @@ do
 				local bestCandidate = candidates[1]
 
 				if bestCandidate then
-					setField(bestCandidate.field)
+					setField(bestCandidate.field, "Boosters")
 				end
 			else
 				local loadedDice = cfg.boosters.allowed["Loaded Dice"]
@@ -47957,7 +48080,7 @@ do
 
 					if chosenBooster == "Loaded Dice" or not (not chosenBooster or not inventory:Has({ Glitter = 1, ["Field Dice"] = 1 }, true, true)) then
 						if chosenBooster == "Glitter" or chosenBooster == "Loaded Dice" then
-							setField(field)
+							setField(field, "Boosters")
 							goToField()
 						end
 
@@ -48068,7 +48191,7 @@ do
 						threadCount += 1
 						tracked.cogsaws[sawEntry] = true
 
-						threads.list[threadCount] = task.delay(effectData.EndTime - workspace.ServerTime.Value, function()
+						threads:Launch(threadCount, effectData.EndTime - workspace.ServerTime.Value, function()
 							if tracked then
 								tracked.cogsaws[sawEntry] = nil
 							end
@@ -48087,7 +48210,7 @@ do
 							threadCount += 1
 							tracked.bubbles[effectData.ID] = bubbleEntry
 
-							threads.list[threadCount] = task.delay(effectData.Dur, function()
+							threads:Launch(threadCount, effectData.Dur, function()
 								if tracked then
 									tracked.bubbles[effectData.ID] = nil
 								end
@@ -48101,7 +48224,7 @@ do
 								tracked.showers[showerEntry] = true
 								tracked.showerClock[showerEntry] = os.clock()
 
-								threads.list[threadCount] = task.delay(2, function()
+								threads:Launch(threadCount, 2, function()
 									if tracked then
 										tracked.showers[showerEntry] = nil
 									end
@@ -48121,7 +48244,7 @@ do
 									tracked.flames[effectData.P] = flameData
 									threadCount += 1
 
-									threads.list[threadCount] = task.delay(flameData.T, function()
+									threads:Launch(threadCount, flameData.T, function()
 										if not (not tracked or flameData.Dark) then
 											tracked.flames[effectData.P] = nil
 										end
@@ -48143,7 +48266,7 @@ do
 									flameEntry.Dark = effectData.D
 									flameEntry.T = math.min(effectData.T, 6)
 
-									threads.list[threadCount] = task.delay(flameEntry.T, function()
+									threads:Launch(threadCount, flameEntry.T, function()
 										if tracked then
 											tracked.flames[effectData.P] = nil
 										end
@@ -48154,7 +48277,7 @@ do
 								threadCount += 1
 								tracked.meteors[meteorEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.FallDuration, function()
+								threads:Launch(threadCount, effectData.FallDuration, function()
 									if tracked then
 										tracked.meteors[meteorEntry] = nil
 									end
@@ -48170,7 +48293,7 @@ do
 								threadCount += 1
 								tracked.petals[petalEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.Duration, function()
+								threads:Launch(threadCount, effectData.Duration, function()
 									if tracked then
 										tracked.petals[petalEntry] = nil
 									end
@@ -48186,7 +48309,7 @@ do
 							threadCount += 1
 							tracked.crabcoconuts[trackedEntry] = os.time()
 
-							threads.list[threadCount] = task.delay(2.6, function()
+							threads:Launch(threadCount, 2.6, function()
 								if tracked then
 									tracked.crabcoconuts[trackedEntry] = nil
 								end
@@ -48197,7 +48320,7 @@ do
 								threadCount += 1
 								tracked.coconuts[coconutEntry] = true
 
-								threads.list[threadCount] = task.delay(effectData.Dur, function()
+								threads:Launch(threadCount, effectData.Dur, function()
 									if tracked then
 										tracked.coconuts[coconutEntry] = nil
 									end
@@ -48208,7 +48331,7 @@ do
 							threadCount += 1
 							tracked.combococonuts[comboCoconutEntry] = true
 
-							threads.list[threadCount] = task.delay(effectData.Dur, function()
+							threads:Launch(threadCount, effectData.Dur, function()
 								if tracked then
 									tracked.combococonuts[comboCoconutEntry] = nil
 								end
@@ -48231,7 +48354,7 @@ do
 				tracked.precisegroup[effectData.ID] = effectData.FEID
 				threadCount += 1
 
-				threads.list[threadCount] = task.delay(2.5, function()
+				threads:Launch(threadCount, 2.5, function()
 					if tracked then
 						tracked.precise2[effectData.ID] = nil
 						tracked.precisegroup[effectData.ID] = nil
@@ -48270,7 +48393,7 @@ do
 					threadCount += 1
 					tracked.tokens[tokenEntry] = true
 
-					threads.list[threadCount] = task.delay(tokenData.Dur, function()
+					threads:Launch(threadCount, tokenData.Dur, function()
 						if tracked then
 							tracked.tokens[tokenEntry] = nil
 						end
@@ -48280,7 +48403,7 @@ do
 					threadCount += 1
 					tracked.tokenlink[tokenEntry] = true
 
-					threads.list[threadCount] = task.delay(tokenData.Dur, function()
+					threads:Launch(threadCount, tokenData.Dur, function()
 						if tracked then
 							tracked.tokenlink[tokenEntry] = nil
 						end
@@ -48307,7 +48430,7 @@ do
 			tracked[listName][tokenData.ID] = tokenEntry
 			threadCount += 1
 
-			threads.list[threadCount] = task.delay(tokenData.EndTime - workspace.ServerTime.Value, function()
+			threads:Launch(threadCount, tokenData.EndTime - workspace.ServerTime.Value, function()
 				if tracked then
 					tracked[listName][tokenData.ID] = nil
 				end
@@ -51119,32 +51242,40 @@ do
 
 		farmState = {}
 
-		connections:Add("died", getHumanoid().Died:Connect(function()
+		local function bindCharacter(character)
 			farmState.field = nil
-		end))
-
-		connections:Add("char", localPlayer.CharacterAdded:Connect(function()
-			threadCount += 1
-
-			connections:Add(threadCount, getHumanoid().Died:Connect(function()
-				farmState.field = nil
+			connections:Cancel("died")
+			local humanoid = character:WaitForChild("Humanoid", 5)
+			if not humanoid or localPlayer.Character ~= character or not state then return end
+			connections:Add("died", humanoid.Died:Connect(function()
+				if localPlayer.Character == character then farmState.field = nil end
 			end))
-		end))
+		end
+		connections:Add("char", localPlayer.CharacterAdded:Connect(bindCharacter))
+		if localPlayer.Character then bindCharacter(localPlayer.Character) end
 
+-- BEGIN FARM SPRINKLERS
 		farmState.Place = function(farm, positions, sprinklerName)
-			if sprinklerName then
-				for k in pairs(tracked.sprinklers) do
-					if not (k.Name ~= sprinklerName or not k:FindFirstChild("Base") or getFieldAt(k.Base.Position) ~= currentField) then
-						break
-					end
-				end
-			end
-
+			local used = {}
 			for i, spot in ipairs(positions) do
 				if getFieldAt(getRootPart().Position) ~= currentField then
 					farm.field = nil
 					return
 				end
+				local occupied = false
+				for gadget in pairs(tracked.sprinklers) do
+					if used[gadget] or gadget.Parent ~= workspace.Gadgets or gadget.Name ~= sprinklerName then continue end
+					local base = gadget:FindFirstChild("Base")
+					local owner = gadget:FindFirstChild("Owner") or gadget:FindFirstChild("PlayerName")
+					if owner and owner:IsA("ValueBase") and owner.Value ~= localPlayer
+						and owner.Value ~= localPlayer.Name and owner.Value ~= localPlayer.UserId then continue end
+					if base and getFieldAt(base.Position) == currentField
+						and (base.Position.X - spot.X)^2 + (base.Position.Z - spot.Z)^2 <= 25 then
+						occupied, used[gadget] = true, true
+						break
+					end
+				end
+				if occupied then continue end
 				local ok = nil
 
 				for i2 = 1, 4 do
@@ -51170,9 +51301,10 @@ do
 				end
 			end
 		end
-
+-- END FARM SPRINKLERS
 		farmState.Handle = function(farm)
 			local EquippedSprinkler = gameApi:Cache("EquippedSprinkler")
+			farm.equipped = EquippedSprinkler
 
 			if EquippedSprinkler == "The Supreme Saturator" or EquippedSprinkler == "Basic Sprinkler" then
 				farm:Place({
@@ -51478,7 +51610,16 @@ do
 			["rbxassetid://1442859163"] = "Red Boost",
 			["rbxassetid://1442863423"] = "Blue Boost",
 		}
-
+-- BEGIN FARM PRECISION
+		function state.canUsePreciseMark(opts, autofarm, precision)
+			if opts.precisionPrep or not autofarm.farmprecisemark or not precision or precision.Text.Text ~= "x10" then
+				return false
+			end
+			-- Keep the legacy half-bar threshold in RBC. Farming's default is 30/60.
+			local minimum = (opts.rbc or opts.rbcPrep) and 30 or math.clamp(tonumber(autofarm.precisemin) or 30, 0, 60)
+			return precision.Percent.Size.Y.Scale * 60 > minimum
+		end
+-- END FARM PRECISION
 		pickTarget = function(opts)
 			if opts.rbc or opts.showerPrep then
 				local token = state.rbc.PriorityToken(opts)
@@ -52720,7 +52861,7 @@ do
 			if not autofarm.farmcombococonuts then
 				if opts.precisionPrep or not (not standInPrecise and not autofarm.farmprecise and not autofarm.farmprecisemark) then
 					precision = buffs.Precision
-					preciseMarkActive = not opts.precisionPrep and autofarm.farmprecisemark and precision and precision.Text.Text == "x10" and precision.Percent.Size.Y.Scale > 0.5
+					preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)
 					preciseMarkCount = 0
 
 					if scorchingStarAura then
@@ -54145,7 +54286,7 @@ do
 					if not (os.clock() - time > 30 or comboamount2.amount < comboamount) then
 						if opts.precisionPrep or not (not standInPrecise and not autofarm.farmprecise and not autofarm.farmprecisemark) then
 							precision = buffs.Precision
-							preciseMarkActive = not opts.precisionPrep and autofarm.farmprecisemark and precision and precision.Text.Text == "x10" and precision.Percent.Size.Y.Scale > 0.5
+							preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)
 							preciseMarkCount = 0
 
 							if scorchingStarAura then
@@ -55587,7 +55728,7 @@ do
 
 			if opts.precisionPrep or not (not standInPrecise and not autofarm.farmprecise and not autofarm.farmprecisemark) then
 				precision = buffs.Precision
-				preciseMarkActive = not opts.precisionPrep and autofarm.farmprecisemark and precision and precision.Text.Text == "x10" and precision.Percent.Size.Y.Scale > 0.5
+				preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)
 				preciseMarkCount = 0
 
 				if scorchingStarAura then
@@ -57661,6 +57802,7 @@ do
 		end
 
 		farmStep = function(options)
+		state.checkFarmPass()
 		if options.rbc or options.rbcPrep then
 			local regular=state.rbc.FieldLanes(tracked)
 			if regular and regular[1] then
@@ -58180,7 +58322,7 @@ do
 		local function harvestPlanter(planterData)
 			reportStatus(3, nil, "Harvesting planter")
 			logger.log("Harvesting", planterData.name, "in", planterData.field)
-			setField(planterData.field)
+			setField(planterData.field, "Planters")
 			goToField()
 			walkTo(planterData.position, true, 5)
 			local planterTypes, actorID = secureCall(require(ReplicatedStorage.PlanterTypes).GetTypes)
@@ -58232,7 +58374,7 @@ do
 			if ok then
 				reportStatus(3, nil, "Planting planter")
 				logger.log("Planting", planterName, "in", fieldName, suffix and "(" .. suffix .. ")" or "")
-				setField(fieldName)
+				setField(fieldName, "Planters")
 				goToField()
 				walkTo(position, true)
 
@@ -59628,7 +59770,7 @@ do
 					return
 				end
 
-				setField("Ant Field")
+				setField("Ant Field", "Ant")
 				inventory.time["Ant Pass"] = os.clock()
 
 				if not (not cfg.autofarm.autosprinkler or farmState.field == "Ant Field") then
@@ -60233,7 +60375,7 @@ do
 						v164 = 0
 
 						if not (name ~= "Sprout Summoner" or not cfg.sprouts.enabled) then
-							for k in pairs(tracked.sprouts) do
+							for k in pairs(tracked.sproutMembers()) do
 								v164 += 1
 							end
 						end
@@ -60284,7 +60426,7 @@ do
 							end
 						elseif name == "Honeystorm" then
 							now8 = os.clock()
-							setField("Clover Field")
+							setField("Clover Field", "Toys")
 							tokenPriority.sprout["1472135114"] = true
 
 							while os.clock() - now8 < 35 do
@@ -60348,7 +60490,7 @@ do
 								v169 = function()
 									local sproutCount = 0
 
-									for k in pairs(tracked.sprouts) do
+									for k in pairs(tracked.sproutMembers()) do
 										sproutCount += 1
 									end
 
@@ -60367,7 +60509,7 @@ do
 							end
 						else
 							now7 = os.clock()
-							setField("Blue Flower Field")
+							setField("Blue Flower Field", "Toys")
 							tokenPriority.sprout["6087969886"] = true
 
 							while os.clock() - now7 < 35 do
@@ -60658,7 +60800,7 @@ do
 							v164 = 0
 
 							if not (name ~= "Sprout Summoner" or not cfg.sprouts.enabled) then
-								for k in pairs(tracked.sprouts) do
+								for k in pairs(tracked.sproutMembers()) do
 									v164 += 1
 								end
 							end
@@ -60708,7 +60850,7 @@ do
 								end
 							elseif name == "Honeystorm" then
 								now8 = os.clock()
-								setField("Clover Field")
+								setField("Clover Field", "Toys")
 								tokenPriority.sprout["1472135114"] = true
 
 								while os.clock() - now8 < 35 do
@@ -60771,7 +60913,7 @@ do
 									v169 = function()
 										local sproutCount = 0
 
-										for k in pairs(tracked.sprouts) do
+										for k in pairs(tracked.sproutMembers()) do
 											sproutCount += 1
 										end
 
@@ -60790,7 +60932,7 @@ do
 								end
 							else
 								now7 = os.clock()
-								setField("Blue Flower Field")
+								setField("Blue Flower Field", "Toys")
 								tokenPriority.sprout["6087969886"] = true
 
 								while os.clock() - now7 < 35 do
@@ -61881,7 +62023,7 @@ do
 				local seenFireflies = {}
 				reportStatus(3, nil, "Fireflies")
 				logger.log("Fireflies: Found in", field2.Name)
-				setField(field2.Name)
+				setField(field2.Name, "Fireflies")
 
 				while not (not cfg.autofarm.farmfireflies or not ((Lighting.ClockTime >= 19 or not not (Lighting.ClockTime <= 5)) and os.clock() - now < 120)) do
 					if not RunService.Heartbeat:Wait() then
@@ -61901,7 +62043,7 @@ do
 									end
 
 									field2 = field
-									setField(field.Name)
+									setField(field.Name, "Fireflies")
 									goToField()
 
 									if cfg.combat.avoidmobs then
@@ -62067,7 +62209,7 @@ farmPuffshroom = function(v119)
 
 		if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
 			logger.log(puffRarity, "Puffshroom (lvl:", puffLevel .. "): Found in", field.Name)
-			setField(field.Name)
+			setField(field.Name, "Puffshrooms")
 
 			if not (not cfg.convert.autoHoneyMask and not cfg.combat.demonmask or not (cfg.vars.movement == "Tween" or cfg.convert.defaultMask ~= "Demon Mask")) then
 				if not localPlayer.Character:FindFirstChild(cfg.convert.defaultMask) then
@@ -62160,7 +62302,7 @@ local function destroyTotems()
 			local field = getFieldAt(Part.Position)
 
 			if field then
-				setField(field.Name)
+				setField(field.Name, "StickBug")
 				local now = os.clock()
 
 				while not (not Part.Parent or not Part.Parent.Parent or not (os.clock() - now < 180)) do
@@ -62402,7 +62544,7 @@ do
 				end
 			end
 
-			setField(label)
+			setField(label, "StickBug")
 			local platform = state.platform
 			local now = os.clock()
 
@@ -62488,7 +62630,7 @@ do
 
 				if not (not label or not humanoidRootPart) then
 					reportStatus(3, nil, "Stick Bug Challenge")
-					setField(label)
+					setField(label, "StickBug")
 					local v125 = humanoidRootPart.Position.Y < 300 and getFieldAt(humanoidRootPart.Position) == currentField
 					local v126 = true
 
@@ -62801,46 +62943,134 @@ do
 		end
 	end
 
-	local function findSprout()
-		local v123 = {}
-
-		for k in pairs(tracked.sprouts) do
-			local name = k.BrickColor.Name
-			local field = getFieldAt(k.Position)
-			local sproutType = name == "Sage green" and "Basic" or name == "Light grey metallic" and "Rare" or name == "Medium blue" and "Moon" or name == "Alder" and "Gummy" or "Epic+"
-
-			if not field or not availableFields[field.Name] or field.Name ~= cfg.autofarm.field1 and not (not cfg.sprouts.fieldsblacklist or not cfg.sprouts.fieldsblacklist[field.Name]) then
-				tracked.sprouts[k] = nil
-			elseif not (field.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) then
-				logger.log("Sprout: Cannot farm in Coconut Field: Coconut Crab is alive")
-				tracked.sprouts[k] = nil
-			elseif not (field.Name ~= cfg.autofarm.field1 and not (not cfg.sprouts.rarity3 or not ((sproutType ~= "Basic" or cfg.sprouts.rarity3.Basic) and (sproutType ~= "Rare" or cfg.sprouts.rarity3.Rare) and (sproutType ~= "Moon" or cfg.sprouts.rarity3.Moon) and (sproutType ~= "Gummy" or cfg.sprouts.rarity3.Gummy) and (sproutType ~= "Epic+" or cfg.sprouts.rarity3["Epic+"])))) then
-				if not v123.rarity then
-					v123 = { rarity = sproutType, v = k, field = field }
-				elseif not (sproutType ~= "Rare" or v123.rarity ~= "Basic") then
-					v123 = { rarity = sproutType, v = k, field = field }
-				elseif sproutType ~= "Moon" or not (v123.rarity == "Basic" or v123.rarity == "Rare") then
-					if not (sproutType ~= "Epic" or not (v123.rarity == "Basic" or v123.rarity == "Rare" or v123.rarity == "Moon")) then
-						v123 = { rarity = sproutType, v = k, field = field }
+-- BEGIN SPROUT ADAPTER
+do
+	local core = state.farmCore
+	local root, feed
+	local ignored = setmetatable({}, {__mode="k"})
+	local function unmount()
+		local old = feed
+		feed, root = nil, nil
+		table.clear(ignored)
+		if old then
+			local ok, reason = old.destroy()
+			if not ok then warn("Sprouts", reason) end
+		end
+	end
+	local function mount(folder)
+		if folder == root then return end
+		unmount()
+		if not folder then return end
+		local source
+		source = core.Membership.new(function(emit)
+			local scope = core.Registry.new()
+			local function listen(name, signal, fn)
+				local connection = signal:Connect(fn)
+				assert(scope.add(name, function() connection:Disconnect() end))
+			end
+			local ok, err = pcall(function()
+				listen("added", folder.ChildAdded, function(item)
+					if item.Parent == folder and item.Name == "Sprout" then emit(item, true) end
+				end)
+				listen("removed", folder.ChildRemoved, function(item)
+					if item.Parent ~= folder then
+						if feed == source then ignored[item] = nil end
+						emit(item, false)
 					end
-				else
-					v123 = { rarity = sproutType, v = k, field = field }
-				end
+				end)
+			end)
+			if not ok then scope.close() error(err, 0) end
+			return function()
+				local errors = scope.close()
+				if #errors > 0 then error(errors[1].message, 0) end
+			end
+		end, function()
+			local list = {}
+			for _, item in ipairs(folder:GetChildren()) do
+				if item.Name == "Sprout" then table.insert(list, item) end
+			end
+			return list
+		end)
+		local ok, reason, _, cause = source.start()
+		if not ok then error(cause or reason, 0) end
+		feed, root = source, folder
+	end
+	local owner = core.Lifecycle.new(function(add)
+		local live = assert(add("source", unmount))
+		local function refresh(child)
+			if not live.active() or child.Name ~= "Sprouts" then return end
+			mount(workspace:FindFirstChild("Sprouts"))
+		end
+		local a = workspace.ChildAdded:Connect(refresh)
+		assert(add("added", function() a:Disconnect() end))
+		local b = workspace.ChildRemoved:Connect(refresh)
+		assert(add("removed", function() b:Disconnect() end))
+		mount(workspace:FindFirstChild("Sprouts"))
+	end)
+	function tracked.watchSprouts(enabled)
+		if enabled and owner.snapshot().state == "Running" then
+			mount(workspace:FindFirstChild("Sprouts"))
+			return
+		end
+		local ok, reason, _, cause = (enabled and owner.start or owner.stop)()
+		if not ok then error(cause or reason, 0) end
+	end
+	tracked.closeSprouts = owner.destroy
+	local empty = table.freeze({})
+	function tracked.sproutMembers()
+		return feed and feed.snapshot().members or empty
+	end
+	function tracked.sproutSession() return feed end
+	function tracked.skipSprout(item)
+		if feed and item.Parent == root then ignored[item] = true end
+	end
+	local rank = {["Sage green"]=1, ["Light grey metallic"]=2, ["Medium blue"]=3, Alder=4}
+	local labels = {"Basic", "Rare", "Moon", "Gummy", "Epic+"}
+	function tracked.chooseSprout(previous)
+		local options, session, epoch = cfg.sprouts, feed, state.farmEpoch
+		if not options.enabled or not session then return end
+		local best, bestRank, bestField, bestPosition
+		for item in pairs(tracked.sproutMembers()) do
+			if ignored[item] or item.Parent ~= root then continue end
+			local pos = item.Position
+			local field = getFieldAt(pos)
+			if not field or not availableFields[field.Name] then continue end
+			local level = rank[item.BrickColor.Name] or 5
+			if field.Name ~= cfg.autofarm.field1 and
+				((options.fieldsblacklist and options.fieldsblacklist[field.Name])
+				or (options.rarity3 and options.rarity3[labels[level]])) then continue end
+			if field.Name == "Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab) then continue end
+			-- Keep the active target on ties. A nearer low rarity cannot displace it.
+			if not best or level > bestRank or (level == bestRank and best ~= previous and
+				(item == previous or field.Name < bestField.Name or
+				(field.Name == bestField.Name and (pos.X < bestPosition.X or
+				(pos.X == bestPosition.X and pos.Z < bestPosition.Z))))) then
+				best, bestRank, bestField, bestPosition = item, level, field, pos
 			end
 		end
-
-		return v123.v, v123.rarity, v123.field
+		if session ~= feed or not state or state.farmEpoch ~= epoch then error("return", 0) end
+		if best and best.Parent == root then return best, labels[bestRank], bestField end
 	end
+end
+-- END SPROUT ADAPTER
+	local findSprout = tracked.chooseSprout
 
 	local farmSprouts
 
 	farmSprouts = function()
+		local session, epoch = tracked.sproutSession(), state.farmEpoch
+		if not session then return end
+		local function check()
+			if not tracked or not cfg or not cfg.sprouts.enabled or session ~= tracked.sproutSession()
+				or state.farmEpoch ~= epoch then error("return", 0) end
+		end
 		local sprout, sproutType, sproutField = findSprout()
+		check()
 
 		if not sprout and not (not cfg.sprouts.plant or not cfg.sprouts.amount or not (not not (cfg.sprouts.left > 0) and (cfg.autofarm.field1 ~= "Mountain Top Field" or not tracked.mondo) and (cfg.autofarm.field1 ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
 			local sproutCount = 0
 
-			for k in pairs(tracked.sprouts) do
+			for k in pairs(tracked.sproutMembers()) do
 				sproutCount += 1
 			end
 
@@ -62850,10 +63080,13 @@ do
 			if inventory:Has({ ["Magic Bean"] = 1 }, inFarmField, inFarmField) then
 				reportStatus(1, cfg.autofarm.field1, "Planting sprout")
 				logger.log("Planting sprout in", cfg.autofarm.field1)
-				setField(cfg.autofarm.field1)
+				setField(cfg.autofarm.field1, "Sprouts")
 				goToField()
 
+				check()
+				if not cfg.sprouts.plant or not cfg.sprouts.amount or cfg.sprouts.left <= 0 or findSprout() then return end
 				if inventory:Use("Magic Bean") then
+					check()
 					local sprouts = cfg.sprouts
 					sprouts.left = sprouts.left - 1
 					controls["Sprouts Left"].Text = "Amount Left: " .. cfg.sprouts.left
@@ -62863,7 +63096,7 @@ do
 					local function countSprouts()
 						local sproutTotal = 0
 
-						for k in pairs(tracked.sprouts) do
+						for k in pairs(tracked.sproutMembers()) do
 							sproutTotal += 1
 						end
 
@@ -62874,6 +63107,7 @@ do
 
 					while countSprouts() <= sproutCount and os.clock() - now < 2 do
 						RunService.Heartbeat:Wait()
+						check()
 					end
 
 					if sproutCount < countSprouts() then
@@ -62885,23 +63119,27 @@ do
 			local stats = reporting.stats
 			stats["Total Sprouts"] = stats["Total Sprouts"] + 1
 			logger.log("Sprout: Found in", sproutField.Name, "(" .. sproutType .. ")")
-			setField(sproutField.Name)
+			setField(sproutField.Name, "Sprouts")
 			local now = os.clock()
 
-			while not (not sprout.Parent or not (os.clock() - now < 300)) do
+			while tracked.sproutMembers()[sprout] and os.clock() - now < 300 do
 				if not RunService.Heartbeat:Wait() then
 					break
 				end
-
+				check()
+				if not tracked.sproutMembers()[sprout] then break end
 				if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not shouldConvert(true) then
-					local newSprout, newSproutType = findSprout()
-
-					if not (not newSprout or not (newSprout ~= sprout and not ((newSproutType ~= "Rare" or sproutType ~= "Basic") and (newSproutType ~= "Moon" or not (sproutType == "Basic" or sproutType == "Rare")) and (newSproutType ~= "Epic" or not (sproutType == "Basic" or sproutType == "Rare" or sproutType == "Moon"))))) then
-						error("return", 0)
-					end
+					check()
+					local nextSprout, _, nextField = findSprout(sprout)
+					check()
+					if nextSprout ~= sprout or nextField ~= sproutField then error("return", 0) end
 
 					reportStatus(1, sproutField.Name, "Farming sprout")
 					goToField()
+					check()
+					if not tracked.sproutMembers()[sprout] then break end
+					if findSprout(sprout) ~= sprout then error("return", 0) end
+					check()
 
 					if sproutField.Name ~= "Mountain Top Field" or not tracked.mondo then
 						if cfg.combat.avoidmobs then
@@ -62927,8 +63165,9 @@ do
 				end
 			end
 
+			check()
 			if os.clock() - now >= 300 then
-				tracked.sprouts[sprout] = nil
+				tracked.skipSprout(sprout)
 				error("return", 0)
 			end
 
@@ -62939,7 +63178,9 @@ do
 					if not RunService.Heartbeat:Wait() then
 						break
 					end
+					check()
 					goToField()
+					check()
 					farmStep({ loot = true })
 				end
 			else
@@ -62949,7 +63190,9 @@ do
 					if not RunService.Heartbeat:Wait() then
 						break
 					end
+					check()
 					goToField()
+					check()
 
 					if cfg.sprouts.collect then
 						farmStep({ loot = true })
@@ -62958,13 +63201,15 @@ do
 					if not (not cfg.sprouts.plant or not (not not (cfg.sprouts.left > 0) and (sproutField.Name ~= "Mountain Top Field" or not tracked.mondo) and (sproutField.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
 						local sproutInField = nil
 
-						for k in pairs(tracked.sprouts) do
+						for k in pairs(tracked.sproutMembers()) do
 							if getFieldAt(k.Position) == sproutField then
 								sproutInField = true
 							end
 						end
 
+						check()
 						if not sproutInField and inventory:Use("Magic Bean") then
+							check()
 							local sprouts = cfg.sprouts
 							sprouts.left = sprouts.left - 1
 							controls["Sprouts Left"].Text = "Amount Left: " .. cfg.sprouts.left
@@ -63354,7 +63599,7 @@ do
 				end
 			end
 
-			setField("Mountain Top Field")
+			setField("Mountain Top Field", "Combat")
 			local now = os.clock()
 
 			while not tracked.mondo and os.clock() - now < 60 do
@@ -63410,7 +63655,7 @@ do
 		end
 
 		reportStatus(3, nil, "Mondo Chick")
-		setField("Mountain Top Field")
+		setField("Mountain Top Field", "Combat")
 
 		if not v126 then
 			logger.log("Killing Mondo Chick")
@@ -63532,7 +63777,7 @@ do
 			end
 		end
 
-		setField("Stump Field")
+		setField("Stump Field", "Combat")
 		goToField()
 
 		if not state.stumpsnail or not state.stumpsnail.Parent or not state.stumpsnail.Parent.Parent then
@@ -63905,7 +64150,7 @@ do
 					end
 
 					logger.log("Killing Coconut Crab")
-					setField("Coconut Field")
+					setField("Coconut Field", "Combat")
 
 					if cfg.combat.crabmethod ~= "Tween" then
 						goToField()
@@ -64209,7 +64454,7 @@ do
 					logger.log("Killing Snowbear")
 					local stats = reporting.stats
 					stats["Total Boss Kills"] = stats["Total Boss Kills"] + 1
-					setField("Spider Field")
+					setField("Spider Field", "Combat")
 					local now = os.clock()
 
 					while not (not v131.Parent or not (os.clock() - now < 60)) do
@@ -64267,7 +64512,7 @@ do
 							end
 
 							reportStatus(3, nil, "Vicious Bee")
-							setField(field.Name)
+							setField(field.Name, "Combat")
 							logger.log((v131 == "giftedvicious" and "Gifted " or "") .. "Vicious Bee (lvl", v132 .. "): Found in", field.Name)
 							goToField()
 							task.wait(0.2)
@@ -64337,7 +64582,7 @@ do
 					elseif not (not availableFields[field2.Name] or not ((field2.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) and v130(field2, k.Position))) then
 						reportStatus(3, nil, "Windy Bee")
 						logger.log("Windy Bee: Found in", field2.Name)
-						setField(field2.Name)
+						setField(field2.Name, "Combat")
 						goToField()
 						local now = os.clock()
 						local stats = reporting.stats
@@ -64449,7 +64694,7 @@ do
 										task.wait(5)
 										field2 = field
 										v132 = false
-										setField(field2.Name)
+										setField(field2.Name, "Combat")
 									end
 								end
 
@@ -64555,7 +64800,7 @@ do
 			end
 
 			reportStatus(3, nil, "Fighting mobs")
-			setField(cactusField.Name)
+			setField(cactusField.Name, "Combat")
 			logger.log("Killing", table.concat(v142, ", "))
 
 			while getFieldAt(getRootPart().Position) ~= currentField and os.clock() - now < 30 do
@@ -65751,7 +65996,7 @@ do
 																		heartbeat = RunService.Heartbeat
 
 																		if heartbeat:Wait() then
-																			setField(v143.Name)
+																			setField(v143.Name, "Quests")
 																			goToField()
 																			ok18 = not cache.Materials["Jelly Beans"]
 
@@ -65983,7 +66228,7 @@ do
 																heartbeat = RunService.Heartbeat
 
 																if heartbeat:Wait() then
-																	setField(v143.Name)
+																	setField(v143.Name, "Quests")
 																	goToField()
 																	ok18 = not cache.Materials["Jelly Beans"]
 
@@ -66205,7 +66450,7 @@ do
 															heartbeat = RunService.Heartbeat
 
 															if heartbeat:Wait() then
-																setField(v143.Name)
+																setField(v143.Name, "Quests")
 																goToField()
 																ok18 = not cache.Materials["Jelly Beans"]
 
@@ -66525,7 +66770,7 @@ do
 								questData:Status("Auto Quest: Collecting petals in", v134.Field, "(" .. v134.Title .. ")")
 								options.petals = true
 								questData.Current = v134
-								setField(v134.Field)
+								setField(v134.Field, "Quests")
 								return
 							end
 
@@ -66550,13 +66795,13 @@ do
 							questData:Status("Auto Quest: Collecting", string.lower(v134.Color) .. " petals in", fieldName, v137)
 							options.petals = true
 							questData.Current = v134
-							setField(fieldName)
+							setField(fieldName, "Quests")
 							return
 						end
 
 						questData:Status("Auto Quest: Collecting duped tokens in " .. v134.Field .. " (" .. v134.Title .. ")")
 						options.dupedtokensquest = true
-						setField(v134.Field)
+						setField(v134.Field, "Quests")
 						return
 					end
 
@@ -66568,7 +66813,7 @@ do
 						end
 
 						questData.Current = v134
-						setField(v134.Field)
+						setField(v134.Field, "Quests")
 						return
 					end
 
@@ -66588,7 +66833,7 @@ do
 						end
 
 						questData.Current = v134
-						setField(autoquest.bestbluefield)
+						setField(autoquest.bestbluefield, "Quests")
 						return
 					end
 
@@ -66600,7 +66845,7 @@ do
 						end
 
 						questData.Current = v134
-						setField(autoquest.bestredfield)
+						setField(autoquest.bestredfield, "Quests")
 						return
 					end
 
@@ -66623,7 +66868,7 @@ do
 					end
 
 					questData.Current = v134
-					setField(autoquest.bestwhitefield)
+					setField(autoquest.bestwhitefield, "Quests")
 					return
 				end
 			end
@@ -70038,6 +70283,233 @@ do
 			end
 		end,
 	}
+-- BEGIN FARM OVERRIDES
+	function state.chooseFarmField()
+			local autofarm, toys = cfg.autofarm, cfg.toys
+			local base, reason, following = state.baseField(os.clock())
+			if not base then error("return", 0) end
+			setField(base, reason)
+			local options = { blooms = autofarm.farmblooms }
+			if not following then
+				if autofarm.farmbadges then
+					local badge = state.badge
+					if badge and (not availableFields[badge.field] or (autofarm.badgebl and autofarm.badgebl[badge.field])
+						or badge.priority ~= autofarm.badgep) then badge = nil end
+
+					if badge then
+						local time = badge.time
+
+						if os.clock() - time > 3 then
+							local v136 = secureCall(gameApi.Badges.GetSetData, badge.name, gameApi:Cache())
+
+							if not v136 or not (v136.PercentProgress < 1) then
+								badge = nil
+							elseif (v136.LastTier or 0) ~= badge.Tier then
+								badge = nil
+							else
+								badge.time = os.clock()
+							end
+						end
+					end
+
+					if not badge then
+						local v136 = nil
+						local v137 = gameApi:Cache()
+
+						for k in pairs(availableFields) do
+							if not autofarm.badgebl or not autofarm.badgebl[k] then
+								local v138 = string.gsub(string.gsub(string.gsub(k, " Field", ""), " Patch", ""), " Forest", "")
+								local v139 = secureCall(gameApi.Badges.GetSetData, v138, v137)
+
+								if not (not v139 or not (v139.PercentProgress < 1)) then
+									local v140, lastTier
+
+									if v136 then
+										if autofarm.badgep == "Highest Level" then
+											if v136.Tier < (v139.LastTier or 0) then
+												v140 = {}
+												lastTier = v139.LastTier or 0
+												v140.Tier = lastTier
+												v140.Current = v139.CurrentAmount
+												v140.Goal = v139.GoalAmount
+												v140.field = k
+												v140.name = v138
+												v136 = v140
+												continue
+											end
+										end
+
+										if autofarm.badgep == "Lowest Level" then
+											if (v139.LastTier or 0) < v136.Tier then
+												v140 = {}
+												lastTier = v139.LastTier or 0
+												v140.Tier = lastTier
+												v140.Current = v139.CurrentAmount
+												v140.Goal = v139.GoalAmount
+												v140.field = k
+												v140.name = v138
+												v136 = v140
+												continue
+											end
+										end
+
+										if autofarm.badgep ~= "Lowest Pollen Needed" or not (v139.GoalAmount - v139.CurrentAmount < v136.Goal - v136.Current) then
+											continue
+										end
+									end
+
+									v140 = {}
+									lastTier = v139.LastTier or 0
+									v140.Tier = lastTier
+									v140.Current = v139.CurrentAmount
+									v140.Goal = v139.GoalAmount
+									v140.field = k
+									v140.name = v138
+									v136 = v140
+								end
+							end
+						end
+
+						if not v136 then
+							controls["Farm Badges"].Set(false)
+							ui.Notify("Farm Badges", "No badges found")
+						else
+							logger.log("Farming badge in", v136.field)
+							setField(v136.field, "Badges")
+							v136.time = os.clock()
+							v136.priority = autofarm.badgep
+							state.badge = v136
+						end
+					else
+						setField(badge.field, "Badges")
+					end
+				end
+
+				if autofarm.badgesclaim then
+					local ok = not toyUse.time.Badges
+
+					if not ok then
+						local badges = toyUse.time.Badges
+						ok = not not (os.clock() - badges > 10)
+					end
+
+					if ok then
+						toyUse.time.Badges = os.clock()
+						local v136 = gameApi:Cache()
+						local v137 = secureCall(gameApi.Badges.GetSets)
+
+						if v137 then
+							for k in pairs(v137) do
+								local v138 = secureCall(gameApi.Badges.GetSetData, k, v136)
+
+								if not (not v138 or not v138.NextTier or v138.PercentProgress ~= 1) then
+									logger.log("Claiming", v138.TierName)
+									gameApi:Event("BadgeEvent", "Collect", k)
+									task.wait(0.5)
+								end
+							end
+						end
+					end
+				end
+
+				if not (not cfg.planters.enabled or cfg.planters.method ~= "Nectar" or not cfg.planters.nectar.farmfield) then
+					for _, planter in ipairs(tracked.planters) do
+						if availableFields[planter.field] and planter.percent and planter.percent.Value < 1 then
+							setField(planter.field, "Planters")
+							break
+						end
+					end
+				end
+
+				if not (not cfg.planters.enabled or cfg.planters.method ~= "Manual" or not cfg.planters.manual.farmfield) then
+					local planter = findPlanter(cfg.planters.manual.planter1.planter)
+
+					if planter then
+						setField(planter.field, "Planters")
+					end
+				end
+
+				if cfg.autoquest.enabled then
+					v129(options)
+				end
+
+				if not (not cfg.beesmas.gummybeacon or not tracked.gummybeacon or not (not cfg.beesmas.gummybeacon3 or not cfg.beesmas.gummybeacon3[tracked.gummybeacon])) then
+					setField(tracked.gummybeacon, "Beacon")
+				end
+
+				if not options.gooquest then
+					if autofarm.autoguidingstar then
+						for key, value in pairs(tracked.guiding) do
+							local field = value == true and key.Parent and getFieldAt(key.Position)
+							local name = (value ~= true and key) or (field and field.Name)
+							if name and availableFields[name] and not (autofarm.guidingfieldblacklist and autofarm.guidingfieldblacklist[name])
+								and (name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) then
+								setField(name, "Guiding Star")
+								break
+							end
+						end
+					end
+
+					if not ((not toys.enabled or not cfg.boosters.enabled2 or not cfg.boosters.allowed) and not toys.farmwinds) then
+						pickBoostedField()
+					end
+				end
+			else
+
+				if cfg.autoquest.enabled then
+					v129(options)
+				end
+			end
+
+			if not (not autofarm.farmcombococonuts or not autofarm.combofield) then
+				for k in pairs(tracked.combococonuts) do
+					if (k.Name == true and k.Points or tonumber(string.match(k.GuiAttach.Gui.TextLabel.Text, "%d+")) or 0) > 0 then
+						state.combococonut = os.clock()
+						break
+					end
+				end
+
+				local ok2 = not state.combococonut
+
+				if not ok2 then
+					local combococonut = state.combococonut
+					ok2 = not (os.clock() - combococonut > 5)
+				end
+
+				if ok2 then
+					if state.combococonut then
+						if not state.combofield then
+							local v136 = nil
+
+							for k in pairs(availableFields) do
+								if k ~= currentFieldName then
+									local distance = distanceTo(workspace.FlowerZones[k].Position, true)
+
+									if not v136 or distance < v136.d then
+										v136 = { d = distance, v = k }
+									end
+								end
+							end
+
+							if v136 then
+								state.combofield = v136.v
+							end
+						end
+
+						if state.combofield then
+							options.loot = true
+							options.combo = true
+							setField(state.combofield, "CocoCombo")
+						end
+					end
+				else
+					state.combofield = nil
+				end
+			end
+			state.checkFarmPass()
+			return options
+	end
+-- END FARM OVERRIDES
 
 	local function v134()
 		if cfg.beesmas.roboparty then
@@ -70055,7 +70527,7 @@ do
 				logger.log("Meteor Shower: Found in", v136.Name)
 				local now2 = os.clock()
 				reportStatus(1, v136.Name, "Meteor Shower")
-				setField(v136.Name)
+				setField(v136.Name, "Meteors")
 				goToField()
 
 				while os.clock() - now2 < 10 do
@@ -70155,303 +70627,14 @@ do
 				end
 			end
 
-			setField(autofarm.field1)
-			local options = { blooms = autofarm.farmblooms }
-
-			if not cfg.misc.follow or cfg.misc.follow == "None" then
-				if cfg.misc.farmmultiplefields then
-					local v136 = nil
-
-					if not state.field1start then
-						state.field1start = os.clock()
-					end
-
-					local field1start = state.field1start
-
-					if os.clock() - field1start < autofarm.fieldinterval * 60 then
-						setField(autofarm.field1)
-						v136 = true
-					end
-
-					if not v136 and autofarm.field2 ~= "None" then
-						if not state.field2start then
-							state.field2start = os.clock()
-						end
-
-						local field2start = state.field2start
-
-						if os.clock() - field2start < autofarm.fieldinterval * 60 then
-							setField(autofarm.field2)
-							v136 = true
-						end
-					end
-
-					if not v136 and autofarm.field3 ~= "None" then
-						if not state.field3start then
-							state.field3start = os.clock()
-						end
-
-						local field3start = state.field3start
-
-						if not (os.clock() - field3start < autofarm.fieldinterval * 60) then
-							state.field1start = os.clock()
-							state.field2start = nil
-							state.field3start = nil
-							setField(autofarm.field1)
-						else
-							setField(autofarm.field3)
-						end
-					end
-				end
-
-				if autofarm.farmbadges then
-					local badge = state.badge
-
-					if badge then
-						local time = badge.time
-
-						if os.clock() - time > 3 then
-							local v136 = secureCall(gameApi.Badges.GetSetData, badge.name, gameApi:Cache())
-
-							if not v136 or not (v136.PercentProgress < 1) then
-								badge = nil
-							elseif (v136.LastTier or 0) ~= badge.Tier then
-								badge = nil
-							else
-								badge.time = os.clock()
-							end
-						end
-					end
-
-					if not badge then
-						local v136 = nil
-						local v137 = gameApi:Cache()
-
-						for k in pairs(availableFields) do
-							if not autofarm.badgebl or not autofarm.badgebl[k] then
-								local v138 = string.gsub(string.gsub(string.gsub(k, " Field", ""), " Patch", ""), " Forest", "")
-								local v139 = secureCall(gameApi.Badges.GetSetData, v138, v137)
-
-								if not (not v139 or not (v139.PercentProgress < 1)) then
-									local v140, lastTier
-
-									if v136 then
-										if autofarm.badgep == "Highest Level" then
-											if v136.Tier < (v139.LastTier or 0) then
-												v140 = {}
-												lastTier = v139.LastTier or 0
-												v140.Tier = lastTier
-												v140.Current = v139.CurrentAmount
-												v140.Goal = v139.GoalAmount
-												v140.field = k
-												v140.name = v138
-												v136 = v140
-												continue
-											end
-										end
-
-										if autofarm.badgep == "Lowest Level" then
-											if (v139.LastTier or 0) < v136.Tier then
-												v140 = {}
-												lastTier = v139.LastTier or 0
-												v140.Tier = lastTier
-												v140.Current = v139.CurrentAmount
-												v140.Goal = v139.GoalAmount
-												v140.field = k
-												v140.name = v138
-												v136 = v140
-												continue
-											end
-										end
-
-										if autofarm.badgep ~= "Lowest Pollen Needed" or not (v139.GoalAmount - v139.CurrentAmount < v136.Goal - v136.Current) then
-											continue
-										end
-									end
-
-									v140 = {}
-									lastTier = v139.LastTier or 0
-									v140.Tier = lastTier
-									v140.Current = v139.CurrentAmount
-									v140.Goal = v139.GoalAmount
-									v140.field = k
-									v140.name = v138
-									v136 = v140
-								end
-							end
-						end
-
-						if not v136 then
-							controls["Farm Badges"].Set(false)
-							ui.Notify("Farm Badges", "No badges found")
-						else
-							logger.log("Farming badge in", v136.field)
-							setField(v136.field)
-							v136.time = os.clock()
-							state.badge = v136
-						end
-					else
-						setField(badge.field)
-					end
-				end
-
-				if autofarm.badgesclaim then
-					local ok = not toyUse.time.Badges
-
-					if not ok then
-						local badges = toyUse.time.Badges
-						ok = not not (os.clock() - badges > 10)
-					end
-
-					if ok then
-						toyUse.time.Badges = os.clock()
-						local v136 = gameApi:Cache()
-						local v137 = secureCall(gameApi.Badges.GetSets)
-
-						if v137 then
-							for k in pairs(v137) do
-								local v138 = secureCall(gameApi.Badges.GetSetData, k, v136)
-
-								if not (not v138 or not v138.NextTier or v138.PercentProgress ~= 1) then
-									logger.log("Claiming", v138.TierName)
-									gameApi:Event("BadgeEvent", "Collect", k)
-									task.wait(0.5)
-								end
-							end
-						end
-					end
-				end
-
-				if not (not cfg.planters.enabled or cfg.planters.method ~= "Nectar" or not cfg.planters.nectar.farmfield) then
-					local v136, v137, v138
-
-					for _, v139 in v136, v137, v138 do
-						setField(v139.field)
-						break
-					end
-				end
-
-				if not (not cfg.planters.enabled or cfg.planters.method ~= "Manual" or not cfg.planters.manual.farmfield) then
-					local planter = findPlanter(cfg.planters.manual.planter1.planter)
-
-					if planter then
-						setField(planter.field)
-					end
-				end
-
-				if cfg.autoquest.enabled then
-					v129(options)
-				end
-
-				if not (not cfg.beesmas.gummybeacon or not tracked.gummybeacon or not (not cfg.beesmas.gummybeacon3 or not cfg.beesmas.gummybeacon3[tracked.gummybeacon])) then
-					setField(tracked.gummybeacon)
-				end
-
-				if not options.gooquest then
-					if autofarm.autoguidingstar then
-						local exitTo = nil
-						local guidingKey = nil
-						local v136, v137
-
-						for k, v138 in pairs(tracked.guiding) do
-							v136 = v138 ~= true
-							v137 = not v136 and getFieldAt(k.Position)
-
-							if (not v136 or not availableFields[k]) and not (not v136 and not (not v137 or not availableFields[v137.Name])) or (not v136 or k == "Coconut Field") and not (not v136 and v137.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) then
-								tracked.guiding[k] = nil
-							elseif not autofarm.guidingfieldblacklist then
-								exitTo = 1
-								guidingKey = k
-								break
-							elseif not autofarm.guidingfieldblacklist[v136 and k or v137.Name] then
-								exitTo = 1
-								guidingKey = k
-								break
-							else
-								tracked.guiding[k] = nil
-							end
-						end
-
-						if exitTo == 1 then
-							setField(v136 and guidingKey or v137.Name)
-						end
-					end
-
-					if not ((not toys.enabled or not cfg.boosters.enabled2 or not cfg.boosters.allowed) and not toys.farmwinds) then
-						pickBoostedField()
-					end
-				end
-			else
-				local v136 = workspace:FindFirstChild(cfg.misc.follow)
-
-				if v136 then
-					local field = getFieldAt(v136.HumanoidRootPart.Position)
-
-					if not (not field or not (field ~= state.followfield and not (not availableFields[field.Name] or not (not cfg.misc.followfieldblacklist or not cfg.misc.followfieldblacklist[field.Name])))) then
-						state.followfield = field
-					end
-				end
-
-				if state.followfield then
-					setField(state.followfield.Name)
-				end
-
-				if cfg.autoquest.enabled then
-					v129(options)
-				end
-			end
-
-			if not (not autofarm.farmcombococonuts or not autofarm.combofield) then
-				for k in pairs(tracked.combococonuts) do
-					if (k.Name == true and k.Points or tonumber(string.match(k.GuiAttach.Gui.TextLabel.Text, "%d+")) or 0) > 0 then
-						state.combococonut = os.clock()
-						break
-					end
-				end
-
-				local ok2 = not state.combococonut
-
-				if not ok2 then
-					local combococonut = state.combococonut
-					ok2 = not (os.clock() - combococonut > 5)
-				end
-
-				if ok2 then
-					if state.combococonut then
-						if not state.combofield then
-							local v136 = nil
-
-							for k in pairs(availableFields) do
-								if k ~= currentFieldName then
-									local distance = distanceTo(workspace.FlowerZones[k].Position, true)
-
-									if not v136 or distance < v136.d then
-										v136 = { d = distance, v = k }
-									end
-								end
-							end
-
-							if v136 then
-								state.combofield = v136.v
-							end
-						end
-
-						if state.combofield then
-							options.loot = true
-							options.combo = true
-							setField(state.combofield)
-						end
-					end
-				else
-					state.combofield = nil
-				end
-			end
+			local options = state.chooseFarmField()
 
 			if currentFieldName == "Stump Field" then
 				killStumpSnail(true)
 			end
 
 			reportStatus(1, currentFieldName)
+			state.checkFarmPass()
 			goToField()
 
 			if currentFieldName ~= "Mountain Top Field" or not tracked.mondo then
@@ -70590,6 +70773,7 @@ do
 					state.stopfasttween = nil
 				end
 
+				state.passOwner, state.passEpoch = coroutine.running(), state.farmEpoch
 				local n, O = pcall(function()
 					if cfg.rbc.enabled then
 						rbcAmuletCheck()
@@ -70597,8 +70781,10 @@ do
 
 					closePopups()
 					v127()
+					state.checkFarmPass()
 					v134()
 				end)
+				if state.passOwner == coroutine.running() then state.passOwner = nil end
 
 				if not n and O ~= "return" and not string.find(O, "invalid key to 'next'", 1, true) then
 					task.wait()
@@ -70611,6 +70797,7 @@ do
 end
 
 ScreenGui.Destroying:Connect(function()
+	if tracked and tracked.closeSprouts then tracked.closeSprouts() end
 	if ui and ui.services then ui.services.destroy() end
 	stopMovement()
 	connections:CancelAll()
@@ -70670,7 +70857,7 @@ do
 	if gethui then
 		local hui = gethui()
 		table.insert(guiParents, hui)
-		connections:Add("scripts", hui.ChildAdded:Connect(onMacrowareAdded))
+		connections:Add("scriptsHui", hui.ChildAdded:Connect(onMacrowareAdded))
 	end
 
 	for _, guiParent in ipairs(guiParents) do
@@ -71225,18 +71412,28 @@ do
 
 				controls["Auto Sprinkler"] = Farming.AddSwitch("Auto Sprinkler", function(n)
 					if n and not connections:Get("sprinklers") then
+						table.clear(tracked.sprinklers)
+						local source = workspace.Gadgets
+						local stamp = {}
+						tracked.sprinklerOwner = stamp
 						connections:Add("sprinklers", workspace.Gadgets.ChildAdded:Connect(function(G)
-							tracked.sprinklers[G] = true
+							if tracked and tracked.sprinklerOwner == stamp and G.Parent == source then tracked.sprinklers[G] = true end
 						end))
 
 						connections:Add("sprinklers2", workspace.Gadgets.ChildRemoved:Connect(function(G)
-							tracked.sprinklers[G] = nil
+							if tracked and tracked.sprinklerOwner == stamp and G.Parent ~= source then
+								tracked.sprinklers[G] = nil
+								if farmState and farmState.equipped == G.Name then farmState.field = nil end
+							end
 						end))
 
 						for G, G in ipairs(workspace.Gadgets:GetChildren()) do
 							tracked.sprinklers[G] = true
 						end
 					elseif not n then
+						tracked.sprinklerOwner = nil
+						table.clear(tracked.sprinklers)
+						if farmState then farmState.field = nil end
 						connections:Cancel("sprinklers")
 						connections:Cancel("sprinklers2")
 					end
@@ -71496,30 +71693,10 @@ which bees and get all 3 targets if
 				guidingStarFolder.AddSwitch("Auto Guiding Star", nil, "autofarm", "autoguidingstar")
 				guidingStarFolder.AddDropdown("Allowed Fields", availableFields, true, nil, "autofarm", "guidingfieldblacklist", { Field = true, Multiple = true, Blacklist = true })
 
-				controls["Farm Sprouts"] = sproutFolder.AddSwitch("Farm Sprouts", function(n)
-					if n and not connections:Get("sprouts") then
-						connections:Add("sprouts", workspace.Sprouts.ChildAdded:Connect(function(G)
-							if G.Name == "Sprout" then
-								tracked.sprouts[G] = true
-							end
-						end))
-
-						connections:Add("sprouts2", workspace.Sprouts.ChildRemoved:Connect(function(G)
-							if G.Name == "Sprout" then
-								tracked.sprouts[G] = nil
-							end
-						end))
-
-						for G, G in ipairs(workspace.Sprouts:GetChildren()) do
-							if G.Name == "Sprout" then
-								tracked.sprouts[G] = true
-							end
-						end
-					elseif not n then
-						connections:Cancel("sprouts")
-						connections:Cancel("sprouts2")
-					end
+				controls["Farm Sprouts"] = sproutFolder.AddSwitch("Farm Sprouts", function(enabled)
+					tracked.watchSprouts(enabled)
 				end, "sprouts", "enabled")
+				tracked.watchSprouts(cfg.sprouts.enabled)
 
 				sproutFolder.AddDropdown("Allowed Fields", availableFields, true, nil, "sprouts", "fieldsblacklist", { Field = true, Multiple = true, Blacklist = true })
 				sproutFolder.AddDropdown("Sprout Rarity", { "Basic", "Rare", "Moon", "Gummy", "Epic+" }, nil, nil, "sprouts", "rarity3", { Multiple = true, Blacklist = true })
@@ -74740,6 +74917,9 @@ Are you sure you want to enable it?]])
 
 				detectedFolder.Toggle(true, true)
 				local Diagnostics = debug_.AddFolder("Diagnostics")
+				Diagnostics.AddButton("Field Decision", function()
+					ui.Notify("Field Decision", (currentFieldName or "None").." · "..(state.fieldReason or "Idle"))
+				end)
 				-- BEGIN SERVICE DEBUG
 				Diagnostics.AddButton("Scheduler Report", function()
 					local state = ui.services.snapshot()
