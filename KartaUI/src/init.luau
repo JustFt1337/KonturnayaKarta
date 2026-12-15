@@ -23,6 +23,14 @@ local KartaUI = {
 	AssetProvider = Assets,
 	Compatibility = require(script.Compatibility)(S),
 }
+local function attachGuiDestroy(w, gui)
+	gui.Destroying:Once(function()
+		w.guiDestroying = true
+		if not w.dead then
+			w:Destroy()
+		end
+	end)
+end
 function KartaUI:CreateApp(o)
 	local make = Core.make
 	local w = Core.new(Themes, o, Motion)
@@ -37,11 +45,7 @@ function KartaUI:CreateApp(o)
 			DisplayOrder = 90,
 			ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		})
-	w.gui.Destroying:Once(function()
-		if not w.dead then
-			w:Destroy()
-		end
-	end)
+	attachGuiDestroy(w, w.gui)
 	function w:shutdown()
 		if w.onDismiss then
 			w.onDismiss()
@@ -87,11 +91,7 @@ function KartaUI:CreateWindow(options)
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 	})
 	w.gui = gui
-	gui.Destroying:Once(function()
-		if not w.dead then
-			w:Destroy()
-		end
-	end)
+	attachGuiDestroy(w, gui)
 	local root = w:glass(gui, 0, 0, 720, 510, 40, "Background", "BackgroundEnd", 0, true)
 	root.Name = "Window"
 	w.root = root
