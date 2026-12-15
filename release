@@ -103,6 +103,15 @@ local cfg = {
 		autoguidingstar = false,
 		guidingfieldblacklist = false,
 		smileytime = 4,
+		smileyboosts = false,
+		smileymorph = false,
+		smileylove = false,
+		smileyfocus = 0,
+		smileyredboost = 0,
+		smileyblueboost = 0,
+		smileyinspire = 0,
+		smileyduped = 0,
+		smileymarks = 0,
 		farmcombococonuts = true,
 		combofield = false,
 		comboamount = 0,
@@ -11609,7 +11618,7 @@ end
 		local paths = {
 			balloons={"Balloons","FieldBalloons"}, clouds={"Clouds"},
 			blooms={"Happenings","PoppablePlants"}, puffs={"Happenings","Puffshrooms"},
-			particles={"Particles"}, flames={"PlayerFlames"}, dupes={"Camera","DupedTokens"},
+			stations={"Stations"}, particles={"Particles"}, flames={"PlayerFlames"}, dupes={"Camera","DupedTokens"},
 		}
 		local groups = {Bubble="bubbles", AreaRing="marks", Crosshair="precise", ["Guiding Star"]="stars"}
 		local function release(key)
@@ -11717,6 +11726,15 @@ end
 			return merged(slot.view,tracked.flames)
 		end
 		local bears = {["1472425802"]=true,["1472580249"]=true,["1472532912"]=true,["2032949183"]=true,["1472491940"]=true,["1489734171"]=true,["1837410537"]=true}
+		function tracked.precisionStations()
+			local result = {}
+			for station in pairs(tracked.world("stations")) do
+				local sign = station:FindFirstChild("Sign")
+				local decal = sign and sign:FindFirstChild("FrontDecal")
+				if decal and decal.Texture:match("%d+") == "8173559749" then result[station] = true end
+			end
+			return merged(table.freeze(result),tracked.precisemark)
+		end
 		function tracked.dupeViews()
 			local members, slot = tracked.world("dupes")
 			local views = {bear={},smiley={},tokens={}}
@@ -11772,6 +11790,7 @@ end
 			local owner = stamp
 			local function add(n, seed)
 				if not tracked or stamp ~= owner or n.Parent ~= root then return end
+				if not n:IsA("BasePart") then return end
 				local decal = n:FindFirstChild("FrontDecal")
 				local icon = decal and decal.Texture
 				if not seed and icon and tracked.rareArrival and tracked.rareArrival(n,icon) then return end
@@ -12390,59 +12409,8 @@ end
 	end
 
 	watchStations = function(enable)
-		if not enable or connections:Get("stations") then
-			if not enable and not cfg.autofarm.farmprecise and not cfg.autofarm.farmprecisemark and not cfg.convert.standInPrecise and not cfg.rbc.precise then
-				connections:Cancel("stations")
-				connections:Cancel("stations2")
-			end
-		else
-			local Stations = workspace:FindFirstChild("Stations")
-			if not Stations then
-				return
-			end
-
-			connections:Add("stations", Stations.ChildAdded:Connect(function(child)
-				local Sign = child:FindFirstChild("Sign")
-
-				if not Sign then
-					local connection = nil
-
-					connection = child.ChildAdded:Connect(function(child2)
-						if child2.Name == "Sign" then
-							local FrontDecal = child2:FindFirstChild("FrontDecal")
-
-							if not FrontDecal or FrontDecal.Texture ~= "http://www.roblox.com/asset/?id=8173559749" then
-								local connection2 = nil
-
-								connection2 = child2.ChildAdded:Connect(function(child3)
-									if child3.Name == "FrontDecal" then
-										if child3.Texture == "http://www.roblox.com/asset/?id=8173559749" then
-											tracked.precisemark[child] = true
-										end
-
-										connection2:Disconnect()
-									end
-								end)
-							else
-								tracked.precisemark[child] = true
-							end
-
-							connection:Disconnect()
-						end
-					end)
-				else
-					local FrontDecal = Sign:FindFirstChild("FrontDecal")
-
-					if not (not FrontDecal or FrontDecal.Texture ~= "http://www.roblox.com/asset/?id=8173559749") then
-						tracked.precisemark[child] = true
-					end
-				end
-			end))
-
-			connections:Add("stations2", Stations.ChildRemoved:Connect(function(child)
-				tracked.precisemark[child] = nil
-			end))
-		end
+		tracked.world("stations", enable or cfg.autofarm.farmprecise or cfg.autofarm.farmprecisemark
+			or cfg.convert.standInPrecise or cfg.rbc.precise or cfg.autofarm.smileyboosts or false)
 	end
 
 	watchAlerts = function(enable)
@@ -51683,24 +51651,14 @@ do
 				if not next(bucket) then buckets[entry.key] = nil end
 				reverse[item] = nil
 			end
-			local function update(item, link)
-				local cached = item.Name == true
-				if tracked.cooling(item) or (not cached and not item.Parent) then return end
-				local decal = not cached and item:FindFirstChild("FrontDecal")
-				local icon = cached and item.Icon or (decal and decal.Texture)
-				if not icon or icon == "" then return end
-				local pos = item.Position
+			local function update(item,pos)
 				local entry = reverse[item]
-				if not entry or entry.position ~= pos then
-					if entry then unlink(item,entry) end
-					local key = getFieldAt(pos) or outside
-					entry = {position=pos,key=key}
-					reverse[item] = entry
-					buckets[key] = buckets[key] or {}
-					buckets[key][item] = entry
-				end
-				entry.seen, entry.icon = tickId,icon
-				entry.link = (cached and link) or icon == "rbxassetid://1629547638"
+				if entry then unlink(item,entry) end
+				local key = getFieldAt(pos) or outside
+				entry = {position=pos,key=key}
+				reverse[item] = entry
+				buckets[key] = buckets[key] or {}
+				buckets[key][item] = entry
 			end
 			function tracked.fieldTokens(field, ignore)
 				tracked.syncTokens()
@@ -51713,8 +51671,14 @@ do
 				tickId += 1
 				for _, set in ipairs({tracked.tokenlink,tracked.tokens}) do
 					for item in pairs(set) do
-						local ok, why = pcall(update,item,set == tracked.tokenlink)
-						if not ok then state.tokenError = tostring(why) end
+						local entry = reverse[item]
+						local pos = item.Position
+						if not entry or entry.position ~= pos then
+							local ok, why = pcall(update,item,pos)
+							if not ok then state.tokenError = tostring(why) continue end
+							entry = reverse[item]
+						end
+						entry.seen = tickId
 					end
 				end
 				for item, entry in pairs(reverse) do
@@ -51738,11 +51702,15 @@ do
 				local rules = opts.loot and tokenPriority.sprout or tokenPriority.autofarm
 				local link, priority, fallback
 				for item, entry in pairs(set) do
-					local pos, icon = entry.position, entry.icon
+					local cached = item.Name == true
+					if tracked.cooling(item) or (not cached and not item.Parent) then continue end
+					local decal = not cached and item:FindFirstChild("FrontDecal")
+					local pos, icon = entry.position, cached and item.Icon or (decal and decal.Texture)
+					if not icon or icon == "" then continue end
 					if opts.checkheight and math.abs(pos.Y-getRootPart().Position.Y) >= 6 then continue end
 					if opts.avoid and isPathClear(pos,opts.avoid) then continue end
 					local d = distanceTo(pos,true)
-					if entry.link then
+					if (cached and tracked.tokenlink[item]) or icon == "rbxassetid://1629547638" then
 						if (opts.ignoreprio or tokenPriority.autofarm["1629547638"]) and (not link or d < link.d) then
 							link = {v=item,d=d}
 						end
@@ -51833,6 +51801,74 @@ do
 				if kind then state.targetStage = kind end
 				return kind,item
 			end
+			local function smileyReady(views)
+				local af = cfg.autofarm
+				if not af.smileyboosts then return true end
+				if af.smileymorph and not buffs.Bear or af.smileylove and not buffs.BabyLove then return false end
+				for _, name in ipairs({"focus","redboost","blueboost","inspire"}) do
+					local minimum = af["smiley"..name] or 0
+					if minimum > 0 then
+						local label = buffs.Graph[name]
+						if not label or (tonumber(label.Text:match("%d+")) or 1) < minimum then return false end
+					end
+				end
+				if (af.smileyduped or 0) > 0 then
+					local count = 0
+					for _, set in pairs(views) do
+						for key, value in pairs(set) do
+							local item = type(key) == "number" and value or key
+							if getFieldAt(item.Position-Vector3.new(0,10,0)) == currentField then count += 1 end
+						end
+					end
+					if count < af.smileyduped then return false end
+				end
+				if (af.smileymarks or 0) > 0 then
+					local count = 0
+					for key, value in pairs(tracked.particles("marks")) do
+						local item = type(key) == "number" and value or key
+						if getFieldAt(item.Position) == currentField then count += 1 end
+					end
+					for station in pairs(tracked.precisionStations()) do
+						if type(station) ~= "number" then
+							local base = station:FindFirstChild("Base")
+							if base and getFieldAt(base.Position) == currentField then count += 1 end
+						end
+					end
+					if count < af.smileymarks then return false end
+				end
+				return true
+			end
+			local function chooseDupe(opts, ordinary)
+				local views = opts.dupeViews or tracked.dupeViews()
+				opts.dupeViews = views
+				local function nearestDupe(set, delay, name)
+					local best, distance
+					for key, entry in pairs(set) do
+						local item = type(key) == "number" and entry or key
+						local born = item.Name == true and item.Start or (ordinary and entry.time or entry)
+						if os.clock()-born <= delay then continue end
+						if ordinary and not opts.dupedtokensquest then
+							local icon = item.Name == true and item.Icon or entry.decal.Texture
+							if not tokenPriority.duped[icon:match("%d+")] then continue end
+						end
+						local pos = item.Position-Vector3.new(0,10,0)
+						if allowed(opts,pos,false) then
+							local d = distanceTo(pos,true)
+							if not best or d < distance then best,distance = item,d end
+						end
+					end
+					if best then return name,best end
+				end
+				if ordinary then return nearestDupe(views.tokens,2,"Duped") end
+				if next(views.smiley) and tokenPriority.autofarm["5877939956"] and smileyReady(views) then
+					local kind,item = nearestDupe(views.smiley,cfg.autofarm.smileytime,"Duped Smiley")
+					if kind then return kind,item end
+				end
+				if not buffs.Bear then return nearestDupe(views.bear,10,"Duped Bear") end
+			end
+			function state.dupeTarget(opts,ordinary)
+				return stage(ordinary and "Duped" or "Smiley/Bear",function() return chooseDupe(opts,ordinary) end,opts)
+			end
 			function state.commonTarget(opts)
 				local af = cfg.autofarm
 				state.targetStage = "Idle"
@@ -51867,7 +51903,8 @@ do
 		end
 		-- END FARM ENGINE
 		pickTarget = function(opts)
-			opts = table.clone(opts)
+			if not opts.stepOwned then opts = table.clone(opts) end
+			opts.dupeViews = nil
 			if opts.rbc or opts.showerPrep then
 				local token = state.rbc.PriorityToken(opts)
 				if token then return "Token",token end
@@ -51972,7 +52009,7 @@ do
 					preciseMarkCount = 0
 
 					if scorchingStarAura then
-						for k in pairs(tracked.precisemark) do
+						for k in pairs(tracked.precisionStations()) do
 							preciseMarkCount += 1
 						end
 
@@ -52099,38 +52136,9 @@ do
 					return bestPrecise.name, bestPrecise.v
 				end
 
-				if not (not autofarm.farmdupedtokens and not opts.dupedtokensquest) then
-					for k, smileyEntry in pairs(tracked.dupeViews().smiley) do
-								if not tokenPriority.autofarm["5877939956"] then
-									continue
-								end
-						if type(k) == "number" then
-							k = smileyEntry
-						end
-
-						target3 = k.Position - Vector3.new(0, 10, 0)
-						now = os.clock()
-						start3 = k.Name == true and k.Start or smileyEntry
-						if not (cfg.autofarm.smileytime < now - start3) or not ((not opts.ignorefield or getFieldAt(target3)) and not (not opts.ignorefield and getFieldAt(target3) == currentField) or not (not opts.avoid or not isPathClear(target3, opts.avoid))) then
-							continue
-						end
-						return "Duped Smiley", k
-					end
-
-					if not buffs.Bear then
-						for k, bearEntry in pairs(tracked.dupeViews().bear) do
-							if type(k) == "number" then
-								k = bearEntry
-							end
-
-							target2 = k.Position - Vector3.new(0, 10, 0)
-							now2 = os.clock()
-							start4 = k.Name == true and k.Start or bearEntry
-							if now2 - start4 > 10 and not ((not opts.ignorefield or getFieldAt(target2)) and not (not opts.ignorefield and getFieldAt(target2) == currentField) or not (not opts.avoid or not isPathClear(target2, opts.avoid))) then
-								return "Duped Bear", k
-							end
-						end
-					end
+				if autofarm.farmdupedtokens or opts.dupedtokensquest then
+					local kind,item = state.dupeTarget(opts,false)
+					if kind then return kind,item end
 				end
 
 				if not (not autofarm.farmblooms and not autofarm.farmpetals and not opts.petals) then
@@ -52157,39 +52165,9 @@ do
 					end
 				end
 
-				if not (not autofarm.farmdupedtokens and not opts.dupedtokensquest) then
-					for k, dupedtoken in pairs(tracked.dupeViews().tokens) do
-						if type(k) == "number" then
-							k = dupedtoken
-						end
-
-						target = k.Position - Vector3.new(0, 10, 0)
-						now3 = os.clock()
-						start5 = k.Name == true and k.Start or dupedtoken.time
-
-						if now3 - start5 > 2 then
-							if not opts.dupedtokensquest then
-								duped = tokenPriority.duped
-								match = string.match
-								icon2 = k.Name == true and k.Icon or dupedtoken.decal.Texture
-								if not duped[match(icon2, "%d+")] then
-									continue
-								end
-							end
-
-							if not ((not opts.ignorefield or getFieldAt(target)) and not (not opts.ignorefield and getFieldAt(target) == currentField) or not (not opts.avoid or not isPathClear(target, opts.avoid))) then
-								dupedDistance = distanceTo(target, true)
-
-								if not bestTarget or dupedDistance < bestTarget.d then
-									bestTarget = { d = dupedDistance, v = k }
-								end
-							end
-						end
-					end
-
-					if bestTarget then
-						return "Duped", bestTarget.v
-					end
+				if autofarm.farmdupedtokens or opts.dupedtokensquest then
+					local kind,item = state.dupeTarget(opts,true)
+					if kind then return kind,item end
 				end
 
 				if not (not autofarm.farmpuppyball or not (not buffs.ReindeerFetch or buffs.ReindeerFetch.Text.Text ~= "x10" or buffs.ReindeerFetch.Percent.Size.Y.Scale < 0.5)) then
@@ -52261,7 +52239,7 @@ do
 							preciseMarkCount = 0
 
 							if scorchingStarAura then
-								for k in pairs(tracked.precisemark) do
+								for k in pairs(tracked.precisionStations()) do
 									preciseMarkCount += 1
 								end
 
@@ -52388,38 +52366,9 @@ do
 							return bestPrecise.name, bestPrecise.v
 						end
 
-						if not (not autofarm.farmdupedtokens and not opts.dupedtokensquest) then
-							for k, smileyEntry in pairs(tracked.dupeViews().smiley) do
-								if not tokenPriority.autofarm["5877939956"] then
-									continue
-								end
-								if type(k) == "number" then
-									k = smileyEntry
-								end
-
-								target3 = k.Position - Vector3.new(0, 10, 0)
-								now = os.clock()
-								start3 = k.Name == true and k.Start or smileyEntry
-								if not (cfg.autofarm.smileytime < now - start3) or not ((not opts.ignorefield or getFieldAt(target3)) and not (not opts.ignorefield and getFieldAt(target3) == currentField) or not (not opts.avoid or not isPathClear(target3, opts.avoid))) then
-									continue
-								end
-								return "Duped Smiley", k
-							end
-
-							if not buffs.Bear then
-								for k, bearEntry in pairs(tracked.dupeViews().bear) do
-									if type(k) == "number" then
-										k = bearEntry
-									end
-
-									target2 = k.Position - Vector3.new(0, 10, 0)
-									now2 = os.clock()
-									start4 = k.Name == true and k.Start or bearEntry
-									if now2 - start4 > 10 and not ((not opts.ignorefield or getFieldAt(target2)) and not (not opts.ignorefield and getFieldAt(target2) == currentField) or not (not opts.avoid or not isPathClear(target2, opts.avoid))) then
-										return "Duped Bear", k
-									end
-								end
-							end
+						if autofarm.farmdupedtokens or opts.dupedtokensquest then
+							local kind,item = state.dupeTarget(opts,false)
+							if kind then return kind,item end
 						end
 
 						if not (not autofarm.farmblooms and not autofarm.farmpetals and not opts.petals) then
@@ -52446,39 +52395,9 @@ do
 							end
 						end
 
-						if not (not autofarm.farmdupedtokens and not opts.dupedtokensquest) then
-							for k, dupedtoken in pairs(tracked.dupeViews().tokens) do
-								if type(k) == "number" then
-									k = dupedtoken
-								end
-
-								target = k.Position - Vector3.new(0, 10, 0)
-								now3 = os.clock()
-								start5 = k.Name == true and k.Start or dupedtoken.time
-
-								if now3 - start5 > 2 then
-									if not opts.dupedtokensquest then
-										duped = tokenPriority.duped
-										match = string.match
-										icon2 = k.Name == true and k.Icon or dupedtoken.decal.Texture
-										if not duped[match(icon2, "%d+")] then
-											continue
-										end
-									end
-
-									if not ((not opts.ignorefield or getFieldAt(target)) and not (not opts.ignorefield and getFieldAt(target) == currentField) or not (not opts.avoid or not isPathClear(target, opts.avoid))) then
-										dupedDistance = distanceTo(target, true)
-
-										if not bestTarget or dupedDistance < bestTarget.d then
-											bestTarget = { d = dupedDistance, v = k }
-										end
-									end
-								end
-							end
-
-							if bestTarget then
-								return "Duped", bestTarget.v
-							end
+						if autofarm.farmdupedtokens or opts.dupedtokensquest then
+							local kind,item = state.dupeTarget(opts,true)
+							if kind then return kind,item end
 						end
 
 						if not (not autofarm.farmpuppyball or not (not buffs.ReindeerFetch or buffs.ReindeerFetch.Text.Text ~= "x10" or buffs.ReindeerFetch.Percent.Size.Y.Scale < 0.5)) then
@@ -52567,7 +52486,7 @@ do
 				preciseMarkCount = 0
 
 				if scorchingStarAura then
-					for k in pairs(tracked.precisemark) do
+					for k in pairs(tracked.precisionStations()) do
 						preciseMarkCount += 1
 					end
 
@@ -52694,34 +52613,9 @@ do
 				return bestPrecise.name, bestPrecise.v
 			end
 
-			if not (not autofarm.farmdupedtokens and not opts.dupedtokensquest) then
-				for k, smileyEntry in pairs(tracked.dupeViews().smiley) do
-								if not tokenPriority.autofarm["5877939956"] then
-									continue
-								end
-					if type(k) == "number" then
-						k = smileyEntry
-					end
-
-					target3 = k.Position - Vector3.new(0, 10, 0)
-					if not (cfg.autofarm.smileytime < os.clock() - (k.Name == true and k.Start or smileyEntry)) or not ((not opts.ignorefield or getFieldAt(target3)) and not (not opts.ignorefield and getFieldAt(target3) == currentField) or not (not opts.avoid or not isPathClear(target3, opts.avoid))) then
-						continue
-					end
-					return "Duped Smiley", k
-				end
-
-				if not buffs.Bear then
-					for k, bearEntry in pairs(tracked.dupeViews().bear) do
-						if type(k) == "number" then
-							k = bearEntry
-						end
-
-						target2 = k.Position - Vector3.new(0, 10, 0)
-						if os.clock() - (k.Name == true and k.Start or bearEntry) > 10 and not ((not opts.ignorefield or getFieldAt(target2)) and not (not opts.ignorefield and getFieldAt(target2) == currentField) or not (not opts.avoid or not isPathClear(target2, opts.avoid))) then
-							return "Duped Bear", k
-						end
-					end
-				end
+			if autofarm.farmdupedtokens or opts.dupedtokensquest then
+				local kind,item = state.dupeTarget(opts,false)
+				if kind then return kind,item end
 			end
 
 			if not (not autofarm.farmblooms and not autofarm.farmpetals and not opts.petals) then
@@ -52748,34 +52642,9 @@ do
 				end
 			end
 
-			if not (not autofarm.farmdupedtokens and not opts.dupedtokensquest) then
-				for k, dupedtoken in pairs(tracked.dupeViews().tokens) do
-					if type(k) == "number" then
-						k = dupedtoken
-					end
-
-					target = k.Position - Vector3.new(0, 10, 0)
-
-					if os.clock() - (k.Name == true and k.Start or dupedtoken.time) > 2 then
-						if not opts.dupedtokensquest then
-							if not tokenPriority.duped[string.match(k.Name == true and k.Icon or dupedtoken.decal.Texture, "%d+")] then
-								continue
-							end
-						end
-
-						if not ((not opts.ignorefield or getFieldAt(target)) and not (not opts.ignorefield and getFieldAt(target) == currentField) or not (not opts.avoid or not isPathClear(target, opts.avoid))) then
-							dupedDistance = distanceTo(target, true)
-
-							if not bestTarget or dupedDistance < bestTarget.d then
-								bestTarget = { d = dupedDistance, v = k }
-							end
-						end
-					end
-				end
-
-				if bestTarget then
-					return "Duped", bestTarget.v
-				end
+			if autofarm.farmdupedtokens or opts.dupedtokensquest then
+				local kind,item = state.dupeTarget(opts,true)
+				if kind then return kind,item end
 			end
 
 			if not (not autofarm.farmpuppyball or not (not buffs.ReindeerFetch or buffs.ReindeerFetch.Text.Text ~= "x10" or buffs.ReindeerFetch.Percent.Size.Y.Scale < 0.5)) then
@@ -53519,6 +53388,9 @@ do
 		end
 
 		farmStep = function(options)
+			options = table.clone(options)
+			options.stepOwned = true
+			if options.avoid then options.avoid = table.clone(options.avoid) end
 		state.checkFarmPass()
 		if options.rbc or options.rbcPrep then
 			local regular=state.rbc.FieldLanes(tracked)
@@ -67133,6 +67005,18 @@ do
 				end, "autofarm", "farmdupedtokens")
 
 				farmFolder.AddSlider("Smiley Token Wait Duration (secs)", nil, 0, 8, "autofarm", "smileytime", { Left = true })
+				do
+					local gate = farming.AddFolder("Smiley Requirements")
+					gate.AddSwitch("Require Boosts For Smiley", nil, "autofarm", "smileyboosts")
+					gate.AddSwitch("Bear Morph", nil, "autofarm", "smileymorph")
+					gate.AddSwitch("Baby Love", nil, "autofarm", "smileylove")
+					gate.AddSlider("Focus", nil, 0, 10, "autofarm", "smileyfocus")
+					gate.AddSlider("Red Boost", nil, 0, 10, "autofarm", "smileyredboost")
+					gate.AddSlider("Blue Boost", nil, 0, 10, "autofarm", "smileyblueboost")
+					gate.AddSlider("Inspire", nil, 0, 100, "autofarm", "smileyinspire")
+					gate.AddSlider("Duped Tokens In Field", nil, 0, 30, "autofarm", "smileyduped")
+					gate.AddSlider("Marks In Field", nil, 0, 30, "autofarm", "smileymarks")
+				end
 
 				farmFolder.AddSwitch("Farm Fires", function(n)
 					watchFlames(n)

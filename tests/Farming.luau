@@ -505,6 +505,7 @@ do
 	workspace.Collectibles = root
 	local function make(x,field,icon)
 		local item = folder("C")
+	item.IsA = function() return true end
 		item.Position = point(x,field)
 		if icon then item.FrontDecal = {Texture="rbxassetid://"..icon} end
 		return put(root,item)
@@ -560,6 +561,40 @@ do
 	local kind,obj = state.commonTarget({})
 	assert(kind == "Fuzz" and obj == fuzz.Plane and state.targetFailure:find("Cloud"))
 	af.farmclouds,af.farmfuzzbombs = false,false
+	do
+		local source = workspace.Camera.DupedTokens
+		local smile = put(source,folder("smile"))
+		smile.FrontDecal = {Texture="icon5877939956"}
+		local function pos(field)
+			return setmetatable(point(4,field), {__sub=function(a) return a end})
+		end
+		smile.Position = pos(B)
+		priority({Smiley=true})
+		af.smileytime = 4
+		assert(not state.dupeTarget({}))
+		now += 5
+		assert(not state.dupeTarget({}))
+		smile.Position = pos(A)
+		assert(state.dupeTarget({}) == "Duped Smiley")
+		af.smileyboosts,af.smileylove,af.smileymorph = true,true,true
+		assert(not state.dupeTarget({}))
+		buffs.BabyLove,buffs.Bear,buffs.Graph = true,true,{focus={Text="x3"}}
+		af.smileyfocus = 4
+		assert(not state.dupeTarget({}))
+		af.smileyfocus, af.smileyduped, af.smileymarks = 3,1,1
+		assert(not state.dupeTarget({}))
+		workspace.Stations = folder("Stations")
+		local station = put(workspace.Stations,folder("station"))
+		assert(not next(tracked.precisionStations()))
+		station.Sign = folder("Sign")
+		station.Sign.FrontDecal = {Texture="icon8173559749"}
+		station.Base = {Position=point(4,A)}
+		assert(state.dupeTarget({}) == "Duped Smiley")
+		take(workspace.Stations,station)
+		assert(not state.dupeTarget({}))
+		take(source,smile)
+		assert(not state.dupeTarget({}) and not state.targetFailure:find("Smiley"))
+	end
 	local fields = {A,B,C}
 	for i=4,12 do fields[i] = {Name=tostring(i)} end
 	for i=1,1200 do make(i,fields[(i-1)%12+1],123) end
