@@ -983,10 +983,11 @@ httprequest = function(requestOptions, v25)
 end
 
 stopMovement = function()
-	local humanoid = getHumanoid()
-
-	if humanoid.health ~= 0 then
-		local rootPart = getRootPart()
+	if state and state.cancelWalk then state.cancelWalk() end
+	local character = localPlayer.Character
+	local humanoid = character and character:FindFirstChild("Humanoid")
+	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+	if humanoid and rootPart and humanoid.Health ~= 0 then
 		humanoid:MoveTo(rootPart.Position)
 
 		if cfg.vars.movement ~= "Tween" then
@@ -13245,60 +13246,78 @@ local function findPath(from, to, useCannon, nodes, links)
 	return pathPoints
 end
 
-local function walkTo(target, timeout, range)
-	if getHumanoid().Health == 0 then
-		error("return", 0)
-	end
-
-	if range ~= 0 then
-		if distanceTo(target, true) < (range or 5) then
-			return
+-- BEGIN FARM WALK
+do
+	local active
+	local function retire(request, halt)
+		if not request or active ~= request then return end
+		active = nil
+		for _, err in ipairs(request.scope.close()) do warn("Walk", err.message) end
+		if halt and request.humanoid.Parent and request.root.Parent and localPlayer.Character == request.character then
+			pcall(function() request.humanoid:MoveTo(request.root.Position) end)
 		end
 	end
-
-	getHumanoid():MoveTo(target)
-	local now, finished = os.clock()
-
-	connections:Add("movetofinished", getHumanoid().MoveToFinished:Connect(function()
-		finished = true
-		connections:Cancel("movetofinished")
-	end))
-
-	if timeout == true then
-		timeout = 2 + distanceTo(target, true) / getHumanoid().WalkSpeed
+	function state.cancelWalk()
+		retire(active, true)
 	end
-
-	while not finished do
-		if not (not (os.clock() - now < (timeout or 5)) or not (getHumanoid().Health > 0)) then
-			if range == 0 then
-				RunService.Heartbeat:Wait()
-				continue
-			elseif (range or 5) < distanceTo(target, true) then
-				RunService.Heartbeat:Wait()
-				continue
+	threads.retire = function(worker)
+		if active and active.owner == worker then retire(active, true) end
+		if state and state.passOwner == worker then state.passOwner = nil end
+	end
+	function state.walk(target, timeout, range)
+		state.checkFarmPass()
+		local character = localPlayer.Character
+		local humanoid = character and character:FindFirstChild("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not root or not humanoid or humanoid.Health <= 0 then error("return", 0) end
+		local function distance()
+			local pos = root.Position
+			return math.sqrt((pos.X-target.X)^2 + (pos.Z-target.Z)^2)
+		end
+		local radius = range or 5
+		retire(active, true)
+		if radius ~= 0 and distance() < radius then return end
+		local limit = timeout
+		if limit == true then limit = 2 + distance() / math.max(humanoid.WalkSpeed, 1) end
+		local request = {scope=state.farmCore.Registry.new(), owner=coroutine.running(),
+			character=character, humanoid=humanoid, root=root}
+		active = request
+		local ok, err = pcall(function()
+			local done = false
+			local function listen(key, signal, callback)
+				local connection
+				local lease = assert(request.scope.add(key, function()
+					if connection then connection:Disconnect() end
+				end))
+				connection = signal:Connect(function(...)
+					if active == request and lease.active() then callback(...) end
+				end)
 			end
-		end
-
-		break
-	end
-
-	if range == 0 then
-		local elapsed = os.clock() - now
-		local timeLimit = timeout or 5
-
-		if timeLimit <= elapsed then
-			error("return", 0)
-		end
-	elseif not ((range or 5) < distanceTo(target, true)) then
-		if (timeout or 5) <= os.clock() - now then
-			error("return", 0)
-			return
-		end
-	else
-		error("return", 0)
-		return
+			listen("finished", humanoid.MoveToFinished, function(reached)
+				-- The signal carries no request ID. Check the current destination as well.
+				if reached and distance() <= (radius == 0 and 1.5 or radius) then done = true end
+			end)
+			listen("death", humanoid.Died, function() retire(request, false) end)
+			listen("removal", localPlayer.CharacterRemoving, function(old)
+				if old == character then retire(request, false) end
+			end)
+			local deadline = os.clock() + (limit or 5)
+			humanoid:MoveTo(target)
+			while true do
+				if active ~= request or localPlayer.Character ~= character or humanoid.Parent ~= character
+					or root.Parent ~= character or humanoid.Health <= 0 or os.clock() >= deadline then
+					error("return", 0)
+				end
+				if done or (radius ~= 0 and distance() <= radius) then return end
+				RunService.Heartbeat:Wait()
+			end
+		end)
+		retire(request, not ok)
+		if not ok then error(err, 0) end
 	end
 end
+local walkTo = state.walk
+-- END FARM WALK
 
 local useToyAt
 
@@ -51219,32 +51238,40 @@ do
 
 		farmState = {}
 
-		connections:Add("died", getHumanoid().Died:Connect(function()
+		local function bindCharacter(character)
 			farmState.field = nil
-		end))
-
-		connections:Add("char", localPlayer.CharacterAdded:Connect(function()
-			threadCount += 1
-
-			connections:Add(threadCount, getHumanoid().Died:Connect(function()
-				farmState.field = nil
+			connections:Cancel("died")
+			local humanoid = character:WaitForChild("Humanoid", 5)
+			if not humanoid or localPlayer.Character ~= character or not state then return end
+			connections:Add("died", humanoid.Died:Connect(function()
+				if localPlayer.Character == character then farmState.field = nil end
 			end))
-		end))
+		end
+		connections:Add("char", localPlayer.CharacterAdded:Connect(bindCharacter))
+		if localPlayer.Character then bindCharacter(localPlayer.Character) end
 
+-- BEGIN FARM SPRINKLERS
 		farmState.Place = function(farm, positions, sprinklerName)
-			if sprinklerName then
-				for k in pairs(tracked.sprinklers) do
-					if not (k.Name ~= sprinklerName or not k:FindFirstChild("Base") or getFieldAt(k.Base.Position) ~= currentField) then
-						break
-					end
-				end
-			end
-
+			local used = {}
 			for i, spot in ipairs(positions) do
 				if getFieldAt(getRootPart().Position) ~= currentField then
 					farm.field = nil
 					return
 				end
+				local occupied = false
+				for gadget in pairs(tracked.sprinklers) do
+					if used[gadget] or gadget.Parent ~= workspace.Gadgets or gadget.Name ~= sprinklerName then continue end
+					local base = gadget:FindFirstChild("Base")
+					local owner = gadget:FindFirstChild("Owner") or gadget:FindFirstChild("PlayerName")
+					if owner and owner:IsA("ValueBase") and owner.Value ~= localPlayer
+						and owner.Value ~= localPlayer.Name and owner.Value ~= localPlayer.UserId then continue end
+					if base and getFieldAt(base.Position) == currentField
+						and (base.Position.X - spot.X)^2 + (base.Position.Z - spot.Z)^2 <= 25 then
+						occupied, used[gadget] = true, true
+						break
+					end
+				end
+				if occupied then continue end
 				local ok = nil
 
 				for i2 = 1, 4 do
@@ -51270,7 +51297,7 @@ do
 				end
 			end
 		end
-
+-- END FARM SPRINKLERS
 		farmState.Handle = function(farm)
 			local EquippedSprinkler = gameApi:Cache("EquippedSprinkler")
 
@@ -51578,7 +51605,16 @@ do
 			["rbxassetid://1442859163"] = "Red Boost",
 			["rbxassetid://1442863423"] = "Blue Boost",
 		}
-
+-- BEGIN FARM PRECISION
+		function state.canUsePreciseMark(opts, autofarm, precision)
+			if opts.precisionPrep or not autofarm.farmprecisemark or not precision or precision.Text.Text ~= "x10" then
+				return false
+			end
+			-- Keep the legacy half-bar threshold in RBC. Farming's default is 30/60.
+			local minimum = opts.rbc and 30 or math.clamp(tonumber(autofarm.precisemin) or 30, 0, 60)
+			return precision.Percent.Size.Y.Scale * 60 > minimum
+		end
+-- END FARM PRECISION
 		pickTarget = function(opts)
 			if opts.rbc or opts.showerPrep then
 				local token = state.rbc.PriorityToken(opts)
@@ -52820,7 +52856,7 @@ do
 			if not autofarm.farmcombococonuts then
 				if opts.precisionPrep or not (not standInPrecise and not autofarm.farmprecise and not autofarm.farmprecisemark) then
 					precision = buffs.Precision
-					preciseMarkActive = not opts.precisionPrep and autofarm.farmprecisemark and precision and precision.Text.Text == "x10" and precision.Percent.Size.Y.Scale > 0.5
+					preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)
 					preciseMarkCount = 0
 
 					if scorchingStarAura then
@@ -54245,7 +54281,7 @@ do
 					if not (os.clock() - time > 30 or comboamount2.amount < comboamount) then
 						if opts.precisionPrep or not (not standInPrecise and not autofarm.farmprecise and not autofarm.farmprecisemark) then
 							precision = buffs.Precision
-							preciseMarkActive = not opts.precisionPrep and autofarm.farmprecisemark and precision and precision.Text.Text == "x10" and precision.Percent.Size.Y.Scale > 0.5
+							preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)
 							preciseMarkCount = 0
 
 							if scorchingStarAura then
@@ -55687,7 +55723,7 @@ do
 
 			if opts.precisionPrep or not (not standInPrecise and not autofarm.farmprecise and not autofarm.farmprecisemark) then
 				precision = buffs.Precision
-				preciseMarkActive = not opts.precisionPrep and autofarm.farmprecisemark and precision and precision.Text.Text == "x10" and precision.Percent.Size.Y.Scale > 0.5
+				preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)
 				preciseMarkCount = 0
 
 				if scorchingStarAura then
@@ -71366,18 +71402,28 @@ do
 
 				controls["Auto Sprinkler"] = Farming.AddSwitch("Auto Sprinkler", function(n)
 					if n and not connections:Get("sprinklers") then
+						table.clear(tracked.sprinklers)
+						local source = workspace.Gadgets
+						local stamp = {}
+						tracked.sprinklerOwner = stamp
 						connections:Add("sprinklers", workspace.Gadgets.ChildAdded:Connect(function(G)
-							tracked.sprinklers[G] = true
+							if tracked and tracked.sprinklerOwner == stamp and G.Parent == source then tracked.sprinklers[G] = true end
 						end))
 
 						connections:Add("sprinklers2", workspace.Gadgets.ChildRemoved:Connect(function(G)
-							tracked.sprinklers[G] = nil
+							if tracked and tracked.sprinklerOwner == stamp and G.Parent ~= source then
+								tracked.sprinklers[G] = nil
+								if farmState then farmState.field = nil end
+							end
 						end))
 
 						for G, G in ipairs(workspace.Gadgets:GetChildren()) do
 							tracked.sprinklers[G] = true
 						end
 					elseif not n then
+						tracked.sprinklerOwner = nil
+						table.clear(tracked.sprinklers)
+						if farmState then farmState.field = nil end
 						connections:Cancel("sprinklers")
 						connections:Cancel("sprinklers2")
 					end
