@@ -574,6 +574,7 @@ local cfg = {
 		goldcogmowers = true,
 		goldwindows = {Early=true, Middle=true, Late=true},
 		boosters = false,
+		fieldboosters = {},
 		boostersrbc = false,
 		boostersround = 20,
 		usedice = false,
@@ -1174,7 +1175,7 @@ for key in string.gmatch([[
 	rjbl gummybeacon3 partymobsbl2 allowed allowedBlue allowedRed allowedWhite fieldsblacklist required
 	instantType dmwhitelist wlstingers wlstarsaw rares mutas3 beetypes rjbeetypes rjrarity blacklist
 	custompatterns followfieldblacklist bqbuyconf bqdelconf blacklistedfields swirledwaxp causticwaxp
-	priorityfields buydrives usedrives driverules dicerules upgrades materials rarity3 intwhitelist route
+	priorityfields fieldboosters buydrives usedrives driverules dicerules upgrades materials rarity3 intwhitelist route
 	windsblacklist materials2 stackselect discardselect printereggs nectars treats
 ]], "%S+") do selections[key] = true end
 local optional = {
@@ -1461,7 +1462,7 @@ local K = (function()
 		patternblacklist guidingfieldblacklist prioritytokens dupedtokens badgebl claim2 allowedplanters rjbl
 		partymobsbl2 gummybeacon3 allowed allowedBlue allowedRed allowedWhite fieldsblacklist fieldsblacklistBlue
 		fieldsblacklistRed fieldsblacklistWhite instantType dmwhitelist wlstingers wlstarsaw beetypes rjbeetypes
-		rjrarity blacklist followfieldblacklist blacklistedfields swirledwaxp causticwaxp priorityfields buydrives
+		rjrarity blacklist followfieldblacklist blacklistedfields swirledwaxp causticwaxp priorityfields fieldboosters buydrives
 		usedrives goldwindows demonrounds rejoinrounds rarity3 intwhitelist windsblacklist stackselect discardselect printereggs
 		nectars rares cogtiers hiddenparticles
 	]], "%S+") do sets[key] = true end
@@ -1515,7 +1516,8 @@ local K = (function()
 						if key=="driverules" or key=="dicerules" then
 							if not finite(v[3]) and type(v[3])~="table" then continue end
 							if type(v[4])~="table" then continue end
-							if key=="dicerules" and type(v[5])~="boolean" then v[5]=nil end
+							if key=="dicerules" and type(v[5])~="boolean" then v[5]=false end
+						if key=="dicerules" and (not finite(v[6]) or v[6]<1 or v[6]>4 or v[6]%1~=0) then v[6]=nil end
 						end
 						if v[4] and type(v[4]) ~= "table" then continue end
 					end
@@ -1613,6 +1615,11 @@ local K = (function()
 	function K.snapshot(src)
 		assert(type(src) == "table","Expected profile object")
 		local result = project(defaults,src,"cfg")
+		if type(src.rbc)~="table" or src.rbc.fieldboosters==nil then
+			for _,key in ipairs({"Field Booster","Blue Field Booster","Red Field Booster"}) do
+				if result.boosters.allowed and result.boosters.allowed[key] then result.rbc.fieldboosters[key]=true end
+			end
+		end
 		local visual = result.antilag
 		-- Preserve active legacy profiles exactly, including precise-only mode.
 		if type(src.antilag) == "table" and src.antilag.hiddenparticles == nil and (visual.particles or visual.precise) then
@@ -2103,11 +2110,67 @@ local K = (function()
 		end
 		if K.account.profile == old then K.account.profile = new end
 	end
+	function K.list()
+		local all, order = names("configs"), K.prefs.profileOrder
+		if type(order) ~= "table" then return all end
+		local rank = {}
+		for i,name in ipairs(order) do rank[name] = i end
+		table.sort(all,function(a,b)
+			local x,y = rank[a] or math.huge, rank[b] or math.huge
+			if x == y then return a < b end
+			return x < y
+		end)
+		return all
+	end
+	function K.order(list)
+		local prefs = clone(K.prefs)
+		prefs.profileOrder = table.clone(list)
+		write(settings,prefs)
+		K.prefs.profileOrder = prefs.profileOrder
+	end
+	local function reorder(old,new)
+		local order = K.prefs.profileOrder
+		local index = type(order)=="table" and table.find(order,old)
+		if not index then return end
+		if new then order[index]=new else table.remove(order,index) end
+		K.queue("ui")
+	end
+	function K.accounts()
+		local map = {}
+		for _,id in ipairs(names("accounts")) do
+			if not id:match("^%d+$") then continue end
+			local ok,data = pcall(read,path("accounts",id))
+			if ok and type(data)=="table" and valid(data.profile) and data.autoload~=false then
+				local list = map[data.profile] or {}
+				table.insert(list,id)
+				map[data.profile] = list
+			end
+		end
+		return map
+	end
+	function K.assign(id,name,expected)
+		assert(type(id)=="string" and id:match("^[1-9]%d*$"),"Invalid UserId")
+		if name then load(name) end
+		local file = path("accounts",id)
+		local data = isfile(file) and read(file) or {}
+		local current = data.autoload~=false and data.profile or nil
+		assert(current==expected,"Autoload changed. Refresh profiles.")
+		if id==uid then bind(name) return end
+		data.autoload = name~=nil
+		if name then data.profile=name end
+		write(file,data)
+	end
+	function K.overwrite(name)
+		K.flush()
+		load(name)
+		write(profile(name),pack(K.current()))
+	end
 	function K.rename(old,new)
 		K.flush()
 		K.create(new,load(old))
 		local ok,err = pcall(remap,old,new)
 		if not ok then pcall(delfile,profile(new)) error(err) end
+		reorder(old,new)
 		if state.config == old then state.config = new saveProgress() end
 		status("Saved")
 	end
@@ -2118,6 +2181,7 @@ local K = (function()
 	function K.delete(name)
 		assert(not state.config or name:lower() ~= state.config:lower(),"Load another profile before deleting this one")
 		remap(name,nil)
+		reorder(name,nil)
 	end
 	function K.compare(name, registry)
 		-- Peek without flushing the active session or recovering a file on disk.
@@ -2301,12 +2365,11 @@ local K = (function()
 		end
 		K.input = nil
 		K.ready = true
-		if K.prompt then api.Notify("Atlas profiles found","Open Config → Settings to import or skip.") end
+		if K.prompt then api.Notify("Atlas profiles found","Open Config → Atlas Import to import or skip.") end
 		if state.config and not K.failed then K.queue("profile") end
 	end
 	K.bindAccount = bind
 	K.disableAutoload = function() bind(nil) end
-	K.list = function() return names("configs") end
 	K.parse = function(text)
 		local src = unpackProfile(decode(text))
 		src.webhook = nil
@@ -7944,6 +8007,7 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 		w:label(detail,text,0,y,width-58,30,"Body")
 		local function get()
 			local n=rule(row)[index]
+		if index==6 and dice then return n or row.goal end
 			if name=="Gumdrops" and index==2 then return math.max(min,tonumber(n) or min) end
 			return index==3 and E.firstRound(n) or n
 		end
@@ -7978,7 +8042,7 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			end
 		end
 	end
-	row.sync=toggle(drive and "Use drive" or name=="No Dice" and "Block all dice" or dice and "Use this dice type" or "Use this material",1)
+	row.sync=toggle(drive and "Use drive" or name=="No Dice" and "Block all dice" or dice and name=="Glitter" and "Use Glitter" or dice and "Use this dice type" or "Use this material",1)
 	slider("First round",3,25)
 	local function roundsText()
 		local current = rule(row)[3]
@@ -8023,8 +8087,13 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 		if deny then
 			hint("Matching targets block every dice type, even priority 1. Glitter is separate.")
 		else
-			slider("Priority (1 first)",2,3)
-			hint("Lowest number wins among matching dice. If none match, no dice roll.")
+			if name~="Glitter" then
+				slider("Priority (1 first)",2,3)
+				hint("Lowest number wins among matching dice. If none match, no dice roll.")
+			else
+				hint("Once per round. Respects Glitter Interval, independently of dice.")
+			end
+			slider("Target boost",6,4)
 		end
 		heading("Quest type")
 		hint("Named field tasks take priority. For a shared target, any enabled type matches.")
@@ -8122,13 +8191,256 @@ function E.upgradeRows(api,names)
 	return rows
 end
 
+-- Device profiles share one ordered list. Only the account file owns autoload.
+function E.profiles(api,K,state,history)
+	local w=api.window
+	local a,h=w.W-28,w.H-28
+	local p=w:Overlay(a,h)
+	local layer=w.popup
+	local compact=a<650
+	local left=compact and a-24 or math.floor((a-36)*0.43)
+	local right=compact and left or a-left-36
+	local height=h-74
+	local browser=w:box(p,12,62,left,height,16,"Panel",0.18)
+	local editor=w:box(p,compact and 12 or left+24,62,right,height,16,"Panel",0.18)
+	local list=w:Scroll(browser,6,48,left-12,height-56)
+	local detail=w:Scroll(editor,12,8,right-24,height-16)
+	local width=right-33
+	local function input(parent,x,y,size,hint)
+		local bg=w:box(parent,x,y,size,38,11,"Surface",0.15)
+		local box=w:label(bg,"",10,0,size-20,38,"Body","Text","Left",true)
+		box.PlaceholderText=hint
+		return box
+	end
+	local search=input(browser,8,6,left-16,"Find profile")
+	local selected=state.config
+	local names,accounts,confirm,untilTime
+	local creating=false
+	local function page(open)
+		editor.Visible=not compact or open
+		browser.Visible=not compact or not open
+	end
+	page(false)
+	w:Action(p,"‹ Back",12,12,78,function()
+		if compact and editor.Visible then page(false) else w:Close() end
+	end)
+	local title=w:label(p,"Profiles",102,12,a-228,38,"SectionTitle")
+	w:DragWindow(w:box(p,94,0,a-226,58))
+	local function avatar(parent,id,x,y,size)
+		local img=w:box(parent,x,y,size,size,10,"Surface",0.4,"ImageLabel")
+		img.Image="rbxthumb://type=AvatarHeadShot&id="..id.."&w=150&h=150"
+	end
+	local function approved(key)
+		if confirm==key and os.clock()<untilTime then confirm=nil return true end
+		confirm,untilTime=key,os.clock()+6
+		w:Notify(key.." · press again within 6s")
+		return false
+	end
+	local draw,render,refresh
+	local busy=false
+	local function run(label,fn)
+		if busy or w.popup~=layer then return end
+		busy=true
+		local original=selected
+		local ok,message=pcall(fn)
+		busy=false
+		history.record(label,original or "Session",not ok and "Operation failed" or nil)
+		if not ok then api.Notify("Config",tostring(message)) return end
+		if w.popup~=layer then return end
+		confirm=nil
+		if message then w:Notify(message) end
+		refresh()
+	end
+	local users={}
+	local function identity(id,parent,y)
+		avatar(parent,id,0,y+3,44)
+		local display=w:label(parent,"User "..id,54,y,width-145,24,"ControlLabel")
+		local handle=w:label(parent,"ID "..id,54,y+24,width-145,22,"Description","Muted")
+		task.spawn(function()
+			local ok,user=pcall(function()
+				return users[id] or game:GetService("UserService"):GetUserInfosByUserIdsAsync({tonumber(id)})[1]
+			end)
+			if not ok or not user or not display.Parent then return end
+			users[id]=user
+			display.Text=user.DisplayName
+			handle.Text="@"..user.Username.." · "..id
+		end)
+	end
+	render=function()
+		detail:ClearAllChildren()
+		detail.CanvasPosition=Vector2.zero
+		local name=selected
+		local y=0
+		local function heading(text)
+			w:label(detail,text,0,y,width,36,"SectionTitle","Accent")
+			y+=40
+		end
+		local function pair(label,fn,other,second,primary)
+			local half=math.floor((width-8)/2)
+			w:Action(detail,label,0,y,half,fn,primary)
+			w:Action(detail,other,half+8,y,width-half-8,second)
+			y+=46
+		end
+		if creating or not name then
+			heading("New profile")
+			local box=input(detail,0,y,width,"Profile name")
+			y+=48
+			local function create(src)
+				run("Create",function()
+					local target=box.Text
+					K.create(target,src())
+					selected,creating=target,false
+					search.Text=""
+					return "Created "..target
+				end)
+			end
+			pair("From current",function() create(K.current) end,"Defaults",function() create(K.default) end,true)
+			heading("Import JSON")
+			local raw=input(detail,0,y,width,"Paste JSON · uses the name above")
+			y+=48
+			pair("Import",function() create(function() return K.parse(raw.Text) end) end,"Cancel",function()
+				creating=false page(false) render()
+			end,true)
+		else
+			heading(name==state.config and "Active · "..name or name)
+			pair("Load",function() run("Load",function() K.switch(name) return "Loaded "..name end) end,
+				"Save active",function() run("Save active",function() K.flush(true) return "Saved "..state.config end) end,true)
+			local box=input(detail,0,y,width,"New name for rename or copy")
+			y+=46
+			pair("Rename",function()
+				run("Rename",function() K.rename(name,box.Text) selected=box.Text search.Text="" end)
+			end,"Duplicate",function()
+				run("Duplicate",function() K.duplicate(name,box.Text) selected=box.Text search.Text="" end)
+			end)
+			heading("Autoload")
+			for _,id in ipairs(accounts[name] or {}) do
+				identity(id,detail,y)
+				w:Action(detail,"Unlink",width-84,y+5,84,function()
+					run("Unlink",function() K.assign(id,nil,name) end)
+				end)
+				y+=56
+			end
+			local account=input(detail,0,y,width-88,"@username or UserId")
+			w:Action(detail,"Link",width-80,y,80,function()
+				local query=account.Text:match("^%s*@?(.-)%s*$")
+				if query=="" then w:Notify("Enter a username or UserId") return end
+				local ok,id=pcall(function()
+					local players=game:GetService("Players")
+					if query==tostring(players.LocalPlayer.UserId) or query:lower()==players.LocalPlayer.Name:lower() then
+						return tostring(players.LocalPlayer.UserId)
+					end
+					if query:match("^%d+$") then
+						local n=tonumber(query)
+						assert(n>0 and n<2^53)
+						players:GetNameFromUserIdAsync(n)
+						return string.format("%.0f",n)
+					end
+					return tostring(players:GetUserIdFromNameAsync(query))
+				end)
+				if w.popup~=layer or not account.Parent or selected~=name then return end
+				if not ok then w:Notify("Account lookup failed") return end
+				local old
+				for key,ids in pairs(accounts) do if table.find(ids,id) then old=key end end
+				if old==name then w:Notify("Already linked") return end
+				if old and not approved("Move "..id.." from "..old.." to "..name.."?") then return end
+				run("Link",function() K.assign(id,name,old) end)
+			end,true)
+			y+=44
+			w:Action(detail,"Fill my username",0,y,width,function()
+				account.Text=game:GetService("Players").LocalPlayer.Name
+			end,false,32)
+			y+=42
+			heading("Tools & recovery")
+			local function danger(label,fn)
+				return function() if approved(label.." "..name.."?") then run(label,fn) end end
+			end
+			pair("Compare",function()
+				run("Compare",function()
+					local paths,details=K.compare(name,api.UI.SettingsRegistry)
+					api.editors.profileDiff(api,name,paths,details)
+				end)
+			end,"Copy JSON",function() run("Export",function()
+				assert(setclipboard(K.export(name))~=false,"Clipboard unavailable")
+				return "JSON copied"
+			end) end)
+			pair("Restore",danger("Restore",function() K.switch(name,"restore") end),
+				"Reset",danger("Reset",function() K.switch(name,"reset") end))
+			pair("Overwrite",danger("Overwrite with current settings:",function() K.overwrite(name) return "Saved "..name end),
+				"Delete",danger("Delete",function() K.delete(name) selected=state.config page(false) end))
+		end
+		detail.CanvasSize=UDim2.fromOffset(0,y+6)
+	end
+	draw=function()
+		list:ClearAllChildren()
+		local q=search.Text:lower()
+		local rows={}
+		local span=left-20
+		for i,name in ipairs(names) do
+			if not name:lower():find(q,1,true) then continue end
+			local card=w:box(list,0,#rows*54,span,50,12,name==selected and "Accent" or "Surface",name==selected and 0.72 or 0.55)
+			table.insert(rows,card)
+			local ids=accounts[name] or {}
+			if ids[1] then avatar(card,ids[1],34,7,36) end
+			local x=ids[1] and 78 or 38
+			w:label(card,name,x,2,span-x-6,25,"ControlLabel")
+			local sub=#ids>0 and "Autoload · "..#ids or "Local"
+			w:label(card,name==state.config and "Active · "..sub or sub,x,26,span-x-6,20,"Description",name==state.config and "Accent" or "Muted")
+			w:button(card,32,0,span-32,50,function()
+				selected,creating,confirm=name,false,nil
+				page(true) draw() render()
+			end)
+			if q~="" then continue end
+			local grip=w:label(card,"≡",0,0,32,50,"SectionTitle","Muted","Center")
+			w:dragOn(grip,function(start)
+				local at=i
+				local origin=list.CanvasPosition.Y
+				list.ScrollingEnabled=false
+				card.ZIndex=5
+				w.afterDrag=function()
+					list.ScrollingEnabled=true
+					if not card.Parent then return end
+					if at==i then draw() return end
+					local nextOrder=table.clone(names)
+					table.insert(nextOrder,at,table.remove(nextOrder,i))
+					if pcall(K.order,nextOrder) then names=nextOrder else w:Notify("Order could not be saved") end
+					draw()
+				end
+				return function(pos)
+					local dy=(pos.Y-start.Y)/w.scale.Scale
+					local edge=(pos.Y-list.AbsolutePosition.Y)/w.scale.Scale
+					local scroll=edge<24 and -12 or edge>height-80 and 12 or 0
+					if scroll~=0 then list.CanvasPosition+=Vector2.new(0,scroll) end
+					local top=math.clamp((i-1)*54+dy+list.CanvasPosition.Y-origin,0,(#names-1)*54)
+					at=math.round(top/54)+1
+					for j,tile in ipairs(rows) do
+						local offset=j<i and j>=at and 1 or j>i and j<=at and -1 or 0
+						tile.Position=UDim2.fromOffset(0,j==i and top or (j-1+offset)*54)
+					end
+				end
+			end)
+		end
+		title.Text="Profiles · "..#rows.."/"..#names
+		list.CanvasSize=UDim2.fromOffset(0,#rows*54)
+	end
+	refresh=function()
+		names,accounts=K.list(),K.accounts()
+		if not selected or not table.find(names,selected) then selected=names[1] end
+		draw() render()
+	end
+	w:Action(p,"+ New / JSON",a-128,12,116,function()
+		creating,confirm=true,nil page(true) render()
+	end,true)
+	search:GetPropertyChangedSignal("Text"):Connect(draw)
+	refresh()
+end
+
 local function catalog(api,names,kind)
 	local w,cfg = api.window,api.env.config.rbc
 	local list = {}
 	local field = ({["RBC Drives"]="driverules",["RBC Dice"]="dicerules",["RBC Materials"]="materials"})[kind] or "upgrades"
 	local materials = field ~= "upgrades"
-	local title = kind:sub(5)
-	local noun = ({driverules="drive",dicerules="dice",materials="material",upgrades="upgrade"})[field]
+	local title = field=="dicerules" and "Dice & Glitter" or kind:sub(5)
+	local noun = ({driverules="drive",dicerules="item",materials="material",upgrades="upgrade"})[field]
 	if materials then
 		for i,n in ipairs(names) do list[i]={id=n,image=api.env.image("item",n)} end
 		if field=="dicerules" then table.insert(list,{id="No Dice"}) end
@@ -8164,19 +8476,18 @@ local function catalog(api,names,kind)
 	local count = w:label(browser,"",left-95,3,80,42,"Caption","Muted","Right")
 	local offset=0
 	if field=="dicerules" then
-		local function master(label,key,handle)
+		local function master(label,key)
 			w:label(browser,label,14,44+offset,left-84,42,"Body").TextWrapped=true
 			w:Toggle(browser,left-66,52+offset,function() return cfg[key]==true end,function(value)
-				if handle then handle.Set(value) return end
 				local previous=cfg[key]
 				cfg[key]=value
 				if not saveEdit(api) then cfg[key]=previous w:Notify("Could not save dice settings") end
 			end)
 			offset+=42
 		end
-		master("Use Dice","usedice",api.useDice)
-		master("Use custom dice rules","customdice",api.diceMode)
-		w:label(browser,"Custom off uses Default dice. Auto Boosters required.",14,44+offset,left-28,54,"Description","Muted").TextWrapped=true
+		master("Use Dice","usedice")
+		master("Use custom dice rules","customdice")
+		w:label(browser,"Rules off: "..(cfg.dicetype or "Field Dice")..". Auto Boosters required.",14,44+offset,left-28,54,"Description","Muted").TextWrapped=true
 		offset+=56
 	end
 	local sc = w:Scroll(browser,6,46+offset,left-12,height-54-offset)
@@ -8191,7 +8502,7 @@ local function catalog(api,names,kind)
 			local color = row.id:match("^(%a+)")
 			return {(cfg.usedrives or {})[color]==true,0,{},{},true,true,false}
 		elseif field=="dicerules" then
-			return {false,table.find(names,row.id) or 1,1,{}}
+			return {row.id=="Glitter" and cfg.useglitter==true,table.find(names,row.id) or 1,1,{},false}
 		elseif materials then return materialDefault(row.id) end
 		local item = entries and (entries[row.id] or row.id == "Refactor" and entries.Refractor)
 		return type(item) == "table" and item or {false,false,100,false}
@@ -8205,14 +8516,20 @@ local function catalog(api,names,kind)
 			if not saveEdit(api) then cfg.buydrives=old w:Notify("Could not save purchase rule") end
 			return
 		end
+		local oldGlitter = cfg.useglitter
 		local old = cfg[field]
 		local nextRules = table.clone(old or {})
 		local item = table.clone(rule(row))
+		if field=="dicerules" then
+			item[5]=item[5]==true
+			if row.id=="Glitter" and index==1 then cfg.useglitter=value end
+		end
 		item[index] = value
 		nextRules[row.id] = item
 		if row.id == "Refactor" and nextRules.Refractor then nextRules.Refractor = item end
 		cfg[field] = nextRules
 		if not saveEdit(api) then
+			cfg.useglitter=oldGlitter
 			cfg[field] = old
 			w:Notify("Save failed. Previous settings restored.")
 		end
@@ -8317,6 +8634,7 @@ local function catalog(api,names,kind)
 	local span = left-19
 	for _,row in ipairs(list) do
 		local tile = w:box(sc,0,0,span,44,11,"Accent",1)
+		row.goal=(api.env.config.boosters or {}).wanted or 1
 		row.tile = tile
 		w:RowHover(tile)
 		if materials then
@@ -67159,10 +67477,15 @@ do
 			end
 			return total==0 and "No named field" or total==1 and "One field" or "Multiple fields",counts
 		end,
-		DiceChoice = function(settings,round,target,field,tasks)
-			if not settings.usedice then return end
-			if not settings.customdice then return settings.dicetype end
-			if type(settings.dicerules)~="table" then return end
+		DiceChoice = function(settings,round,target,field,tasks,glitterOnly)
+			local rules=type(settings.dicerules)=="table" and settings.dicerules or {}
+			if glitterOnly then
+				if not settings.useglitter then return end
+				if not rules.Glitter then return "Glitter" end
+			else
+				if not settings.usedice then return end
+				if not settings.customdice then return settings.dicetype end
+			end
 			field=field or target.Field
 			local color=rbc.FieldColor(target,settings.preset) or (field and "Mixed")
 			if not color then return end
@@ -67178,10 +67501,14 @@ do
 				end
 				return false
 			end
-			if matches(settings.dicerules["No Dice"]) then return end
+			if glitterOnly then
+				if matches(rules.Glitter) then return "Glitter" end
+				return
+			end
+			if matches(rules["No Dice"]) then return end
 			local selected,priority
 			for _,name in ipairs({"Field Dice","Smooth Dice","Loaded Dice"}) do
-				local rule=settings.dicerules[name]
+				local rule=rules[name]
 				if matches(rule) and rbc.ValidNumber(rule[2]) and (not priority or rule[2]<priority) then
 					selected,priority=name,rule[2]
 				end
@@ -67242,7 +67569,7 @@ do
 			if now < (budget.nextCheck or 0) then return end
 			budget.nextCheck = now + 2
 			local combo = rbc.FieldCombo(buffs.Fields, field)
-			if not combo or not rbc.ValidNumber(boosters.wanted) or combo >= boosters.wanted then return end
+			if not combo or combo>=4 then return end
 			local character = localPlayer.Character
 			local root = character and character:FindFirstChild("HumanoidRootPart")
 			local current = root and getFieldAt(root.Position)
@@ -67255,7 +67582,16 @@ do
 			if not target then return end
 			dice = rbc.DiceChoice(settings,round,target,field,live.ActiveQuest.Tasks)
 			if target.Field and settings.stopanyfield ~= false and rbc.AnyQuestBoost(groups,field,buffs.Fields,budget) then dice = nil end
-			if not dice and not settings.useglitter then return end
+			local glitter=rbc.DiceChoice(settings,round,target,field,live.ActiveQuest.Tasks,true)
+			local function goal(item)
+				local rule=item and settings.dicerules and settings.dicerules[item]
+				if rule and (item=="Glitter" or settings.customdice) and rule[6] then return rule[6] end
+				return boosters.wanted
+			end
+			local diceGoal,glitterGoal=goal(dice),goal(glitter)
+			if dice and (not rbc.ValidNumber(diceGoal) or combo>=diceGoal) then dice=nil end
+			if glitter and (not rbc.ValidNumber(glitterGoal) or combo>=glitterGoal) then glitter=nil end
+			if not dice and not glitter then return end
 			local forced = rbc.RequiredField(target, live.ActiveUpgrades, settings)
 			if forced then
 				if forced ~= field then return end
@@ -67268,7 +67604,7 @@ do
 			end
 			local interval = math.clamp(tonumber(cfg.autoGlitter and cfg.autoGlitter.interval) or 15, 15, 120) * 60
 			local history = cache.Materials
-			local item = rbc.BoostItem(field, combo, boosters.wanted, dice, settings.useglitter == true,
+			local item = rbc.BoostItem(field, combo, dice and diceGoal or glitterGoal, dice, glitter~=nil,
 				inventory:Fetch(), history, budget, now, interval)
 			if not item or not rbc.ToyReady("boosters", round) or character ~= localPlayer.Character then return end
 			if not inventory:Use(item) then return end
@@ -67324,14 +67660,14 @@ do
 			if not rbc.ToyEnabled("boosters", round) or rbc.RequiredField(target, upgrades, cfg.rbc) then return end
 			local settings = cfg.boosters
 			local best, amount = rbc.BoostChoice(target.Pollen, buffs.Fields, availableFields, settings, cfg.autofarm.field1, rbc.BoostBlocked)
-			local name = rbc.BoosterName(target.Pollen, settings.allowed, state)
+			local name = rbc.BoosterName(target.Pollen, cfg.rbc.fieldboosters or settings.allowed, state)
 			if not name or not rbc.ValidNumber(settings.wanted) or amount >= settings.wanted then return best end
 			local now = os.clock()
 			rbc.boosterChecks = rbc.boosterChecks or {}
 			if now < (rbc.boosterChecks[name] or 0) then return best end
 			rbc.boosterChecks[name] = now + 5
 			local function ready()
-				return rbc.ToyReady("boosters", round) and rbc.BoosterName(target.Pollen, cfg.boosters.allowed, state) == name
+				return rbc.ToyReady("boosters", round) and rbc.BoosterName(target.Pollen, cfg.rbc.fieldboosters or cfg.boosters.allowed, state) == name
 			end
 			if ready() and toyUse:Do(name, true, ready) == true and ready() then
 				rbc.boosterChecks[name] = now + 30
@@ -72752,15 +73088,29 @@ which bees and get all 3 targets if
 				rbcToys.AddSwitch("Auto Boosters", nil, "rbc", "boosters", { Tooltip = "Enable Toys and global Auto Boosters. Use machines first, then selected items at the target field." })
 				rbcToys.AddSwitch("Reserve boosters for RBC", nil, "rbc", "boostersrbc", {Tooltip="Skip field boosters during regular farming."})
 				rbcToys.AddSlider("First Booster Round", nil, 1, 25, "rbc", "boostersround", { Left = true })
-				rbcToys.Group("Dice rules")
-				ui.useDice = rbcToys.AddSwitch("Use Dice", nil, "rbc", "usedice", {Tooltip="Roll for the current field objective. Requires Auto Boosters."})
-				rbcToys.AddDropdown("Default dice", {"Field Dice", "Smooth Dice", "Loaded Dice"}, nil, nil, "rbc", "dicetype", {Item=true})
-				ui.diceMode = rbcToys.AddSwitch("Use custom dice rules",nil,"rbc", "customdice",{Tooltip="Replaces Default dice. Only matching enabled dice can roll. Lowest priority number wins."})
-				rbcToys.AddModal("Configure Dice", {"Field Dice","Smooth Dice","Loaded Dice"},135,"RBC Dice")
+				rbcToys.AddDropdown("Field boosters", {"Field Booster","Blue Field Booster","Red Field Booster"},nil,nil,"rbc", "fieldboosters",{Multiple=true})
+				rbcToys.Group("Dice & Glitter")
+				rbcToys.AddModal("Configure Dice & Glitter", {"Field Dice","Smooth Dice","Loaded Dice","Glitter"},135,"RBC Dice")
 				rbcToys.AddSwitch("Stop on any quest field",nil,"rbc", "stopanyfield",{Tooltip="When multiple field objectives remain, stop rolling at the first matching boost. Finish the current field first."})
-				rbcToys.Group("Boost target")
-				rbcToys.AddSwitch("Use Glitter", nil, "rbc", "useglitter", { Tooltip = "Once per round, respecting Glitter Interval. Requires Auto Boosters." })
-				rbcToys.AddSlider("Wanted Field Boost", nil, 1, 4, "boosters", "wanted", {Left=true})
+				rbcToys.Group("Materials")
+				controls["Auto Use Materials"] = rbcToys.AddSwitch("Auto Use Materials", nil, "rbc", "materialsenabled")
+
+				local materialNames = {
+					"Gumdrops",
+					"Stinger",
+					"Enzymes",
+					"Glue",
+					"Oil",
+					"Snowflake",
+					"Blue Extract",
+					"Red Extract",
+					"Jelly Beans",
+					"Cloud Vial",
+					"Tropical Drink",
+					"Purple Potion",
+					"Super Smoothie",
+				}
+				rbcToys.AddModal("Configure Materials", materialNames, 135, "RBC Materials")
 				rbcToys.Group("Sticker Stack")
 				rbcToys.AddSwitch("Prepare Sticker Stack", nil, "rbc", "stacker", { Tooltip = "Before a round, use the selected stack method if the buff is missing. Enable Toys and Auto Sticker Stack." })
 				rbcToys.AddSwitch("Reserve Stack for RBC", nil, "rbc", "stackerrbc", {Tooltip="Skip Sticker Stack during regular farming."})
@@ -72818,25 +73168,6 @@ which bees and get all 3 targets if
 					Hook = true,
 					Tooltip = "Use mob movement predictions when choosing where to dodge.",
 				})
-				rbcFolder.Group("Materials")
-				controls["Auto Use Materials"] = rbcFolder.AddSwitch("Auto Use Materials", nil, "rbc", "materialsenabled")
-
-				local materialNames = {
-					"Gumdrops",
-					"Stinger",
-					"Enzymes",
-					"Glue",
-					"Oil",
-					"Snowflake",
-					"Blue Extract",
-					"Red Extract",
-					"Jelly Beans",
-					"Cloud Vial",
-					"Tropical Drink",
-					"Purple Potion",
-					"Super Smoothie",
-				}
-				rbcFolder.AddModal("Configure Materials", materialNames, 135, "RBC Materials")
 
 				rbcFolder.Group("Debug")
 				rbcFolder.AddSwitch("Auto Rejoin", function()
@@ -72988,21 +73319,6 @@ which bees and get all 3 targets if
 
 			do
 				local config = controls.config
-				-- Built-ins store only overrides. New fields inherit the current build defaults.
-				local builtinConfigs = {
-					["EarlyCFG 0-25 bees"] = [[{"toys":{"enabled":true,"progblender":false,"route":[{"Data":["38217","BeesBuzz123","BopMaster","Connoisseur","Crawlers","Nectar","Roof","Wax"],"Type":"Codes"},{"Bees":15,"Type":"Codes","Data":"ClubBean"},{"Data":["Dandelion Field","Bamboo Field","Pine Tree Forest"],"Type":"Field"},{"Data":["Festive","Cobalt","Tabby","Gummy","Vicious"],"Type":"Event Bee"},{"Type":"Purchase","Data":["Backpack","Canister","Vacuum","Pulsar","Compressor","Port-O-Hive","Bubble Wand","Propeller Hat","Hiking Boots","PlasticPlanter","Glider","Blue Port-O-Hive","CandyPlanter","Mondo Belt Bag","Beekeeper's Mask","Beekeeper's Boots","Blue ClayPlanter","Red ClayPlanter","Elite Blue Guard","Elite Red Guard","Porcelain Port-O-Hive","Porcelain Dipper","TackyPlanter","Bubble Mask","Cobalt Guard","PesticidePlanter","Diamond Mask","Crimson Guard","Petal Belt","Coconut Canister","Coconut Clogs"],"Craft":true}],"prog":true},"vars":{"walkspeedenabled":true,"tweenspeed":12,"movement":"Tween","walkspeed":60},"antilag":{"textures":true,"balloons":true,"flowers":true,"bssui":true,"precise":true,"tokens":true,"main":true,"bees":true,"stations":true,"particles":true,"decorations":true},"rbc":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"autoquest":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"autofarm":{"autoscorchingstar":false,"autosprinkler":true,"farmcoconuts":false,"farmprecisemark":false,"prioritytokens":{"Blue Boost":true,"Red Boost":true,"Focus":true},"farmshowers":false,"autodig":true,"field1":"Pine Tree Forest","farmpuppyball":false,"autogummystar":false,"ignorehoneytokens":true,"autopopstar":false,"farmdupedtokens":false,"farmprecise":false,"enabled":true},"convert":{"standInPrecise":false}}]],
-					["EarlyCFG 25-40 bees"] = [[{"autoquest":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"convert":{"coconutAt":17,"standInPrecise":false,"timeToWait":13},"toys":{"enabled":true},"vars":{"walkspeedenabled":true,"tweenspeed":12,"movement":"Tween","walkspeed":60},"antilag":{"textures":true,"balloons":true,"flowers":true,"bssui":true,"precise":true,"tokens":true,"main":true,"bees":true,"stations":true,"particles":true,"decorations":true},"boosters":{"enabled2":true,"allowed":{"Blue Field Booster":true},"fieldsblacklist":{"Mountain Top Field":true,"Pumpkin Patch":true,"Pine Tree Forest":true,"Clover Field":true,"Pineapple Patch":true,"Coconut Field":true,"Spider Field":true,"Cactus Field":true,"Strawberry Field":true,"Rose Field":true,"Stump Field":true,"Dandelion Field":true,"Blue Flower Field":true,"Mushroom Field":true,"Sunflower Field":true,"Pepper Patch":true}},"rbc":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"autofarm":{"autoscorchingstar":false,"farmdupedtokens":false,"farmshowers":false,"autogummystar":false,"ignorehoneytokens":true,"farmleaves":true,"autosprinkler":true,"farmpuppyball":false,"farmprecisemark":false,"prioritytokens":{"Red Boost":true,"Blue Boost":true,"Focus":true},"field1":"Bamboo Field","farmfireflies":true,"autodig":true,"autopopstar":false,"enabled":true,"farmprecise":false,"farmcoconuts":false},"puffshrooms":{"enabled":true,"mintime":39}}]],
-					["EarlyCFG 40+ bees"] = [[{"planters":{"method":"Nectar","nectar":{"satisfying":true,"comforting":true,"ignorefielddeg":false,"motivating":true,"allowedplanters":{"Tacky Planter":true,"Blue Clay Planter":true,"Red Clay Planter":true}}},"combat":{"killvicious":true,"mondochicktime":2,"babylove":true,"killmondochick":true,"lootmondo":true,"killtunnelbear":true,"killkingbeetle":true},"memorymatch":{"night":true,"basic":true,"mega":true,"extreme":true,"blacklist":{"Royal Jelly":true,"Treat":true,"Strawberry":true,"Blueberry":true,"Sunflower Seed":true,"Pineapple":true}},"rbc":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"antilag":{"textures":true,"balloons":true,"flowers":true,"bssui":true,"precise":true,"tokens":true,"main":true,"bees":true,"stations":true,"particles":true,"decorations":true},"convert":{"instantToggle":true,"standInPrecise":false,"instantType":{"Micro Converter":true,"Ticket Converters":true}},"boosters":{"enabled2":true,"fieldsblacklist":{"Bamboo Field":true,"Pumpkin Patch":true,"Sunflower Field":true,"Mushroom Field":true,"Dandelion Field":true,"Blue Flower Field":true,"Pineapple Patch":true,"Spider Field":true,"Cactus Field":true,"Strawberry Field":true,"Rose Field":true,"Stump Field":true,"Mountain Top Field":true,"Clover Field":true,"Pine Tree Forest":true,"Coconut Field":true,"Pepper Patch":true}},"vars":{"walkspeedenabled":true,"tweenspeed":12,"movement":"Tween","walkspeed":66},"sprouts":{"enabled":true,"fieldsblacklist":{"Coconut Field":true,"Pepper Patch":true}},"dispensers":{"glue":true},"toys":{"enabled":true},"autoquest":{"planters":true,"feedbees":true,"windshrine":true,"pandabear":true,"bestwhitefield":"Spider Field","bestredfield":"Rose Field","bestbluefield":"Bamboo Field","polarbear":true,"tools":true,"ants":true,"blackbear":true,"enabled":true,"blooms":true,"rj":true,"craft":true,"toys":true,"claim2":{"Science Bear":true,"Polar Bear":true,"Black Bear":true,"Panda Bear":true},"sharebeans":true,"treats":true,"levelbees":true,"allowedplanters":{"Tacky Planter":true,"Candy Planter":true,"Blue Clay Planter":true,"Red Clay Planter":true}},"autofarm":{"autoscorchingstar":false,"autosprinkler":true,"farmcoconuts":false,"farmprecisemark":false,"autodig":true,"farmshowers":false,"farmleaves":true,"farmclouds":false,"field1":"Bamboo Field","farmfireflies":true,"autogummystar":false,"farmpuppyball":false,"ignorehoneytokens":true,"farmdupedtokens":false,"farmprecise":false,"enabled":true},"puffshrooms":{"enabled":true}}]],
-					["RedMainHoney"] = [[{"planters":{"enabled":true,"method":"Nectar","nectar":{"satisfying":true,"comfortingp":5,"motivating":true,"motivatingp":3,"invigoratingp":1,"comforting":true,"satisfyingp":4,"ignorefielddeg":false,"refreshingp":2,"invigorating":true,"refreshing":true,"allowedplanters":{"Tacky Planter":true,"Blue Clay Planter":true,"Heat-Treated Planter":true,"Pesticide Planter":true,"Hydroponic Planter":true,"Petal Planter":true,"Red Clay Planter":true}}},"combat":{"killvicious":true,"killcrab":true,"babylove":true,"crabmethod":"Tween","killmondochick":true,"mondoprep":true,"killtunnelbear":true,"lootmondo":true},"dispensers":{"glue":true},"rbc":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"convert":{"standInPreciseAt":99,"convertHiveBalloon":true,"instantType":{"Ticket Converters":true,"Micro Converter":true},"convertHiveBalloonAt":55,"standInPrecise":false,"instantToggle":true},"boosters":{"enabled2":true,"allowed":{"Red Field Booster":true},"fieldsblacklist":{"Pine Tree Forest":true,"Bamboo Field":true,"Dandelion Field":true,"Pumpkin Patch":true,"Cactus Field":true,"Sunflower Field":true,"Coconut Field":true,"Clover Field":true,"Mountain Top Field":true,"Blue Flower Field":true,"Stump Field":true,"Spider Field":true,"Pineapple Patch":true}},"vars":{"walkspeedenabled":true,"tweenspeed":12,"movement":"Tween","walkspeed":60},"antilag":{"textures":true,"balloons":true,"flowers":true,"bssui":true,"precise":true,"tokens":true,"main":true,"bees":true,"stations":true,"particles":true,"decorations":true},"autoquest":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"toys":{"enabled":true,"materials2":{"Oil":[true,10,true,false,false,false],"Enzymes":[false,7,false,false,false,false],"Red Extract":[true,10,true,false,false,false]},"materials":true},"autofarm":{"smileytime":0,"farmshowers":false,"farmfires":true,"autogummystar":false,"ignorehoneytokens":true,"enabled":true,"farmmarks":true,"farmpuppyball":false,"farmclouds":false,"field1":"Strawberry Field","autodig":true,"autosprinkler":true,"farmcoconuts":false,"autopopstar":false,"autoxflame":true,"farmprecise":false,"scorchingscore":151},"puffshrooms":{"enabled":true,"maintain":true}}]],
-					["RedMainResources"] = [[{"planters":{"enabled":true,"method":"Nectar","nectar":{"satisfying":true,"motivating":true,"allowedplanters":{"Tacky Planter":true,"Blue Clay Planter":true,"Heat-Treated Planter":true,"Pesticide Planter":true,"Hydroponic Planter":true,"Petal Planter":true,"Red Clay Planter":true},"invigorating":true,"comforting":true,"satisfyingp":4,"invigoratingp":1,"refreshingp":2,"motivatingp":3,"refreshing":true,"timetoharvest":3}},"combat":{"killmondochick":true,"mondoprep":true,"killtunnelbear":true,"killkingbeetle":true,"killvicious":true,"killcrab":true,"babylove":true,"lootmondo":true,"crabmethod":"Tween","mondopreptime":15},"memorymatch":{"mega":true,"night":true,"extreme":true,"blacklist":{"Royal Jelly":true,"Treat":true,"Strawberry":true,"Moon Charm":true,"Blueberry":true}},"rbc":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"convert":{"coconutAt":46,"standInPrecise":false,"convertHiveBalloon":true,"timeToWait":12},"boosters":{"enabled2":true,"allowed":{"Red Field Booster":true},"fieldsblacklist":{"Pineapple Patch":true,"Pine Tree Forest":true,"Coconut Field":true,"Bamboo Field":true,"Clover Field":true,"Pumpkin Patch":true,"Cactus Field":true,"Sunflower Field":true,"Mushroom Field":true,"Mountain Top Field":true,"Dandelion Field":true,"Blue Flower Field":true,"Rose Field":true,"Stump Field":true,"Pepper Patch":true}},"vars":{"walkspeedenabled":true,"tweenspeed":12,"movement":"Tween","walkspeed":63},"antilag":{"textures":true,"balloons":true,"flowers":true,"bssui":true,"precise":true,"tokens":true,"main":true,"bees":true,"stations":true,"particles":true,"decorations":true},"autoquest":{"planters":true,"feedbees":true,"windshrine":true,"bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch","bestbluefield":"Pine Tree Forest","polarbear":true,"tools":true,"ants":true,"enabled":true,"blooms":true,"rj":true,"craft":true,"toys":true,"claim2":{"Polar Bear":true},"levelbees":true,"sharebeans":true,"treats":true},"toys":{"enabled":true},"autofarm":{"smileytime":0,"farmshowers":false,"farmfires":true,"autogummystar":false,"ignorehoneytokens":true,"enabled":true,"farmmarks":true,"farmpuppyball":false,"prioritytokens":{"Red Boost":true,"Focus":true},"autodig":true,"autoxflame":true,"scorchingscore":52,"field1":"Pepper Patch","farmfireflies":true,"farmleaves":true,"autosprinkler":true,"autopopstar":false,"farmcoconuts":false,"farmprecise":false,"farmclouds":false},"puffshrooms":{"enabled":true}}]],
-					["BlueMainHoney"] = [[{"planters":{"enabled":true,"method":"Nectar","nectar":{"satisfying":true,"comfortingp":3,"motivating":true,"invigorating":true,"comforting":true,"satisfyingp":1,"ignorefielddeg":false,"refreshing":true,"allowedplanters":{"Tacky Planter":true,"Blue Clay Planter":true,"Heat-Treated Planter":true,"Pesticide Planter":true,"Red Clay Planter":true,"Petal Planter":true,"Hydroponic Planter":true}}},"combat":{"killmondochick":true,"lootmondo":true},"dispensers":{"glue":true},"rbc":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"face":{"bubbles":true,"method":"BodyGyro","center":true},"convert":{"convertHiveBalloon":true,"convertHiveBalloonAt":51,"autoHoneyMask":true,"alwaysConvertBalloon":true,"standInPrecise":false},"boosters":{"enabled2":true,"wanted":4,"allowed":{"Blue Field Booster":true},"fieldsblacklist":{"Coconut Field":true,"Bamboo Field":true,"Sunflower Field":true,"Blue Flower Field":true,"Pineapple Patch":true,"Mountain Top Field":true,"Pumpkin Patch":true,"Cactus Field":true,"Strawberry Field":true,"Mushroom Field":true,"Rose Field":true,"Dandelion Field":true,"Clover Field":true,"Stump Field":true,"Spider Field":true,"Pepper Patch":true}},"vars":{"walkspeedenabled":true,"tweenspeed":12,"movement":"Tween","walkspeed":90},"antilag":{"textures":true,"balloons":true,"flowers":true,"bssui":true,"precise":true,"tokens":true,"main":true,"bees":true,"stations":true,"particles":true,"decorations":true},"autoquest":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"toys":{"enabled":true},"autofarm":{"autoscorchingstar":false,"autosprinkler":true,"farmcoconuts":false,"farmprecisemark":false,"prioritytokens":{"Focus":true,"Surprise Party":true,"Summon Frog":true,"Inflate Balloon":true,"Blue Boost":true},"farmballoons2":true,"field1":"Pine Tree Forest","autodig":true,"autogummystar":false,"farmmarks":true,"ignorehoneytokens":true,"enabled":true,"farmprecise":false,"smileytime":0},"puffshrooms":{"enabled":true,"maintain":true}}]],
-					["BlueMainResources"] = [[{"planters":{"enabled":true,"method":"Nectar","nectar":{"satisfying":true,"comforting":true,"satisfyingp":1,"ignorefielddeg":false,"comfortingp":3,"comfortingmin2":19,"motivating":true,"allowedplanters":{"Tacky Planter":true,"Blue Clay Planter":true,"Heat-Treated Planter":true,"Pesticide Planter":true,"Petal Planter":true,"Hydroponic Planter":true,"Red Clay Planter":true}}},"combat":{"mondochicktime":1,"killwindy":true,"crabmethod":"Tween","killtunnelbear":true,"killkingbeetle":true,"killvicious":true,"killcrab":true,"babylove":true,"lootmondo":true,"killmondochick":true,"killWerewolf":true,"killSpider":true,"windymin":4},"memorymatch":{"mega":true,"night":true,"extreme":true,"blacklist":{"Royal Jelly":true,"Treat":true,"Sunflower Seed":true,"Blueberry":true}},"rbc":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"antilag":{"textures":true,"balloons":true,"flowers":true,"bssui":true,"precise":true,"tokens":true,"main":true,"bees":true,"stations":true,"particles":true,"decorations":true},"convert":{"convertHiveBalloonAt":45,"autoHoneyMask":true,"convertHiveBalloon":true,"alwaysConvertBalloon":true},"boosters":{"enabled2":true,"wanted":4,"allowed":{"Blue Field Booster":true},"fieldsblacklist":{"Bamboo Field":true,"Pumpkin Patch":true,"Sunflower Field":true,"Mushroom Field":true,"Dandelion Field":true,"Blue Flower Field":true,"Pineapple Patch":true,"Spider Field":true,"Cactus Field":true,"Strawberry Field":true,"Rose Field":true,"Stump Field":true,"Mountain Top Field":true,"Clover Field":true,"Coconut Field":true,"Pine Tree Forest":true,"Pepper Patch":true}},"vars":{"walkspeedenabled":true,"tweenspeed":12,"movement":"Tween","walkspeed":65},"sprouts":{"enabled":true},"dispensers":{"glue":true},"toys":{"enabled":true,"sproutsummoner":true,"meteor":true},"autoquest":{"planters":true,"feedbees":true,"windshrine":true,"bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch","bestbluefield":"Pine Tree Forest","polarbear":true,"tools":true,"ants":true,"enabled":true,"blooms":true,"rj":true,"craft":true,"toys":true,"claim2":{"Polar Bear":true},"treats":true,"levelbees":true,"sharebeans":true,"allowedplanters":{"Tacky Planter":true,"Pesticide Planter":true,"Blue Clay Planter":true,"Red Clay Planter":true}},"autofarm":{"autoscorchingstar":false,"autosprinkler":true,"farmcoconuts":false,"farmprecisemark":false,"autodig":true,"farmclouds":false,"field1":"Pine Tree Forest","farmfireflies":true,"autogummystar":false,"farmleaves":true,"ignorehoneytokens":true,"farmpuppyball":false,"farmprecise":false,"enabled":true},"puffshrooms":{"enabled":true}}]],
-					["GuideAlt"] = [[{"toys":{"wealthclock":false},"vars":{"walkspeedenabled":true,"tweenspeed":12,"movement":"Tween","walkspeed":59},"antilag":{"textures":true,"balloons":true,"flowers":true,"bssui":true,"precise":true,"tokens":true,"main":true,"bees":true,"stations":true,"particles":true,"decorations":true},"rbc":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"autoquest":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"autofarm":{"autoscorchingstar":false,"autosprinkler":true,"farmcoconuts":false,"farmprecisemark":false,"smileytime":0,"farmpetals":false,"farmclouds":false,"field1":"Pineapple Patch","farmpuppyball":false,"autogummystar":false,"ignorehoneytokens":true,"autopopstar":false,"farmdupedtokens":false,"farmprecise":false,"enabled":true},"convert":{"instantToggle":true,"standInPrecise":false,"instantType":{"Ticket Converters":true,"Micro Converter":true}}}]],
-					["Tad1Alt"] = [[{"toys":{"enabled":true},"vars":{"walkspeedenabled":true,"tweenspeed":12,"movement":"Tween"},"antilag":{"textures":true,"balloons":true,"flowers":true,"bssui":true,"precise":true,"tokens":true,"main":true,"bees":true,"stations":true,"particles":true,"decorations":true},"rbc":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"autoquest":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"autofarm":{"autoscorchingstar":false,"farmdupedtokens":false,"farmpetals":false,"farmfuzzbombs":true,"autogummystar":false,"combofield":true,"ignorehoneytokens":true,"enabled":true,"autosprinkler":true,"farmcoconuts":false,"farmprecisemark":false,"prioritytokens":{"Summon Frog":true},"farmposenabled":true,"farmclouds":false,"field1":"Pine Tree Forest","autodig":true,"farmpuppyball":false,"farmposition":"Left","autopopstar":false,"farmblooms":true,"farmprecise":false,"farmshowers":false},"convert":{"instantToggle":true,"standInPrecise":false,"instantType":{"Ticket Converters":true,"Micro Converter":true}}}]],
-					["Tad2Alt"] = [[{"toys":{"enabled":true},"vars":{"walkspeedenabled":true,"tweenspeed":12,"movement":"Tween"},"antilag":{"textures":true,"balloons":true,"flowers":true,"bssui":true,"precise":true,"tokens":true,"main":true,"bees":true,"stations":true,"particles":true,"decorations":true},"rbc":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"autoquest":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"autofarm":{"autoscorchingstar":false,"farmdupedtokens":false,"farmpetals":false,"farmfuzzbombs":true,"autogummystar":false,"ignorehoneytokens":true,"enabled":true,"autosprinkler":true,"farmcoconuts":false,"farmprecisemark":false,"prioritytokens":{"Summon Frog":true},"farmposenabled":true,"farmclouds":false,"field1":"Pine Tree Forest","autodig":true,"farmpuppyball":false,"farmposition":"Left","autopopstar":false,"farmblooms":true,"farmprecise":false,"farmshowers":false},"convert":{"instantToggle":true,"standInPrecise":false,"instantType":{"Ticket Converters":true,"Micro Converter":true}}}]],
-					["FuzzyAlt"] = [[{"toys":{"enabled":true},"vars":{"walkspeedenabled":true,"tweenspeed":12,"movement":"Tween","walkspeed":70},"antilag":{"textures":true,"balloons":true,"flowers":true,"bssui":true,"precise":true,"tokens":true,"main":true,"bees":true,"stations":true,"particles":true,"decorations":true},"rbc":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"autoquest":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"autofarm":{"autoscorchingstar":false,"farmdupedtokens":false,"farmpetals":false,"farmfuzzbombs":true,"autogummystar":false,"combofield":true,"ignorehoneytokens":true,"enabled":true,"autosprinkler":true,"farmcoconuts":false,"farmprecisemark":false,"prioritytokens":{"Summon Frog":true},"farmclouds":false,"field1":"Pine Tree Forest","autodig":true,"farmpuppyball":false,"farmposition":"Left","autopopstar":false,"farmblooms":true,"farmprecise":false,"farmshowers":false},"convert":{"instantToggle":true,"standInPrecise":false,"instantType":{"Ticket Converters":true,"Micro Converter":true}}}]],
-					["TadAlt"] = [[{"toys":{"enabled":true},"vars":{"walkspeedenabled":true,"tweenspeed":12,"movement":"Tween","walkspeed":50},"antilag":{"textures":true,"balloons":true,"flowers":true,"bssui":true,"precise":true,"tokens":true,"main":true,"bees":true,"stations":true,"particles":true,"decorations":true},"rbc":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"autoquest":{"bestbluefield":"Pine Tree Forest","bestwhitefield":"Coconut Field","bestredfield":"Pepper Patch"},"autofarm":{"autoscorchingstar":false,"farmdupedtokens":false,"farmpetals":false,"farmfuzzbombs":true,"autogummystar":false,"combofield":true,"ignorehoneytokens":true,"enabled":true,"autosprinkler":true,"farmcoconuts":false,"farmprecisemark":false,"prioritytokens":{"Summon Frog":true},"farmclouds":false,"field1":"Pine Tree Forest","autodig":true,"farmpuppyball":false,"autopopstar":false,"farmblooms":true,"farmprecise":false,"farmshowers":false},"convert":{"instantToggle":true,"standInPrecise":false,"instantType":{"Ticket Converters":true,"Micro Converter":true}}}]],
-				}
 				local Movement = config.AddFolder("Movement")
 				local Settings = config.AddFolder("Settings", true)
 
@@ -73162,142 +73478,45 @@ which bees and get all 3 targets if
 				end)
 
 				Movement.Toggle(true)
-				local selected, proposed = state.config, ""
-				local dropdown
-				local shown = {}
-				local confirm
-				K.label = Settings.AddLabel((selected or "Session").."  ·  "..K.status)
-				local accountLabel = Settings.AddLabel("")
-				local function refresh(name)
-					for _,n in ipairs(shown) do dropdown.Remove(n) end
-					shown = K.list()
-					for _,n in ipairs(shown) do dropdown.Add(n) end
-					selected = name or state.config
-					dropdown.Set(selected or "")
-					accountLabel.Text = "Autoload · "..((K.account.autoload ~= false and K.account.profile) or "Off")
-				end
-				local function run(fn, title)
-					local name = selected or "Session"
-					local ok,message = pcall(fn)
-					if title then Profiles.record(title,name,not ok and "Operation failed" or nil) end
-					if not ok then ui.Notify("Config error",tostring(message)) return end
-					if message then ui.Notify("Config",message) end
-				end
-				local function action(title,fn,danger)
-					Settings.AddButton(title,function()
-						local request = title.." / "..tostring(selected)
-						if danger and (not confirm or confirm[1] ~= request or os.clock() > confirm[2]) then
-							confirm = {request,os.clock()+6}
-							ui.Notify("Confirm",request.." · press again within 6 seconds")
-							return
-						end
-						confirm = nil
-						run(fn, title)
+				K.label = Settings.AddLabel((state.config or "Session").."  ·  "..K.status)
+				Settings.AddButton("Manage profiles",function() ui.editors.profiles(ui,K,state,Profiles) end,180)
+				Settings.AddLabel("Create, import JSON or drag profiles to sort.")
+				Settings.Toggle(true,true)
+				local atlas = config.AddFolder("Atlas Import",true)
+				atlas.AddLabel("Legacy profiles · "..#K.legacy)
+				for _,name in ipairs(K.legacy) do atlas.AddLabel(name) end
+				atlas.AddLabel("Existing profiles are kept. Originals stay in Atlas.")
+				atlas.AddButton("Import missing",function()
+					local ok,message=pcall(K.migrate)
+					ui.Notify(ok and "Atlas import" or "Import error",tostring(message))
+				end,180)
+				if K.prompt then
+					atlas.AddButton("Skip migration",function()
+						local ok,err=pcall(K.dismiss)
+						ui.Notify("Atlas",ok and "Migration skipped" or tostring(err))
 					end,180)
 				end
-				dropdown = Settings.AddDropdown("Selected Config",nil,nil,function(n) confirm = nil selected = n end)
-				run(function() refresh(state.config) end)
-				action("Compare with Current",function()
-					local paths, details = K.compare(selected, ui.UI.SettingsRegistry)
-					ui.editors.profileDiff(ui, selected, paths, details)
+				atlas.Toggle(true,true)
+				local cloud=config.AddFolder("Cloud Configs",true)
+				cloud.Inline(function(parent,y,width)
+					local height=math.max(150,ui.window.H-240)
+					local label=ui.window:label(parent,"Under construction",0,y,width,height,"SectionTitle","Accent","Center")
+			task.spawn(function()
+				local ok,image=pcall(function()
+					local types=secureCall(require(ReplicatedStorage.Stickers.StickerTypes).GetTypes)
+					return types["Honey Bee Bear"].Image
 				end)
-				action("Load",function()
-					K.switch(selected)
-					refresh(selected)
-					return "Loaded "..selected
+				if not ok or not image or not label.Parent then return end
+				local size=math.min(108,math.floor(height*0.46))
+				local icon=ui.window:box(parent,(width-size)/2,y+(height-size-48)/2,size,size,nil,nil,nil,"ImageLabel")
+				icon.Image=tonumber(image) and "rbxassetid://"..image or image
+				icon.ScaleType=Enum.ScaleType.Fit
+				label.Position=UDim2.fromOffset(0,y+(size+8)/2)
+			end)
+					label.TextSize=math.min(30,math.floor(width/11))
+					return height
 				end)
-				action("Save active",function()
-					K.flush(true)
-					return "Saved "..state.config
-				end)
-				action("Autoload selected",function() K.bindAccount(selected) refresh(selected) end)
-				action("Disable autoload",function() K.disableAutoload() refresh(selected) end)
-				Settings.Group("New profile")
-				Settings.AddTextBox("Profile name",function(n) proposed = n end,nil,true,{Size=200})
-				local function create(src,name)
-					K.create(name,src)
-					refresh(name)
-					return "Created "..name
-				end
-				action("Create default",function() return create(K.default(),proposed) end)
-				action("Create from current",function() return create(K.current(),proposed) end)
-				action("Duplicate selected",function()
-					K.duplicate(selected,proposed)
-					refresh(proposed)
-				end)
-				action("Rename selected",function()
-					K.rename(selected,proposed)
-					refresh(proposed)
-				end)
-				Settings.Group("Import and recovery")
-				Settings.AddTextBox("Import JSON as named",function(raw)
-					run(function() return create(K.parse(raw),proposed) end,"Import")
-				end,nil,true,{Clear=true,Size=200})
-				action("Export selected",function()
-					assert(setclipboard(K.export(selected)) ~= false,"Clipboard unavailable")
-					return "Copied profile to clipboard"
-				end)
-				action("Restore backup",function() K.switch(selected,"restore") refresh(selected) end,true)
-				action("Reset to defaults",function() K.switch(selected,"reset") refresh(selected) end,true)
-				action("Delete selected",function() K.delete(selected) refresh(state.config) end,true)
-				if #K.legacy > 0 or K.oldLocal then
-					Settings.Group("Atlas")
-					Settings.AddLabel("Legacy profiles · "..#K.legacy)
-					action("Import missing",function()
-						local message = K.migrate()
-						refresh(state.config)
-						return message
-					end)
-					if K.prompt then action("Skip migration",function() K.dismiss() return "Migration skipped" end) end
-				end
-				local EarlyGame = config.AddFolder("EarlyGame")
-				local BlueHive = config.AddFolder("BlueHive")
-				local RedHive = config.AddFolder("RedHive")
-				local ALTS = config.AddFolder("ALTS")
-				local function loadBuiltinConfig(configName)
-					run(function()
-						local aliases = {Blue="BlueMainHoney",Red="RedMainHoney"}
-						local preset = K.parse(builtinConfigs[aliases[configName] or configName])
-						local name = proposed ~= "" and proposed or configName
-						return create(preset,name)
-					end,"Built-in")
-				end
-				BlueHive.AddButton("Blue",function() loadBuiltinConfig("Blue") end,180)
-				RedHive.AddButton("Red",function() loadBuiltinConfig("Red") end,180)
-
-				local function addBuiltinConfigButtons(folder, configNames)
-					for _, configName in ipairs(configNames) do
-						folder.AddButton(configName, function()
-							loadBuiltinConfig(configName)
-						end, 180)
-					end
-				end
-
-				addBuiltinConfigButtons(EarlyGame, {
-					"EarlyCFG 0-25 bees",
-					"EarlyCFG 25-40 bees",
-					"EarlyCFG 40+ bees",
-				})
-				addBuiltinConfigButtons(BlueHive, {
-					"BlueMainHoney",
-					"BlueMainResources",
-				})
-				addBuiltinConfigButtons(RedHive, {
-					"RedMainHoney",
-					"RedMainResources",
-				})
-				addBuiltinConfigButtons(ALTS, {
-					"TadAlt",
-					"Tad1Alt",
-					"Tad2Alt",
-					"FuzzyAlt",
-					"GuideAlt",
-				})
-				EarlyGame.Toggle(true)
-				BlueHive.Toggle(true)
-				RedHive.Toggle(true)
-				ALTS.Toggle(true)
-				Settings.Toggle(true, true)
+				cloud.Toggle(true,true)
 			end
 
 			do
