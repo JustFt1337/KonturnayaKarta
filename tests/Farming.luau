@@ -311,8 +311,18 @@ do
 	local original = tracked.particles("bubbles")
 	assert(original == tracked.particles("bubbles"))
 	workspace.Particles = folder("Particles")
+	local combo=folder("WarningDisk")
+	combo.Size,combo.GuiAttach={X=26},folder("GuiAttach")
+	put(workspace.Particles,combo)
 	tracked.world("particles")
 	assert(not tracked.showers[disk] and not next(source.ChildAdded.live))
+	assert(tracked.combococonuts[combo] and not tracked.comboScore(combo))
+	combo.GuiAttach.Gui=folder("Gui")
+	assert(not tracked.comboScore(combo))
+	combo.GuiAttach.Gui.TextLabel={Text="x12"}
+	assert(tracked.comboScore(combo)==12)
+	take(workspace.Particles,combo)
+	assert(not tracked.combococonuts[combo])
 end
 do
 	local source = workspace.Particles
@@ -433,6 +443,13 @@ cfg.toys.farmwinds = true
 state.chooseFarmField()
 assert(state.fieldReason == "Boosters")
 af.farmcombococonuts, af.combofield = true, true
+do
+	local incomplete=folder("WarningDisk")
+	incomplete.GuiAttach=folder("GuiAttach")
+	tracked.combococonuts[incomplete]=true
+	assert(not state.chooseFarmField().combo)
+	tracked.combococonuts[incomplete]=nil
+end
 state.combofield = "C"
 tracked.combococonuts[{Name=true,Points=1}] = true
 assert(state.chooseFarmField().combo and currentField == C and state.fieldReason == "CocoCombo")

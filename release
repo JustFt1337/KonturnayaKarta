@@ -12831,6 +12831,15 @@ end
 			blooms={"Happenings","PoppablePlants"}, puffs={"Happenings","Puffshrooms"},
 			stations={"Stations"}, particles={"Particles"}, flames={"PlayerFlames"}, dupes={"Camera","DupedTokens"},
 		}
+		-- GuiAttach can arrive before Gui and TextLabel. Skip incomplete
+		-- scores for this pass without losing the disk or aborting the field.
+		function tracked.comboScore(item)
+			if item.Name == true then return tonumber(item.Points) end
+			local attach = item:FindFirstChild("GuiAttach")
+			local gui = attach and attach:FindFirstChild("Gui")
+			local label = gui and gui:FindFirstChild("TextLabel")
+			if label then return tonumber(label.Text:match("%d+")) end
+		end
 		function tracked.clearDisk(item)
 			for _, name in ipairs({"showers","showerClock","meteors","crabcoconuts","combococonuts","coconuts"}) do
 				if tracked[name] then tracked[name][item] = nil end
@@ -12909,6 +12918,10 @@ end
 					for _, item in ipairs(root:GetChildren()) do
 						if item.Parent ~= root then continue end
 						if accept(item) then table.insert(list,item)
+						elseif slot.disks and item.Name == "WarningDisk" and item.Size.X > 20
+							and item.Size.X <= 38 and item:FindFirstChild("GuiAttach") then
+							slot.disks[item] = {}
+							tracked.combococonuts[item] = true
 						elseif slot.disks and item.Name == "WarningDisk" and item.Size.X < 10 then
 							slot.disks[item] = {}
 							tracked.showers[item],tracked.showerClock[item] = os.time(),os.clock()
@@ -53303,17 +53316,8 @@ do
 				local best, distance, points
 				for item in pairs(tracked.combococonuts) do
 					if not eligible(opts,item.Position) then continue end
-					local score = 1
-					if limit ~= 0 then
-						if item.Name == true then score = item.Points or 1
-						else
-							local attach = item:FindFirstChild("GuiAttach")
-							local gui = attach and attach:FindFirstChild("Gui")
-							local label = gui and gui:FindFirstChild("TextLabel")
-							if not label then continue end
-							score = tonumber(label.Text:match("%d+")) or 1
-						end
-					end
+					local score = limit == 0 and 1 or tracked.comboScore(item)
+					if not score then continue end
 					local d = distanceTo(item.Position,true)
 					if not best or d < distance then best,distance,points = item,d,score end
 				end
@@ -66742,7 +66746,7 @@ end
 
 			if not (not autofarm.farmcombococonuts or not autofarm.combofield) then
 				for k in pairs(tracked.combococonuts) do
-					if (k.Name == true and k.Points or tonumber(string.match(k.GuiAttach.Gui.TextLabel.Text, "%d+")) or 0) > 0 then
+					if (tracked.comboScore(k) or 0) > 0 then
 						state.combococonut = os.clock()
 						break
 					end
@@ -71962,7 +71966,7 @@ Are you sure you want to enable it?]])
 												if comboamount ~= 0 then
 													tracked.comboamount = {
 														time = os.clock(),
-														amount = nearestTarget.Name == true and nearestTarget.Points or tonumber(string.match(nearestTarget.GuiAttach.Gui.TextLabel.Text, "%d+")) or 1,
+														amount = tracked.comboScore(nearestTarget) or 1,
 													}
 												end
 
