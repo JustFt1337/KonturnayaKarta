@@ -31,7 +31,11 @@ jobs:
       - name: Build CLI
         run: |
           cmake -S luau-src -B build -DCMAKE_BUILD_TYPE=Release -DLUAU_BUILD_TESTS=OFF
-          cmake --build build --target Luau.Repl.CLI --parallel 2
+          cmake --build build --target Luau.Repl.CLI Luau.Compile.CLI --parallel 2
+      - name: Compile release and check Anti-Lag lifecycle
+        run: |
+          ./build/luau-compile --null release
+          python3 tests/antilag.py ./build/luau
       - name: Test and demonstrate
         run: python3 KartaCore/check.py ./build/luau
       - name: Check profile data, views and built-in presets
