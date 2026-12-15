@@ -49677,11 +49677,12 @@ do
 		DupedTokenSpawn = function(owner, tokenData)
 			local tokenEntry = { Name = true, ID = tokenData.ID, Position = tokenData.Pos, Icon = tokenData.Icon, Start = os.clock() }
 			local listName = owner.dupedmap[tokenData.Icon] or "dupedtokens"
+			if tostring(tokenData.Icon):match("%d+") == "5877939956" then listName = "dupedsmiley" end
 			tracked[listName][tokenData.ID] = tokenEntry
 			threadCount += 1
 
 			threads:Launch(threadCount, tokenData.EndTime - workspace.ServerTime.Value, function()
-				if tracked then
+				if tracked and tracked[listName][tokenData.ID] == tokenEntry then
 					tracked[listName][tokenData.ID] = nil
 				end
 			end)
@@ -53143,7 +53144,7 @@ do
 					local count = 0
 					for _, set in pairs(views) do
 						for key, value in pairs(set) do
-							local item = type(key) == "number" and value or key
+							local item = type(value) == "table" and value.Name == true and value or key
 							if getFieldAt(item.Position-Vector3.new(0,10,0)) == currentField then count += 1 end
 						end
 					end
@@ -53171,7 +53172,7 @@ do
 				local function nearestDupe(set, delay, name)
 					local best, distance
 					for key, entry in pairs(set) do
-						local item = type(key) == "number" and entry or key
+						local item = type(entry) == "table" and entry.Name == true and entry or key
 						local born = item.Name == true and item.Start or (ordinary and entry.time or entry)
 						if os.clock()-born <= delay then continue end
 						if ordinary and not opts.dupedtokensquest then
@@ -53291,7 +53292,8 @@ do
 
 					local purple = preciseMarkActive and not scorchingStarAura and not standInPrecise
 					-- Populate avoidance before scoring any path, independent of pairs order.
-					if not state.precise then
+					-- A shared observer can be active for RBC without any Precise events.
+					if not (autofarm.trackprecise and state.precise and next(tracked.precise2)) then
 						local marks = tracked.particles("precise")
 						if purple then
 							for item in pairs(marks) do
@@ -54107,7 +54109,7 @@ do
 						if not circle or circle.Rotation < 90 then break end
 					end
 					if os.clock()-now > 6 or not targetObject.Parent and targetObject.Name ~= true
-						or targetObject.Name == true and not tracked[trackedKey][targetObject.ID] then
+						or targetObject.Name == true and tracked[trackedKey][targetObject.ID] ~= targetObject then
 						break
 					end
 
@@ -54121,7 +54123,9 @@ do
 				end
 			end
 
-			if targetObject.Name == true then tracked[trackedKey][targetObject] = nil
+			if targetObject.Name == true then
+				local records = tracked[trackedKey]
+				if records[targetObject.ID] == targetObject then records[targetObject.ID] = nil end
 			else tracked.deferTarget(targetObject) end
 			return true
 		end

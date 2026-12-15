@@ -34,9 +34,13 @@ do
   showers={},showerClock={},combococonuts={},coconuts={},puppyball={},leaves={}}
  local tokenPriority={autofarm={},sprout={},duped={}}
  local touchedMarks={}
- local pickTarget
+ local pickTarget,collectTarget,farmStep,collectObject
  ${section("-- BEGIN FARM PRECISION","-- BEGIN TOKEN INDEX")}
  ${section("-- BEGIN FARM ENGINE","collectObject = function(")}
+ local heartbeat
+ local RunService={Heartbeat={Wait=function() now+=0.1 if heartbeat then heartbeat() end return true end}}
+ ${section("local function walkOnto(targetObject", "local function collectToken(token,options)")}
+ ${section("collectTarget = function(options)", "walkPattern = function()")}
  local function expect(kind,opts)
   state.targetFailure=nil
   local actual=pickTarget(opts or {})
@@ -79,12 +83,52 @@ do
  expect("Precise")
  buffs.Precision.Percent.Size.Y.Scale=0.35
  expect("X-Flame")
+ state.precise=true
+ tracked.precise2,tracked.precisegroup={},{}
+ af.trackprecise=false
+ buffs.Precision=nil
+ expect("Precise")
+ af.trackprecise=true
+ expect("Precise")
+ local event={Name=true,Position=position,ID=1}
+ tracked.precise2[1]=event
+ expect("Precise2")
+ tracked.precise2[1]=nil
  marks[cross]=nil
  now+=12
  expect("Duped Smiley")
  state.observeLocalFX("X-Flame",{Action="Use"})
  state.farmEpoch+=1
  expect("Duped Smiley")
+ -- Complete one cached charge, then replace an operation while it waits.
+ tracked.dupedsmiley=views.smiley
+ smile.ChargeStart=now-2
+ farmStep({ignoreflower=true})
+ assert(views.smiley[12]==nil,"charge left the same ID selectable")
+ views.smiley[12]=smile
+ smile.ChargeStart=nil
+ local replacement=table.clone(smile)
+ local start=now
+ heartbeat=function() views.smiley[12]=replacement end
+ farmStep({ignoreflower=true})
+ assert(views.smiley[12]==replacement and now-start<0.2,"reused ID blocked the pass")
+ buffs["Scorching Star Aura"]=nil
+ local expiry={}
+ local threads={Launch=function(_,_,_,f) table.insert(expiry,f) end}
+ local workspace={ServerTime={Value=0}}
+ local threadCount=0
+ local events={dupedmap={},${section("DupedTokenSpawn = function(owner", "DupedTokenDestroy = function(")}}
+ views.smiley[12]=nil
+ local data={ID="abc",Pos=position,Icon="rbxassetid://5877939956",EndTime=20}
+ events:DupedTokenSpawn(data)
+ events:DupedTokenSpawn(data)
+ expiry[1]()
+ assert(views.smiley.abc,"old expiry removed replacement")
+ expect(nil)
+ now+=af.smileytime+0.1
+ expect("Duped Smiley")
+ expiry[2]()
+ expect(nil)
 end
 `;
 }
