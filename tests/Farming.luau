@@ -632,7 +632,8 @@ do
 			opts.ignoreprio = true
 			same(opts,path)
 			opts.ignorefield = true
-			same(opts,path)
+			-- A bloom inside a field is excluded in the outside-only route.
+			same(opts,bloom.Parent and path-1 or path)
 			if bloom.Parent then take(plants,bloom) tracked.blooms[bloom]=nil end
 		end
 		take(root,link)
