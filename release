@@ -11249,6 +11249,243 @@ end
 		end
 	end
 
+	-- BEGIN RBC TELEPORT FLOW
+	local function newRBCRejoinFlow(env)
+		local flow = {}
+		local state = assert(env.state, "Missing teleport state")
+		local service = assert(env.service, "Missing TeleportService")
+		local player = env.player
+		local game = assert(env.game, "Missing game")
+		local task = env.task or task
+		local clock = env.clock or os.clock
+		local getConfig = env.config or function() return env.cfg end
+		local log = env.log or function() end
+		local teleportStates = env.teleportStates
+		local sameTimeout = env.sameTimeout or 15
+		local privateTimeout = env.privateTimeout or 10
+		local publicTimeout = env.publicTimeout or 10
+		local retryDelay = env.retryDelay or 3
+		local maxSameAttempts = env.maxSameAttempts or 2
+		local waitStep = env.waitStep or 0.25
+		local newTeleportOptions = env.newTeleportOptions
+
+		local function active()
+			local cfg = getConfig()
+			return cfg and cfg.rbc and cfg.rbc.enabled and cfg.rbc.autorejoin
+		end
+
+		local function resultName(result)
+			if result == nil then return nil end
+			if type(result) == "string" then return result end
+			local ok, name = pcall(function() return result.Name end)
+			if ok and type(name) == "string" then return name end
+			return tostring(result)
+		end
+
+		local function terminal(request)
+			local name = request.resultName
+			if name == "Unauthorized" or name == "GameNotFound" or name == "GameEnded"
+				or name == "GameFull" or name == "GamePrivate" or name == "Restricted" or name == "RestrictedPlace" then
+				return true
+			end
+			local message = type(request.message) == "string" and request.message:lower() or ""
+			return message:find("restrict", 1, true) ~= nil
+				or message:find("not allowed", 1, true) ~= nil
+				or message:find("not authori", 1, true) ~= nil
+				or message:find("private server", 1, true) ~= nil
+				or message:find("not avail", 1, true) ~= nil
+				or message:find("unavail", 1, true) ~= nil
+				or message:find("not found", 1, true) ~= nil
+				or message:find("does not exist", 1, true) ~= nil
+				or message:find("ended", 1, true) ~= nil
+				or message:find("full", 1, true) ~= nil
+		end
+
+		local function stateIs(teleportState, name, number)
+			local value = teleportStates and teleportStates[name]
+			if value ~= nil then return teleportState == value end
+			return teleportState == number
+		end
+
+		local function cancel()
+			if type(service.TeleportCancel) == "function" then
+				pcall(function() service:TeleportCancel() end)
+			end
+		end
+
+		local function routes()
+			local list = {}
+			local place = game.PlaceId
+			local job = game.JobId
+			if type(job) == "string" and job ~= "" and type(service.TeleportToPlaceInstance) == "function" then
+				table.insert(list, { kind = "same", place = place, job = job, timeout = sameTimeout, attempts = maxSameAttempts })
+			end
+			local privateId = game.PrivateServerId
+			if type(privateId) == "string" and privateId ~= "" and type(service.TeleportAsync) == "function"
+				and type(newTeleportOptions) == "function" then
+				local vip = type(game.PrivateServerOwnerId) == "number" and game.PrivateServerOwnerId ~= 0
+				table.insert(list, { kind = vip and "vip" or "reserved", place = place, privateId = privateId,
+					timeout = privateTimeout, attempts = 1 })
+			end
+			if type(service.Teleport) == "function" then
+				table.insert(list, { kind = "public", place = place, timeout = publicTimeout, attempts = 1 })
+			end
+			return list
+		end
+
+		local function send(request)
+			local route = request.route
+			if route.kind == "same" then
+				return pcall(function() service:TeleportToPlaceInstance(route.place, route.job, player) end)
+			elseif route.kind == "vip" or route.kind == "reserved" then
+				return pcall(function()
+					local options = newTeleportOptions()
+					if route.kind == "vip" then
+						options.VipServerId = route.privateId
+					else
+						options.ReservedServerId = route.privateId
+					end
+					service:TeleportAsync(route.place, { player }, options)
+				end)
+			elseif route.kind == "public" then
+				return pcall(function() service:Teleport(route.place, player) end)
+			end
+			return false, "Unsupported teleport route"
+		end
+
+		local function awaitOutcome(request, timeout)
+			if request.failed then return "failed" end
+			if request.started then return "started" end
+			local deadline = clock() + timeout
+			local iterations = 0
+			local maxIterations = math.max(1, math.ceil(timeout / waitStep) + 4)
+			while state.rbcTransfer == request and not request.started and not request.failed and active()
+				and clock() < deadline and iterations < maxIterations do
+				task.wait(waitStep)
+				iterations += 1
+			end
+			if request.failed then return "failed" end
+			if request.started then return "started" end
+			if not active() then return "cancelled" end
+			request.timedOut = true
+			return "timeout"
+		end
+
+		function flow.onTeleportInitFailed(who, teleportResult, errorMessage, place, options)
+			if who ~= player then return false end
+			local request = state.rbcTransfer
+			if not request then return false end
+			if place == nil or request.place == nil or place == request.place then
+				request.result = teleportResult
+				request.resultName = resultName(teleportResult)
+				request.message = errorMessage
+				request.options = options
+				request.failed = true
+			end
+			return true
+		end
+
+		function flow.onTeleportState(teleportState, place, spawn)
+			local request = state.rbcTransfer
+			if not request then return false end
+			if place ~= nil and request.place ~= nil and place ~= request.place then return false end
+			if stateIs(teleportState, "Started", 1) or stateIs(teleportState, "WaitingForServer", 2)
+				or stateIs(teleportState, "InProgress", 4) then
+				request.started = true
+				request.state = teleportState
+			elseif stateIs(teleportState, "Failed", 3) then
+				request.failed = true
+				request.message = request.message or "Teleport failed"
+			end
+			return true
+		end
+
+		function flow.rejoin(reason)
+			if not active() then return { status = "disabled" } end
+			if state.rbcTransfer then return { status = "busy" } end
+			local attempts = {}
+			local last
+			local status = "failed"
+			local ok, err = pcall(function()
+				for _, route in ipairs(routes()) do
+					if not active() then break end
+					for attempt = 1, (route.attempts or 1) do
+						if not active() then return end
+						if state.rbcTransfer then return end
+						if attempt > 1 then
+							task.wait(retryDelay)
+							if not active() then return end
+						end
+						local request = {
+							route = route,
+							kind = route.kind,
+							place = route.place,
+							job = route.job,
+							privateId = route.privateId,
+							attempt = attempt,
+							accepted = false,
+							started = false,
+							failed = false,
+						}
+						state.rbcTransfer = request
+						last = request
+						log("RBC Rejoin", reason, route.kind, attempt)
+						local sent, sendResult = send(request)
+						request.accepted = sent
+						if not sent then
+							request.failed = true
+							request.error = tostring(sendResult)
+							request.message = request.error
+						end
+						local outcome = request.failed and "failed" or awaitOutcome(request, route.timeout or publicTimeout)
+						request.outcome = outcome
+						if state.rbcTransfer == request then state.rbcTransfer = nil end
+						if outcome == "timeout" and request.accepted then cancel() end
+						table.insert(attempts, request)
+						log("RBC Rejoin", reason, route.kind, attempt, outcome, request.resultName or "", request.message or "")
+						if outcome == "started" then
+							status = "started"
+							return
+						end
+						if outcome == "cancelled" then break end
+						if outcome == "timeout" then break end
+						if outcome == "failed" and terminal(request) then break end
+					end
+				end
+			end)
+			state.rbcTransfer = nil
+			flow.lastRequest = last
+			flow.attempts = attempts
+			if not ok then return { status = "error", error = err, attempts = attempts, request = last } end
+			if not active() then return { status = "disabled", attempts = attempts, request = last } end
+			return { status = status, route = last and last.kind, request = last, attempts = attempts }
+		end
+
+		function flow.current() return state.rbcTransfer end
+		return flow
+	end
+	-- END RBC TELEPORT FLOW
+	local rbcTeleportFlow = newRBCRejoinFlow({
+		state = state,
+		service = TeleportService,
+		player = localPlayer,
+		game = game,
+		task = task,
+		clock = os.clock,
+		teleportStates = Enum.TeleportState,
+		newTeleportOptions = function() return Instance.new("TeleportOptions") end,
+		config = function() return cfg end,
+		log = function(...) logger.log(...) end,
+	})
+	state.rbcRejoinFlow = rbcTeleportFlow
+	if localPlayer.OnTeleport then
+		pcall(function()
+			connections:Add("teleportstate", localPlayer.OnTeleport:Connect(function(teleportState, placeId, spawnName)
+				rbcTeleportFlow.onTeleportState(teleportState, placeId, spawnName)
+			end))
+		end)
+	end
+
 	connections:Add("disconnect", getService("GuiService").ErrorMessageChanged:Connect(function(kickMessage)
 		if not state.disconnect and cfg.webhook.dashboard and cfg.webhook.key ~= "" then
 			local entries = {{log_level = "error", content = "Kick message: " .. kickMessage}}
@@ -11274,13 +11511,9 @@ end
 		end
 	end))
 
-	connections:Add("reconnect", TeleportService.TeleportInitFailed:Connect(function(player, _, _, place)
+	connections:Add("reconnect", TeleportService.TeleportInitFailed:Connect(function(player, result, message, place, options)
 		if player ~= localPlayer then return end
-		local request=state.rbcTransfer
-		if request then
-			if not place or place==request.place then request.failed=true end
-			return
-		end
+		if rbcTeleportFlow.onTeleportInitFailed(player, result, message, place, options) then return end
 		if not cfg.misc.autorejoin2 then return end
 		task.wait(3)
 		if state.rbcTransfer or not cfg.misc.autorejoin2 then return end
@@ -66004,30 +66237,26 @@ do
 				completed or live and live.FinishedRound,safe)
 			if ending then session.round,session.pending=nil,nil end
 			if not reason then return end
+			if state.rbcTransfer then return true end
 			session.since,session.pending,session.round=os.clock(),nil,nil
-			local job = game.JobId
-			if not job or job=="" then
-				ui.Notify("RBC Rejoin","No server ID available. Staying here.")
-				return
-			end
 			if not pcall(K.flush) then
 				ui.Notify("RBC Rejoin","Could not save settings. Staying here.")
 				return
 			end
-			for attempt=1,2 do
-				if not cfg.rbc.enabled or not cfg.rbc.autorejoin then break end
-				local request={place=game.PlaceId, job=job}
-				state.rbcTransfer=request
-				logger.log("RBC Rejoin",reason,attempt)
-				local sent=pcall(function()
-					TeleportService:TeleportToPlaceInstance(request.place,job,localPlayer)
-				end)
-				local deadline=os.clock()+15
-				while sent and not request.failed and os.clock()<deadline do task.wait(0.25) end
-				if sent and not request.failed then break end
-				if attempt==1 then task.wait(3) end
+			local flow = state.rbcRejoinFlow
+			if not flow then
+				ui.Notify("RBC Rejoin","Teleport controller unavailable. Staying here.")
+				return
 			end
-			state.rbcTransfer=nil
+			local result = flow.rejoin(reason)
+			if result.status == "started" then
+				if result.route == "public" then
+					ui.Notify("RBC Rejoin","Original server unavailable. Rejoining public server.")
+				end
+				return true
+			end
+			if result.status == "busy" then return true end
+			if result.status == "disabled" then return end
 			ui.Notify("RBC Rejoin","Same server unavailable. Continuing here.")
 			return true
 		end,
