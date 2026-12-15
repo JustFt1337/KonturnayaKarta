@@ -418,6 +418,26 @@ workspace.ChildAdded:fire(root)
 local first = tracked.sproutSession()
 enable(true)
 assert(first == tracked.sproutSession() and first.snapshot().count == 2)
+do
+	local s=cfg.sprouts
+	s.plant,s.plantonly,s.amount,s.left=true,true,2,2
+	enable(false)
+	assert(first == tracked.sproutSession() and tracked.canPlant(12) and not tracked.chooseSprout())
+	s.plantday=true
+	assert(not tracked.canPlant(5) and tracked.canPlant(6) and not tracked.canPlant(19))
+	s.plantnight=true
+	assert(not tracked.canPlant(12) and not tracked.canPlant(20))
+	s.plantday=false
+	assert(tracked.canPlant(19))
+	x.Position.field=A
+	assert(not tracked.canPlant(19))
+	x.Position.field=B
+	s.left=0
+	assert(not tracked.canPlant(19))
+	enable(true)
+	assert(not tracked.chooseSprout())
+	s.plant,s.plantonly,s.plantnight=false,false,false
+end
 for i=1,5 do
 	for j=1,5 do
 		x.BrickColor.Name, y.BrickColor.Name = colors[i], colors[j]
@@ -974,22 +994,23 @@ do
 			return setmetatable(point(4,field), {__sub=function(a) return a end})
 		end
 		smile.Position = pos(B)
-		priority({Smiley=true})
+		af.farmsmiley = true
 		af.smileytime = 4
 		assert(not state.dupeTarget({}))
 		now += 5
 		assert(not state.dupeTarget({}))
 		smile.Position = pos(A)
 		assert(state.dupeTarget({}) == "Duped Smiley")
-		priority({})
+		af.farmsmiley = false
+		priority({Smiley=true})
 		assert(not state.dupeTarget({}))
-		local dupedTokenIconIds = {Smiley="5877939956"}
+		local dupedTokenIconIds = {Focus="1629649299"}
 		local allowedDupes = -- INSERT DUPED FILTER
 		allowedDupes({Smiley=true})
-		assert(state.dupeTarget({})=="Duped Smiley")
+		assert(not state.dupeTarget({}))
 		allowedDupes(nil)
 		assert(not state.dupeTarget({}))
-		priority({Smiley=true})
+		af.farmsmiley = true
 		af.smileyboosts,af.smileylove,af.smileymorph = true,true,true
 		assert(not state.dupeTarget({}))
 		buffs.BabyLove,buffs.Bear,buffs.Graph = true,true,{focus={Text="x3"}}

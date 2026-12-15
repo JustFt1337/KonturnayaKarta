@@ -103,6 +103,7 @@ local cfg = {
 		scorchingscore = 0,
 		autoguidingstar = false,
 		guidingfieldblacklist = false,
+		farmsmiley = false,
 		smileytime = 4,
 		smileyboosts = false,
 		smileymorph = false,
@@ -631,6 +632,7 @@ local cfg = {
 		fieldsblacklist = false,
 		rarity3 = false,
 		plant = false,
+		plantonly = false,
 		collect = true,
 		plantday = false,
 		plantnight = false,
@@ -1625,6 +1627,19 @@ local K = (function()
 	function K.snapshot(src)
 		assert(type(src) == "table","Expected profile object")
 		local result = project(defaults,src,"cfg")
+		local af = result.autofarm
+		local legacy = type(src.autofarm) == "table" and src.autofarm.farmsmiley == nil
+		for _,key in ipairs({"prioritytokens","dupedtokens"}) do
+			local list = af[key]
+			if type(list) == "table" then
+				if legacy and af.farmdupedtokens and list.Smiley == true then af.farmsmiley = true end
+				list.Smiley = nil
+			end
+		end
+		-- Before independent planting, this combination could never consume a bean.
+		if type(src.sprouts) == "table" and type(src.sprouts.plantonly) ~= "boolean" and not result.sprouts.enabled then
+			result.sprouts.plant = false
+		end
 		local visual = result.antilag
 		-- Preserve active legacy profiles exactly, including precise-only mode.
 		if type(src.antilag) == "table" and src.antilag.hiddenparticles == nil and (visual.particles or visual.precise) then
@@ -12420,7 +12435,7 @@ end
 		tracked.world("clouds", enable or cfg.combat.killwindy or cfg.autofarm.farmclouds or false)
 	end
 	watchDupedTokens = function(enable)
-		tracked.world("dupes", enable or cfg.autoquest.dupedtokens or cfg.autofarm.farmdupedtokens or false)
+		tracked.world("dupes", enable or cfg.autoquest.dupedtokens or cfg.autofarm.farmdupedtokens or cfg.autofarm.farmsmiley or false)
 	end
 
 	watchStations = function(enable)
@@ -51831,11 +51846,11 @@ do
 					if best then return name,best end
 				end
 				if ordinary then return nearestDupe(views.tokens,2,"Duped") end
-				if next(views.smiley) and (tokenPriority.autofarm["5877939956"] or tokenPriority.duped["5877939956"]) and smileyReady(views) then
+				if next(views.smiley) and cfg.autofarm.farmsmiley and smileyReady(views) then
 					local kind,item = nearestDupe(views.smiley,cfg.autofarm.smileytime,"Duped Smiley")
 					if kind then return kind,item end
 				end
-				if not buffs.Bear then return nearestDupe(views.bear,10,"Duped Bear") end
+				if (cfg.autofarm.farmdupedtokens or opts.dupedtokensquest) and not buffs.Bear then return nearestDupe(views.bear,10,"Duped Bear") end
 			end
 			function state.dupeTarget(opts,ordinary)
 				return stage(ordinary and "Duped" or "Smiley/Bear",function() return chooseDupe(opts,ordinary) end,opts)
@@ -52125,7 +52140,7 @@ do
 					if kind then return kind,item end
 					if mark then return mark,target end
 					local dupes = cfg.autofarm.farmdupedtokens or opts.dupedtokensquest
-					if dupes then
+					if dupes or cfg.autofarm.farmsmiley then
 						kind,item = state.dupeTarget(opts,false)
 						if kind then return kind,item end
 					end
@@ -57666,9 +57681,23 @@ do
 	end
 	local rank = {["Sage green"]=1, ["Light grey metallic"]=2, ["Medium blue"]=3, Alder=4}
 	local labels = {"Basic", "Rare", "Moon", "Gummy", "Epic+"}
+	function tracked.plantOnly()
+		return cfg.sprouts.plant and cfg.sprouts.plantonly
+	end
+	function tracked.canPlant(hour)
+		local s = cfg.sprouts
+		if not s.plant or not s.amount or s.left < 1 or state.blockedFarmEvent(cfg.autofarm.field1) then return false end
+		local night = hour >= 19 or hour <= 5
+		if s.plantday and night or s.plantnight and not night then return false end
+		for item in pairs(tracked.sproutMembers()) do
+			local field = getFieldAt(item.Position)
+			if field and field.Name == cfg.autofarm.field1 then return false end
+		end
+		return true
+	end
 	function tracked.chooseSprout(previous)
 		local options, session, epoch = cfg.sprouts, feed, state.farmEpoch
-		if not options.enabled or not session then return end
+		if not options.enabled or tracked.plantOnly() or not session then return end
 		local best, bestRank, bestField, bestPosition
 		for item in pairs(tracked.sproutMembers()) do
 			if ignored[item] or item.Parent ~= root then continue end
@@ -57698,16 +57727,18 @@ end
 	local farmSprouts
 
 	farmSprouts = function()
+		local mode, enabled, planting, fieldName = tracked.plantOnly(), cfg.sprouts.enabled, cfg.sprouts.plant, cfg.autofarm.field1
 		local session, epoch = tracked.sproutSession(), state.farmEpoch
 		if not session then return end
 		local function check()
-			if not tracked or not cfg or not cfg.sprouts.enabled or session ~= tracked.sproutSession()
+			if not tracked or not cfg or not (cfg.sprouts.enabled or cfg.sprouts.plant) or session ~= tracked.sproutSession()
+				or mode ~= tracked.plantOnly() or enabled ~= cfg.sprouts.enabled or planting ~= cfg.sprouts.plant or fieldName ~= cfg.autofarm.field1
 				or state.farmEpoch ~= epoch then error("return", 0) end
 		end
 		local sprout, sproutType, sproutField = findSprout()
 		check()
 
-		if not sprout and not (not cfg.sprouts.plant or not cfg.sprouts.amount or not (not not (cfg.sprouts.left > 0) and not state.blockedFarmEvent(cfg.autofarm.field1) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
+		if not sprout and tracked.canPlant(Lighting.ClockTime) then
 			local sproutCount = 0
 
 			for k in pairs(tracked.sproutMembers()) do
@@ -57724,7 +57755,8 @@ end
 				goToField()
 
 				check()
-				if not cfg.sprouts.plant or not cfg.sprouts.amount or cfg.sprouts.left <= 0 or state.blockedFarmEvent(cfg.autofarm.field1) or findSprout() then return end
+				local arrived = getFieldAt(getRootPart().Position)
+				if not arrived or arrived.Name ~= fieldName or not tracked.canPlant(Lighting.ClockTime) or findSprout() then return end
 				if inventory:Use("Magic Bean") then
 					check()
 					local sprouts = cfg.sprouts
@@ -57750,7 +57782,7 @@ end
 						check()
 					end
 
-					if sproutCount < countSprouts() then
+					if enabled and not mode and sproutCount < countSprouts() and findSprout() then
 						farmSprouts()
 					end
 				end
@@ -57811,7 +57843,9 @@ end
 				error("return", 0)
 			end
 
-			if not cfg.sprouts.plant or cfg.autofarm.field1 ~= sproutField.Name or not cfg.sprouts.amount or not (not not (cfg.sprouts.left > 0) and not state.blockedFarmEvent(sproutField.Name) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5))))) then
+			if not cfg.sprouts.collect and not cfg.sprouts.plant then return end
+			if cfg.autofarm.field1 ~= sproutField.Name or not tracked.canPlant(Lighting.ClockTime) then
+				if not cfg.sprouts.collect then return end
 				local now2 = os.clock()
 
 				while os.clock() - now2 < 20 do
@@ -57838,17 +57872,9 @@ end
 						farmStep({ loot = true })
 					end
 
-					if not (not cfg.sprouts.plant or not (not not (cfg.sprouts.left > 0) and not state.blockedFarmEvent(sproutField.Name) and (not cfg.sprouts.plantday and not cfg.sprouts.plantnight or not ((not cfg.sprouts.plantnight or not (Lighting.ClockTime >= 19 or Lighting.ClockTime <= 5)) and (not cfg.sprouts.plantday or not (Lighting.ClockTime < 19) or not (Lighting.ClockTime > 5)))))) then
-						local sproutInField = nil
-
-						for k in pairs(tracked.sproutMembers()) do
-							if getFieldAt(k.Position) == sproutField then
-								sproutInField = true
-							end
-						end
-
+					if tracked.canPlant(Lighting.ClockTime) then
 						check()
-						if not sproutInField and inventory:Use("Magic Bean") then
+						if getFieldAt(getRootPart().Position) == sproutField and inventory:Use("Magic Bean") then
 							check()
 							local sprouts = cfg.sprouts
 							sprouts.left = sprouts.left - 1
@@ -63621,7 +63647,7 @@ end
 					nightMemoryMatch()
 				end
 
-				if cfg.sprouts.enabled then
+				if cfg.sprouts.enabled or cfg.sprouts.plant then
 					farmSprouts()
 				end
 
@@ -65123,7 +65149,7 @@ end
 				nightMemoryMatch()
 			end
 
-			if cfg.sprouts.enabled then
+			if cfg.sprouts.enabled or cfg.sprouts.plant then
 				farmSprouts()
 			end
 
@@ -65338,6 +65364,11 @@ end
 					end
 
 					closePopups()
+					if tracked.plantOnly() and not cfg.rbc.enabled then
+						farmSprouts()
+						task.wait(0.25)
+						return
+					end
 					v127()
 					state.checkFarmPass()
 					v134()
@@ -66041,18 +66072,20 @@ do
 					watchDupedTokens(n)
 				end, "autofarm", "farmdupedtokens")
 
-				farmFolder.AddSlider("Smiley Token Wait Duration (secs)", nil, 0, 8, "autofarm", "smileytime", { Left = true })
 				do
-					local gate = farming.AddFolder("Smiley Requirements")
-					gate.AddSwitch("Require Boosts For Smiley", nil, "autofarm", "smileyboosts")
-					gate.AddSwitch("Bear Morph", nil, "autofarm", "smileymorph")
-					gate.AddSwitch("Baby Love", nil, "autofarm", "smileylove")
-					gate.AddSlider("Focus", nil, 0, 10, "autofarm", "smileyfocus")
-					gate.AddSlider("Red Boost", nil, 0, 10, "autofarm", "smileyredboost")
-					gate.AddSlider("Blue Boost", nil, 0, 10, "autofarm", "smileyblueboost")
-					gate.AddSlider("Inspire", nil, 0, 100, "autofarm", "smileyinspire")
-					gate.AddSlider("Duped Tokens In Field", nil, 0, 30, "autofarm", "smileyduped")
-					gate.AddSlider("Marks In Field", nil, 0, 30, "autofarm", "smileymarks")
+					local smile = farmFolder.AddSwitch("Farm Smiley Tokens", watchDupedTokens, "autofarm", "farmsmiley")
+					local child = { ParentSwitch = smile }
+					farmFolder.AddSlider("Smiley Token Wait Duration (secs)", nil, 0, 8, "autofarm", "smileytime", child)
+					local boosts = farmFolder.AddSwitch("Require Boosts For Smiley", nil, "autofarm", "smileyboosts", child)
+					local requirements = { ParentSwitch = boosts }
+					farmFolder.AddSwitch("Bear Morph", nil, "autofarm", "smileymorph", requirements)
+					farmFolder.AddSwitch("Baby Love", nil, "autofarm", "smileylove", requirements)
+					farmFolder.AddSlider("Focus", nil, 0, 10, "autofarm", "smileyfocus", requirements)
+					farmFolder.AddSlider("Red Boost", nil, 0, 10, "autofarm", "smileyredboost", requirements)
+					farmFolder.AddSlider("Blue Boost", nil, 0, 10, "autofarm", "smileyblueboost", requirements)
+					farmFolder.AddSlider("Inspire", nil, 0, 100, "autofarm", "smileyinspire", requirements)
+					farmFolder.AddSlider("Duped Tokens In Field", nil, 0, 30, "autofarm", "smileyduped", requirements)
+					farmFolder.AddSlider("Marks In Field", nil, 0, 30, "autofarm", "smileymarks", requirements)
 				end
 
 				farmFolder.AddSwitch("Farm Fires", function(n)
@@ -66181,7 +66214,7 @@ which bees and get all 3 targets if
 				end
 
 				combinedIconIds["Link"] = "1629547638"
-				combinedIconIds["Smiley"] = "5877939956"
+
 
 				farmFolder.AddDropdown("Priority Tokens", combinedIconIds, true, function(n)
 		n = n or {}
@@ -66190,7 +66223,7 @@ which bees and get all 3 targets if
 					end
 
 					tokenPriority.autofarm["1629547638"] = n["Link"] and true or nil
-					tokenPriority.autofarm["5877939956"] = n["Smiley"] and true or nil
+
 
 					for P, G in pairs(treatIconIds) do
 						if P == "Neonberry" or P == "Bitterberry" then
@@ -66206,7 +66239,7 @@ which bees and get all 3 targets if
 				end, "autofarm", "prioritytokens", { Multiple = true })
 
 				local dupedTokenIconIds = table.clone(buffIconIds)
-				dupedTokenIconIds["Smiley"] = "5877939956"
+
 
 				farmFolder.AddDropdown("Allowed Duped Tokens", dupedTokenIconIds, true, function(n)
 		n = n or {}
@@ -66265,21 +66298,26 @@ which bees and get all 3 targets if
 				guidingStarFolder.AddDropdown("Allowed Fields", availableFields, true, nil, "autofarm", "guidingfieldblacklist", { Field = true, Multiple = true, Blacklist = true })
 
 				controls["Farm Sprouts"] = sproutFolder.AddSwitch("Farm Sprouts", function(enabled)
-					tracked.watchSprouts(enabled)
+					tracked.watchSprouts(enabled or cfg.sprouts.plant)
 				end, "sprouts", "enabled")
-				tracked.watchSprouts(cfg.sprouts.enabled)
+				tracked.watchSprouts(cfg.sprouts.enabled or cfg.sprouts.plant)
 
 				sproutFolder.AddDropdown("Allowed Fields", availableFields, true, nil, "sprouts", "fieldsblacklist", { Field = true, Multiple = true, Blacklist = true })
 				sproutFolder.AddDropdown("Sprout Rarity", { "Basic", "Rare", "Moon", "Gummy", "Epic+" }, nil, nil, "sprouts", "rarity3", { Multiple = true, Blacklist = true })
-				sproutFolder.AddSwitch("Auto Plant Sprouts", nil, "sprouts", "plant")
 				sproutFolder.AddSwitch("Collect Tokens", nil, "sprouts", "collect")
-				sproutFolder.AddSwitch("Plant During Day Only", nil, "sprouts", "plantday")
-				sproutFolder.AddSwitch("Plant During Night Only", nil, "sprouts", "plantnight")
+				local plant = sproutFolder.AddSwitch("Auto Plant Sprouts", function(on)
+					tracked.watchSprouts(on or cfg.sprouts.enabled)
+				end, "sprouts", "plant")
+				sproutFolder.AddSwitch("Plant Only (Alt Mode)", nil, "sprouts", "plantonly", {
+					ParentSwitch = plant, Tooltip = "Plant sprouts without farming or collecting their loot.",
+				})
+				sproutFolder.AddSwitch("Plant During Day Only", nil, "sprouts", "plantday", { ParentSwitch = plant })
+				sproutFolder.AddSwitch("Plant During Night Only", nil, "sprouts", "plantnight", { ParentSwitch = plant })
 
 				sproutFolder.AddTextBox("Amount To Plant", function(n)
 					local G = tonumber(n)
 
-					if G and G > 0 then
+					if G and G >= 1 and G < math.huge and G % 1 == 0 then
 						controls["Sprouts Left"].Text = "Amount Left: " .. G
 						cfg.sprouts.amount = G
 						cfg.sprouts.left = G
@@ -66290,7 +66328,7 @@ which bees and get all 3 targets if
 						cfg.sprouts.left = 0
 						saveConfig()
 					end
-				end, cfg.sprouts.amount, true)
+				end, cfg.sprouts.amount, true, { ParentSwitch = plant })
 
 				controls["Sprouts Left"] = sproutFolder.AddLabel("Amount Left: " .. (cfg.sprouts.amount and cfg.sprouts.left or "?"))
 				sproutFolder.Toggle(true, true)

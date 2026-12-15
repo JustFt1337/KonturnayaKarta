@@ -127,6 +127,16 @@ c.amulet.cogpools={Gold={P1={A={false,false,0,2},B={true,false,1,1}}}}
 c.amulet.moon4={P1={L={false,true,0}}}
 c.webhook.key="secret-42"
 c.sprouts.left=33
+for _,key in ipairs({"prioritytokens","dupedtokens"}) do
+	local old=k.snapshot({autofarm={[key]={Smiley=true,Focus=true}},sprouts={plant=true,enabled=false,amount=4}})
+	assert(old.autofarm.farmsmiley and old.autofarm[key].Focus and not old.autofarm[key].Smiley and not old.sprouts.plant)
+	old.autofarm.farmsmiley=false
+	old.autofarm[key].Smiley=true
+	old.sprouts.plant=true
+	local new=k.snapshot(old)
+	assert(not new.autofarm.farmsmiley and new.sprouts.plant)
+end
+assert(k.snapshot({sprouts={plant=true,enabled=true}}).sprouts.plant)
 for _,limit in ipairs({0,1,20,21,99,100}) do
 	local x=k.snapshot({autofarm={comboamount=limit},misc={sprinkleronly=true}})
 	assert(x.autofarm.comboamount==(limit==100 and 0 or limit) and x.misc.sprinkleronly)
