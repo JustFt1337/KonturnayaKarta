@@ -59,6 +59,7 @@ parts = legacy.split(entry)
 assert len(parts) == 13
 legacy = parts[0] + "".join(f"route = {i}\n" + entry + body for i, body in enumerate(parts[1:], 1))
 spec = spec.replace("-- INSERT LEGACY", legacy)
+spec = spec.replace("-- INSERT PREVIOUS INDEX", (root / "tests/fixtures/token-index-5285764.txt").read_text(encoding="utf-8"))
 spec = spec.replace("-- INSERT LOOP", between("\tlocal findSprout = tracked.chooseSprout", "\tlocal killCommando"))
 spec = spec.replace("-- INSERT PROFILE", between("local previousSeason = K.season\n", "local ok,err = pcall(function()"))
 spec = spec.replace("-- INSERT TOGGLE", between('sproutFolder.AddSwitch("Farm Sprouts", ', ', "sprouts", "enabled")'))

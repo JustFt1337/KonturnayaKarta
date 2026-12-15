@@ -605,6 +605,8 @@ do
 		af.farmmarks = false
 	end
 	-- INSERT TOKEN SOURCE
+	-- INSERT PREVIOUS INDEX
+	local previousIndex = tracked.fieldTokens
 	-- INSERT TOKEN INDEX
 	-- INSERT FARM ENGINE
 	local function getHumanoid() return human end
@@ -871,7 +873,7 @@ do
 					for i=1,moved do data[i].Position = {X=i,Y=0,Z=(i+pass)%12*10+1} end
 					local field = fields[pass%12+1]
 					local before = cpu()
-					local set = indexed and tracked.fieldTokens(field,false) or tracked.tokens
+					local set = indexed and indexed(field,false) or tracked.tokens
 					for item in pairs(set) do
 						if indexed or getFieldAt(item.Position)==field then checksum += item.Position.X end
 					end
@@ -880,9 +882,11 @@ do
 				return checksum,reads,duration*1000,gcinfo()-heap
 			end
 			local a,full,base = measure(false)
-			local b,calls,ms,heap = measure(true)
+			local prior,oldCalls,oldMs = measure(previousIndex)
+			local b,calls,ms,heap = measure(tracked.fieldTokens)
+			assert(prior==b and oldCalls==calls)
 			assert(a==b and full==24*n and calls==n+23*moved)
-			print(string.format("Farming: n=%d move=%d%% full=%.2f index=%.2f calls=%d heapDelta=%.1fKB",n,percent,base,ms,calls,heap))
+			print(string.format("Farming: n=%d move=%d%% full=%.2f before=%.2f index=%.2f calls=%d heapDelta=%.1fKB",n,percent,base,oldMs,ms,calls,heap))
 		end
 	end
 	connections:CancelAll()

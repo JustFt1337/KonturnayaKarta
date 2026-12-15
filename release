@@ -51551,17 +51551,18 @@ do
 		}
 -- BEGIN FARM PRECISION
 		function state.canUsePreciseMark(opts, autofarm, precision)
-			if opts.precisionPrep or not autofarm.farmprecisemark or not precision or precision.Text.Text ~= "x10" then
+			if opts.precisionPrep or not autofarm.farmprecisemark or not precision or not precision.Text or not precision.Percent or precision.Text.Text ~= "x10" then
 				return false
 			end
-			-- Keep the legacy half-bar threshold in RBC. Farming's default is 30/60.
+			-- 60 is the UI normalization scale, not a measured buff duration.
+			-- RBC keeps the legacy half-bar comparison.
 			local minimum = (opts.rbc or opts.rbcPrep) and 30 or math.clamp(tonumber(autofarm.precisemin) or 30, 0, 60)
 			return precision.Percent.Size.Y.Scale * 60 > minimum
 		end
 -- END FARM PRECISION
 		-- BEGIN TOKEN INDEX
 		do
-			local buckets, reverse, outside = {}, {}, {}
+			local buckets, reverse, outside, empty = {}, {}, {}, table.freeze({})
 			local epoch, zones, tickId, expires = nil,nil,0,0
 			local function unlink(item, entry)
 				local bucket = buckets[entry.key]
@@ -51571,12 +51572,32 @@ do
 			end
 			local function update(item,pos)
 				local entry = reverse[item]
-				if entry then unlink(item,entry) end
 				local key = getFieldAt(pos) or outside
-				entry = {position=pos,key=key}
-				reverse[item] = entry
+				if entry then
+					entry.position = pos
+					if entry.key == key then return end
+					local previous = buckets[entry.key]
+					previous[item] = nil
+					if not next(previous) then buckets[entry.key] = nil end
+					entry.key = key
+				else
+					entry = {position=pos,key=key}
+					reverse[item] = entry
+				end
 				buckets[key] = buckets[key] or {}
 				buckets[key][item] = entry
+			end
+			local function reconcile(set)
+				for item in pairs(set) do
+					local entry = reverse[item]
+					local pos = item.Position
+					if not entry or entry.position ~= pos then
+						local ok, why = pcall(update,item,pos)
+						if not ok then state.tokenError = tostring(why) continue end
+						entry = reverse[item]
+					end
+					entry.seen = tickId
+				end
 			end
 			function tracked.fieldTokens(field, ignore)
 				tracked.syncTokens()
@@ -51587,22 +51608,12 @@ do
 					epoch,zones,expires = state.farmEpoch,workspace.FlowerZones,now+2
 				end
 				tickId += 1
-				for _, set in ipairs({tracked.tokenlink,tracked.tokens}) do
-					for item in pairs(set) do
-						local entry = reverse[item]
-						local pos = item.Position
-						if not entry or entry.position ~= pos then
-							local ok, why = pcall(update,item,pos)
-							if not ok then state.tokenError = tostring(why) continue end
-							entry = reverse[item]
-						end
-						entry.seen = tickId
-					end
-				end
+				reconcile(tracked.tokenlink)
+				reconcile(tracked.tokens)
 				for item, entry in pairs(reverse) do
 					if entry.seen ~= tickId then unlink(item,entry) end
 				end
-				return buckets[ignore and outside or field or outside] or {}
+				return buckets[ignore and outside or field or outside] or empty
 			end
 		end
 		-- END TOKEN INDEX
