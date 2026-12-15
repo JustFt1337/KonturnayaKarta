@@ -1592,7 +1592,7 @@ local LegacyImport = (function()
 			end
 		end
 		if any(src.autofarm, {
-			"sprinklers", "scorching", "guiding", "guidingfieldsbl", "xflame", "xflametokens",
+			"sprinklers", "scorching", "guiding", "guidingfieldsbl", "xflame",
 			"pop", "gummy", "flames", "petals", "blooms", "bubbles", "coconuts", "combococonuts",
 			"smileyboosts2", "fuzzbombs", "marks", "showers", "clouds", "balloons", "ignorehoney",
 			"priority", "dupedtokens2", "multiplefields", "badges", "badgesbl", "badgesp",
@@ -1650,13 +1650,20 @@ local LegacyImport = (function()
 			guidingfieldsbl = "guidingfieldblacklist", xflame = "autoxflame", pop = "autopopstar",
 			gummy = "autogummystar", flames = "farmfires", petals = "farmpetals", blooms = "farmblooms",
 			bubbles = "farmbubbles", coconuts = "farmcoconuts", combococonuts = "farmcombococonuts",
-			dupedtokens = "farmdupedtokens", fuzzbombs = "farmfuzzbombs", marks = "farmmarks",
+			fuzzbombs = "farmfuzzbombs", marks = "farmmarks",
 			precise = "farmprecise", precisemark = "farmprecisemark", showers = "farmshowers",
 			clouds = "farmclouds", balloons = "farmballoons2", ignorehoney = "ignorehoneytokens",
 			badges = "farmbadges", badgesbl = "badgebl", badgesp = "badgep",
-			priority = "prioritytokens", dupedtokens2 = "dupedtokens",
+			priority = "prioritytokens",
 		}
 		for from, to in pairs(aliases) do move(t, from, to) end
+		-- R6 uses dupedtokens as a switch for both jobs. Native profiles use
+		-- that same key for the allow-list, so consume the switch first.
+		if type(t.dupedtokens) == "boolean" and (t.farmdupedtokens == nil or t.dupedtokens2 ~= nil) then
+			if t.farmsmiley == nil then t.farmsmiley = t.dupedtokens end
+			move(t, "dupedtokens", "farmdupedtokens")
+		end
+		move(t, "dupedtokens2", "dupedtokens")
 		local smiley = t.smileyboosts2
 		if smiley ~= nil then
 			t.smileyboosts2 = nil
@@ -1692,13 +1699,6 @@ local LegacyImport = (function()
 				end
 			elseif smiley ~= false and tolerant then
 				add(report, "defaults", "autofarm.smileyboosts2", "expected an object of Smiley requirements")
-			end
-		end
-		if t.xflametokens ~= nil then
-			local value = t.xflametokens
-			t.xflametokens = nil
-			if t.autoxflame == true then
-				add(report, "unsupported", "autofarm.xflametokens", "Karta has no X-Flame token threshold setting")
 			end
 		end
 		if t.multiplefields ~= nil then
