@@ -105,6 +105,64 @@ local function v129(options)
 end
 local function pickBoostedField() setField("B","Boosters") end
 local function distanceTo() return 1 end
+-- INSERT FARM WORLD
+workspace.Particles = folder("Particles")
+local function put(root, item)
+	item.Parent = root
+	table.insert(root.list,item)
+	root.ChildAdded:fire(item)
+	return item
+end
+local function take(root,item)
+	table.remove(root.list,table.find(root.list,item))
+	item.Parent = nil
+	root.ChildRemoved:fire(item)
+end
+do
+	local source = workspace.Particles
+	local star = put(source,folder("Guiding Star"))
+	star.Position, star.IsA = point(2,B), function() return true end
+	local stars = tracked.particles("stars")
+	assert(stars[star] and table.isfrozen(stars))
+	local stale = source.ChildAdded.last
+	for name, group in pairs({Bubble="bubbles",AreaRing="marks",Crosshair="precise"}) do
+		local item = put(source,folder(name))
+		assert(tracked.particles(group)[item])
+		take(source,item)
+		assert(not tracked.particles(group)[item])
+	end
+	workspace.Particles = folder("Particles")
+	assert(not next(tracked.particles("stars")) and not next(source.ChildAdded.live))
+	stale(star)
+	assert(not next(tracked.particles("stars")))
+	workspace.Camera = folder("Camera")
+	workspace.Camera.DupedTokens = folder("DupedTokens")
+	local token = put(workspace.Camera.DupedTokens,folder("token"))
+	assert(not next(tracked.dupeViews().tokens))
+	token.FrontDecal = {Texture="icon123"}
+	assert(tracked.dupeViews().tokens[token].time == now)
+	token.FrontDecal.Texture = "rbxassetid://5877939956"
+	assert(tracked.dupeViews().smiley[token] and not tracked.dupeViews().tokens[token])
+	take(workspace.Camera.DupedTokens,token)
+	assert(not next(tracked.dupeViews().smiley))
+	workspace.PlayerFlames = folder("PlayerFlames")
+	local fire = put(workspace.PlayerFlames,folder("fire"))
+	assert(tracked.fireView()[fire] == now)
+	take(workspace.PlayerFlames,fire)
+	assert(not tracked.fireView()[fire])
+	for _, key in ipairs({"clouds","balloons","blooms"}) do
+		workspace.Clouds = folder("Clouds")
+		workspace.Balloons = {FieldBalloons=folder("FieldBalloons"), FindFirstChild=workspace.FindFirstChild}
+		workspace.Happenings = {PoppablePlants=folder("PoppablePlants"), FindFirstChild=workspace.FindFirstChild}
+		local _, slot = tracked.world(key)
+		local obj = put(slot.root,folder("test"))
+		assert(tracked.world(key)[obj])
+		tracked.world(key,false)
+		assert(not next(slot.root.ChildRemoved.live))
+		assert(tracked.world(key)[obj])
+		tracked.world(key,false)
+	end
+end
 -- INSERT FARM OVERRIDES
 for _, case in ipairs({{"None","None","AAAAAA"},{"B","None","ABABAB"},
 	{"None","C","ACACAC"},{"B","C","ABCABC"}}) do

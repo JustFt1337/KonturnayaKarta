@@ -11595,7 +11595,139 @@ end
 		partycogturret = {},
 		partymegamech = {},
 	}
-
+	-- BEGIN FARM WORLD
+	do
+		local slots, empty, closed = {}, table.freeze({}), false
+		local paths = {
+			balloons={"Balloons","FieldBalloons"}, clouds={"Clouds"},
+			blooms={"Happenings","PoppablePlants"}, puffs={"Happenings","Puffshrooms"},
+			particles={"Particles"}, flames={"PlayerFlames"}, dupes={"Camera","DupedTokens"},
+		}
+		local groups = {Bubble="bubbles", AreaRing="marks", Crosshair="precise", ["Guiding Star"]="stars"}
+		local function release(key)
+			local old = slots[key]
+			slots[key] = nil
+			if old then
+				local ok, why = old.feed.destroy()
+				if not ok then warn(key, why) end
+			end
+		end
+		function tracked.closeWorld()
+			closed = true
+			for key in pairs(slots) do release(key) end
+		end
+		local function resolve(key)
+			local root = workspace
+			for _, name in ipairs(paths[key]) do
+				root = root and root:FindFirstChild(name)
+			end
+			return root
+		end
+		function tracked.world(key, enabled)
+			if closed then return empty end
+			local root = enabled ~= false and resolve(key) or nil
+			local slot = slots[key]
+			if slot and slot.root ~= root then release(key) slot = nil end
+			if not root then return empty end
+			if not slot then
+				slot = {root=root, serial=0, order={}, born={}}
+				local function accept(item)
+					if key == "particles" and not groups[item.Name] then return false end
+					if not slot.order[item] then
+						slot.serial += 1
+						slot.order[item], slot.born[item] = slot.serial, os.clock()
+					end
+					return true
+				end
+				slot.feed = state.farmCore.Membership.new(function(emit)
+					local scope = state.farmCore.Registry.new()
+					local function bind(name, signal, fn)
+						local c = signal:Connect(fn)
+						assert(scope.add(name, function() c:Disconnect() end))
+					end
+					local ok, err = pcall(function()
+						bind("add",root.ChildAdded,function(item)
+							if slots[key] ~= slot or item.Parent ~= root then return end
+							if accept(item) then emit(item,true)
+							elseif key == "particles" then tracked.otherParticleAdded(item) end
+						end)
+						bind("remove",root.ChildRemoved,function(item)
+							if slots[key] ~= slot or item.Parent == root then return end
+							if slot.order[item] then
+								slot.order[item], slot.born[item] = nil, nil
+								emit(item,false)
+							elseif key == "particles" then tracked.otherParticleRemoved(item) end
+						end)
+						if root.AncestryChanged then
+							bind("root",root.AncestryChanged,function()
+								if slots[key] == slot and resolve(key) ~= root then release(key) end
+							end)
+						end
+					end)
+					if not ok then scope.close() error(err,0) end
+					return function() scope.close() end
+				end,function()
+					local list = {}
+					for _, item in ipairs(root:GetChildren()) do
+						if item.Parent == root and accept(item) then table.insert(list,item) end
+					end
+					return list
+				end)
+				slots[key] = slot
+				local ok, reason, _, cause = slot.feed.start()
+				if not ok then release(key) error(cause or reason,0) end
+			end
+			local members = slot.feed.snapshot().members
+			return members, slot
+		end
+		local function merged(view, extra)
+			if not extra or not next(extra) then return view end
+			local copy = table.clone(view)
+			for key, value in pairs(extra) do copy[key] = value end
+			return table.freeze(copy)
+		end
+		function tracked.particles(group)
+			local members, slot = tracked.world("particles")
+			if not slot then return empty end
+			if members ~= slot.previous then
+				local views = {marks={},bubbles={},precise={},stars={}}
+				for item in pairs(members) do
+					local name = groups[item.Name]
+					if name then views[name][item] = true end
+				end
+				for _, view in pairs(views) do table.freeze(view) end
+				slot.views, slot.previous = views, members
+			end
+			return merged(slot.views[group],tracked[group])
+		end
+		function tracked.fireView()
+			local members, slot = tracked.world("flames")
+			if not slot then return empty end
+			if members ~= slot.previous then
+				slot.view, slot.previous = table.freeze(table.clone(slot.born)), members
+			end
+			return merged(slot.view,tracked.flames)
+		end
+		local bears = {["1472425802"]=true,["1472580249"]=true,["1472532912"]=true,["2032949183"]=true,["1472491940"]=true,["1489734171"]=true,["1837410537"]=true}
+		function tracked.dupeViews()
+			local members, slot = tracked.world("dupes")
+			local views = {bear={},smiley={},tokens={}}
+			for item in pairs(members) do
+				local decal = item:FindFirstChild("FrontDecal")
+				local id = decal and string.match(decal.Texture,"%d+")
+				if id and item.Parent == slot.root then
+					if bears[id] then views.bear[item] = slot.born[item]
+					elseif id == "5877939956" then views.smiley[item] = slot.born[item]
+					else views.tokens[item] = {decal=decal,time=slot.born[item]} end
+				end
+			end
+			views.bear = merged(views.bear, tracked.dupedbear)
+			views.smiley = merged(views.smiley, tracked.dupedsmiley)
+			views.tokens = merged(views.tokens, tracked.dupedtokens)
+			return views
+		end
+	end
+	-- END FARM WORLD
 	if workspace:FindFirstChild("Collectibles") then
 		local function v69(target)
 			local distance = distanceTo(target)
@@ -12095,7 +12227,7 @@ end
 		TeleportService:Teleport(game.PlaceId, localPlayer)
 	end))
 
-	connections:Add("particles", workspace.Particles.ChildAdded:Connect(function(n)
+	function tracked.otherParticleAdded(n)
 		local L = n.Name
 
 		if L == "WarningDisk" then
@@ -12137,16 +12269,8 @@ end
 			elseif n.Size.X == 10 and cfg.combat.killvicious then
 				tracked.avoid[n] = 8
 			end
-		elseif L == "AreaRing" and cfg.autofarm.farmmarks then
-			tracked.marks[n] = true
-		elseif L == "Bubble" and (cfg.autofarm.farmbubbles or cfg.autofarm.autopopstar or cfg.face.bubbles or cfg.face.gbubbles) then
-			tracked.bubbles[n] = true
-		elseif L == "Crosshair" and not state.precise and (cfg.autofarm.farmprecise or cfg.autofarm.farmprecisemark or cfg.convert.standInPrecise or cfg.rbc.enabled and cfg.rbc.precise) then
-			tracked.precise[n] = true
 		elseif L == "DustBunnyInstance" and cfg.autofarm.farmfuzzbombs then
 			tracked.fuzzbombs[n] = true
-		elseif L == "Guiding Star" and cfg.autofarm.autoguidingstar then
-			tracked.guiding[n] = true
 		elseif L == "Grenade" and (cfg.combat.killcommando or cfg.combat.commandohelp) then
 			tracked.grenades[n] = true
 		elseif L == "Triangle" and cfg.autofarm.farmtriangulate then
@@ -12179,9 +12303,8 @@ end
 		elseif L == "PetalPart" and (cfg.autofarm.farmpetals or cfg.autoquest.blooms) then
 			tracked.petals[n] = true
 		end
-	end))
-
-	connections:Add("particles2", workspace.Particles.ChildRemoved:Connect(function(n)
+	end
+	function tracked.otherParticleRemoved(n)
 		local H = n.Name
 
 		if H == "WarningDisk" then
@@ -12203,16 +12326,8 @@ end
 					tracked.avoid[n] = nil
 				end
 			end
-		elseif H == "AreaRing" then
-			tracked.marks[n] = nil
-		elseif H == "Bubble" then
-			tracked.bubbles[n] = nil
-		elseif H == "Crosshair" and not state.precise then
-			tracked.precise[n] = nil
 		elseif H == "DustBunnyInstance" then
 			tracked.fuzzbombs[n] = nil
-		elseif H == "Guiding Star" then
-			tracked.guiding[n] = nil
 		elseif H == "Grenade" then
 			tracked.grenades[n] = nil
 		elseif H == "Triangle" then
@@ -12228,87 +12343,17 @@ end
 		elseif H == "PetalPart" then
 			tracked.petals[n] = nil
 		end
-	end))
+	end
+	tracked.world("particles")
 
 	watchBalloons = function(enable)
-		if not enable or connections:Get("balloons") then
-			if not enable and not cfg.autofarm.farmballoons2 and not cfg.face.balloons and not cfg.face.gballoons then
-				connections:Cancel("balloons")
-				connections:Cancel("balloons2")
-			end
-		else
-			local FieldBalloons = workspace.Balloons:FindFirstChild("FieldBalloons")
-			if not FieldBalloons then
-				return
-			end
-
-			connections:Add("balloons", FieldBalloons.ChildAdded:Connect(function(child)
-				tracked.balloons[child] = true
-			end))
-
-			connections:Add("balloons2", FieldBalloons.ChildRemoved:Connect(function(child)
-				tracked.balloons[child] = nil
-			end))
-
-			for _, child in ipairs(FieldBalloons:GetChildren()) do
-				tracked.balloons[child] = true
-			end
-		end
+		tracked.world("balloons", enable or cfg.autofarm.farmballoons2 or cfg.face.balloons or cfg.face.gballoons or false)
 	end
-
 	watchClouds = function(enable)
-		if not enable or connections:Get("clouds") then
-			if not enable and not cfg.combat.killwindy and not cfg.autofarm.farmclouds then
-				connections:Cancel("clouds")
-				connections:Cancel("clouds2")
-			end
-		else
-			connections:Add("clouds", workspace.Clouds.ChildAdded:Connect(function(child)
-				tracked.clouds[child] = true
-			end))
-
-			connections:Add("clouds2", workspace.Clouds.ChildRemoved:Connect(function(child)
-				tracked.clouds[child] = nil
-			end))
-
-			for _, child in ipairs(workspace.Clouds:GetChildren()) do
-				tracked.clouds[child] = true
-			end
-		end
+		tracked.world("clouds", enable or cfg.combat.killwindy or cfg.autofarm.farmclouds or false)
 	end
-
 	watchDupedTokens = function(enable)
-		if not enable or connections:Get("dupedtokens") then
-			if not enable and not cfg.autoquest.dupedtokens and not cfg.autofarm.farmdupedtokens then
-				connections:Cancel("dupedtokens")
-				connections:Cancel("dupedtokens2")
-			end
-		else
-			local DupedTokens = workspace.Camera:FindFirstChild("DupedTokens")
-			if not DupedTokens then
-				return
-			end
-
-			connections:Add("dupedtokens", DupedTokens.ChildAdded:Connect(function(child)
-				local FrontDecal = child:FindFirstChild("FrontDecal")
-
-				if not FrontDecal or not (FrontDecal.Texture == "rbxassetid://1472425802" or FrontDecal.Texture == "rbxassetid://1472580249" or FrontDecal.Texture == "rbxassetid://1472532912" or FrontDecal.Texture == "rbxassetid://2032949183" or FrontDecal.Texture == "rbxassetid://1472491940" or FrontDecal.Texture == "rbxassetid://1489734171" or FrontDecal.Texture == "rbxassetid://1837410537") then
-					if not FrontDecal or FrontDecal.Texture ~= "http://www.roblox.com/asset/?id=5877939956" then
-						tracked.dupedtokens[child] = { decal = FrontDecal, time = os.clock() }
-					else
-						tracked.dupedsmiley[child] = os.clock()
-					end
-				else
-					tracked.dupedbear[child] = os.clock()
-				end
-			end))
-
-			connections:Add("dupedtokens2", DupedTokens.ChildRemoved:Connect(function(child)
-				tracked.dupedbear[child] = nil
-				tracked.dupedsmiley[child] = nil
-				tracked.dupedtokens[child] = nil
-			end))
-		end
+		tracked.world("dupes", enable or cfg.autoquest.dupedtokens or cfg.autofarm.farmdupedtokens or false)
 	end
 
 	watchStations = function(enable)
@@ -12520,20 +12565,7 @@ end
 	end
 
 	watchFlames = function(enable)
-		if not enable or connections:Get("flames") then
-			if not enable and not cfg.face.fires and not cfg.autofarm.farmfires and not cfg.autofarm.autoscorchingstar then
-				connections:Cancel("flames")
-				connections:Cancel("flames2")
-			end
-		else
-			connections:Add("flames", workspace.PlayerFlames.ChildAdded:Connect(function(child)
-				tracked.flames[child] = os.clock()
-			end))
-
-			connections:Add("flames2", workspace.PlayerFlames.ChildRemoved:Connect(function(child)
-				tracked.flames[child] = nil
-			end))
-		end
+		tracked.world("flames", enable or cfg.face.fires or cfg.autofarm.farmfires or cfg.autofarm.autoscorchingstar or false)
 	end
 
 	watchFlowers = function(enable)
@@ -12567,20 +12599,7 @@ end
 	end
 
 	watchBlooms = function(enable)
-		if not enable or connections:Get("blooms") then
-			if not enable and not cfg.autofarm.farmblooms and not cfg.face.blooms then
-				connections:Cancel("blooms")
-				connections:Cancel("blooms2")
-			end
-		else
-			connections:Add("blooms", workspace.Happenings.PoppablePlants.ChildAdded:Connect(function(child)
-				tracked.blooms[child] = true
-			end))
-
-			connections:Add("blooms2", workspace.Happenings.PoppablePlants.ChildRemoved:Connect(function(child)
-				tracked.blooms[child] = nil
-			end))
-		end
+		tracked.world("blooms", enable or cfg.autofarm.farmblooms or cfg.face.blooms or false)
 	end
 
 	watchNpcBees = function(enable)
@@ -51377,7 +51396,7 @@ do
 						local items = {}
 
 						if cfg.autofarm.farmballoons2 then
-							for k in pairs(tracked.balloons) do
+							for k in pairs(tracked.world("balloons")) do
 								local BalloonBody = k:FindFirstChild("BalloonBody")
 								local PlayerName = k:FindFirstChild("PlayerName")
 
@@ -51387,7 +51406,7 @@ do
 											if getFieldAt(BalloonBody.Position) == currentField then
 												local group = {}
 
-												for k2 in pairs(tracked.balloons) do
+												for k2 in pairs(tracked.world("balloons")) do
 													local BalloonBody2 = k2:FindFirstChild("BalloonBody")
 													local PlayerName2 = k2:FindFirstChild("PlayerName")
 
@@ -51457,7 +51476,7 @@ do
 						elseif not cfg.autofarm.farmmarks then
 							quest.items = nil
 						else
-							for k, mark in pairs(tracked.marks) do
+							for k, mark in pairs(tracked.particles("marks")) do
 								if type(k) == "number" then
 									k = mark
 								end
@@ -51465,7 +51484,7 @@ do
 								if getFieldAt(k.Position) == currentField then
 									local group = {}
 
-									for k2, mark2 in pairs(tracked.marks) do
+									for k2, mark2 in pairs(tracked.particles("marks")) do
 										if type(k2) == "number" then
 											k2 = mark2
 										end
@@ -51726,7 +51745,7 @@ do
 							scale = buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0
 
 							if scale < 0.25 then
-								for k in pairs(tracked.clouds) do
+								for k in pairs(tracked.world("clouds")) do
 									if not ((not opts.ignorefield or getFieldAt(k.Plane.Position)) and not (not opts.ignorefield and getFieldAt(k.Plane.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Plane.Position, opts.avoid))) then
 										cloudDistance = distanceTo(k.Plane.Position, true)
 
@@ -51759,7 +51778,7 @@ do
 						end
 
 						if not (not autofarm.farmbubbles and (not autofarm.autopopstar or not buffs["Pop Star Aura"] and not buffs["Tidal Surge"])) then
-							for k, bubble in pairs(tracked.bubbles) do
+							for k, bubble in pairs(tracked.particles("bubbles")) do
 								if type(k) == "number" then
 									k = bubble
 								end
@@ -51797,7 +51816,7 @@ do
 								flameClusters = {}
 								bestCluster = nil
 
-								for k, flame in pairs(tracked.flames) do
+								for k, flame in pairs(tracked.fireView()) do
 									flameIsObject = type(flame) ~= "number"
 
 									if flameIsObject then
@@ -51818,9 +51837,6 @@ do
 										if not joinedCluster then
 											table.insert(flameClusters, { k })
 										end
-									else
-										tracked.flames[k] = nil
-										tracked.flames[k.Position] = nil
 									end
 								end
 
@@ -51838,7 +51854,7 @@ do
 									flameClusters = {}
 									bestCluster = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -51859,9 +51875,6 @@ do
 											if not joinedCluster then
 												table.insert(flameClusters, { k })
 											end
-										else
-											tracked.flames[k] = nil
-											tracked.flames[k.Position] = nil
 										end
 									end
 
@@ -51881,7 +51894,7 @@ do
 										flameClusters = {}
 										bestCluster = nil
 
-										for k, flame in pairs(tracked.flames) do
+										for k, flame in pairs(tracked.fireView()) do
 											flameIsObject = type(flame) ~= "number"
 
 											if flameIsObject then
@@ -51902,9 +51915,6 @@ do
 												if not joinedCluster then
 													table.insert(flameClusters, { k })
 												end
-											else
-												tracked.flames[k] = nil
-												tracked.flames[k.Position] = nil
 											end
 										end
 
@@ -51925,7 +51935,7 @@ do
 								flameClusters = {}
 								bestCluster = nil
 
-								for k, flame in pairs(tracked.flames) do
+								for k, flame in pairs(tracked.fireView()) do
 									flameIsObject = type(flame) ~= "number"
 
 									if flameIsObject then
@@ -51946,9 +51956,6 @@ do
 										if not joinedCluster then
 											table.insert(flameClusters, { k })
 										end
-									else
-										tracked.flames[k] = nil
-										tracked.flames[k.Position] = nil
 									end
 								end
 
@@ -51968,7 +51975,7 @@ do
 									flameClusters = {}
 									bestCluster = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -51989,9 +51996,6 @@ do
 											if not joinedCluster then
 												table.insert(flameClusters, { k })
 											end
-										else
-											tracked.flames[k] = nil
-											tracked.flames[k.Position] = nil
 										end
 									end
 
@@ -52115,7 +52119,7 @@ do
 								scale = buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0
 
 								if scale < 0.25 then
-									for k in pairs(tracked.clouds) do
+									for k in pairs(tracked.world("clouds")) do
 										if not ((not opts.ignorefield or getFieldAt(k.Plane.Position)) and not (not opts.ignorefield and getFieldAt(k.Plane.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Plane.Position, opts.avoid))) then
 											cloudDistance = distanceTo(k.Plane.Position, true)
 
@@ -52148,7 +52152,7 @@ do
 							end
 
 							if not (not autofarm.farmbubbles and (not autofarm.autopopstar or not buffs["Pop Star Aura"] and not buffs["Tidal Surge"])) then
-								for k, bubble in pairs(tracked.bubbles) do
+								for k, bubble in pairs(tracked.particles("bubbles")) do
 									if type(k) == "number" then
 										k = bubble
 									end
@@ -52186,7 +52190,7 @@ do
 									flameClusters = {}
 									bestCluster = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -52207,9 +52211,6 @@ do
 											if not joinedCluster then
 												table.insert(flameClusters, { k })
 											end
-										else
-											tracked.flames[k] = nil
-											tracked.flames[k.Position] = nil
 										end
 									end
 
@@ -52227,7 +52228,7 @@ do
 										flameClusters = {}
 										bestCluster = nil
 
-										for k, flame in pairs(tracked.flames) do
+										for k, flame in pairs(tracked.fireView()) do
 											flameIsObject = type(flame) ~= "number"
 
 											if flameIsObject then
@@ -52248,9 +52249,6 @@ do
 												if not joinedCluster then
 													table.insert(flameClusters, { k })
 												end
-											else
-												tracked.flames[k] = nil
-												tracked.flames[k.Position] = nil
 											end
 										end
 
@@ -52270,7 +52268,7 @@ do
 											flameClusters = {}
 											bestCluster = nil
 
-											for k, flame in pairs(tracked.flames) do
+											for k, flame in pairs(tracked.fireView()) do
 												flameIsObject = type(flame) ~= "number"
 
 												if flameIsObject then
@@ -52291,9 +52289,6 @@ do
 													if not joinedCluster then
 														table.insert(flameClusters, { k })
 													end
-												else
-													tracked.flames[k] = nil
-													tracked.flames[k.Position] = nil
 												end
 											end
 
@@ -52314,7 +52309,7 @@ do
 									flameClusters = {}
 									bestCluster = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -52335,9 +52330,6 @@ do
 											if not joinedCluster then
 												table.insert(flameClusters, { k })
 											end
-										else
-											tracked.flames[k] = nil
-											tracked.flames[k.Position] = nil
 										end
 									end
 
@@ -52357,7 +52349,7 @@ do
 										flameClusters = {}
 										bestCluster = nil
 
-										for k, flame in pairs(tracked.flames) do
+										for k, flame in pairs(tracked.fireView()) do
 											flameIsObject = type(flame) ~= "number"
 
 											if flameIsObject then
@@ -52378,9 +52370,6 @@ do
 												if not joinedCluster then
 													table.insert(flameClusters, { k })
 												end
-											else
-												tracked.flames[k] = nil
-												tracked.flames[k.Position] = nil
 											end
 										end
 
@@ -52527,7 +52516,7 @@ do
 							scale = buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0
 
 							if scale < 0.25 then
-								for k in pairs(tracked.clouds) do
+								for k in pairs(tracked.world("clouds")) do
 									if not ((not opts.ignorefield or getFieldAt(k.Plane.Position)) and not (not opts.ignorefield and getFieldAt(k.Plane.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Plane.Position, opts.avoid))) then
 										cloudDistance = distanceTo(k.Plane.Position, true)
 
@@ -52560,7 +52549,7 @@ do
 						end
 
 						if not (not autofarm.farmbubbles and (not autofarm.autopopstar or not buffs["Pop Star Aura"] and not buffs["Tidal Surge"])) then
-							for k, bubble in pairs(tracked.bubbles) do
+							for k, bubble in pairs(tracked.particles("bubbles")) do
 								if type(k) == "number" then
 									k = bubble
 								end
@@ -52598,7 +52587,7 @@ do
 								flameClusters = {}
 								bestCluster = nil
 
-								for k, flame in pairs(tracked.flames) do
+								for k, flame in pairs(tracked.fireView()) do
 									flameIsObject = type(flame) ~= "number"
 
 									if flameIsObject then
@@ -52619,9 +52608,6 @@ do
 										if not joinedCluster then
 											table.insert(flameClusters, { k })
 										end
-									else
-										tracked.flames[k] = nil
-										tracked.flames[k.Position] = nil
 									end
 								end
 
@@ -52639,7 +52625,7 @@ do
 									flameClusters = {}
 									bestCluster = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -52660,9 +52646,6 @@ do
 											if not joinedCluster then
 												table.insert(flameClusters, { k })
 											end
-										else
-											tracked.flames[k] = nil
-											tracked.flames[k.Position] = nil
 										end
 									end
 
@@ -52682,7 +52665,7 @@ do
 										flameClusters = {}
 										bestCluster = nil
 
-										for k, flame in pairs(tracked.flames) do
+										for k, flame in pairs(tracked.fireView()) do
 											flameIsObject = type(flame) ~= "number"
 
 											if flameIsObject then
@@ -52703,9 +52686,6 @@ do
 												if not joinedCluster then
 													table.insert(flameClusters, { k })
 												end
-											else
-												tracked.flames[k] = nil
-												tracked.flames[k.Position] = nil
 											end
 										end
 
@@ -52726,7 +52706,7 @@ do
 								flameClusters = {}
 								bestCluster = nil
 
-								for k, flame in pairs(tracked.flames) do
+								for k, flame in pairs(tracked.fireView()) do
 									flameIsObject = type(flame) ~= "number"
 
 									if flameIsObject then
@@ -52747,9 +52727,6 @@ do
 										if not joinedCluster then
 											table.insert(flameClusters, { k })
 										end
-									else
-										tracked.flames[k] = nil
-										tracked.flames[k.Position] = nil
 									end
 								end
 
@@ -52769,7 +52746,7 @@ do
 									flameClusters = {}
 									bestCluster = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -52790,9 +52767,6 @@ do
 											if not joinedCluster then
 												table.insert(flameClusters, { k })
 											end
-										else
-											tracked.flames[k] = nil
-											tracked.flames[k.Position] = nil
 										end
 									end
 
@@ -52876,7 +52850,7 @@ do
 					end
 
 					if not state.precise then
-						for k in pairs(tracked.precise) do
+						for k in pairs(tracked.particles("precise")) do
 							preciseCount += 1
 							name = k.BrickColor.Name
 
@@ -52993,7 +52967,7 @@ do
 				end
 
 				if not (not autofarm.farmdupedtokens and not opts.dupedtokensquest) then
-					for k, smileyEntry in pairs(tracked.dupedsmiley) do
+					for k, smileyEntry in pairs(tracked.dupeViews().smiley) do
 								if not tokenPriority.autofarm["5877939956"] then
 									continue
 								end
@@ -53011,7 +52985,7 @@ do
 					end
 
 					if not buffs.Bear then
-						for k, bearEntry in pairs(tracked.dupedbear) do
+						for k, bearEntry in pairs(tracked.dupeViews().bear) do
 							if type(k) == "number" then
 								k = bearEntry
 							end
@@ -53051,7 +53025,7 @@ do
 				end
 
 				if not (not autofarm.farmdupedtokens and not opts.dupedtokensquest) then
-					for k, dupedtoken in pairs(tracked.dupedtokens) do
+					for k, dupedtoken in pairs(tracked.dupeViews().tokens) do
 						if type(k) == "number" then
 							k = dupedtoken
 						end
@@ -53181,7 +53155,7 @@ do
 							scale = buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0
 
 							if scale < 0.25 then
-								for k in pairs(tracked.clouds) do
+								for k in pairs(tracked.world("clouds")) do
 									if not ((not opts.ignorefield or getFieldAt(k.Plane.Position)) and not (not opts.ignorefield and getFieldAt(k.Plane.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Plane.Position, opts.avoid))) then
 										cloudDistance = distanceTo(k.Plane.Position, true)
 
@@ -53214,7 +53188,7 @@ do
 						end
 
 						if not (not autofarm.farmbubbles and (not autofarm.autopopstar or not buffs["Pop Star Aura"] and not buffs["Tidal Surge"])) then
-							for k, bubble in pairs(tracked.bubbles) do
+							for k, bubble in pairs(tracked.particles("bubbles")) do
 								if type(k) == "number" then
 									k = bubble
 								end
@@ -53252,7 +53226,7 @@ do
 								flameClusters = {}
 								bestCluster = nil
 
-								for k, flame in pairs(tracked.flames) do
+								for k, flame in pairs(tracked.fireView()) do
 									flameIsObject = type(flame) ~= "number"
 
 									if flameIsObject then
@@ -53273,9 +53247,6 @@ do
 										if not joinedCluster then
 											table.insert(flameClusters, { k })
 										end
-									else
-										tracked.flames[k] = nil
-										tracked.flames[k.Position] = nil
 									end
 								end
 
@@ -53293,7 +53264,7 @@ do
 									flameClusters = {}
 									bestCluster = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -53314,9 +53285,6 @@ do
 											if not joinedCluster then
 												table.insert(flameClusters, { k })
 											end
-										else
-											tracked.flames[k] = nil
-											tracked.flames[k.Position] = nil
 										end
 									end
 
@@ -53336,7 +53304,7 @@ do
 										flameClusters = {}
 										bestCluster = nil
 
-										for k, flame in pairs(tracked.flames) do
+										for k, flame in pairs(tracked.fireView()) do
 											flameIsObject = type(flame) ~= "number"
 
 											if flameIsObject then
@@ -53357,9 +53325,6 @@ do
 												if not joinedCluster then
 													table.insert(flameClusters, { k })
 												end
-											else
-												tracked.flames[k] = nil
-												tracked.flames[k.Position] = nil
 											end
 										end
 
@@ -53380,7 +53345,7 @@ do
 								flameClusters = {}
 								bestCluster = nil
 
-								for k, flame in pairs(tracked.flames) do
+								for k, flame in pairs(tracked.fireView()) do
 									flameIsObject = type(flame) ~= "number"
 
 									if flameIsObject then
@@ -53401,9 +53366,6 @@ do
 										if not joinedCluster then
 											table.insert(flameClusters, { k })
 										end
-									else
-										tracked.flames[k] = nil
-										tracked.flames[k.Position] = nil
 									end
 								end
 
@@ -53423,7 +53385,7 @@ do
 									flameClusters = {}
 									bestCluster = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -53444,9 +53406,6 @@ do
 											if not joinedCluster then
 												table.insert(flameClusters, { k })
 											end
-										else
-											tracked.flames[k] = nil
-											tracked.flames[k.Position] = nil
 										end
 									end
 
@@ -53497,7 +53456,7 @@ do
 
 				bestBloom = nil
 
-				for k in pairs(tracked.blooms) do
+				for k in pairs(tracked.world("blooms")) do
 					Stem = k:FindFirstChild("Stem")
 
 					if not (not Stem or (not opts.ignorefield or getFieldAt(Stem.Position)) and not (not opts.ignorefield and getFieldAt(Stem.Position) == currentField) or not (not opts.avoid or not isPathClear(Stem.Position, opts.avoid))) then
@@ -53578,7 +53537,7 @@ do
 							scale = buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0
 
 							if scale < 0.25 then
-								for k in pairs(tracked.clouds) do
+								for k in pairs(tracked.world("clouds")) do
 									if not ((not opts.ignorefield or getFieldAt(k.Plane.Position)) and not (not opts.ignorefield and getFieldAt(k.Plane.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Plane.Position, opts.avoid))) then
 										cloudDistance = distanceTo(k.Plane.Position, true)
 
@@ -53611,7 +53570,7 @@ do
 						end
 
 						if not (not autofarm.farmbubbles and (not autofarm.autopopstar or not buffs["Pop Star Aura"] and not buffs["Tidal Surge"])) then
-							for k, bubble in pairs(tracked.bubbles) do
+							for k, bubble in pairs(tracked.particles("bubbles")) do
 								if type(k) == "number" then
 									k = bubble
 								end
@@ -53649,7 +53608,7 @@ do
 								flameClusters = {}
 								bestCluster = nil
 
-								for k, flame in pairs(tracked.flames) do
+								for k, flame in pairs(tracked.fireView()) do
 									flameIsObject = type(flame) ~= "number"
 
 									if flameIsObject then
@@ -53670,9 +53629,6 @@ do
 										if not joinedCluster then
 											table.insert(flameClusters, { k })
 										end
-									else
-										tracked.flames[k] = nil
-										tracked.flames[k.Position] = nil
 									end
 								end
 
@@ -53690,7 +53646,7 @@ do
 									flameClusters = {}
 									bestCluster = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -53711,9 +53667,6 @@ do
 											if not joinedCluster then
 												table.insert(flameClusters, { k })
 											end
-										else
-											tracked.flames[k] = nil
-											tracked.flames[k.Position] = nil
 										end
 									end
 
@@ -53733,7 +53686,7 @@ do
 										flameClusters = {}
 										bestCluster = nil
 
-										for k, flame in pairs(tracked.flames) do
+										for k, flame in pairs(tracked.fireView()) do
 											flameIsObject = type(flame) ~= "number"
 
 											if flameIsObject then
@@ -53754,9 +53707,6 @@ do
 												if not joinedCluster then
 													table.insert(flameClusters, { k })
 												end
-											else
-												tracked.flames[k] = nil
-												tracked.flames[k.Position] = nil
 											end
 										end
 
@@ -53777,7 +53727,7 @@ do
 								flameClusters = {}
 								bestCluster = nil
 
-								for k, flame in pairs(tracked.flames) do
+								for k, flame in pairs(tracked.fireView()) do
 									flameIsObject = type(flame) ~= "number"
 
 									if flameIsObject then
@@ -53798,9 +53748,6 @@ do
 										if not joinedCluster then
 											table.insert(flameClusters, { k })
 										end
-									else
-										tracked.flames[k] = nil
-										tracked.flames[k.Position] = nil
 									end
 								end
 
@@ -53820,7 +53767,7 @@ do
 									flameClusters = {}
 									bestCluster = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -53841,9 +53788,6 @@ do
 											if not joinedCluster then
 												table.insert(flameClusters, { k })
 											end
-										else
-											tracked.flames[k] = nil
-											tracked.flames[k.Position] = nil
 										end
 									end
 
@@ -53963,7 +53907,7 @@ do
 						scale = buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0
 
 						if scale < 0.25 then
-							for k in pairs(tracked.clouds) do
+							for k in pairs(tracked.world("clouds")) do
 								if not ((not opts.ignorefield or getFieldAt(k.Plane.Position)) and not (not opts.ignorefield and getFieldAt(k.Plane.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Plane.Position, opts.avoid))) then
 									cloudDistance = distanceTo(k.Plane.Position, true)
 
@@ -53996,7 +53940,7 @@ do
 					end
 
 					if not (not autofarm.farmbubbles and (not autofarm.autopopstar or not buffs["Pop Star Aura"] and not buffs["Tidal Surge"])) then
-						for k, bubble in pairs(tracked.bubbles) do
+						for k, bubble in pairs(tracked.particles("bubbles")) do
 							if type(k) == "number" then
 								k = bubble
 							end
@@ -54034,7 +53978,7 @@ do
 							flameClusters = {}
 							bestCluster = nil
 
-							for k, flame in pairs(tracked.flames) do
+							for k, flame in pairs(tracked.fireView()) do
 								flameIsObject = type(flame) ~= "number"
 
 								if flameIsObject then
@@ -54055,9 +53999,6 @@ do
 									if not joinedCluster then
 										table.insert(flameClusters, { k })
 									end
-								else
-									tracked.flames[k] = nil
-									tracked.flames[k.Position] = nil
 								end
 							end
 
@@ -54075,7 +54016,7 @@ do
 								flameClusters = {}
 								bestCluster = nil
 
-								for k, flame in pairs(tracked.flames) do
+								for k, flame in pairs(tracked.fireView()) do
 									flameIsObject = type(flame) ~= "number"
 
 									if flameIsObject then
@@ -54096,9 +54037,6 @@ do
 										if not joinedCluster then
 											table.insert(flameClusters, { k })
 										end
-									else
-										tracked.flames[k] = nil
-										tracked.flames[k.Position] = nil
 									end
 								end
 
@@ -54118,7 +54056,7 @@ do
 									flameClusters = {}
 									bestCluster = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -54139,9 +54077,6 @@ do
 											if not joinedCluster then
 												table.insert(flameClusters, { k })
 											end
-										else
-											tracked.flames[k] = nil
-											tracked.flames[k.Position] = nil
 										end
 									end
 
@@ -54162,7 +54097,7 @@ do
 							flameClusters = {}
 							bestCluster = nil
 
-							for k, flame in pairs(tracked.flames) do
+							for k, flame in pairs(tracked.fireView()) do
 								flameIsObject = type(flame) ~= "number"
 
 								if flameIsObject then
@@ -54183,9 +54118,6 @@ do
 									if not joinedCluster then
 										table.insert(flameClusters, { k })
 									end
-								else
-									tracked.flames[k] = nil
-									tracked.flames[k.Position] = nil
 								end
 							end
 
@@ -54205,7 +54137,7 @@ do
 								flameClusters = {}
 								bestCluster = nil
 
-								for k, flame in pairs(tracked.flames) do
+								for k, flame in pairs(tracked.fireView()) do
 									flameIsObject = type(flame) ~= "number"
 
 									if flameIsObject then
@@ -54226,9 +54158,6 @@ do
 										if not joinedCluster then
 											table.insert(flameClusters, { k })
 										end
-									else
-										tracked.flames[k] = nil
-										tracked.flames[k.Position] = nil
 									end
 								end
 
@@ -54301,7 +54230,7 @@ do
 							end
 
 							if not state.precise then
-								for k in pairs(tracked.precise) do
+								for k in pairs(tracked.particles("precise")) do
 									preciseCount += 1
 									name = k.BrickColor.Name
 
@@ -54418,7 +54347,7 @@ do
 						end
 
 						if not (not autofarm.farmdupedtokens and not opts.dupedtokensquest) then
-							for k, smileyEntry in pairs(tracked.dupedsmiley) do
+							for k, smileyEntry in pairs(tracked.dupeViews().smiley) do
 								if not tokenPriority.autofarm["5877939956"] then
 									continue
 								end
@@ -54436,7 +54365,7 @@ do
 							end
 
 							if not buffs.Bear then
-								for k, bearEntry in pairs(tracked.dupedbear) do
+								for k, bearEntry in pairs(tracked.dupeViews().bear) do
 									if type(k) == "number" then
 										k = bearEntry
 									end
@@ -54476,7 +54405,7 @@ do
 						end
 
 						if not (not autofarm.farmdupedtokens and not opts.dupedtokensquest) then
-							for k, dupedtoken in pairs(tracked.dupedtokens) do
+							for k, dupedtoken in pairs(tracked.dupeViews().tokens) do
 								if type(k) == "number" then
 									k = dupedtoken
 								end
@@ -54606,7 +54535,7 @@ do
 									scale = buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0
 
 									if scale < 0.25 then
-										for k in pairs(tracked.clouds) do
+										for k in pairs(tracked.world("clouds")) do
 											if not ((not opts.ignorefield or getFieldAt(k.Plane.Position)) and not (not opts.ignorefield and getFieldAt(k.Plane.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Plane.Position, opts.avoid))) then
 												cloudDistance = distanceTo(k.Plane.Position, true)
 
@@ -54639,7 +54568,7 @@ do
 								end
 
 								if not (not autofarm.farmbubbles and (not autofarm.autopopstar or not buffs["Pop Star Aura"] and not buffs["Tidal Surge"])) then
-									for k, bubble in pairs(tracked.bubbles) do
+									for k, bubble in pairs(tracked.particles("bubbles")) do
 										if type(k) == "number" then
 											k = bubble
 										end
@@ -54677,7 +54606,7 @@ do
 										flameClusters = {}
 										bestCluster = nil
 
-										for k, flame in pairs(tracked.flames) do
+										for k, flame in pairs(tracked.fireView()) do
 											flameIsObject = type(flame) ~= "number"
 
 											if flameIsObject then
@@ -54698,9 +54627,6 @@ do
 												if not joinedCluster then
 													table.insert(flameClusters, { k })
 												end
-											else
-												tracked.flames[k] = nil
-												tracked.flames[k.Position] = nil
 											end
 										end
 
@@ -54718,7 +54644,7 @@ do
 											flameClusters = {}
 											bestCluster = nil
 
-											for k, flame in pairs(tracked.flames) do
+											for k, flame in pairs(tracked.fireView()) do
 												flameIsObject = type(flame) ~= "number"
 
 												if flameIsObject then
@@ -54739,9 +54665,6 @@ do
 													if not joinedCluster then
 														table.insert(flameClusters, { k })
 													end
-												else
-													tracked.flames[k] = nil
-													tracked.flames[k.Position] = nil
 												end
 											end
 
@@ -54761,7 +54684,7 @@ do
 												flameClusters = {}
 												bestCluster = nil
 
-												for k, flame in pairs(tracked.flames) do
+												for k, flame in pairs(tracked.fireView()) do
 													flameIsObject = type(flame) ~= "number"
 
 													if flameIsObject then
@@ -54782,9 +54705,6 @@ do
 														if not joinedCluster then
 															table.insert(flameClusters, { k })
 														end
-													else
-														tracked.flames[k] = nil
-														tracked.flames[k.Position] = nil
 													end
 												end
 
@@ -54805,7 +54725,7 @@ do
 										flameClusters = {}
 										bestCluster = nil
 
-										for k, flame in pairs(tracked.flames) do
+										for k, flame in pairs(tracked.fireView()) do
 											flameIsObject = type(flame) ~= "number"
 
 											if flameIsObject then
@@ -54826,9 +54746,6 @@ do
 												if not joinedCluster then
 													table.insert(flameClusters, { k })
 												end
-											else
-												tracked.flames[k] = nil
-												tracked.flames[k.Position] = nil
 											end
 										end
 
@@ -54848,7 +54765,7 @@ do
 											flameClusters = {}
 											bestCluster = nil
 
-											for k, flame in pairs(tracked.flames) do
+											for k, flame in pairs(tracked.fireView()) do
 												flameIsObject = type(flame) ~= "number"
 
 												if flameIsObject then
@@ -54869,9 +54786,6 @@ do
 													if not joinedCluster then
 														table.insert(flameClusters, { k })
 													end
-												else
-													tracked.flames[k] = nil
-													tracked.flames[k.Position] = nil
 												end
 											end
 
@@ -54922,7 +54836,7 @@ do
 
 						bestBloom = nil
 
-						for k in pairs(tracked.blooms) do
+						for k in pairs(tracked.world("blooms")) do
 							Stem = k:FindFirstChild("Stem")
 
 							if not (not Stem or (not opts.ignorefield or getFieldAt(Stem.Position)) and not (not opts.ignorefield and getFieldAt(Stem.Position) == currentField) or not (not opts.avoid or not isPathClear(Stem.Position, opts.avoid))) then
@@ -55003,7 +54917,7 @@ do
 									scale = buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0
 
 									if scale < 0.25 then
-										for k in pairs(tracked.clouds) do
+										for k in pairs(tracked.world("clouds")) do
 											if not ((not opts.ignorefield or getFieldAt(k.Plane.Position)) and not (not opts.ignorefield and getFieldAt(k.Plane.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Plane.Position, opts.avoid))) then
 												cloudDistance = distanceTo(k.Plane.Position, true)
 
@@ -55036,7 +54950,7 @@ do
 								end
 
 								if not (not autofarm.farmbubbles and (not autofarm.autopopstar or not buffs["Pop Star Aura"] and not buffs["Tidal Surge"])) then
-									for k, bubble in pairs(tracked.bubbles) do
+									for k, bubble in pairs(tracked.particles("bubbles")) do
 										if type(k) == "number" then
 											k = bubble
 										end
@@ -55074,7 +54988,7 @@ do
 										flameClusters = {}
 										bestCluster = nil
 
-										for k, flame in pairs(tracked.flames) do
+										for k, flame in pairs(tracked.fireView()) do
 											flameIsObject = type(flame) ~= "number"
 
 											if flameIsObject then
@@ -55095,9 +55009,6 @@ do
 												if not joinedCluster then
 													table.insert(flameClusters, { k })
 												end
-											else
-												tracked.flames[k] = nil
-												tracked.flames[k.Position] = nil
 											end
 										end
 
@@ -55115,7 +55026,7 @@ do
 											flameClusters = {}
 											bestCluster = nil
 
-											for k, flame in pairs(tracked.flames) do
+											for k, flame in pairs(tracked.fireView()) do
 												flameIsObject = type(flame) ~= "number"
 
 												if flameIsObject then
@@ -55136,9 +55047,6 @@ do
 													if not joinedCluster then
 														table.insert(flameClusters, { k })
 													end
-												else
-													tracked.flames[k] = nil
-													tracked.flames[k.Position] = nil
 												end
 											end
 
@@ -55158,7 +55066,7 @@ do
 												flameClusters = {}
 												bestCluster = nil
 
-												for k, flame in pairs(tracked.flames) do
+												for k, flame in pairs(tracked.fireView()) do
 													flameIsObject = type(flame) ~= "number"
 
 													if flameIsObject then
@@ -55179,9 +55087,6 @@ do
 														if not joinedCluster then
 															table.insert(flameClusters, { k })
 														end
-													else
-														tracked.flames[k] = nil
-														tracked.flames[k.Position] = nil
 													end
 												end
 
@@ -55202,7 +55107,7 @@ do
 										flameClusters = {}
 										bestCluster = nil
 
-										for k, flame in pairs(tracked.flames) do
+										for k, flame in pairs(tracked.fireView()) do
 											flameIsObject = type(flame) ~= "number"
 
 											if flameIsObject then
@@ -55223,9 +55128,6 @@ do
 												if not joinedCluster then
 													table.insert(flameClusters, { k })
 												end
-											else
-												tracked.flames[k] = nil
-												tracked.flames[k.Position] = nil
 											end
 										end
 
@@ -55245,7 +55147,7 @@ do
 											flameClusters = {}
 											bestCluster = nil
 
-											for k, flame in pairs(tracked.flames) do
+											for k, flame in pairs(tracked.fireView()) do
 												flameIsObject = type(flame) ~= "number"
 
 												if flameIsObject then
@@ -55266,9 +55168,6 @@ do
 													if not joinedCluster then
 														table.insert(flameClusters, { k })
 													end
-												else
-													tracked.flames[k] = nil
-													tracked.flames[k.Position] = nil
 												end
 											end
 
@@ -55388,7 +55287,7 @@ do
 								scale = buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0
 
 								if scale < 0.25 then
-									for k in pairs(tracked.clouds) do
+									for k in pairs(tracked.world("clouds")) do
 										if not ((not opts.ignorefield or getFieldAt(k.Plane.Position)) and not (not opts.ignorefield and getFieldAt(k.Plane.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Plane.Position, opts.avoid))) then
 											cloudDistance = distanceTo(k.Plane.Position, true)
 
@@ -55421,7 +55320,7 @@ do
 							end
 
 							if not (not autofarm.farmbubbles and (not autofarm.autopopstar or not buffs["Pop Star Aura"] and not buffs["Tidal Surge"])) then
-								for k, bubble in pairs(tracked.bubbles) do
+								for k, bubble in pairs(tracked.particles("bubbles")) do
 									if type(k) == "number" then
 										k = bubble
 									end
@@ -55459,7 +55358,7 @@ do
 									flameClusters = {}
 									bestCluster = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -55480,9 +55379,6 @@ do
 											if not joinedCluster then
 												table.insert(flameClusters, { k })
 											end
-										else
-											tracked.flames[k] = nil
-											tracked.flames[k.Position] = nil
 										end
 									end
 
@@ -55500,7 +55396,7 @@ do
 										flameClusters = {}
 										bestCluster = nil
 
-										for k, flame in pairs(tracked.flames) do
+										for k, flame in pairs(tracked.fireView()) do
 											flameIsObject = type(flame) ~= "number"
 
 											if flameIsObject then
@@ -55521,9 +55417,6 @@ do
 												if not joinedCluster then
 													table.insert(flameClusters, { k })
 												end
-											else
-												tracked.flames[k] = nil
-												tracked.flames[k.Position] = nil
 											end
 										end
 
@@ -55543,7 +55436,7 @@ do
 											flameClusters = {}
 											bestCluster = nil
 
-											for k, flame in pairs(tracked.flames) do
+											for k, flame in pairs(tracked.fireView()) do
 												flameIsObject = type(flame) ~= "number"
 
 												if flameIsObject then
@@ -55564,9 +55457,6 @@ do
 													if not joinedCluster then
 														table.insert(flameClusters, { k })
 													end
-												else
-													tracked.flames[k] = nil
-													tracked.flames[k.Position] = nil
 												end
 											end
 
@@ -55587,7 +55477,7 @@ do
 									flameClusters = {}
 									bestCluster = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -55608,9 +55498,6 @@ do
 											if not joinedCluster then
 												table.insert(flameClusters, { k })
 											end
-										else
-											tracked.flames[k] = nil
-											tracked.flames[k.Position] = nil
 										end
 									end
 
@@ -55630,7 +55517,7 @@ do
 										flameClusters = {}
 										bestCluster = nil
 
-										for k, flame in pairs(tracked.flames) do
+										for k, flame in pairs(tracked.fireView()) do
 											flameIsObject = type(flame) ~= "number"
 
 											if flameIsObject then
@@ -55651,9 +55538,6 @@ do
 												if not joinedCluster then
 													table.insert(flameClusters, { k })
 												end
-											else
-												tracked.flames[k] = nil
-												tracked.flames[k.Position] = nil
 											end
 										end
 
@@ -55743,7 +55627,7 @@ do
 				end
 
 				if not state.precise then
-					for k in pairs(tracked.precise) do
+					for k in pairs(tracked.particles("precise")) do
 						preciseCount += 1
 						name = k.BrickColor.Name
 
@@ -55860,7 +55744,7 @@ do
 			end
 
 			if not (not autofarm.farmdupedtokens and not opts.dupedtokensquest) then
-				for k, smileyEntry in pairs(tracked.dupedsmiley) do
+				for k, smileyEntry in pairs(tracked.dupeViews().smiley) do
 								if not tokenPriority.autofarm["5877939956"] then
 									continue
 								end
@@ -55876,7 +55760,7 @@ do
 				end
 
 				if not buffs.Bear then
-					for k, bearEntry in pairs(tracked.dupedbear) do
+					for k, bearEntry in pairs(tracked.dupeViews().bear) do
 						if type(k) == "number" then
 							k = bearEntry
 						end
@@ -55914,7 +55798,7 @@ do
 			end
 
 			if not (not autofarm.farmdupedtokens and not opts.dupedtokensquest) then
-				for k, dupedtoken in pairs(tracked.dupedtokens) do
+				for k, dupedtoken in pairs(tracked.dupeViews().tokens) do
 					if type(k) == "number" then
 						k = dupedtoken
 					end
@@ -56039,7 +55923,7 @@ do
 						scale = buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0
 
 						if scale < 0.25 then
-							for k in pairs(tracked.clouds) do
+							for k in pairs(tracked.world("clouds")) do
 								if not ((not opts.ignorefield or getFieldAt(k.Plane.Position)) and not (not opts.ignorefield and getFieldAt(k.Plane.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Plane.Position, opts.avoid))) then
 									cloudDistance = distanceTo(k.Plane.Position, true)
 
@@ -56072,7 +55956,7 @@ do
 					end
 
 					if not (not autofarm.farmbubbles and (not autofarm.autopopstar or not buffs["Pop Star Aura"] and not buffs["Tidal Surge"])) then
-						for k, bubble in pairs(tracked.bubbles) do
+						for k, bubble in pairs(tracked.particles("bubbles")) do
 							if type(k) == "number" then
 								k = bubble
 							end
@@ -56110,7 +55994,7 @@ do
 							flameClusters = {}
 							bestCluster = nil
 
-							for k, flame in pairs(tracked.flames) do
+							for k, flame in pairs(tracked.fireView()) do
 								flameIsObject = type(flame) ~= "number"
 
 								if flameIsObject then
@@ -56131,9 +56015,6 @@ do
 									if not joinedCluster then
 										table.insert(flameClusters, { k })
 									end
-								else
-									tracked.flames[k] = nil
-									tracked.flames[k.Position] = nil
 								end
 							end
 
@@ -56151,7 +56032,7 @@ do
 								flameClusters = {}
 								bestCluster = nil
 
-								for k, flame in pairs(tracked.flames) do
+								for k, flame in pairs(tracked.fireView()) do
 									flameIsObject = type(flame) ~= "number"
 
 									if flameIsObject then
@@ -56172,9 +56053,6 @@ do
 										if not joinedCluster then
 											table.insert(flameClusters, { k })
 										end
-									else
-										tracked.flames[k] = nil
-										tracked.flames[k.Position] = nil
 									end
 								end
 
@@ -56194,7 +56072,7 @@ do
 									flameClusters = {}
 									bestCluster = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -56215,9 +56093,6 @@ do
 											if not joinedCluster then
 												table.insert(flameClusters, { k })
 											end
-										else
-											tracked.flames[k] = nil
-											tracked.flames[k.Position] = nil
 										end
 									end
 
@@ -56238,7 +56113,7 @@ do
 							flameClusters = {}
 							bestCluster = nil
 
-							for k, flame in pairs(tracked.flames) do
+							for k, flame in pairs(tracked.fireView()) do
 								flameIsObject = type(flame) ~= "number"
 
 								if flameIsObject then
@@ -56259,9 +56134,6 @@ do
 									if not joinedCluster then
 										table.insert(flameClusters, { k })
 									end
-								else
-									tracked.flames[k] = nil
-									tracked.flames[k.Position] = nil
 								end
 							end
 
@@ -56281,7 +56153,7 @@ do
 								flameClusters = {}
 								bestCluster = nil
 
-								for k, flame in pairs(tracked.flames) do
+								for k, flame in pairs(tracked.fireView()) do
 									flameIsObject = type(flame) ~= "number"
 
 									if flameIsObject then
@@ -56302,9 +56174,6 @@ do
 										if not joinedCluster then
 											table.insert(flameClusters, { k })
 										end
-									else
-										tracked.flames[k] = nil
-										tracked.flames[k.Position] = nil
 									end
 								end
 
@@ -56355,7 +56224,7 @@ do
 
 			bestBloom = nil
 
-			for k in pairs(tracked.blooms) do
+			for k in pairs(tracked.world("blooms")) do
 				Stem = k:FindFirstChild("Stem")
 
 				if not (not Stem or (not opts.ignorefield or getFieldAt(Stem.Position)) and not (not opts.ignorefield and getFieldAt(Stem.Position) == currentField) or not (not opts.avoid or not isPathClear(Stem.Position, opts.avoid))) then
@@ -56436,7 +56305,7 @@ do
 						scale = buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0
 
 						if scale < 0.25 then
-							for k in pairs(tracked.clouds) do
+							for k in pairs(tracked.world("clouds")) do
 								if not ((not opts.ignorefield or getFieldAt(k.Plane.Position)) and not (not opts.ignorefield and getFieldAt(k.Plane.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Plane.Position, opts.avoid))) then
 									cloudDistance = distanceTo(k.Plane.Position, true)
 
@@ -56469,7 +56338,7 @@ do
 					end
 
 					if not (not autofarm.farmbubbles and (not autofarm.autopopstar or not buffs["Pop Star Aura"] and not buffs["Tidal Surge"])) then
-						for k, bubble in pairs(tracked.bubbles) do
+						for k, bubble in pairs(tracked.particles("bubbles")) do
 							if type(k) == "number" then
 								k = bubble
 							end
@@ -56507,7 +56376,7 @@ do
 							flameClusters = {}
 							bestCluster = nil
 
-							for k, flame in pairs(tracked.flames) do
+							for k, flame in pairs(tracked.fireView()) do
 								flameIsObject = type(flame) ~= "number"
 
 								if flameIsObject then
@@ -56528,9 +56397,6 @@ do
 									if not joinedCluster then
 										table.insert(flameClusters, { k })
 									end
-								else
-									tracked.flames[k] = nil
-									tracked.flames[k.Position] = nil
 								end
 							end
 
@@ -56548,7 +56414,7 @@ do
 								flameClusters = {}
 								bestCluster = nil
 
-								for k, flame in pairs(tracked.flames) do
+								for k, flame in pairs(tracked.fireView()) do
 									flameIsObject = type(flame) ~= "number"
 
 									if flameIsObject then
@@ -56569,9 +56435,6 @@ do
 										if not joinedCluster then
 											table.insert(flameClusters, { k })
 										end
-									else
-										tracked.flames[k] = nil
-										tracked.flames[k.Position] = nil
 									end
 								end
 
@@ -56591,7 +56454,7 @@ do
 									flameClusters = {}
 									bestCluster = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -56612,9 +56475,6 @@ do
 											if not joinedCluster then
 												table.insert(flameClusters, { k })
 											end
-										else
-											tracked.flames[k] = nil
-											tracked.flames[k.Position] = nil
 										end
 									end
 
@@ -56635,7 +56495,7 @@ do
 							flameClusters = {}
 							bestCluster = nil
 
-							for k, flame in pairs(tracked.flames) do
+							for k, flame in pairs(tracked.fireView()) do
 								flameIsObject = type(flame) ~= "number"
 
 								if flameIsObject then
@@ -56656,9 +56516,6 @@ do
 									if not joinedCluster then
 										table.insert(flameClusters, { k })
 									end
-								else
-									tracked.flames[k] = nil
-									tracked.flames[k.Position] = nil
 								end
 							end
 
@@ -56678,7 +56535,7 @@ do
 								flameClusters = {}
 								bestCluster = nil
 
-								for k, flame in pairs(tracked.flames) do
+								for k, flame in pairs(tracked.fireView()) do
 									flameIsObject = type(flame) ~= "number"
 
 									if flameIsObject then
@@ -56699,9 +56556,6 @@ do
 										if not joinedCluster then
 											table.insert(flameClusters, { k })
 										end
-									else
-										tracked.flames[k] = nil
-										tracked.flames[k.Position] = nil
 									end
 								end
 
@@ -56819,7 +56673,7 @@ do
 			if not opts.loot then
 				if autofarm.farmclouds then
 					if (buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0) < 0.25 then
-						for k in pairs(tracked.clouds) do
+						for k in pairs(tracked.world("clouds")) do
 							if not ((not opts.ignorefield or getFieldAt(k.Plane.Position)) and not (not opts.ignorefield and getFieldAt(k.Plane.Position) == currentField) or not (not opts.avoid or not isPathClear(k.Plane.Position, opts.avoid))) then
 								cloudDistance = distanceTo(k.Plane.Position, true)
 
@@ -56852,7 +56706,7 @@ do
 				end
 
 				if not (not autofarm.farmbubbles and (not autofarm.autopopstar or not buffs["Pop Star Aura"] and not buffs["Tidal Surge"])) then
-					for k, bubble in pairs(tracked.bubbles) do
+					for k, bubble in pairs(tracked.particles("bubbles")) do
 						if type(k) == "number" then
 							k = bubble
 						end
@@ -56889,7 +56743,7 @@ do
 							flameClusters = {}
 							bestCluster = nil
 
-							for k, flame in pairs(tracked.flames) do
+							for k, flame in pairs(tracked.fireView()) do
 								flameIsObject = type(flame) ~= "number"
 
 								if flameIsObject then
@@ -56910,9 +56764,6 @@ do
 									if not joinedCluster then
 										table.insert(flameClusters, { k })
 									end
-								else
-									tracked.flames[k] = nil
-									tracked.flames[k.Position] = nil
 								end
 							end
 
@@ -56932,7 +56783,7 @@ do
 								flameClusters = {}
 								bestCluster = nil
 
-								for k, flame in pairs(tracked.flames) do
+								for k, flame in pairs(tracked.fireView()) do
 									flameIsObject = type(flame) ~= "number"
 
 									if flameIsObject then
@@ -56953,9 +56804,6 @@ do
 										if not joinedCluster then
 											table.insert(flameClusters, { k })
 										end
-									else
-										tracked.flames[k] = nil
-										tracked.flames[k.Position] = nil
 									end
 								end
 
@@ -56975,7 +56823,7 @@ do
 					flameClusters = {}
 					bestCluster = nil
 
-					for k, flame in pairs(tracked.flames) do
+					for k, flame in pairs(tracked.fireView()) do
 						flameIsObject = type(flame) ~= "number"
 
 						if flameIsObject then
@@ -56996,9 +56844,6 @@ do
 							if not joinedCluster then
 								table.insert(flameClusters, { k })
 							end
-						else
-							tracked.flames[k] = nil
-							tracked.flames[k.Position] = nil
 						end
 					end
 
@@ -57016,7 +56861,7 @@ do
 						flameClusters = {}
 						bestCluster = nil
 
-						for k, flame in pairs(tracked.flames) do
+						for k, flame in pairs(tracked.fireView()) do
 							flameIsObject = type(flame) ~= "number"
 
 							if flameIsObject then
@@ -57037,9 +56882,6 @@ do
 								if not joinedCluster then
 									table.insert(flameClusters, { k })
 								end
-							else
-								tracked.flames[k] = nil
-								tracked.flames[k.Position] = nil
 							end
 						end
 
@@ -57056,7 +56898,7 @@ do
 						flameClusters = {}
 						bestCluster = nil
 
-						for k, flame in pairs(tracked.flames) do
+						for k, flame in pairs(tracked.fireView()) do
 							flameIsObject = type(flame) ~= "number"
 
 							if flameIsObject then
@@ -57077,9 +56919,6 @@ do
 								if not joinedCluster then
 									table.insert(flameClusters, { k })
 								end
-							else
-								tracked.flames[k] = nil
-								tracked.flames[k.Position] = nil
 							end
 						end
 
@@ -57395,7 +57234,7 @@ do
 
 			local avoid = options.avoid
 
-			for k in pairs(tracked.precise) do
+			for k in pairs(tracked.particles("precise")) do
 				if k.BrickColor.Name == "Red flip/flop" then
 					avoid[k] = 10
 				end
@@ -57480,7 +57319,7 @@ do
 						touchedMarks[mark] = nil
 					end)
 
-					for k in pairs(tracked.precise) do
+					for k in pairs(tracked.particles("precise")) do
 						totalCount += 1
 
 						if not (k.BrickColor.Name == "Flint" or not (not touchedMarks[k] and not ((not options.ignorefield or getFieldAt(k.Position)) and not (not options.ignorefield and getFieldAt(k.Position) == currentField) or not (not options.avoid or not isPathClear(k.Position, options.avoid))))) then
@@ -57962,7 +57801,7 @@ do
 
 							if field then
 								if cfg.face.bubbles then
-									for k, bubble in pairs(tracked.bubbles) do
+									for k, bubble in pairs(tracked.particles("bubbles")) do
 										if type(k) == "number" then
 											k = bubble
 										end
@@ -57980,7 +57819,7 @@ do
 								end
 
 								if cfg.face.gbubbles then
-									for k, bubble in pairs(tracked.bubbles) do
+									for k, bubble in pairs(tracked.particles("bubbles")) do
 										if type(k) == "number" then
 											k = bubble
 										end
@@ -57996,7 +57835,7 @@ do
 								end
 
 								if not (not cfg.face.balloons or not buffs["Tidal Surge"]) then
-									for k in pairs(tracked.balloons) do
+									for k in pairs(tracked.world("balloons")) do
 										if not (not k:FindFirstChild("BalloonBody") or not k:FindFirstChild("PlayerName") or k.PlayerName.Value ~= localPlayer.Name or not (not not (distanceTo(k.BalloonBody.Position, true) > 6) and getFieldAt(k.BalloonBody.Position) == field)) then
 											local distance = distanceTo(k.BalloonBody.Position, true)
 
@@ -58008,7 +57847,7 @@ do
 								end
 
 								if not (not cfg.face.gballoons or not buffs["Tidal Surge"]) then
-									for k in pairs(tracked.balloons) do
+									for k in pairs(tracked.world("balloons")) do
 										if not (not k:FindFirstChild("BalloonBody") or not k:FindFirstChild("PlayerName") or k.PlayerName.Value ~= localPlayer.Name) then
 											if not (k.BalloonBody.BrickColor.Name ~= "Gold" or not (not not (distanceTo(k.BalloonBody.Position, true) > 6) and getFieldAt(k.BalloonBody.Position) == field)) then
 												local distance = distanceTo(k.BalloonBody.Position, true)
@@ -58022,7 +57861,7 @@ do
 								end
 
 								if cfg.face.blooms then
-									for k in pairs(tracked.blooms) do
+									for k in pairs(tracked.world("blooms")) do
 										local Stem = k:FindFirstChild("Stem")
 
 										if not (not Stem or not (not not (distanceTo(Stem.Position, true) > 6) and getFieldAt(Stem.Position) == field)) then
@@ -58037,7 +57876,7 @@ do
 
 								if not cfg.face.fires or not cfg.face.refresh then
 									if cfg.face.fires then
-										for k, flame in pairs(tracked.flames) do
+										for k, flame in pairs(tracked.fireView()) do
 											local flameIsObject = type(flame) ~= "number"
 
 											if flameIsObject then
@@ -58056,7 +57895,7 @@ do
 								else
 									local stopdig = nil
 
-									for k, flame in pairs(tracked.flames) do
+									for k, flame in pairs(tracked.fireView()) do
 										local flameIsObject = type(flame) ~= "number"
 
 										if flameIsObject then
@@ -63819,7 +63658,7 @@ end
 	do
 		local function v130(v131, v132, v133)
 			if v132 then
-				for k in pairs(tracked.clouds) do
+				for k in pairs(tracked.world("clouds")) do
 					local Plane = k:FindFirstChild("Plane")
 					if not Plane or not ((v132 - Plane.Position).magnitude < 10) then
 						continue
@@ -70440,15 +70279,18 @@ end
 
 				if not options.gooquest then
 					if autofarm.autoguidingstar then
-						for key, value in pairs(tracked.guiding) do
-							local field = value == true and key.Parent and getFieldAt(key.Position)
-							local name = (value ~= true and key) or (field and field.Name)
-							if name and availableFields[name] and not (autofarm.guidingfieldblacklist and autofarm.guidingfieldblacklist[name])
-								and (name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) then
-								setField(name, "Guiding Star")
-								break
-							end
-						end
+				local chosen
+				local function consider(name)
+					if name and availableFields[name] and not (autofarm.guidingfieldblacklist and autofarm.guidingfieldblacklist[name])
+						and (name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab))
+						and (not chosen or name < chosen) then chosen = name end
+				end
+				for key in pairs(tracked.particles("stars")) do
+					local field = key.Parent and key:IsA("BasePart") and getFieldAt(key.Position)
+					consider(field and field.Name)
+				end
+				for name in pairs(tracked.guiding) do consider(name) end
+				if chosen then setField(chosen, "Guiding Star") end
 					end
 
 					if not ((not toys.enabled or not cfg.boosters.enabled2 or not cfg.boosters.allowed) and not toys.farmwinds) then
@@ -70798,6 +70640,7 @@ end
 end
 
 ScreenGui.Destroying:Connect(function()
+		if tracked and tracked.closeWorld then tracked.closeWorld() end
 	if tracked and tracked.closeSprouts then tracked.closeSprouts() end
 	if ui and ui.services then ui.services.destroy() end
 	stopMovement()
