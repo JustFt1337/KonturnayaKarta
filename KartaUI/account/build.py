@@ -34,6 +34,15 @@ def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
     end = source.index("\nlocal Bridge = (function()", start)
     ui = source[start:end]
     source = replace(source, ui, "local UI = kk.UI")
+    # Use the embedded Workspace metrics verbatim in both views.
+    first = ui.index("local mobile = v.Y")
+    last = ui.index("targetScale = target", first)
+    metrics = ui[first:last]
+    ui = replace(ui, metrics, "local W,H,target,mobile,low = windowMetrics(v,o,w)\n\t\t\t")
+    ui = replace(ui, "local Workspace = (function()",
+                 "local function windowMetrics(v,o,w)\n" + metrics +
+                 "return W,H,target,mobile,low\nend\nlocal Workspace = (function()")
+    ui = replace(ui, 'w:label(search, "Find a setting…",', 'w:label(search, o.SearchHint or "Find a setting…",')
     device = (HERE / "Device.luau").read_text()
     device = replace(
         device,

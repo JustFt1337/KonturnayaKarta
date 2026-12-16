@@ -25,6 +25,15 @@ function demo.request(request)
     end
     return {StatusCode=200,Body=http:JSONEncode(data)}
 end
+demo.reducedMotion=script:GetAttribute("ReducedMotion")==true
+function demo.stage(name)
+    if script:GetAttribute("Inspect")==true then
+        script:SetAttribute("Stage",name)
+        repeat task.wait() until script:GetAttribute("Stage")~=name
+    end
+end
+local function launch()
+approved=false
 local gate=UI.Account(demo)
 if not gate then return end
 local a=gate.previewData
@@ -73,6 +82,38 @@ local function summary(w,v)
             Cancel=tr("Отмена","Cancel"),Confirm=tr("Выйти","Sign out"),Callback=function(ok) if ok then w:Destroy() end end})
     end,true)
 end
-local window=UI:CreateApp({Theme="Amethyst",UseBlur=false,
-    Pages={{name="KK Account",icon="Settings",sections={{name=tr("Профиль","Profile"),build=summary}}}}})
+local function replay(w)
+    w:Destroy()
+    task.defer(launch)
+end
+local function home(w,v)
+    local box=w:glass(v.host,0,0,v.width,v.height,18,"Glass","Panel",.05,false)
+    w:icon(box,"Map",22,20,28,"Accent")
+    w:label(box,"KARTA",64,17,v.width-88,36,"SectionTitle")
+    w:label(box,tr("Профиль","Profile").."   /   "..a.profile,22,72,v.width-44,32,"NumericValue")
+    w:label(box,"@"..a.username.."    ·    "..a.role.."    ·    Lifetime",22,110,v.width-44,32,"Body","Accent")
+    w:Action(box,tr("Повторить запуск","Replay startup"),20,v.height-66,math.min(240,v.width-40),function() replay(w) end,true)
+end
+local function settings(w,v)
+    local panel=w:glass(v.host,0,0,v.width,v.height,18,"Glass","Panel",.05,false)
+    w:label(panel,"Amethyst",18,16,v.width-36,34,"SectionTitle")
+    w:Action(panel,ru and "English" or "Русский",18,62,v.width-36,function()
+        ru=not ru
+        demo.lang=ru and "ru" or "en"
+        replay(w)
+    end)
+    w:Action(panel,tr("Уменьшить движение","Reduced motion").."    ·    "..(demo.reducedMotion and tr("Вкл.","On") or tr("Выкл.","Off")),18,114,v.width-36,function()
+        demo.reducedMotion=not demo.reducedMotion
+        replay(w)
+    end)
+end
+local window=UI:CreateApp({Theme="Amethyst",UseBlur=false,SearchHint=tr("Поиск настроек…","Find a setting…"),
+    Pages={
+        {name=tr("Главная","Home"),icon="Home",sections={{name="Studio",build=home}}},
+        {name="KK Account",icon="Map",sections={{name=tr("Профиль","Profile"),build=summary}}},
+        {name=tr("Настройки","Settings"),icon="Settings",sections={{name=tr("Интерфейс","Interface"),build=settings}}},
+    }})
+window.appearance.ReducedMotion=demo.reducedMotion
 gate.reveal(window)
+end
+launch()

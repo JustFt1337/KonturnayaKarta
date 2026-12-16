@@ -11,60 +11,104 @@ function KartaUI.Account(host)
     w.appearance.ReducedMotion = host.reducedMotion == true
     GlassMaterial(w, Core.make, {UseBlur=false})
     Typography(w)
+    Icons(w, Core.make)
     local screen = Core.make("ScreenGui", parent, {
-        Name="KartaAccount", ResetOnSpawn=false, DisplayOrder=110,
-        ZIndexBehavior=Enum.ZIndexBehavior.Sibling,
+        Name="KartaAccount", ScreenInsets=Enum.ScreenInsets.None, ResetOnSpawn=false,
+        DisplayOrder=110, ZIndexBehavior=Enum.ZIndexBehavior.Sibling,
     })
     w.gui = screen
     local offset = UDim2.fromOffset
-    local backdrop = w:box(screen, 0, 0, 0, 0, nil, "Panel", 1)
-    backdrop.Size = UDim2.fromScale(1,1)
-    w:animate(backdrop, {BackgroundTransparency=.06}, "Entrance")
-    local canvas = w:box(screen, 0, 0, 420, 208, nil, nil, nil, "CanvasGroup")
-    canvas.AnchorPoint = Vector2.new(.5, .5)
-    canvas.Position = UDim2.fromScale(.5, .5)
-    canvas.GroupTransparency = 1
-    local scale = Core.make("UIScale", canvas, {})
-    local function fit()
-        local size = screen.AbsoluteSize
-        scale.Scale = math.max(.1, math.min(1, (size.X-24)/420, (size.Y-24)/500))
-    end
-    fit()
-    w:listen(screen:GetPropertyChangedSignal("AbsoluteSize"), fit)
-    local card = w:glass(canvas, 0, 0, 420, 208, 30, "Glass", "Panel", .01, false)
-    card.Size = UDim2.fromScale(1, 1)
-    local function center(p, text, y, h, style, color)
-        return w:label(p, text, 20, y, 380, h, style, color, "Center")
-    end
-    local brand = center(card, "KARTA", 29, 48, "Brand")
-    brand.TextSize = 38
-    local track = w:box(card, 106, 88, 208, 3, 2, "Surface")
-    local light = w:box(track, 0, 0, 5, 3, 2, "Accent")
-    local function progress(n)
-        w:animate(light, {Size=offset(n*2, 3)}, "Expressive")
-    end
-    progress(24)
-    w:animate(canvas, {GroupTransparency=0}, "Entrance")
-    local content
-    local function page(height)
-        if content then
-            local old = content
-            old.Interactable = false
-            w:animate(old, {GroupTransparency=1}, "Exit")
-            task.delay(w:duration("Exit"), function() old:Destroy() end)
+    local root = w:glass(screen,0,0,864,584,34,"Background","BackgroundEnd",.015,true)
+    root.Name="Window"
+    root.AnchorPoint=Vector2.new(.5,.5)
+    root.Position=UDim2.fromScale(.5,.5)
+    local scale=Core.make("UIScale",root,{})
+    local lines=w:box(root,0,0,0,0)
+    lines.Size=UDim2.fromScale(1,1)
+    lines.ZIndex=0
+    w:contours(lines)
+    local brand=w:box(root,0,0,310,116,nil,nil,nil,"CanvasGroup")
+    local logo=w:label(brand,"KARTA",0,0,310,76,"Brand","Text","Center")
+    logo.TextSize=58
+    w:label(brand,tr("Ваш профиль и настройки","Your profile and preferences"),0,78,310,28,"Description","Muted","Center")
+    brand.Visible=false
+    local content,split,previous
+    local function layout()
+        local W,H,k,mobile=windowMetrics(screen.AbsoluteSize,{},w)
+        root.Size=offset(W,H)
+        scale.Scale=k
+        local x=math.floor(W/2-166)
+        local y=math.floor(H/2-184)
+        if split then
+            brand.Position=offset(mobile and math.floor(W/2-155) or math.floor(W*.245-155),mobile and y-72 or math.floor(H/2-58))
+            if mobile then y+=64 else x=math.floor(W*.733-166) end
         end
-        w:animate(canvas, {Size=offset(420, height)}, "Expressive")
-        content = w:box(card, 0, 8, 420, height, nil, nil, nil, "CanvasGroup")
-        content.GroupTransparency = 1
-        w:animate(content, {GroupTransparency=0, Position=offset(0,0)}, "Entrance")
+        if content then w:animate(content,{Position=offset(x,y)},0) end
+        return x,y
+    end
+    layout()
+    w:listen(screen:GetPropertyChangedSignal("AbsoluteSize"),layout)
+    local function page(name,side)
+        if previous then previous:Destroy() previous=nil end
+        if content then
+            local old=content
+            previous=old
+            old.Interactable=false
+            w:animate(old,{GroupTransparency=1},"Exit")
+            task.delay(w:duration("Exit"),function()
+                if previous==old then previous=nil old:Destroy() end
+            end)
+        end
+        split=side
+        if side and not brand.Visible then
+            brand.GroupTransparency=1
+            brand.Visible=true
+            w:animate(brand,{GroupTransparency=0},"Entrance")
+        elseif not side and brand.Visible then
+            w:animate(brand,{GroupTransparency=1},"Exit")
+            task.delay(w:duration("Exit"),function() if not split and not w.dead then brand.Visible=false end end)
+        end
+        content=w:box(root,0,0,332,368,nil,nil,nil,"CanvasGroup")
+        content.Name=name
+        local x,y=layout()
+        content.Position=offset(x,y+7)
+        content.GroupTransparency=1
+        w:animate(content,{GroupTransparency=0,Position=offset(x,y)},"Entrance")
         return content
     end
-    local function action(p, text, x, y, width, fn, primary)
-        local bg = w:box(p, x, y, width, 42, 13, primary and "Active" or "Surface", primary and .02 or .65)
-        if primary then w:rim(bg, .72) end
-        local caption = w:label(bg, text, 3, 0, width-6, 42, "Body", primary and "Accent" or "Text", "Center")
-        local button = w:button(bg, 0, 0, width, 42, fn, 13)
-        return caption, button
+    local function center(p,s,y,h,role,color)
+        return w:label(p,s,0,y,332,h,role,color,"Center")
+    end
+    local function action(p,id,s,x,y,width,fn,primary)
+        local box=w:box(p,x,y,width,46,13,primary and "Active" or "Surface",primary and .04 or .33)
+        if primary then w:rim(box,.62) end
+        local caption=w:label(box,s,4,0,width-8,46,"Body",primary and "Accent" or "Text","Center")
+        local btn=w:button(box,0,0,width,46,fn,13)
+        btn.Name=id
+        return caption,btn
+    end
+    local function link(p,id,s,x,y,width,fn)
+        w:label(p,s,x,y,width,34,"Caption","Accent","Center")
+        local b=w:button(p,x,y,width,34,fn,9)
+        b.Name=id
+        return b
+    end
+    local restingAlpha=root.BackgroundTransparency
+    root.BackgroundTransparency=1
+    w:animate(root,{BackgroundTransparency=restingAlpha},"Entrance")
+    local splash=page("Splash")
+    local title=center(splash,"KARTA",94,82,"Brand")
+    title.TextSize=64
+    center(splash,"KK Account",177,26,"Description")
+    local track=w:box(splash,36,226,260,3,2,"Surface")
+    local light=w:box(track,0,0,0,3,2,"Accent")
+    local function progress(n)
+        if splash==content then w:animate(light,{Size=offset(n,3)},"Fast") end
+    end
+    local step=center(splash,tr("Проверяем устройство","Checking this device"),242,30,"Caption")
+    progress(86)
+    if host.preview then
+        w:label(root,tr("ДЕМО","DEMO"),22,14,68,24,"Caption","Muted","Center")
     end
     local function linkField(window, panel, x, y, width, url)
         local strip = window:box(panel, x, y, width, 38, 11, "Panel", .1)
@@ -90,7 +134,7 @@ function KartaUI.Account(host)
         cancelled = true
     end
     local function current(n)
-        return not w.dead and not cancelled and serial == n
+        return not w.dead and not cancelled and serial == n and screen.Parent~=nil
     end
     -- Every network call has a UI deadline. Late callbacks cannot write a
     -- credential, restart the app or replace a newer login attempt.
@@ -115,7 +159,7 @@ function KartaUI.Account(host)
     end
     local login
     local function verify(n, token, saved)
-        progress(81)
+        progress(172)
         local data, reason, denied = invoke(n, device.check, token)
         if not current(n) then
             if not saved then task.spawn(device.revoke,token) end
@@ -131,9 +175,9 @@ function KartaUI.Account(host)
         if not current(n) then return end
         local stored = invoke(n, device.accept, token, remember and not saved)
         if not current(n) then return end
-        progress(104)
-        local p = page(300)
-        local avatar = w:box(p, 182, 108, 56, 56, 28, "Active")
+        progress(260)
+        local p=page("Welcome")
+        local avatar = w:box(p, 138, 64, 56, 56, 28, "Active")
         if type(data.avatar) == "string" and data.avatar:match("^rbxassetid://%d+$") then
             local image = w:box(avatar,0,0,56,56,28,nil,nil,"ImageLabel")
             image.Image = data.avatar
@@ -141,92 +185,60 @@ function KartaUI.Account(host)
             w:label(avatar, string.upper(string.sub(data.username,1,utf8.offset(data.username,2) and utf8.offset(data.username,2)-1 or -1)),0,0,56,56,"NumericValue","Accent","Center")
         end
         local term = data.license.ends and os.date("!%Y-%m-%d", data.license.ends) or "Lifetime"
-        center(p, term.."    /    "..data.profile, 211, 26, "Body", "Accent")
-        center(p, tr("С возвращением, ","Welcome back, ") .. (data.display and data.display ~= "" and data.display or data.username), 170, 36, "SectionTitle")
-        local state = center(p, (stored and (saved or remember)) and tr("Подключено  ·  Загружаем настройки","Connected  ·  Loading settings") or tr("Подключено  ·  Без сохранения","Connected  ·  Memory only"), 243, 32, "Description")
-        task.delay(30, function()
-            if w.dead then return end
-            state.Text = tr("Загрузка затянулась  ·  Скрыть","Startup delayed  ·  Dismiss")
-            w:button(p, 40, 240, 340, 42, function() w:Destroy() end)
-        end)
-        task.delay(90, function() if not w.dead then w:Destroy() end end)
-        greetingEnds = os.clock()+w:duration("Entrance")
-        account = data
+        local display=data.display and data.display~="" and data.display or data.username
+        center(p,tr("С возвращением, ","Welcome back, ")..display,138,52,"NumericValue")
+        center(p,(data.role or "KK Account").."    ·    "..tr("Лицензия активна","Active license"),194,30,"Body","Accent")
+        center(p,term.."    /    "..data.profile,230,30,"Description")
+        if not stored then center(p,tr("Только этот сеанс","This session only"),270,26,"Caption") end
+        greetingEnds=os.clock()+w:duration("Entrance")
+        account=data
     end
-    function login(reason, retry)
-        serial += 1
-        local n = serial
-        local p = page(500)
-        progress(42)
-        center(p, tr("Вход в KK Account","Sign in to KK Account"), 107, 30, "SectionTitle")
-        local status = center(p, reason, 141, 26, "Caption", retry and "Secondary" or "Muted")
-        if not host.request then status.Text=tr("Тестовый сервер не настроен","Test backend not configured") end
-        local code = center(p, host.preview and tr("ДЕМО  ·  БЕЗ СЕТИ","OFFLINE PREVIEW") or tr("Официальный сайт","Official website"), 169, 34, "NavigationLabel", "Accent")
-        local field = linkField(w, p, 26, 211, 368, device.link("pair"))
-        local route, comparison = "pair", nil
-        local function message(text)
+    function login(reason,retry)
+        serial+=1
+        local n=serial
+        local p=page("Authentication",true)
+        local busy,pending=false,nil
+        local function back()
             if not current(n) then return end
-            status.Text = text
-            status.TextTransparency = .6
-            w:animate(status,{TextTransparency=0},"Fast")
-        end
-        local function visit(path, userCode, copyOnly)
-            route, comparison = path, userCode
-            field.Text = device.link(path,userCode)
-            task.spawn(function() message(device.visit(path,userCode,copyOnly)) end)
-        end
-        local busy = false
-        local toggle, rememberButton
-        local function memory()
-            if not device.canRemember then
-                return tr("Нет защищённого хранилища · без сохранения","No secure storage · this session only")
-            end
-            return (remember and "●  " or "○  ") .. tr("Запомнить устройство","Remember this device")
-        end
-        toggle, rememberButton = action(p, memory(), 26, 258, 368, function()
-            if busy then return end
-            remember = not remember
-            toggle.Text = memory()
-            w:animate(toggle,{TextTransparency=remember and 0 or .23},"Fast")
-        end)
-        toggle.TextSize = 15
-        if not device.canRemember then
-            remember = false
-            toggle.TextTransparency = .25
-            rememberButton.Interactable = false
-        end
-        local label, button, alternate, second, pending
-        local function abandon()
             if pending then task.spawn(device.cancel,pending) end
-            if busy or retry then login(tr("Выберите способ входа","Choose how to sign in")) else cancel() end
+            if busy or retry then login() else cancel() end
         end
-        local browserCode
+        w:label(p,tr("С возвращением","Welcome back"),0,2,332,48,"PageTitle")
+        local status=w:label(p,reason or tr("Войдите в KK Account","Sign in to KK Account"),0,50,332,32,"Caption",reason and "Secondary" or "Muted")
+        local function message(s)
+            if current(n) then status.Text=s end
+        end
+        local primary,first,second,toggle
         local function start(browser)
             if busy or not current(n) then return end
-            busy = true
-            button.Interactable, second.Interactable, rememberButton.Interactable = false, false, false
-            label.Text = tr("Подключаемся…","Connecting…")
-            w:animate(label,{TextTransparency=.38})
-            if retry and browser then return verify(n, retry, true) end
-            local challenge, errorText = invoke(n, device.begin)
+            busy=true
+            first.Interactable,second.Interactable,toggle.Interactable=false,false,false
+            primary.Text=tr("Подключаемся…","Connecting…")
+            if retry and browser then return verify(n,retry,true) end
+            local challenge,err=invoke(n,device.begin)
             if not current(n) then
                 if challenge then task.spawn(device.cancel,challenge.device_code) end
                 return
             end
-            if not challenge then return login(errorText) end
-            pending = challenge.device_code
-            progress(64)
-            local pin = challenge.user_code
-            code.Text = pin:sub(1,5).."   "..pin:sub(6)
-            code.TextSize = 25
-            label.Text = tr("Ожидаем подтверждения…","Waiting for approval…")
-            alternate.Text = host.preview and tr("Демо · подтвердить","Preview · approve") or tr("Открыть сайт","Open website")
-            second.Interactable = true
-            message(tr("Сверьте код на сайте","Match the code on the website"))
-            browserCode=browser and pin or nil
-            route,comparison="pair",browserCode
-            field.Text=device.link(route,comparison)
-            if browser and not host.preview then visit("pair",pin) end
+            if not challenge then return login(err) end
+            pending=challenge.device_code
+            local pin=challenge.user_code
+            local browserCode=browser and pin or nil
+            p=page("Confirmation",true)
+            center(p,tr("Подтвердите вход","Confirm sign-in"),0,42,"SectionTitle")
+            center(p,pin:sub(1,5).."   "..pin:sub(6),48,52,"Brand","Accent")
+            status=center(p,tr("Ожидаем подтверждения","Waiting for approval"),103,30,"Caption")
+            local field=linkField(w,p,0,144,332,device.link("pair",browserCode))
+            local function visit(copy)
+                task.spawn(function() message(device.visit("pair",browserCode,copy)) end)
+            end
+            local label
+            label,second=action(p,"Open",host.preview and tr("Демо · подтвердить","Preview · approve") or tr("Открыть сайт","Open website"),0,196,332,function()
+                if host.preview then host.approve() else visit(false) end
+            end,true)
+            action(p,"Copy",tr("Копировать ссылку","Copy link"),0,252,332,function() visit(true) end)
+            link(p,"Back",tr("Назад","Back"),66,315,200,back)
+            if browser and not host.preview then visit(false) end
             local deadline = os.clock()+math.clamp(tonumber(challenge.expires_in) or 600,1,600)
             local interval = math.clamp(tonumber(challenge.interval) or 5, 5, 30)
             repeat
@@ -250,36 +262,60 @@ function KartaUI.Account(host)
             until os.clock() >= deadline
             login(tr("Код устарел. Повторите вход","Code expired · try again"))
         end
-        label, button = action(p, retry and tr("Повторить подключение","Retry connection") or tr("Войти через сайт","Sign in"), 26, 309, 368, function() start(true) end, true)
-        alternate, second = action(p, tr("Код устройства","Device Code"), 26, 360, 240, function()
-            if pending then
-                if host.preview then host.approve() else visit("pair",browserCode) end
-            else start(false) end
-        end)
+        primary,first=action(p,"SignIn",retry and tr("Повторить","Retry") or tr("Войти через сайт","Sign in"),0,94,332,function() start(true) end,true)
+        local alt
+        alt,second=action(p,"DeviceCode",tr("Код устройства","Device Code"),0,151,332,function() start(false) end)
         if not host.request then
-            button.Interactable, second.Interactable = false, false
-            label.TextTransparency, alternate.TextTransparency = .4, .4
+            first.Interactable,second.Interactable=false,false
+            primary.TextTransparency,alt.TextTransparency=.5,.5
+            message(tr("Нет подключения","Connection unavailable"))
         end
-        action(p, tr("Копировать","Copy link"), 275, 360, 119, function() visit(route,comparison,true) end).TextSize=15
-        for i, item in {{tr("Регистрация","Create account"),"register"}, {tr("Забыли пароль?","Forgot password?"),"recover"}, {"Telegram","telegram"}} do
-            local x = 16+(i-1)*132
-            w:label(p, item[1], x, 413, 132, 32, "Caption", "Accent", "Center")
-            w:button(p, x, 413, 132, 32, function() visit(item[2]) end)
+        local rail=w:box(p,286,221,42,22,11,"Surface")
+        local dot=w:box(rail,3,3,16,16,8,"Accent")
+        local caption=w:label(p,tr("Запомнить устройство","Remember this device"),0,211,278,40,"Body")
+        local function update()
+            w:animate(dot,{Position=offset(remember and 23 or 3,3),BackgroundTransparency=remember and 0 or .55},"Fast")
         end
-        center(p, tr("Отмена","Cancel"), 452, 30, "Caption")
-        w:button(p, 140, 452, 140, 30, abandon)
+        toggle=w:button(p,0,210,332,42,function()
+            if busy or not device.canRemember then return end
+            remember=not remember
+            update()
+        end)
+        if not device.canRemember then
+            remember=false
+            toggle.Interactable=false
+            caption.TextTransparency=.3
+            w:label(p,tr("Нет защищённого хранилища","Secure storage unavailable"),0,247,332,23,"Caption")
+        end
+        update()
+        local function more(route)
+            if busy or not current(n) then return end
+            local q=page("Link",true)
+            center(q,tr("KK Account · Сайт","KK Account · Website"),62,42,"SectionTitle")
+            status=center(q,"",108,32,"Caption")
+            linkField(w,q,0,148,332,device.link(route))
+            action(q,"Copy",tr("Копировать ссылку","Copy link"),0,197,332,function() message(device.visit(route,nil,true)) end,true)
+            link(q,"Return",tr("Назад","Back"),66,264,200,function() login(reason,retry) end)
+            message(device.visit(route))
+        end
+        link(p,"Register",tr("Регистрация","Create account"),0,281,154,function() more("register") end)
+        link(p,"Recover",tr("Забыли пароль?","Forgot password?"),158,281,174,function() more("recover") end)
+        link(p,"Cancel",tr("Отмена","Cancel"),66,329,200,back)
     end
-    local splash = page(208)
-    local step = center(splash, tr("Проверяем устройство","Checking this device"), 110, 30, "Description")
-    center(splash, tr("Отмена","Cancel"), 150, 32, "Caption")
-    w:button(splash, 140, 150, 140, 32, cancel)
     task.defer(function()
-        local token,storageError = invoke(0, device.saved)
+        local token,storageError=invoke(0,device.saved)
         if storageError then device.canRemember=false remember=false end
         if not current(0) then return end
         if token then
-            step.Text = tr("Проверяем лицензию и профиль","Checking license and profile")
-            verify(0, token, true) else login(storageError or tr("Пароль вводится только на сайте","Enter your password only on the website")) end
+            step.Text=tr("Проверяем лицензию и профиль","Checking license and profile")
+            verify(0,token,true)
+        else
+            progress(260)
+            step.Text=tr("Готово к входу","Ready to sign in")
+            if w:duration("Entrance")>0 then task.wait(w:duration("Entrance")) end
+            if host.stage then host.stage("Splash") end
+            if current(0) then login(storageError) end
+        end
     end)
     while not account and not cancelled and screen.Parent do task.wait() end
     if not account then
@@ -292,25 +328,35 @@ function KartaUI.Account(host)
     if host.preview then api.previewData = account end
     function api.reveal(window)
         if w.dead then return end
-        window:Minimize(true, true)
-        window.root.Parent.Visible = false
-        -- If the main window mounted during the entrance tween, finish it first.
-        -- Slow initialization has no additional delay.
-        local remaining = greetingEnds-os.clock()
-        if remaining > 0 then task.wait(remaining) end
-        if w.dead then
-            if not window.dead then window.root.Parent.Visible=true window:Minimize(false) end
-            return
-        end
-        w:animate(backdrop, {BackgroundTransparency=1}, "Exit")
-        w:animate(canvas, {GroupTransparency=1}, "Exit")
-        task.delay(w:duration("Exit"), function()
+        window.root.Parent.Visible=false
+        if host.stage then host.stage("Welcome") end
+        local remaining=greetingEnds-os.clock()
+        if remaining>0 then task.wait(remaining) end
+        if not w.dead then
+            w:animate(content,{GroupTransparency=1},"Exit")
+            if w:duration("Exit")>0 then task.wait(w:duration("Exit")) end
             w:Destroy()
-            if not window.dead then
-                window.root.Parent.Visible = true
-                window:Minimize(false)
+        end
+        if window.dead then return end
+        local duration=window:duration("Entrance")
+        local frame=window.root
+        if duration>0 and not host.reducedMotion then
+            -- Fade only the workspace controls. Keep the glass, contours and scale fixed.
+            local controls=frame:GetChildren()
+            local group=window:box(frame,0,0,window.W,window.H,nil,nil,nil,"CanvasGroup")
+            group.Size=UDim2.fromScale(1,1)
+            group.GroupTransparency=1
+            for _,node in controls do
+                if node:IsA("GuiObject") and node.ZIndex>0 then node.Parent=group end
             end
-        end)
+            window:animate(group,{GroupTransparency=0},"Entrance")
+            task.delay(duration,function()
+                if window.dead or not group.Parent then return end
+                for _,node in group:GetChildren() do node.Parent=frame end
+                group:Destroy()
+            end)
+        end
+        frame.Parent.Visible=true
     end
     function api.attach(ui)
         local tab = ui.AddTab("KK Account")
@@ -327,22 +373,24 @@ function KartaUI.Account(host)
                 local image = view:box(avatar, 0, 0, 58, 58, 29, nil, nil, "ImageLabel")
                 image.Image = account.avatar
             else
-                view:label(avatar, account.username:sub(1,1):upper(), 0, 0, 58, 58, "NumericValue", "Accent", "Center")
+                view:label(avatar, account.username:sub(1,(utf8.offset(account.username,2) or #account.username+1)-1):upper(), 0, 0, 58, 58, "NumericValue", "Accent", "Center")
             end
             view:label(row, account.display and account.display ~= "" and account.display or account.username, 88, 12, width-102, 32, "SectionTitle")
             view:label(row, "@" .. account.username .. "   ·   KK " .. tostring(account.kkid), 88, 44, width-102, 26, "Caption")
-            return 98
+            row.Size=UDim2.fromOffset(width,128)
+            local role=account.role or "—"
+            local marks=table.concat(account.badges or {},"  /  ")
+            view:label(row,role..(marks~="" and "    ·    "..marks or ""),16,84,width-32,28,"NavigationLabel","Accent")
+            return 140
         end)
         local labels = {}
-        for _, name in {"Account", "Role", "Badges", "License", "Profiles", "Device", "Expires", "Last contact"} do
+        for _, name in {"Account", "License", "Profiles", "Device", "Expires", "Last contact"} do
             labels[name] = f.AddLabel("")
         end
         local function refresh()
             local lic = account.license
             labels.Account.Text = tr("Аккаунт   ·   ","Account   ·   ") .. tr("активен",account.state)
-            labels.Role.Text = tr("Роль   ·   ","Role   ·   ") .. (account.role or "—")
-            labels.Badges.Text = tr("Значки   ·   ","Badges   ·   ") .. (#(account.badges or {}) > 0 and table.concat(account.badges, "   /   ") or "—")
-            labels.License.Text = tr("Лицензия   ·   ","License   ·   ") .. tr("активна",lic.status) .. "   /   " .. (lic.ends and date(lic.ends) or tr("Бессрочно","Lifetime"))
+            labels.License.Text = tr("Лицензия   ·   ","License   ·   ") .. tr("активна",lic.status) .. "   /   " .. (lic.ends and date(lic.ends) or "Lifetime")
             labels.Profiles.Text = string.format(tr("Профили   ·   %s/%s   /   %s","Profiles   ·   %s/%s   /   %s"), account.used, lic.slots, account.profile)
             labels.Device.Text = tr("Подключено   ·   ","Connected   ·   ") .. tostring(account.device)
             labels.Expires.Text = tr("Сессия до   ·   ","Device expires   ·   ") .. date(account.expires)

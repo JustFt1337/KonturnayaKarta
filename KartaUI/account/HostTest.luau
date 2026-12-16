@@ -18,7 +18,7 @@ local function click(y)
     for i=#objects,1,-1 do
         local obj=objects[i]
         if obj.ClassName=="TextButton" and obj.Interactable and obj.Parent and
-            (obj.Position.Y==y or obj.Parent.Position.Y==y and obj.Parent.Position.X==26) then
+            obj.Name==y then
             return obj.Activated.fn()
         end
     end
@@ -28,11 +28,16 @@ local function run(fn,...) return fn(...) end
 local task={spawn=run,defer=run,delay=function() end,wait=function(duration)
     waits+=1
     assert(waits<30,"stalled UI")
-    onWait(duration)
+    if not duration or duration>=1 then onWait(duration) end
 end}
 local function pair(x,y) return {X=x,Y=y} end
 local Vector2,UDim,UDim2={new=pair},{new=pair},{fromOffset=pair,fromScale=pair}
-local Instance={new=make}
+local Path2DControlPoint={new=pair}
+local Instance={new=function(class)
+    local o=make(class)
+    o.SetControlPoints=function() end
+    return o
+end}
 local Enum=setmetatable({}, {__index=function() return setmetatable({},{__index=function(_,k) return k end}) end})
 local function color() return {Lerp=function(self) return self end} end
 local Color3={fromHex=color,new=color}
@@ -68,26 +73,26 @@ local host={open=function(url) opened=url end,
         else assert(req.Headers.Authorization=="Bearer "..key) end
         return {StatusCode=200,Body=body}
     end}
-onWait=function(dt) if not dt then click(309) end end
+onWait=function(dt) if not dt then click("SignIn") end end
 assert(UI.Account(host) and saved and starts==1 and opened:match("/pair#ABCDEF2345$"))
 onWait=function() error("valid saved session showed login") end
 assert(UI.Account(host) and starts==1)
 saved,opened=nil,nil
 host.lang="ru"
-onWait=function(dt) if not dt then click(360) end end
+onWait=function(dt) if not dt then click("DeviceCode") end end
 assert(UI.Account(host) and not opened and starts==2)
 saved=nil
 local phase=0
 onWait=function(dt)
     phase+=1
-    if phase==1 then click(309) else click(452) end
+    if phase==1 then click("SignIn") else click(phase==2 and "Back" or "Cancel") end
 end
 assert(not UI.Account(host) and not saved and cancels==1)
 host.request=function() error("offline") end
 phase=0
 onWait=function()
     phase+=1
-    if phase==1 then click(309) else click(452) end
+    if phase==1 then click("SignIn") else click("Cancel") end
 end
 assert(not UI.Account(host) and not saved and phase==2)
 assert(tweenCount>0)
