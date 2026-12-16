@@ -1,19 +1,21 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "MichaelSwarm · Telegram Statistics · Bothost",
-    "version": "1.0.0-report-draft",
-    "description": "Проект. Авторизация KK. По умолчанию раз в час один полный отчёт, до 512 KiB, без потока минутных пакетов. UTC, окно [end_utc − window_s, end_utc). Снимки баланса в начале, затем раз в 60 с и в конце. Рюкзак раз в секунду, баффы раз в 6 с, honey_12h от −720 мин до конца с шагом 4 мин. null — неизвестно. В activity первый at=0, далее строго возрастающие секунды. Числа session накопительные, stats.tickets_net знаковая разность. Тест не меняет базу сравнения. Данные не содержат ID получателя. Время, длины и сумма фаз проверяются дополнительно."
+    "title": "MichaelSwarm Statistics",
+    "version": "1.0.0-rc.1",
+    "description": "Design.md governs cross-field checks. UTC seconds, UTF-8, max 524288 bytes, no compression."
   },
-  "security": [
-    {
-      "KK": []
-    }
-  ],
   "paths": {
     "/kk/stats": {
       "post": {
-        "summary": "Принять готовый снимок или одно уведомление в очередь MichaelSwarm",
+        "operationId": "submit",
+        "description": "stats:write or alerts:write. Deduplicate before revision check. 524288 bytes maximum",
+        "security": [
+          {
+            "Device": []
+          }
+        ],
+        "parameters": [],
         "requestBody": {
           "required": true,
           "content": {
@@ -27,378 +29,13 @@
                     "$ref": "#/components/schemas/Alert"
                   }
                 ]
-              },
-              "examples": {
-                "short_test": {
-                  "value": {
-                    "schema": "kk.stats.report/1",
-                    "report_id": "demo_report_000001",
-                    "run_id": "demo_session_00001",
-                    "end_utc": "2026-12-11T17:20:00Z",
-                    "window_s": 60,
-                    "reason": "test",
-                    "balance": "1373420000000000",
-                    "window": {
-                      "net": "6620000000000",
-                      "observed_s": 60,
-                      "phase_s": {
-                        "gather": 48,
-                        "convert": 12,
-                        "other": 0,
-                        "paused": 0,
-                        "unknown": 0
-                      },
-                      "stats": {
-                        "boss": 1,
-                        "bug": 3,
-                        "vicious": 0,
-                        "windy": 0,
-                        "planters": 2,
-                        "sprouts": 0,
-                        "tickets_net": -25,
-                        "quests": 0,
-                        "disconnects": 0
-                      }
-                    },
-                    "session": {
-                      "net": "6620000000000",
-                      "observed_s": 60,
-                      "phase_s": {
-                        "gather": 48,
-                        "convert": 12,
-                        "other": 0,
-                        "paused": 0,
-                        "unknown": 0
-                      },
-                      "stats": {
-                        "boss": 1,
-                        "bug": 3,
-                        "vicious": 0,
-                        "windy": 0,
-                        "planters": 2,
-                        "sprouts": 0,
-                        "tickets_net": -25,
-                        "quests": 0,
-                        "disconnects": 0
-                      }
-                    },
-                    "graph": {
-                      "honey": [
-                        "1366800000000000",
-                        "1373420000000000"
-                      ],
-                      "bag_pct": [
-                        0,
-                        7,
-                        14,
-                        21,
-                        28,
-                        35,
-                        42,
-                        49,
-                        56,
-                        63,
-                        70,
-                        77,
-                        84,
-                        91,
-                        98,
-                        4,
-                        11,
-                        18,
-                        25,
-                        32,
-                        39,
-                        46,
-                        53,
-                        60,
-                        67,
-                        74,
-                        81,
-                        88,
-                        95,
-                        1,
-                        8,
-                        15,
-                        22,
-                        29,
-                        36,
-                        43,
-                        50,
-                        57,
-                        64,
-                        71,
-                        78,
-                        85,
-                        92,
-                        99,
-                        5,
-                        12,
-                        19,
-                        26,
-                        33,
-                        40,
-                        47,
-                        54,
-                        61,
-                        68,
-                        75,
-                        82,
-                        89,
-                        96,
-                        2,
-                        9
-                      ],
-                      "honey_12h": [
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        "1373420000000000"
-                      ],
-                      "activity": [
-                        {
-                          "at": 0,
-                          "phase": "gather",
-                          "field": "pine_tree"
-                        },
-                        {
-                          "at": 48,
-                          "phase": "convert"
-                        }
-                      ],
-                      "buffs": {
-                        "focus": [
-                          0,
-                          2,
-                          4,
-                          6,
-                          8,
-                          10,
-                          10,
-                          10,
-                          10,
-                          null
-                        ]
-                      },
-                      "static_buffs": {
-                        "clock": 5,
-                        "blessing": 39,
-                        "bloat": 0,
-                        "tideblessing": 0,
-                        "mondo": 6
-                      },
-                      "nectar_s": {
-                        "comforting": 72576,
-                        "motivating": 68256,
-                        "satisfying": 70848,
-                        "refreshing": 82080,
-                        "invigorating": 83808
-                      },
-                      "passive": "unknown"
-                    },
-                    "item_deltas": {
-                      "ticket": {
-                        "net": -25
-                      }
-                    },
-                    "settings_rev": 7
-                  }
-                },
-                "rare": {
-                  "value": {
-                    "schema": "kk.stats.alert/1",
-                    "report_id": "demo_notice_000001",
-                    "run_id": "demo_session_00001",
-                    "end_utc": "2026-12-11T17:20:00Z",
-                    "kind": "rare",
-                    "target": "star_treat",
-                    "amount": 1
-                  }
-                }
               }
             }
           }
         },
         "responses": {
           "202": {
-            "description": "Задание сохранено или найден ранее принятый идентификатор. Не означает доставку.",
+            "description": "Accepted, delivery not guaranteed",
             "content": {
               "application/json": {
                 "schema": {
@@ -407,149 +44,1219 @@
               }
             }
           },
-          "default": {
-            "description": "400 invalid_request, 401 unauthorized, 403 forbidden, 409 conflict, 413 payload_too_large, 415 unsupported_media_type, 429 rate_limited, 503 busy",
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "412": {
+            "$ref": "#/components/responses/E412"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "428": {
+            "$ref": "#/components/responses/E428"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/kk/stats/registry": {
+      "get": {
+        "operationId": "registry",
+        "description": "settings:read",
+        "security": [
+          {
+            "Device": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/Registry"
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "412": {
+            "$ref": "#/components/responses/E412"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "428": {
+            "$ref": "#/components/responses/E428"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
           }
         }
       }
     },
     "/kk/stats/preferences": {
       "get": {
-        "summary": "Получить эффективные настройки",
+        "operationId": "devicePrefs",
+        "description": "Owner or settings:read",
+        "security": [
+          {
+            "Device": []
+          }
+        ],
+        "parameters": [],
         "responses": {
           "200": {
-            "description": "Успех",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Preferences"
-                },
-                "example": {
-                  "rev": 7,
-                  "settings": {
-                    "enabled": true,
-                    "interval_min": 60,
-                    "period": "hour",
-                    "mode": "full",
-                    "metrics": [
-                      "net",
-                      "balance",
-                      "pace",
-                      "coverage"
-                    ],
-                    "items": [
-                      "ticket",
-                      "star_treat"
-                    ],
-                    "buffs": [
-                      "haste",
-                      "melody",
-                      "redboost",
-                      "blueboost",
-                      "whiteboost",
-                      "focus",
-                      "bombcombo",
-                      "balloonaura",
-                      "jbshare",
-                      "babylove",
-                      "inspire",
-                      "bear",
-                      "pollenmark",
-                      "honeymark",
-                      "festivemark",
-                      "popstar",
-                      "scorchingstar",
-                      "gummystar",
-                      "guiding",
-                      "reindeerfetch",
-                      "coconutcombo",
-                      "fieldcorruption",
-                      "flameheat",
-                      "precision",
-                      "precisemark"
-                    ],
-                    "charts": [
-                      "honey",
-                      "bag",
-                      "activity",
-                      "buffs",
-                      "balance12h",
-                      "nectar",
-                      "planters",
-                      "hour_balance",
-                      "session",
-                      "stats",
-                      "static_buffs"
-                    ],
-                    "alerts": [
-                      "rare",
-                      "planter",
-                      "rbc_end"
-                    ],
-                    "tz": "Europe/Moscow",
-                    "lang": "ru",
-                    "identity": "alias",
-                    "theme": "atlas",
-                    "emoji": "minimal",
-                    "quiet": [
-                      1380,
-                      480
-                    ],
-                    "compare": true,
-                    "layout": "atlas_full",
-                    "delivery": "document",
-                    "stack_mode": "gather"
-                  }
+                  "$ref": "#/components/schemas/Settings"
                 }
               }
             }
           },
-          "default": {
-            "description": "400 invalid_request, 401 unauthorized, 403 forbidden, 409 conflict, 413 payload_too_large, 415 unsupported_media_type, 429 rate_limited, 503 busy",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "412": {
+            "$ref": "#/components/responses/E412"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "428": {
+            "$ref": "#/components/responses/E428"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
           }
         }
       },
-      "post": {
-        "summary": "Заменить при совпадении rev, вернуть новую ревизию",
+      "put": {
+        "operationId": "deviceReplace",
+        "description": "CAS on rev. Device settings:write cannot expand consent",
+        "security": [
+          {
+            "Device": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[0-9]+\"$"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Preferences"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "412": {
+            "$ref": "#/components/responses/E412"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "428": {
+            "$ref": "#/components/responses/E428"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/kk/v1/profiles/{id}/stats/preferences": {
+      "get": {
+        "operationId": "webPrefs",
+        "description": "Owner or settings:read",
+        "security": [
+          {
+            "Web": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "412": {
+            "$ref": "#/components/responses/E412"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "428": {
+            "$ref": "#/components/responses/E428"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      },
+      "put": {
+        "operationId": "webReplace",
+        "description": "CAS on rev. Device settings:write cannot expand consent",
+        "security": [
+          {
+            "Web": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 64
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[0-9]+\"$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preferences"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "412": {
+            "$ref": "#/components/responses/E412"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "428": {
+            "$ref": "#/components/responses/E428"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/kk/v1/profiles/{id}/stats/latest": {
+      "get": {
+        "operationId": "latest",
+        "description": "Recheck owner, device, grant and recipient. Never return file_id",
+        "security": [
+          {
+            "Web": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Latest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "412": {
+            "$ref": "#/components/responses/E412"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "428": {
+            "$ref": "#/components/responses/E428"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/kk/v1/profiles/{id}/stats/test": {
+      "post": {
+        "operationId": "test",
+        "description": "Synthetic. No latest mutation",
+        "security": [
+          {
+            "Web": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 64
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted, delivery not guaranteed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ack"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "412": {
+            "$ref": "#/components/responses/E412"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "428": {
+            "$ref": "#/components/responses/E428"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/kk/v1/profiles/{id}/stats/repeat": {
+      "post": {
+        "operationId": "repeat",
+        "description": "Only current report. 409 if replaced",
+        "security": [
+          {
+            "Web": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 64
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-CSRF",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 96
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "report_id": {
+                    "type": "string",
+                    "minLength": 16,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "report_id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted, delivery not guaranteed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ack"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "412": {
+            "$ref": "#/components/responses/E412"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "428": {
+            "$ref": "#/components/responses/E428"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "Web": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-kk"
+      },
+      "Device": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Scoped device session. Pilot adapter per ACCOUNT_ARCHITECTURE.md."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "request_id": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 64
+          },
+          "current_rev": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "code",
+          "request_id"
+        ]
+      },
+      "Coverage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "metric": {
+            "type": "string",
+            "enum": [
+              "honey",
+              "bag",
+              "buffs",
+              "activity",
+              "inventory",
+              "counters",
+              "planters",
+              "effects",
+              "session",
+              "panel12h"
+            ]
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
               },
-              "example": {
-                "rev": 7,
-                "settings": {
-                  "enabled": true,
-                  "interval_min": 60,
-                  "period": "hour",
-                  "mode": "full",
-                  "metrics": [
-                    "net",
-                    "balance",
-                    "pace",
-                    "coverage"
-                  ],
-                  "items": [
-                    "ticket",
-                    "star_treat"
-                  ],
-                  "buffs": [
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observed_s": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600
+          },
+          "expected_s": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          }
+        },
+        "required": [
+          "metric",
+          "key",
+          "observed_s",
+          "expected_s"
+        ]
+      },
+      "Point": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "haste",
+              "melody",
+              "redboost",
+              "blueboost",
+              "whiteboost",
+              "focus",
+              "bombcombo",
+              "balloonaura",
+              "jbshare",
+              "babylove",
+              "inspire",
+              "bear",
+              "pollenmark",
+              "honeymark",
+              "festivemark",
+              "popstar",
+              "scorchingstar",
+              "gummystar",
+              "guiding",
+              "reindeerfetch",
+              "balloonpollen",
+              "fieldcorruption",
+              "flameheat",
+              "precision",
+              "precisemark",
+              "clock",
+              "blessing",
+              "bloat",
+              "tideblessing",
+              "mondo",
+              "comforting",
+              "motivating",
+              "satisfying",
+              "refreshing",
+              "invigorating"
+            ]
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "stacks",
+              "percent",
+              "flag",
+              "pollen",
+              "seconds"
+            ]
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at_s": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600
+          }
+        },
+        "required": [
+          "key",
+          "unit",
+          "value",
+          "at_s"
+        ]
+      },
+      "Planter": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "slot": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "type_id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "field_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remaining_s": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 31536000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "growth_pct": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at_s": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600
+          }
+        },
+        "required": [
+          "slot",
+          "type_id",
+          "field_id",
+          "remaining_s",
+          "growth_pct",
+          "at_s"
+        ]
+      },
+      "Summary": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "balance": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,29})$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "net": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|-?[1-9][0-9]{0,29})$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rate_per_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "elapsed_s": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600
+          },
+          "counters": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "boss": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bug": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "vicious": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "windy": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "planters": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "sprouts": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tickets_net": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -1000000000,
+                    "maximum": 1000000000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "quests": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "disconnects": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "boss",
+              "bug",
+              "vicious",
+              "windy",
+              "planters",
+              "sprouts",
+              "tickets_net",
+              "quests",
+              "disconnects"
+            ]
+          },
+          "effects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            },
+            "maxItems": 40,
+            "minItems": 0
+          },
+          "planters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Planter"
+            },
+            "maxItems": 3,
+            "minItems": 0
+          }
+        },
+        "required": [
+          "balance",
+          "net",
+          "rate_per_s",
+          "elapsed_s",
+          "counters",
+          "effects",
+          "planters"
+        ]
+      },
+      "Graph": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "honey": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "at_s": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3600
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]{0,29})$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "at_s",
+                "value"
+              ]
+            },
+            "maxItems": 61,
+            "minItems": 0
+          },
+          "bag": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "at_s": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3600
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "at_s",
+                "value"
+              ]
+            },
+            "maxItems": 3600,
+            "minItems": 0
+          },
+          "panel12h": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "at_s": {
+                  "type": "integer",
+                  "minimum": -43200,
+                  "maximum": 0
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]{0,29})$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "at_s",
+                "value"
+              ]
+            },
+            "maxItems": 181,
+            "minItems": 0
+          },
+          "buffs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "enum": [
                     "haste",
                     "melody",
                     "redboost",
@@ -570,405 +1277,85 @@
                     "gummystar",
                     "guiding",
                     "reindeerfetch",
-                    "coconutcombo",
+                    "balloonpollen",
                     "fieldcorruption",
                     "flameheat",
                     "precision",
-                    "precisemark"
-                  ],
-                  "charts": [
-                    "honey",
-                    "bag",
-                    "activity",
-                    "buffs",
-                    "balance12h",
-                    "nectar",
-                    "planters",
-                    "hour_balance",
-                    "session",
-                    "stats",
-                    "static_buffs"
-                  ],
-                  "alerts": [
-                    "rare",
-                    "planter",
-                    "rbc_end"
-                  ],
-                  "tz": "Europe/Moscow",
-                  "lang": "ru",
-                  "identity": "alias",
-                  "theme": "atlas",
-                  "emoji": "minimal",
-                  "quiet": [
-                    1380,
-                    480
-                  ],
-                  "compare": true,
-                  "layout": "atlas_full",
-                  "delivery": "document",
-                  "stack_mode": "gather"
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Успех",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Preferences"
+                    "precisemark",
+                    "clock",
+                    "blessing",
+                    "bloat",
+                    "tideblessing",
+                    "mondo",
+                    "comforting",
+                    "motivating",
+                    "satisfying",
+                    "refreshing",
+                    "invigorating"
+                  ]
                 },
-                "example": {
-                  "rev": 7,
-                  "settings": {
-                    "enabled": true,
-                    "interval_min": 60,
-                    "period": "hour",
-                    "mode": "full",
-                    "metrics": [
-                      "net",
-                      "balance",
-                      "pace",
-                      "coverage"
-                    ],
-                    "items": [
-                      "ticket",
-                      "star_treat"
-                    ],
-                    "buffs": [
-                      "haste",
-                      "melody",
-                      "redboost",
-                      "blueboost",
-                      "whiteboost",
-                      "focus",
-                      "bombcombo",
-                      "balloonaura",
-                      "jbshare",
-                      "babylove",
-                      "inspire",
-                      "bear",
-                      "pollenmark",
-                      "honeymark",
-                      "festivemark",
-                      "popstar",
-                      "scorchingstar",
-                      "gummystar",
-                      "guiding",
-                      "reindeerfetch",
-                      "coconutcombo",
-                      "fieldcorruption",
-                      "flameheat",
-                      "precision",
-                      "precisemark"
-                    ],
-                    "charts": [
-                      "honey",
-                      "bag",
-                      "activity",
-                      "buffs",
-                      "balance12h",
-                      "nectar",
-                      "planters",
-                      "hour_balance",
-                      "session",
-                      "stats",
-                      "static_buffs"
-                    ],
-                    "alerts": [
-                      "rare",
-                      "planter",
-                      "rbc_end"
-                    ],
-                    "tz": "Europe/Moscow",
-                    "lang": "ru",
-                    "identity": "alias",
-                    "theme": "atlas",
-                    "emoji": "minimal",
-                    "quiet": [
-                      1380,
-                      480
-                    ],
-                    "compare": true,
-                    "layout": "atlas_full",
-                    "delivery": "document",
-                    "stack_mode": "gather"
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "400 invalid_request, 401 unauthorized, 403 forbidden, 409 conflict, 413 payload_too_large, 415 unsupported_media_type, 429 rate_limited, 503 busy",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  },
-  "components": {
-    "securitySchemes": {
-      "KK": {
-        "type": "http",
-        "scheme": "bearer"
-      }
-    },
-    "schemas": {
-      "Report": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "schema": {
-            "const": "kk.stats.report/1"
-          },
-          "report_id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_-]{16,64}$"
-          },
-          "run_id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_-]{16,64}$"
-          },
-          "end_utc": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "window_s": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 3600
-          },
-          "reason": {
-            "type": "string",
-            "enum": [
-              "schedule",
-              "manual",
-              "test"
-            ]
-          },
-          "balance": {
-            "type": "string",
-            "pattern": "^(0|[1-9][0-9]{0,37})$"
-          },
-          "window": {
-            "$ref": "#/components/schemas/Summary"
-          },
-          "session": {
-            "$ref": "#/components/schemas/Summary"
-          },
-          "previous_hour": {
-            "$ref": "#/components/schemas/Summary"
-          },
-          "previous_session_rate": {
-            "type": "string",
-            "pattern": "^-?[0-9]{1,38}$"
-          },
-          "graph": {
-            "$ref": "#/components/schemas/Graph"
-          },
-          "item_deltas": {
-            "type": "object",
-            "maxProperties": 100,
-            "propertyNames": {
-              "type": "string",
-              "pattern": "^[a-z0-9_]{1,48}$"
-            },
-            "additionalProperties": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "net": {
-                  "type": "integer",
-                  "minimum": -2147483647,
-                  "maximum": 2147483647
+                "unit": {
+                  "type": "string",
+                  "enum": [
+                    "stacks",
+                    "percent",
+                    "flag",
+                    "pollen",
+                    "seconds"
+                  ]
                 },
-                "received": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 2147483647
-                },
-                "spent": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 2147483647
+                "samples": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "at_s": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 3600
+                      },
+                      "value": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "at_s",
+                      "value"
+                    ]
+                  },
+                  "maxItems": 600,
+                  "minItems": 0
                 }
               },
               "required": [
-                "net"
+                "key",
+                "unit",
+                "samples"
               ]
-            }
-          },
-          "rbc": {
-            "type": "object",
-            "properties": {
-              "round": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 100
-              },
-              "cogs": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 2147483647
-              },
-              "phase": {
-                "type": "string",
-                "pattern": "^[a-z0-9_]{1,48}$"
-              }
             },
-            "required": [
-              "round",
-              "cogs",
-              "phase"
-            ],
-            "additionalProperties": false
-          },
-          "settings_rev": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 2147483647
-          }
-        },
-        "required": [
-          "schema",
-          "report_id",
-          "run_id",
-          "end_utc",
-          "window_s",
-          "reason",
-          "balance",
-          "window",
-          "session",
-          "graph",
-          "settings_rev"
-        ]
-      },
-      "Alert": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "schema": {
-            "const": "kk.stats.alert/1"
-          },
-          "report_id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_-]{16,64}$"
-          },
-          "run_id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_-]{16,64}$"
-          },
-          "end_utc": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "rare",
-              "sticker",
-              "beequip",
-              "planter",
-              "nectar_low",
-              "rbc_end",
-              "quest",
-              "boss",
-              "sprout",
-              "pace_drop"
-            ]
-          },
-          "target": {
-            "type": "string",
-            "pattern": "^[a-z0-9_]{1,48}$"
-          },
-          "amount": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 2147483647
-          }
-        },
-        "required": [
-          "schema",
-          "report_id",
-          "run_id",
-          "end_utc",
-          "kind",
-          "target",
-          "amount"
-        ]
-      },
-      "Graph": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "honey": {
-            "type": "array",
-            "minItems": 2,
-            "maxItems": 61,
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "pattern": "^(0|[1-9][0-9]{0,37})$"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "bag_pct": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 3600,
-            "items": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 100
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "honey_12h": {
-            "type": "array",
-            "minItems": 181,
-            "maxItems": 181,
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "pattern": "^(0|[1-9][0-9]{0,37})$"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
+            "maxItems": 25,
+            "minItems": 0
           },
           "activity": {
             "type": "array",
-            "minItems": 1,
-            "maxItems": 3600,
             "items": {
               "type": "object",
+              "additionalProperties": false,
               "properties": {
-                "at": {
+                "at_s": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 3599
+                  "maximum": 3600
                 },
                 "phase": {
                   "type": "string",
@@ -979,587 +1366,262 @@
                     "paused",
                     "unknown"
                   ]
-                },
-                "field": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9_]{1,48}$"
-                },
-                "mode": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9_]{1,48}$"
                 }
               },
               "required": [
-                "at",
+                "at_s",
                 "phase"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "buffs": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string",
-              "enum": [
-                "haste",
-                "melody",
-                "redboost",
-                "blueboost",
-                "whiteboost",
-                "focus",
-                "bombcombo",
-                "balloonaura",
-                "jbshare",
-                "babylove",
-                "inspire",
-                "bear",
-                "pollenmark",
-                "honeymark",
-                "festivemark",
-                "popstar",
-                "scorchingstar",
-                "gummystar",
-                "guiding",
-                "reindeerfetch",
-                "coconutcombo",
-                "fieldcorruption",
-                "flameheat",
-                "precision",
-                "precisemark"
               ]
             },
-            "maxProperties": 32,
-            "additionalProperties": {
-              "type": "array",
-              "minItems": 1,
-              "maxItems": 600,
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "number",
-                    "minimum": -100000,
-                    "maximum": 100000
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            }
+            "maxItems": 3600,
+            "minItems": 0
           },
-          "static_buffs": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string",
-              "enum": [
-                "clock",
-                "blessing",
-                "bloat",
-                "tideblessing",
-                "mondo"
-              ]
-            },
-            "maxProperties": 32,
-            "additionalProperties": {
-              "type": "number"
-            }
-          },
-          "nectar_s": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string",
-              "enum": [
-                "comforting",
-                "invigorating",
-                "refreshing",
-                "satisfying",
-                "motivating"
-              ]
-            },
-            "maxProperties": 5,
-            "additionalProperties": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 86400
-            }
-          },
-          "passive": {
-            "type": "string",
-            "enum": [
-              "popstar",
-              "scorchingstar",
-              "gummystar",
-              "unknown"
-            ]
-          },
-          "planters": {
+          "inventory": {
             "type": "array",
             "items": {
               "type": "object",
+              "additionalProperties": false,
               "properties": {
-                "pot": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9_]{1,48}$"
-                },
-                "field": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9_]{1,48}$"
-                },
-                "nectar": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9_]{1,48}$"
-                },
-                "growth_pct": {
+                "item_id": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 100
+                  "maximum": 65535
                 },
-                "eta_s": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 2147483647
+                "net": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -1000000000,
+                      "maximum": 1000000000
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "gained": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1000000000
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "spent": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1000000000
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
-                "pot",
-                "field",
-                "growth_pct"
-              ],
-              "additionalProperties": false
-            },
-            "maxItems": 3,
-            "minItems": 0
-          },
-          "balloon_pollen": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 600,
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "pattern": "^(0|[1-9][0-9]{0,37})$"
-                },
-                {
-                  "type": "null"
-                }
+                "item_id",
+                "net",
+                "gained",
+                "spent"
               ]
-            }
+            },
+            "maxItems": 100,
+            "minItems": 0
           }
         },
         "required": [
           "honey",
-          "bag_pct",
-          "honey_12h",
-          "activity",
+          "bag",
+          "panel12h",
           "buffs",
-          "passive"
+          "activity",
+          "inventory"
         ]
       },
-      "Summary": {
+      "Report": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "net": {
-            "type": "string",
-            "pattern": "^-?[0-9]{1,38}$"
+          "schema": {
+            "const": "kk.stats/1"
           },
-          "observed_s": {
+          "kind": {
+            "const": "hour"
+          },
+          "report_id": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 64
+          },
+          "run_id": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 64
+          },
+          "settings_rev": {
             "type": "integer",
-            "minimum": 0,
+            "minimum": 1,
             "maximum": 2147483647
           },
-          "phase_s": {
+          "registry_rev": {
+            "const": 1
+          },
+          "session_start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 253402300799
+          },
+          "window_start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 253402300799
+          },
+          "window_end": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 253402300799
+          },
+          "observed_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 253402300799
+          },
+          "partial": {
+            "type": "boolean"
+          },
+          "omitted": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "honey",
+                "bag",
+                "buffs",
+                "activity",
+                "inventory",
+                "counters",
+                "planters",
+                "effects",
+                "session",
+                "panel12h"
+              ]
+            },
+            "maxItems": 10,
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Coverage"
+            },
+            "maxItems": 256,
+            "minItems": 0
+          },
+          "session": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "gather": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 2147483647
+              "net": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(0|-?[1-9][0-9]{0,29})$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
-              "convert": {
+              "observed_s": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 2147483647
-              },
-              "other": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 2147483647
-              },
-              "paused": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 2147483647
-              },
-              "unknown": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 2147483647
+                "maximum": 9007199254740991
               }
             },
             "required": [
-              "gather",
-              "convert",
-              "other",
-              "paused",
-              "unknown"
+              "net",
+              "observed_s"
             ]
           },
-          "stats": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "boss": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 2147483647
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "bug": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 2147483647
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "vicious": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 2147483647
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "windy": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 2147483647
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "planters": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 2147483647
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "sprouts": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 2147483647
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "tickets_net": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": -2147483647,
-                    "maximum": 2147483647
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "quests": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 2147483647
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "disconnects": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 2147483647
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "boss",
-              "bug",
-              "vicious",
-              "windy",
-              "planters",
-              "sprouts",
-              "tickets_net",
-              "quests",
-              "disconnects"
-            ]
+          "summary": {
+            "$ref": "#/components/schemas/Summary"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/Graph"
           }
         },
         "required": [
-          "net",
-          "observed_s",
-          "phase_s",
-          "stats"
+          "schema",
+          "kind",
+          "report_id",
+          "run_id",
+          "settings_rev",
+          "registry_rev",
+          "session_start",
+          "window_start",
+          "window_end",
+          "observed_at",
+          "partial",
+          "omitted",
+          "coverage",
+          "session",
+          "summary",
+          "graph"
         ]
       },
-      "Preferences": {
+      "Alert": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
-          "rev": {
+          "schema": {
+            "const": "kk.stats/1"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "planter_ready",
+              "bag_full"
+            ]
+          },
+          "event_id": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 64
+          },
+          "settings_rev": {
             "type": "integer",
-            "minimum": 0,
+            "minimum": 1,
             "maximum": 2147483647
           },
-          "settings": {
-            "type": "object",
-            "properties": {
-              "enabled": {
-                "type": "boolean"
-              },
-              "interval_min": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 1440
-              },
-              "period": {
-                "type": "string",
-                "enum": [
-                  "hour",
-                  "run"
-                ]
-              },
-              "mode": {
-                "type": "string",
-                "enum": [
-                  "compact",
-                  "full"
-                ]
-              },
-              "metrics": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9_]{1,48}$"
-                },
-                "maxItems": 60,
-                "minItems": 0,
-                "uniqueItems": true
-              },
-              "items": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9_]{1,48}$"
-                },
-                "maxItems": 100,
-                "minItems": 0,
-                "uniqueItems": true
-              },
-              "buffs": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9_]{1,48}$"
-                },
-                "maxItems": 32,
-                "minItems": 0,
-                "uniqueItems": true
-              },
-              "charts": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "enum": [
-                    "honey",
-                    "bag",
-                    "activity",
-                    "buffs",
-                    "balance12h",
-                    "nectar",
-                    "planters",
-                    "hour_balance",
-                    "session",
-                    "stats",
-                    "static_buffs",
-                    "balloon"
-                  ]
-                },
-                "maxItems": 12,
-                "minItems": 0,
-                "uniqueItems": true
-              },
-              "alerts": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "enum": [
-                    "rare",
-                    "sticker",
-                    "beequip",
-                    "planter",
-                    "nectar_low",
-                    "rbc_end",
-                    "quest",
-                    "boss",
-                    "sprout",
-                    "pace_drop"
-                  ]
-                },
-                "maxItems": 60,
-                "minItems": 0,
-                "uniqueItems": true
-              },
-              "tz": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_+/-]{1,64}$"
-              },
-              "lang": {
-                "type": "string",
-                "enum": [
-                  "ru",
-                  "en"
-                ]
-              },
-              "identity": {
-                "type": "string",
-                "enum": [
-                  "hidden",
-                  "alias",
-                  "nickname"
-                ]
-              },
-              "theme": {
-                "type": "string",
-                "enum": [
-                  "aurora",
-                  "honey",
-                  "obsidian",
-                  "atlas"
-                ]
-              },
-              "emoji": {
-                "type": "string",
-                "enum": [
-                  "off",
-                  "minimal",
-                  "full"
-                ]
-              },
-              "quiet": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 1439
-                },
-                "maxItems": 2,
-                "minItems": 2
-              },
-              "compare": {
-                "type": "boolean"
-              },
-              "layout": {
-                "type": "string",
-                "enum": [
-                  "atlas_full",
-                  "custom"
-                ]
-              },
-              "delivery": {
-                "type": "string",
-                "enum": [
-                  "document",
-                  "photo",
-                  "text"
-                ]
-              },
-              "stack_mode": {
-                "type": "string",
-                "enum": [
-                  "gather",
-                  "active",
-                  "observed"
-                ]
-              }
-            },
-            "required": [
-              "enabled",
-              "interval_min",
-              "period",
-              "mode",
-              "metrics",
-              "items",
-              "buffs",
-              "charts",
-              "alerts",
-              "tz",
-              "lang",
-              "identity",
-              "theme",
-              "emoji",
-              "quiet",
-              "compare",
-              "layout",
-              "stack_mode",
-              "delivery"
-            ],
-            "additionalProperties": false
+          "observed_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 253402300799
           }
         },
         "required": [
-          "rev",
-          "settings"
-        ],
-        "additionalProperties": false
+          "schema",
+          "kind",
+          "event_id",
+          "settings_rev",
+          "observed_at"
+        ]
       },
       "Ack": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "ok": {
-            "const": true
-          },
-          "report_id": {
+          "event_id": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9_-]{16,64}$"
+            "minLength": 16,
+            "maxLength": 64
           },
           "status": {
             "type": "string",
@@ -1570,40 +1632,449 @@
           },
           "settings_rev": {
             "type": "integer",
-            "minimum": 0,
+            "minimum": 1,
             "maximum": 2147483647
           }
         },
         "required": [
-          "ok",
-          "report_id",
+          "event_id",
           "status",
           "settings_rev"
         ]
       },
-      "Error": {
+      "Preferences": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
-          "ok": {
-            "const": false
+          "collect": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "honey",
+                "bag",
+                "buffs",
+                "activity",
+                "inventory",
+                "counters",
+                "planters",
+                "effects",
+                "session",
+                "panel12h"
+              ]
+            },
+            "maxItems": 10,
+            "minItems": 0,
+            "uniqueItems": true
           },
-          "error": {
-            "type": "string",
-            "pattern": "^[a-z0-9_]{1,48}$"
+          "visible": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "honey",
+                "bag",
+                "buffs",
+                "activity",
+                "inventory",
+                "counters",
+                "planters",
+                "effects",
+                "session",
+                "panel12h"
+              ]
+            },
+            "maxItems": 10,
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "upload": {
+            "type": "boolean"
+          },
+          "delivery": {
+            "type": "boolean"
+          },
+          "alerts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "planter_ready",
+                "bag_full"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "interval_min": {
+            "const": 60
+          },
+          "quiet": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "tz": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "start_min": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1439
+                  },
+                  "end_min": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1439
+                  }
+                },
+                "required": [
+                  "tz",
+                  "start_min",
+                  "end_min"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "theme": {
+            "const": "atlas_classic"
           }
         },
         "required": [
-          "ok",
-          "error"
-        ],
-        "additionalProperties": false
+          "collect",
+          "visible",
+          "enabled",
+          "upload",
+          "delivery",
+          "alerts",
+          "interval_min",
+          "quiet",
+          "theme"
+        ]
+      },
+      "Settings": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "rev": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "value": {
+            "$ref": "#/components/schemas/Preferences"
+          }
+        },
+        "required": [
+          "rev",
+          "value"
+        ]
+      },
+      "Latest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 64
+          },
+          "observed_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 253402300799
+          },
+          "accepted_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 253402300799
+          },
+          "window_start": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 253402300799
+          },
+          "window_end": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 253402300799
+          },
+          "partial": {
+            "type": "boolean"
+          },
+          "coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Coverage"
+            },
+            "maxItems": 256,
+            "minItems": 0
+          },
+          "summary": {
+            "$ref": "#/components/schemas/Summary"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "sending",
+              "sent",
+              "failed",
+              "unknown",
+              "cancelled",
+              "suppressed",
+              "expired"
+            ]
+          },
+          "can_repeat_png": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "report_id",
+          "observed_at",
+          "accepted_at",
+          "window_start",
+          "window_end",
+          "partial",
+          "coverage",
+          "summary",
+          "status",
+          "can_repeat_png"
+        ]
+      },
+      "Registry": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "rev": {
+            "const": 1
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "metric": {
+                  "type": "string",
+                  "enum": [
+                    "honey",
+                    "bag",
+                    "buffs",
+                    "activity",
+                    "inventory",
+                    "counters",
+                    "planters",
+                    "effects",
+                    "session",
+                    "panel12h"
+                  ]
+                },
+                "key": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "unit": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32
+                },
+                "available": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "metric",
+                "key",
+                "unit",
+                "available"
+              ]
+            },
+            "maxItems": 256,
+            "minItems": 0
+          },
+          "alerts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "planter_ready",
+                "bag_full"
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 0
+          }
+        },
+        "required": [
+          "rev",
+          "metrics",
+          "alerts"
+        ]
+      }
+    },
+    "responses": {
+      "E400": {
+        "description": "Malformed or invalid",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E401": {
+        "description": "Invalid or expired credential",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E403": {
+        "description": "Denied or revoked",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E404": {
+        "description": "Not found or hidden",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E409": {
+        "description": "Conflict, duplicate ID with different body or stale window",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E412": {
+        "description": "Revision mismatch. Reload current state",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E413": {
+        "description": "Body too large",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E415": {
+        "description": "Requires uncompressed application/json",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E422": {
+        "description": "Invalid semantics",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E428": {
+        "description": "Missing precondition",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E429": {
+        "description": "Throttled",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "Retry-After": {
+            "required": true,
+            "description": "Minimum delay in seconds",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400
+            }
+          }
+        }
+      },
+      "E503": {
+        "description": "Temporarily unavailable",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "headers": {
+          "Retry-After": {
+            "required": true,
+            "description": "Minimum delay in seconds",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400
+            }
+          }
+        }
       }
     }
-  },
-  "servers": [
-    {
-      "url": "https://michaelswarm.site",
-      "description": "Предложенный адрес после добавления маршрутов в Worker"
-    }
-  ]
+  }
 }
