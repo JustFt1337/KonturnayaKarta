@@ -8,7 +8,7 @@ end
 local function make(class)
     local obj={ClassName=class, AbsoluteSize={X=390,Y=844}, Interactable=true,
         GetPropertyChangedSignal=signal, Destroy=function(self) self.Parent=nil end}
-    for _,name in string.split("Destroying MouseEnter MouseLeave MouseButton1Down MouseButton1Up SelectionGained SelectionLost Activated Focused FocusLost"," ") do
+    for _,name in string.split("InputBegan Destroying MouseEnter MouseLeave MouseButton1Down MouseButton1Up SelectionGained SelectionLost Activated Focused FocusLost"," ") do
         obj[name]=signal()
     end
     table.insert(objects,obj)
@@ -31,7 +31,7 @@ local task={spawn=run,defer=run,delay=function() end,wait=function(duration)
     if not duration or duration>=1 then onWait(duration) end
 end}
 local function pair(x,y) return {X=x,Y=y} end
-local Vector2,UDim,UDim2={new=pair},{new=pair},{fromOffset=pair,fromScale=pair}
+local Vector2,UDim,UDim2={new=pair},{new=pair},{new=pair,fromOffset=pair,fromScale=pair}
 local Path2DControlPoint={new=pair}
 local Instance={new=function(class)
     local o=make(class)
@@ -47,6 +47,7 @@ local http={JSONEncode=function(_,v) return v.cancel and "cancel" or "poll" end,
 local player={WaitForChild=function() return {} end}
 local game={GetService=function(_,name)
     if name=="UserInputService" then return {InputChanged=signal(),InputEnded=signal(),InputBegan=signal()} end
+    if name=="GuiService" then return {GetGuiInset=function() return pair(0,0) end} end
     if name=="Players" then return {LocalPlayer=player} end
     if name=="HttpService" then return http end
     if name=="TweenService" then return {Create=function(_,obj,_,values)
@@ -59,7 +60,7 @@ local game={GetService=function(_,name)
 end}
 -- INSERT UI
 local key="kkd_"..string.rep("k",43)
-signals.begin={user_code="ABCDEF2345",device_code=string.rep("x",43)}
+signals.begin={expires_in=600,user_code="ABCDEF2345",device_code=string.rep("x",43)}
 signals.poll={token=key}
 signals.device={username="KonturnayaKarta",kkid=1,state="active",profile="Test",license={status="active",features={"stats"}}}
 local saved,opened,starts,cancels=nil,nil,0,0

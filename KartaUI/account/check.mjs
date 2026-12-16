@@ -40,7 +40,7 @@ local token = "kkd_" .. string.rep("a",43)
 local secret = string.rep("b",43)
 local vault, copied, calls, pairs = nil, nil, 0, 0
 local data = {
-    begin = {user_code="ABCDEF3425", device_code=secret},
+    begin = {expires_in=600,user_code="ABCDEF3425", device_code=secret},
     wait = {pending=true},
     approve = {token=token},
     account = {username="KonturnayaKarta", kkid=1, state="active",profile="KonturnayaKarta",license={status="active",features={"stats"}}},

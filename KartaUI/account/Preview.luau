@@ -11,14 +11,14 @@ function demo.request(request)
     if (script:GetAttribute("Scenario") or mode)=="offline" then error("offline") end
     if request.Url:match("/pair$") then
         approved=false
-        data={user_code="KARTA23456",device_code=string.rep("x",43)}
+        data={expires_in=script:GetAttribute("CodeLifetime") or 600,user_code="KARTA23456",device_code=string.rep("x",43)}
     elseif request.Url:match("/pair/poll$") then
         data=approved and {token="kkd_"..string.rep("x",43)} or {pending=true}
     elseif mode=="revoked" then
         return {StatusCode=401,Body="{}"}
     else
         data={username="KonturnayaKarta",kkid=100000001,license={status=mode=="expired" and "expired" or "active",features={"stats"},slots=3},
-            state="active",profile="Studio",role="Member",badges={"Pilot"},used=1,seen=now,expires=now+86400}
+            state="active",profile="Studio",role="Member",badges={"Owner"},used=1,seen=now,expires=now+86400}
     end
     return {StatusCode=200,Body=http:JSONEncode(data)}
 end
@@ -49,11 +49,10 @@ local function summary(w,v)
     local monogram=w:box(identity,16,16,52,52,26,"Active")
     w:label(monogram,a.username:sub(1,1),0,0,52,52,"NumericValue","Accent","Center")
     w:label(identity,a.username,80,14,left-94,30,"SectionTitle")
-    w:label(identity,"KK ID  "..a.kkid,80,44,left-94,22,"Caption")
-    w:label(identity,a.role,16,76,94,24,"NavigationLabel","Text")
-    local badge=w:box(identity,101,75,76,26,10,"Active")
-    w:label(badge,table.concat(a.badges,"  ·  "),4,0,68,26,"NavigationLabel","White","Center")
-    w:label(identity,"@"..a.username,16,106,left-32,24,"Caption")
+    w:label(identity,"@"..a.username,80,40,left-94,21,"Caption","Text")
+    w:label(identity,"KK ID "..a.kkid,80,61,left-94,21,"Caption")
+    w:label(identity,a.role.."   ·   "..table.concat(a.badges,"  ·  "),16,84,left-32,26,"SectionTitle","Accent")
+    w:label(identity,"Connected device  ·  Session only",16,112,left-32,23,"Caption","Text")
     local access=w:glass(host,narrow and 0 or left+12,narrow and 158 or 0,right,146,18,"Glass","Panel",.05,false)
     w:label(access,"Active license",16,12,right-32,24,"Caption")
     w:label(access,"Lifetime",16,38,right-32,34,"NumericValue","Accent")
@@ -62,8 +61,8 @@ local function summary(w,v)
     w:box(line,0,0,math.round((right-32)*a.used/a.license.slots),4,2,"Accent")
     local y=narrow and 316 or 158
     local session=w:glass(host,0,y,width,68,16,"Surface","Panel",.1,false)
-    w:label(session,"Device  ·  This session only",14,7,width-28,26,"Body")
-    w:label(session,"Demo response".."   "..os.date("!%H:%M UTC",a.seen),14,34,width-28,22,"Caption")
+    w:label(session,"Current device  ·  Session only",14,7,width-28,26,"Body")
+    w:label(session,"Last sync".."   "..os.date("!%H:%M UTC",a.seen),14,34,width-28,22,"Caption")
     local function show(url)
         local panel=w:Overlay(math.min(w.W-32,380),142)
         local size=math.min(w.W-32,380)
@@ -74,12 +73,14 @@ local function summary(w,v)
         w:Action(panel,"Done",size-116,88,100,function() w:Close() end,true)
     end
     local col=math.floor((width-16)/3)
-    w:Action(host,"Website",0,y+80,col,function() show("https://kk.michaelswarm.site/account") end)
-    w:Action(host,"Telegram",col+8,y+80,col,function() show("https://t.me/KKarta_app") end)
-    w:Action(host,"Sign out",2*col+16,y+80,col,function()
+    w:Action(host,"Open website",0,y+80,col,function() show("https://kk.michaelswarm.site/account") end)
+    w:Action(host,"Open Telegram",col+8,y+80,col,function() show("https://t.me/KKarta_app") end)
+    local logout=w:box(host,2*col+16,y+80,col,38,12,"Accent")
+    w:label(logout,"Sign out",0,0,col,38,"SectionTitle","Panel","Center")
+    w:button(logout,0,0,col,38,function()
         w:Modal({Title="Leave preview?",Message="Demo data will be discarded.",
             Cancel="Cancel",Confirm="Sign out",Callback=function(ok) if ok then w:Destroy() end end})
-    end,true)
+    end,12)
 end
 local function replay(w)
     w:Destroy()
@@ -101,7 +102,7 @@ local function settings(w,v)
         replay(w)
     end)
 end
-local window=UI:CreateApp({Theme="Amethyst",UseBlur=false,SearchHint="Find a setting…",
+local window=UI:CreateApp({Theme="Amethyst",UseBlur=false,SearchHint="Search settings…",
     Pages={
         {name="Home",icon="Home",sections={{name="Studio",build=home}}},
         {name="KK Account",icon="Map",sections={{name="Profile",build=summary}}},

@@ -2,6 +2,12 @@
 
 [Client PR #42](https://github.com/JustFt1337/KonturnayaKarta/pull/42) · [KK Account PR #4](https://github.com/JustFt1337/KKartaBot/pull/4). No changes to the main release. Integration PR #4 includes the A.1 account changes.
 
+## Studio acceptance
+
+The two credential-shaped controls are browser shortcuts. They accept no text and never receive the account password. Sign in and Continue in browser use the same website approval flow. Use device code requests manual entry. Studio uses a mock transport and manual link selection. Approve demo simulates website approval only in this offline harness.
+
+Drag the free upper edge with a mouse or touch. To check expiry, set the LocalScript number attribute CodeLifetime to 5 before requesting a code. Remove it to restore the normal demo duration. Scenario set to offline shows the connection error. The live countdown depends on expires_in returned by the service.
+
 ## Проверка без сборщика
 
 Скачайте архив KartaAccount-A1 из задачи interface в GitHub Actions для нужного коммита. На первом этапе используйте пустое локальное место Roblox Studio.

@@ -77,7 +77,8 @@ return function(host, http)
     function self.begin()
         local result, reason = post("pair")
         if not result then return nil, reason end
-        if type(result.device_code)=="string" and #result.device_code==43 and codeOK(result.user_code) then return result end
+        if type(result.device_code)=="string" and #result.device_code==43 and codeOK(result.user_code)
+            and type(result.expires_in)=="number" and result.expires_in>0 then return result end
         return nil, "Invalid code · retry"
     end
     function self.cancel(secret)
