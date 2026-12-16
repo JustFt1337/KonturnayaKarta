@@ -100,6 +100,7 @@ ${diagnostics}
 
 local report = Stability._test.buildReport("disconnect", {message = "Lost connection. Please check your internet connection and try again. (Error Code: 277)"})
 assert(report.schema == "kk.diagnostics.report/1")
+assert(report.schema_revision == 2)
 assert(report.report_id:match("^[%w_%-]+$"))
 assert(report.app.name == "Konturnaya Karta")
 assert(report.app.build == Stability.version().build)
@@ -118,6 +119,12 @@ assert(report.timing.farm_trace.active == false)
 assert(report.configuration.misc.autorejoin2 == true)
 assert(report.configuration.autofarm.precisemin == 30)
 assert(report.delivery.key_saved == true)
+assert(report.movement ~= nil)
+assert(report.background ~= nil and report.background.current ~= nil)
+assert(report.diagnostics ~= nil and report.diagnostics.ring.window_s == 300)
+assert(report.hypotheses ~= nil)
+assert(report.hypotheses.unestablished_server_cause.observable == false)
+assert(report.hypotheses.note:find("not conclusions", 1, true))
 
 local function contains(value, needle)
 	if type(value) == "string" then return value:find(needle, 1, true) ~= nil end

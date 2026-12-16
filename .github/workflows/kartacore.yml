@@ -78,5 +78,6 @@ jobs:
         run: |
           node tests/AutoRejoin.mjs release
           node tests/DiagnosticsReport.mjs release
+          node tests/DiagnosticsPhase2.mjs release
       - name: Check embedded UI and extended release menu contracts
         run: node RBCResearch/release-check.mjs

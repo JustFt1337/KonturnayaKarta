@@ -1040,6 +1040,7 @@ stopMovement = function()
 	end
 end
 
+local Stability
 local threads = { list = {} }
 local connections = { list = {} }
 
@@ -3715,6 +3716,9 @@ function threads:Launch(id, delay, callback, ...)
 	-- Publish before spawn, which may run to completion synchronously.
 	local worker = coroutine.create(function(...)
 		local ok, err = pcall(callback, ...)
+		if not ok and tostring(err) ~= "return" and Stability and Stability.exception then
+			pcall(Stability.exception, "thread:" .. tostring(id), err)
+		end
 		local current = coroutine.running()
 		if self.list[id] == current then self.list[id] = nil end
 		if self.retire then self.retire(current) end
@@ -12264,20 +12268,30 @@ ui=Bridge(UI,{store=K,profiles=Profiles,screen=ScreenGui,config=cfg,save=saveCon
     incomeUpgrades=function() return state.rbc.cogupgrades end,
     tokenCatalog=tokenCatalog,manifest=manifest,tabStickers=tabStickers,format=formatNumber,amulets=amulets,prepareAmulets=prepareAmulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
 -- BEGIN DISCONNECT DIAGNOSTICS
-local Stability = (function()
+Stability = (function()
 	local M = {}
-	local BUILD = "main@57a2094+kk-diag-1"
+	local BUILD = "2.0.0-diag.phase2"
+	local BASE_REVISION = "4cbab85"
 	local API_BASE = "https://auth.michaelswarm.site/kk"
 	local REPORT_SCHEMA = "kk.diagnostics.report/1"
+	local SCHEMA_REVISION = 2
 	local WINDOW = 300
 	local MAX_EVENTS = 2400
+	local MAX_CRITICAL_EVENTS = 900
+	local MAX_MOVEMENT_HISTORY = 600
+	local MAX_SETTINGS_HISTORY = 200
+	local MAX_BACKGROUND_HISTORY = 200
 	local MAX_REPORT_CHARS = 1850000
 	local MAX_OUTBOX = 24
-	local SAMPLE_EVERY = 5
+	local MOVEMENT_EVERY = 0.5
+	local RING_WRITE_EVERY = 5
+	local META_WRITE_EVERY = 1
+	local SENDER_EVERY = 2
+	local PROBE_SECONDS = 2.5
+	local STALE_CLIENT_SECONDS = 120
+	local SLOW_FRAME_SECONDS = 0.05
+	local MAX_CRASH_AGE = 900
 	local root = "KK/diagnostics"
-	local pendingDir = root .. "/pending"
-	local outboxDir = root .. "/outbox"
-	local ringDir = root .. "/ring"
 	local clock = os.clock
 	local function newId()
 		local ok, guid = pcall(function() return HttpService:GenerateGUID(false) end)
@@ -12287,6 +12301,14 @@ local Stability = (function()
 		return tostring(os.time()) .. tostring(math.random(100000, 999999)) .. tostring(localPlayer.UserId)
 	end
 	local sessionId = newId()
+	local userId = tostring(localPlayer.UserId)
+	local userSegment = userId:gsub("[^%w_%-]", "_")
+	local accountRoot = root .. "/accounts/" .. userSegment
+	local clientsDir = accountRoot .. "/clients"
+	local ringDir = accountRoot .. "/ring"
+	local pendingDir = accountRoot .. "/pending"
+	local outboxDir = accountRoot .. "/outbox"
+	local metaPath = clientsDir .. "/" .. sessionId .. ".json"
 	local sessionStartClock = clock()
 	local sessionStartEpoch = os.time()
 	local function iso(seconds)
@@ -12303,12 +12325,21 @@ local Stability = (function()
 		if ok then return value end
 	end
 	local function ensureDir(path)
-		local ok, exists = pcall(isfolder, path)
-		if ok and exists then return true end
-		ok = pcall(makefolder, path)
-		if not ok then return false end
-		ok, exists = pcall(isfolder, path)
-		return ok and exists == true
+		if type(path) ~= "string" or path == "" then return false end
+		local function exists(part)
+			local ok, value = pcall(isfolder, part)
+			return ok and value == true
+		end
+		if exists(path) then return true end
+		local current = ""
+		for part in path:gmatch("[^/\\]+") do
+			current = current == "" and part or (current .. "/" .. part)
+			if not exists(current) then
+				local ok = pcall(makefolder, current)
+				if not ok then return false end
+			end
+		end
+		return exists(path)
 	end
 	local function remove(path)
 		if isfile(path) then
@@ -12361,7 +12392,8 @@ local Stability = (function()
 		end
 		return value
 	end
-	local function safeCopy(value, secrets, depth, keyName)
+	local function safeCopy(value, secrets, depth, keyName, limit)
+		local countLimit = limit or 100
 		if type(value) == "string" then
 			local text = value
 			for _, secret in ipairs(secrets) do
@@ -12391,14 +12423,14 @@ local Stability = (function()
 					or string.find(lower, "webhook", 1, true) then
 					result[key] = "[REDACTED]"
 					count += 1
-					if count >= 100 then result._truncated = true break end
+					if count >= countLimit then result._truncated = true break end
 					continue
 				end
 			end
 			if type(key) ~= "string" and type(key) ~= "number" then continue end
 			count += 1
-			if count > 100 then result._truncated = true break end
-			result[key] = safeCopy(item, secrets, depth + 1, keyName)
+			if count > countLimit then result._truncated = true break end
+			result[key] = safeCopy(item, secrets, depth + 1, keyName, countLimit)
 		end
 		return result
 	end
@@ -12407,21 +12439,32 @@ local Stability = (function()
 	end
 	local ring = {}
 	local ringHead, ringCount, sequence = 1, 0, 0
+	local criticalRing = {}
+	local criticalHead, criticalCount = 1, 0
 	local enabled = false
 	local started = false
 	local sealed = false
-	local sessionGeneration = 0
+	local captureGeneration = 0
 	local lastHeartbeatClock = sessionStartClock
 	local heartbeatConnection = nil
+	local workerHandles = {}
+	local workersAttached = false
+	local previousRecoveryAttempted = false
+	local clientMetaWritten = false
 	local heartbeatTotal = 0
 	local frameCount = 0
 	local frameTimeTotal = 0
 	local frameGapMax = 0
+	local frameGapMaxSinceSample = 0
 	local framesSinceSample = 0
+	local slowFramesSinceSample = 0
 	local sampleLastClock = sessionStartClock
 	local lastSchedulerId = 0
 	local pageContext = {}
-	local errors = {total = 0, warnings = 0, last = nil, last_warning = nil}
+	local errors = {
+		total = 0, warnings = 0, last = nil, last_warning = nil,
+		by_source = {}, warnings_by_source = {},
+	}
 	local perf = {
 		fps_min = math.huge, fps_max = 0, fps_last = 0,
 		frame_gap_max_ms = 0, slow_frames = 0,
@@ -12430,11 +12473,33 @@ local Stability = (function()
 		pass_count = 0, pass_max_ms = 0, pass_total_ms = 0, pass_slow = 0,
 		sync_count = 0, sync_max_ms = 0, sync_total_ms = 0,
 		last_sample = nil, scheduler = nil,
+		movement_peak_speed = 0, movement_peak_horizontal_speed = 0,
+		walkspeed_max = 0, slow_frames_at_last_sample = 0,
+	}
+	local overhead = {
+		collect = {count = 0, total_ms = 0, max_ms = 0, last_ms = 0},
+		write = {count = 0, total_ms = 0, max_ms = 0, last_ms = 0},
+		http = {count = 0, total_ms = 0, max_ms = 0, last_ms = 0},
+		incident = {count = 0, total_ms = 0, max_ms = 0, last_ms = 0},
 	}
 	local activePass = nil
 	local passSequence = 0
 	local currentIncident = nil
 	local flushRing
+	local writeMeta
+	local attachCaptureWorkers
+	local stopCaptureWorkers
+	local movementHistory = {}
+	local movementHead, movementCount = 1, 0
+	local settingsHistory = {}
+	local backgroundHistory = {}
+	local currentMovement = nil
+	local currentBackground = nil
+	local lastMovement = nil
+	local lastSettings = nil
+	local lastBackgroundSignature = nil
+	local lastStopConflictSignature = nil
+	local ringRestoredFrom = nil
 	local link = {known = false, ok = false, reason = "not_checked"}
 	local statusListener = nil
 	local apiBlockedUntil = 0
@@ -12445,35 +12510,78 @@ local Stability = (function()
 	local outboxBusy = false
 	local ringSlot = 0
 	local function countEvents()
-		local n = 0
-		for _ in pairs(ring) do n += 1 end
-		return n
+		return ringCount
 	end
-	local function orderedEvents()
+	local function orderedStore(store, head, count, capacity)
 		local result = {}
-		if ringCount <= 0 then return result end
-		for i = 0, ringCount - 1 do
-			local item = ring[(ringHead + i - 1) % MAX_EVENTS + 1]
+		if count <= 0 then return result end
+		for i = 0, count - 1 do
+			local item = store[(head + i - 1) % capacity + 1]
 			if item then result[#result + 1] = item end
 		end
 		return result
 	end
-	local function prune()
-		local cutoff = elapsed() - WINDOW
-		while ringCount > 0 do
-			local item = ring[ringHead]
-			if item and item.t >= cutoff then break end
-			ring[ringHead] = nil
-			ringHead = ringHead % MAX_EVENTS + 1
-			ringCount -= 1
-		end
-		while ringCount > MAX_EVENTS do
-			ring[ringHead] = nil
-			ringHead = ringHead % MAX_EVENTS + 1
-			ringCount -= 1
-		end
+	local function orderedEvents()
+		return orderedStore(ring, ringHead, ringCount, MAX_EVENTS)
 	end
-	local function addEvent(kind, data, level)
+	local function orderedCriticalEvents()
+		return orderedStore(criticalRing, criticalHead, criticalCount, MAX_CRITICAL_EVENTS)
+	end
+	local function pruneStore(store, head, count, capacity)
+		local cutoff = elapsed() - WINDOW
+		while count > 0 do
+			local item = store[head]
+			if item and item.t >= cutoff then break end
+			store[head] = nil
+			head = head % capacity + 1
+			count -= 1
+		end
+		while count > capacity do
+			store[head] = nil
+			head = head % capacity + 1
+			count -= 1
+		end
+		return head, count
+	end
+	local function prune()
+		ringHead, ringCount = pruneStore(ring, ringHead, ringCount, MAX_EVENTS)
+		criticalHead, criticalCount = pruneStore(criticalRing, criticalHead, criticalCount, MAX_CRITICAL_EVENTS)
+	end
+	local function pushStore(store, head, count, capacity, event)
+		if count < capacity then
+			store[(head + count - 1) % capacity + 1] = event
+			count += 1
+		else
+			store[head] = event
+			head = head % capacity + 1
+		end
+		return head, count
+	end
+	local criticalKinds = {
+		incident = true, incident_note = true, recovery = true, exception = true,
+		session = true, stop_everything = true, settings = true, background = true,
+		movement_anomaly = true, delivery = true,
+	}
+	local function storeEvent(event, countAsError)
+		local critical = event.critical == true or event.level == "error" or event.level == "warn"
+			or criticalKinds[event.kind] == true
+		if event.critical == true then critical = true end
+		if critical then event.critical = true end
+		ringHead, ringCount = pushStore(ring, ringHead, ringCount, MAX_EVENTS, event)
+		if critical then
+			criticalHead, criticalCount = pushStore(criticalRing, criticalHead, criticalCount, MAX_CRITICAL_EVENTS, event)
+		end
+		if countAsError ~= false and event.level == "error" then
+			errors.total += 1
+			errors.last = redact(tostring(event.data and (event.data.message or event.data.error or event.data.text) or event.kind))
+		elseif countAsError ~= false and event.level == "warn" then
+			errors.warnings += 1
+			errors.last_warning = redact(tostring(event.data and (event.data.message or event.data.error or event.data.text) or event.kind))
+		end
+		prune()
+		return event
+	end
+	local function addEvent(kind, data, level, forceCritical)
 		if not started or not enabled then return end
 		sequence += 1
 		local event = {
@@ -12483,23 +12591,9 @@ local Stability = (function()
 			kind = kind,
 			level = level or "info",
 			data = data or {},
+			critical = forceCritical == true or nil,
 		}
-		if ringCount < MAX_EVENTS then
-			ring[(ringHead + ringCount - 1) % MAX_EVENTS + 1] = event
-			ringCount += 1
-		else
-			ring[ringHead] = event
-			ringHead = ringHead % MAX_EVENTS + 1
-		end
-		if level == "error" then
-			errors.total += 1
-			errors.last = redact(tostring(data and (data.message or data.error or data.text) or kind))
-		elseif level == "warn" then
-			errors.warnings += 1
-			errors.last_warning = redact(tostring(data and (data.message or data.error or data.text) or kind))
-		end
-		prune()
-		return event
+		return storeEvent(event, true)
 	end
 	local function stateSnapshot()
 		local result = {}
@@ -12512,6 +12606,7 @@ local Stability = (function()
 		add("target_failure", state and state.targetFailure)
 		add("farm_pass_active", activePass ~= nil)
 		add("disconnect", state and state.disconnect == true)
+		add("stop_everything", state and state.stop == true)
 		add("rbc_enabled", cfg and cfg.rbc and cfg.rbc.enabled == true)
 		add("rbc_transfer", state and state.rbcTransfer ~= nil)
 		add("server_hop_active", state and state.serverHopActive == true)
@@ -12678,6 +12773,528 @@ local Stability = (function()
 			},
 		}
 	end
+	local function recordCost(name, duration)
+		local item = overhead[name]
+		if not item then return end
+		local ms = math.max(0, duration * 1000)
+		item.count += 1
+		item.total_ms += ms
+		item.max_ms = math.max(item.max_ms, ms)
+		item.last_ms = ms
+	end
+	local function cfgValue(section, key)
+		local group = cfg and cfg[section]
+		return type(group) == "table" and group[key] or nil
+	end
+	local function threadRegistered(name)
+		return try(function()
+			return threads and threads.Get and threads:Get(name) ~= nil
+		end) == true
+	end
+	local function threadStatus(name)
+		local worker = try(function()
+			return threads and threads.Get and threads:Get(name)
+		end)
+		if worker == nil then return nil end
+		return try(function() return coroutine.status(worker) end) or "unknown"
+	end
+	local movementKeyNames = {
+		W = true, A = true, S = true, D = true,
+		Up = true, Down = true, Left = true, Right = true,
+		Space = true,
+	}
+	local function readPlayerInput()
+		local result = {keyboard = false, keys = {}, gamepad = false, touch = false}
+		result.touch = try(function() return UserInputService and UserInputService.TouchEnabled == true end) == true
+		local pressed = try(function() return UserInputService and UserInputService:GetKeysPressed() end)
+		if type(pressed) == "table" then
+			for _, input in ipairs(pressed) do
+				local code = try(function() return input.KeyCode end)
+				local name = try(function() return code and code.Name end)
+				if type(name) == "string" and movementKeyNames[name] then
+					result.keyboard = true
+					result.keys[#result.keys + 1] = name
+				end
+			end
+		end
+		table.sort(result.keys)
+		result.gamepad = try(function()
+			if not (UserInputService and UserInputService.GetGamepadState) then return false end
+			local items = UserInputService:GetGamepadState(Enum.UserInputType.Gamepad1)
+			for _, input in ipairs(items or {}) do
+				local code = input.KeyCode
+				if code == Enum.KeyCode.Thumbstick1 or code == Enum.KeyCode.Thumbstick2 then
+					if input.Position and input.Position.Magnitude > 0.15 then return true end
+				end
+			end
+			return false
+		end) == true
+		return result
+	end
+	local function vectorTable(value)
+		if not value then return nil end
+		return {
+			x = try(function() return value.X end),
+			y = try(function() return value.Y end),
+			z = try(function() return value.Z end),
+		}
+	end
+	local function readMovement()
+		local vars = cfg and cfg.vars or {}
+		local character = try(function() return localPlayer.Character end)
+		local humanoid = try(function() return character and character:FindFirstChild("Humanoid") end)
+		if not humanoid then
+			humanoid = try(function() return character and character:FindFirstChildOfClass("Humanoid") end)
+		end
+		local root = try(function() return character and character:FindFirstChild("HumanoidRootPart") end)
+		local actual = try(function() return humanoid and humanoid.WalkSpeed end)
+		if type(actual) ~= "number" then actual = nil end
+		local velocity = try(function() return root and root.AssemblyLinearVelocity end)
+		if velocity == nil then velocity = try(function() return root and root.Velocity end) end
+		local vx = try(function() return velocity and velocity.X end) or 0
+		local vy = try(function() return velocity and velocity.Y end) or 0
+		local vz = try(function() return velocity and velocity.Z end) or 0
+		local physicalSpeed = math.sqrt(vx * vx + vy * vy + vz * vz)
+		local horizontalSpeed = math.sqrt(vx * vx + vz * vz)
+		local moveDirection = try(function() return humanoid and humanoid.MoveDirection end)
+		local moveX = try(function() return moveDirection and moveDirection.X end) or 0
+		local moveY = try(function() return moveDirection and moveDirection.Y end) or 0
+		local moveZ = try(function() return moveDirection and moveDirection.Z end) or 0
+		local walkToPoint = try(function() return humanoid and humanoid.WalkToPoint end)
+		local humanoidState = try(function()
+			local value = humanoid and humanoid:GetState()
+			return value and value.Name or nil
+		end)
+		local modifiers = try(function()
+			if not (gameApi and gameApi.Cache) then return nil end
+			return gameApi:Cache({"ModifierCaches", "Value"})
+		end)
+		local modifier = try(function()
+			return modifiers and modifiers.PlayerMovespeed and modifiers.PlayerMovespeed._
+		end)
+		if type(modifier) ~= "number" then modifier = nil end
+		local configured = tonumber(vars.walkspeed) or 0
+		local multiplier = tonumber(vars.walkspeed2) or 1
+		local dynamicTarget
+		if modifier then
+			dynamicTarget = modifier * multiplier
+			if configured > 0 and configured < dynamicTarget then dynamicTarget = configured end
+		end
+		local input = readPlayerInput()
+		local autoWalk = try(function() return state and state.walkOwned and state.walkOwned() == true end) == true
+		local farmPass = try(function() return state and state.passOwner ~= nil end) == true
+		local farmThread = threadRegistered("Autofarm")
+		local automaticThreads = {}
+		for _, name in ipairs({"Autofarm", "autodig", "fasttween", "face", "antistuck"}) do
+			if threadRegistered(name) then automaticThreads[#automaticThreads + 1] = name end
+		end
+		local moving = horizontalSpeed > 0.5 or math.sqrt(moveX * moveX + moveY * moveY + moveZ * moveZ) > 0.05
+		local stop = try(function() return state and state.stop == true end) == true
+		local source
+		if stop then
+			source = "stop_everything"
+		elseif autoWalk then
+			source = "automatic_walk"
+		elseif farmPass or (farmThread and moving) then
+			source = "automatic_farm"
+		elseif input.keyboard or input.gamepad then
+			source = "manual_input"
+		elseif moving then
+			source = "manual_or_unclassified"
+		else
+			source = "idle"
+		end
+		local characterState = {
+			exists = character ~= nil,
+			humanoid_present = humanoid ~= nil,
+			root_present = root ~= nil,
+			alive = try(function() return humanoid and humanoid.Health > 0 end) == true,
+			health = try(function() return humanoid and humanoid.Health end),
+			max_health = try(function() return humanoid and humanoid.MaxHealth end),
+			seated = try(function() return humanoid and humanoid.Sit == true end) == true,
+			platform_stand = try(function() return humanoid and humanoid.PlatformStand == true end) == true,
+			jumping = try(function() return humanoid and humanoid.Jump == true end) == true,
+			floor_material = try(function()
+				local material = humanoid and humanoid.FloorMaterial
+				return material and material.Name or nil
+			end),
+			move_direction = {x = moveX, y = moveY, z = moveZ},
+			walk_to_point = vectorTable(walkToPoint),
+		}
+		return {
+			t = elapsed(),
+			wall = wallNow(),
+			at_utc = iso(wallNow()),
+			humanoid_walkspeed = actual,
+			settings = {
+				walkspeedenabled = vars.walkspeedenabled == true,
+				walkspeed = vars.walkspeed,
+				walkdynamic = vars.walkdynamic == true,
+				walkspeed2 = vars.walkspeed2,
+				movement = vars.movement,
+				tweenspeed = vars.tweenspeed,
+			},
+			player_movespeed_modifier = modifier,
+			dynamic_target_walkspeed = dynamicTarget,
+			physical_speed = physicalSpeed,
+			horizontal_speed = horizontalSpeed,
+			vertical_speed = vy,
+			velocity = {x = vx, y = vy, z = vz},
+			humanoid_state = humanoidState,
+			character = characterState,
+			input = input,
+			automatic_walk = autoWalk,
+			farm_pass_active = farmPass,
+			autofarm_thread = farmThread,
+			automatic_threads = automaticThreads,
+			stop = stop,
+			source = source,
+		}
+	end
+	local function sampleMovement()
+		local sample = readMovement()
+		if not sample then return nil end
+		local previous = lastMovement
+		lastMovement = sample
+		currentMovement = sample
+		movementHead, movementCount = pushStore(
+			movementHistory, movementHead, movementCount, MAX_MOVEMENT_HISTORY, sample
+		)
+		if type(sample.physical_speed) == "number" then
+			perf.movement_peak_speed = math.max(perf.movement_peak_speed, sample.physical_speed)
+		end
+		if type(sample.horizontal_speed) == "number" then
+			perf.movement_peak_horizontal_speed = math.max(perf.movement_peak_horizontal_speed, sample.horizontal_speed)
+		end
+		if type(sample.humanoid_walkspeed) == "number" then
+			perf.walkspeed_max = math.max(perf.walkspeed_max, sample.humanoid_walkspeed)
+		end
+		if previous then
+			if previous.stop ~= sample.stop then
+				addEvent("stop_everything", {
+					stop = sample.stop,
+					before = {
+						walk_speed = previous.humanoid_walkspeed, source = previous.source,
+						automatic_walk = previous.automatic_walk, stop = previous.stop,
+						walkspeed_thread = threadRegistered("walkspeed"),
+					},
+					after = {
+						walk_speed = sample.humanoid_walkspeed, source = sample.source,
+						automatic_walk = sample.automatic_walk, stop = sample.stop,
+						walkspeed_thread = threadRegistered("walkspeed"),
+						autofarm_thread = threadRegistered("Autofarm"),
+						auto_enabled = cfg and cfg.autofarm and cfg.autofarm.enabled == true,
+					},
+				}, "info", true)
+			end
+			if previous.humanoid_walkspeed ~= sample.humanoid_walkspeed then
+				addEvent("movement", {
+					event = "walkspeed_changed",
+					previous = previous.humanoid_walkspeed,
+					current = sample.humanoid_walkspeed,
+					source = sample.source,
+					stop = sample.stop,
+				}, "info", true)
+			end
+			if previous.source ~= sample.source then
+				addEvent("movement", {
+					event = "source_changed",
+					previous = previous.source, current = sample.source,
+					physical_speed = sample.physical_speed,
+					horizontal_speed = sample.horizontal_speed,
+					stop = sample.stop,
+				}, "info")
+			end
+			if previous.humanoid_state ~= sample.humanoid_state and sample.humanoid_state then
+				addEvent("movement", {
+					event = "humanoid_state_changed",
+					previous = previous.humanoid_state, current = sample.humanoid_state,
+					stop = sample.stop,
+				}, "info")
+			end
+		end
+		return sample
+	end
+	local function keySettingsValues()
+		return {
+			profile = tostring(state and state.config or ""),
+			["vars.movement"] = cfgValue("vars", "movement"),
+			["vars.walkspeedenabled"] = cfgValue("vars", "walkspeedenabled") == true,
+			["vars.walkspeed"] = cfgValue("vars", "walkspeed"),
+			["vars.walkdynamic"] = cfgValue("vars", "walkdynamic") == true,
+			["vars.walkspeed2"] = cfgValue("vars", "walkspeed2"),
+			["vars.tweenspeed"] = cfgValue("vars", "tweenspeed"),
+			["vars.jumpshortcuts"] = cfgValue("vars", "jumpshortcuts") == true,
+			["vars.cannon"] = cfgValue("vars", "cannon") == true,
+			["autofarm.enabled"] = cfgValue("autofarm", "enabled") == true,
+			["autofarm.autodig"] = cfgValue("autofarm", "autodig") == true,
+			["autofarm.trackprecise"] = cfgValue("autofarm", "trackprecise") == true,
+			["autofarm.farmprecise"] = cfgValue("autofarm", "farmprecise") == true,
+			["autofarm.farmprecisemark"] = cfgValue("autofarm", "farmprecisemark") == true,
+			["autofarm.precisemarkstand"] = cfgValue("autofarm", "precisemarkstand") == true,
+			["autofarm.precisemin"] = cfgValue("autofarm", "precisemin"),
+			["autofarm.farmposenabled"] = cfgValue("autofarm", "farmposenabled") == true,
+			["autofarm.farmposition"] = cfgValue("autofarm", "farmposition") == true,
+			["autofarm.autoxflame"] = cfgValue("autofarm", "autoxflame") == true,
+			["autofarm.autoscorchingstar"] = cfgValue("autofarm", "autoscorchingstar") == true,
+			["convert.convertHoney"] = cfgValue("convert", "convertHoney") == true,
+			["convert.convertHoneyAt"] = cfgValue("convert", "convertHoneyAt"),
+			["convert.standInPrecise"] = cfgValue("convert", "standInPrecise") == true,
+			["convert.standInPreciseAt"] = cfgValue("convert", "standInPreciseAt"),
+			["misc.autorejoin2"] = cfgValue("misc", "autorejoin2") == true,
+			["misc.anonymous"] = cfgValue("misc", "anonymous") == true,
+			["misc.farmmultiplefields"] = cfgValue("misc", "farmmultiplefields") == true,
+			["rbc.enabled"] = cfgValue("rbc", "enabled") == true,
+			["rbc.precise"] = cfgValue("rbc", "precise") == true,
+			["rbc.autorejoin"] = cfgValue("rbc", "autorejoin") == true,
+			["serverhop.enabled"] = cfgValue("serverhop", "enabled") == true,
+			["autoGlitter.enabled"] = cfgValue("autoGlitter", "enabled") == true,
+			["autoBlender.enabled"] = cfgValue("autoBlender", "enabled") == true,
+			["ant.enabled"] = cfgValue("ant", "enabled") == true,
+			["planters.enabled"] = cfgValue("planters", "enabled") == true,
+			["autoquest.enabled"] = cfgValue("autoquest", "enabled") == true,
+			["detected.fastraretween"] = cfgValue("detected", "fastraretween") == true,
+			["face.method"] = cfgValue("face", "method"),
+		}
+	end
+	local function sampleSettings()
+		local current = keySettingsValues()
+		if lastSettings == nil then
+			lastSettings = current
+			return
+		end
+		local changes = {}
+		for field, value in pairs(current) do
+			local old = lastSettings[field]
+			if old ~= value then
+				changes[#changes + 1] = {field = field, old = old, new = value}
+			end
+		end
+		for field, old in pairs(lastSettings) do
+			if current[field] == nil then
+				changes[#changes + 1] = {field = field, old = old, new = nil}
+			end
+		end
+		lastSettings = current
+		if #changes == 0 then return end
+		table.sort(changes, function(a, b) return a.field < b.field end)
+		local entry = {
+			t = elapsed(), wall = wallNow(), at_utc = iso(wallNow()),
+			changes = changes,
+			stop = state and state.stop == true,
+		}
+		settingsHistory[#settingsHistory + 1] = entry
+		while #settingsHistory > MAX_SETTINGS_HISTORY do table.remove(settingsHistory, 1) end
+		addEvent("settings", {
+			changes = changes,
+			profile = current.profile,
+			stop = entry.stop,
+		}, "info", true)
+	end
+	local function namedThreads()
+		local result, numeric = {}, 0
+		if type(threads) == "table" and type(threads.list) == "table" then
+			for key, worker in pairs(threads.list) do
+				if type(key) == "string" then
+					result[#result + 1] = {
+						name = key,
+						status = try(function() return coroutine.status(worker) end) or "unknown",
+					}
+				else
+					numeric += 1
+				end
+			end
+		end
+		table.sort(result, function(a, b) return a.name < b.name end)
+		return result, numeric
+	end
+	local function connectionNames()
+		local result, numeric = {}, 0
+		if type(connections) == "table" and type(connections.list) == "table" then
+			for key in pairs(connections.list) do
+				if type(key) == "number" then
+					numeric += 1
+				else
+					result[#result + 1] = tostring(key)
+				end
+			end
+		end
+		table.sort(result)
+		return result, numeric
+	end
+	local function backgroundFlags()
+		return {
+			stop_everything = try(function() return state and state.stop == true end) == true,
+			disconnect = try(function() return state and state.disconnect == true end) == true,
+			autofarm_enabled = cfgValue("autofarm", "enabled") == true,
+			autofarm_thread = threadRegistered("Autofarm"),
+			autodig_enabled = cfgValue("autofarm", "autodig") == true,
+			autodig_thread = threadRegistered("autodig"),
+			walkspeed_enabled = cfgValue("vars", "walkspeedenabled") == true,
+			walkspeed_thread = threadRegistered("walkspeed"),
+			auto_glitter_enabled = cfgValue("autoGlitter", "enabled") == true,
+			auto_glitter_thread = threadRegistered("Auto Glitter"),
+			auto_blender_enabled = cfgValue("autoBlender", "enabled") == true,
+			auto_blender_thread = threadRegistered("Auto Blender"),
+			server_hop_enabled = cfgValue("serverhop", "enabled") == true,
+			server_hop_thread = threadRegistered("ServerHop"),
+			fast_tween_thread = threadRegistered("fasttween"),
+			face_thread = threadRegistered("face"),
+			automatic_walk = try(function() return state and state.walkOwned and state.walkOwned() == true end) == true,
+			farm_pass_active = try(function() return state and state.passOwner ~= nil end) == true,
+			server_hop_active = try(function() return state and state.serverHopActive == true end) == true,
+			rbc_transfer = try(function() return state and state.rbcTransfer ~= nil end) == true,
+			server_hop_transfer = try(function() return state and state.serverHopTransfer ~= nil end) == true,
+			target_stage = try(function() return state and state.targetStage end),
+			target_failure = try(function() return state and state.targetFailure end),
+		}
+	end
+	local function readBackground()
+		local threadList, numericThreads = namedThreads()
+		local connectionList, numericConnections = connectionNames()
+		local names = {}
+		for _, item in ipairs(threadList) do names[#names + 1] = item.name end
+		local stop = try(function() return state and state.stop == true end) == true
+		local activeWhileStopped
+		if stop then
+			activeWhileStopped = {}
+			for _, name in ipairs(names) do activeWhileStopped[#activeWhileStopped + 1] = name end
+		end
+		local conflictNames = {}
+		if stop then
+			if threadRegistered("walkspeed") then conflictNames[#conflictNames + 1] = "walkspeed" end
+			if threadRegistered("Autofarm") then conflictNames[#conflictNames + 1] = "Autofarm" end
+			if try(function() return state and state.walkOwned and state.walkOwned() == true end) == true then
+				conflictNames[#conflictNames + 1] = "state.walk"
+			end
+		end
+		return {
+			stop = stop,
+			thread_names = names,
+			threads = threadList,
+			thread_count = #threadList,
+			numeric_thread_count = numericThreads,
+			connections = connectionList,
+			connection_count = #connectionList,
+			numeric_connection_count = numericConnections,
+			flags = backgroundFlags(),
+			active_while_stopped = activeWhileStopped,
+			stop_scope_conflict = #conflictNames > 0,
+			stop_scope_conflict_names = conflictNames,
+		}
+	end
+	local function backgroundSignature(item)
+		local threadParts = {}
+		for _, entry in ipairs(item.threads or {}) do
+			threadParts[#threadParts + 1] = entry.name .. "=" .. tostring(entry.status)
+		end
+		return tostring(item.stop) .. "|" .. table.concat(threadParts, ",") .. "|" .. table.concat(item.connections or {}, ",")
+	end
+	local function sampleBackground()
+		local current = readBackground()
+		local signature = backgroundSignature(current)
+		if lastBackgroundSignature == nil then
+			lastBackgroundSignature = signature
+			currentBackground = current
+			return current
+		end
+		if signature ~= lastBackgroundSignature then
+			lastBackgroundSignature = signature
+			local entry = {
+				t = elapsed(), wall = wallNow(), at_utc = iso(wallNow()),
+				stop = current.stop,
+				threads = current.threads,
+				connections = current.connections,
+				flags = current.flags,
+				active_while_stopped = current.active_while_stopped,
+				stop_scope_conflict_names = current.stop_scope_conflict_names,
+			}
+			backgroundHistory[#backgroundHistory + 1] = entry
+			while #backgroundHistory > MAX_BACKGROUND_HISTORY do table.remove(backgroundHistory, 1) end
+			addEvent("background", entry, "info", true)
+		end
+		currentBackground = current
+		return current
+	end
+	local function samplePerformance()
+		local now = clock()
+		local span = math.max(0.001, now - sampleLastClock)
+		local fps = framesSinceSample / span
+		if fps > 0 then
+			perf.fps_last = fps
+			perf.fps_min = math.min(perf.fps_min, fps)
+			perf.fps_max = math.max(perf.fps_max, fps)
+		end
+		perf.frame_gap_max_ms = math.max(perf.frame_gap_max_ms, frameGapMaxSinceSample * 1000)
+		local memory = memoryInfo()
+		local network = networkInfo()
+		if type(memory.lua_heap_kb) == "number" then
+			perf.lua_heap_kb_max = math.max(perf.lua_heap_kb_max, memory.lua_heap_kb)
+		end
+		if type(memory.total_memory_mb) == "number" then
+			perf.total_memory_mb_max = math.max(perf.total_memory_mb_max, memory.total_memory_mb)
+		end
+		if type(network.ping_ms) == "number" then
+			perf.ping_ms_max = math.max(perf.ping_ms_max, network.ping_ms)
+			perf.ping_ms_min = math.min(perf.ping_ms_min, network.ping_ms)
+		end
+		local scheduler = schedulerInfo()
+		perf.scheduler = scheduler or perf.scheduler
+		if scheduler and scheduler.queue and type(scheduler.queue.recent) == "table" then
+			for _, item in ipairs(scheduler.queue.recent) do
+				if type(item.id) == "number" and item.id > lastSchedulerId then
+					lastSchedulerId = item.id
+					if (tonumber(item.duration_ms) or 0) >= 100 or item.outcome == "Failed"
+						or item.outcome == "Timeout" or item.outcome == "Cancelled" then
+						addEvent("scheduler", item, item.outcome == "Failed" and "error" or "info")
+					end
+				end
+			end
+		end
+		local intervalGapMs = frameGapMaxSinceSample * 1000
+		local intervalSlow = slowFramesSinceSample
+		perf.last_sample = {
+			at_utc = iso(wallNow()), fps = fps,
+			frame_gap_max_ms = intervalGapMs,
+			frame_gap_max_global_ms = perf.frame_gap_max_ms,
+			slow_frames_since_last_sample = intervalSlow,
+			slow_frames_total = perf.slow_frames,
+			heartbeats = heartbeatTotal,
+			memory = memory, network = network,
+			active_pass = activePass and activePass.id or nil,
+			last_heartbeat_age_ms = (now - lastHeartbeatClock) * 1000,
+			scheduler = scheduler and {
+				state = scheduler.state,
+				metrics = scheduler.queue and scheduler.queue.metrics,
+			} or nil,
+		}
+		addEvent("sample", perf.last_sample)
+		sampleLastClock = now
+		framesSinceSample = 0
+		frameGapMaxSinceSample = 0
+		slowFramesSinceSample = 0
+	end
+	local collectorTick = 0
+	local function collectOnce()
+		if not started or not enabled then return false end
+		local startedAt = clock()
+		local ok, err = pcall(function()
+			sampleMovement()
+			collectorTick += 1
+			if collectorTick % 2 == 0 then
+				sampleSettings()
+				sampleBackground()
+			end
+			if collectorTick % 10 == 0 then
+				samplePerformance()
+			end
+		end)
+		recordCost("collect", clock() - startedAt)
+		if not ok then
+			addEvent("exception", {source = "diagnostics_collect", message = redact(tostring(err))}, "error")
+		end
+		return ok
+	end
 	local getKey, validKey
 	getKey = function()
 		local value = K.accountGet("telegramApiKey", "")
@@ -12695,18 +13312,39 @@ local Stability = (function()
 		local hop = cfg and cfg.serverhop or {}
 		local vars = cfg and cfg.vars or {}
 		return {
+			profile = state and state.config,
 			autofarm = {
 				enabled = af.enabled == true, trackprecise = af.trackprecise == true,
 				farmprecise = af.farmprecise == true, farmprecisemark = af.farmprecisemark == true,
 				precisemarkstand = af.precisemarkstand == true, precisemin = af.precisemin,
 				auto_xflame = af.autoxflame == true, autoscorchingstar = af.autoscorchingstar == true,
+				autodig = af.autodig == true, farmposenabled = af.farmposenabled == true,
+				farmposition = af.farmposition == true,
 			},
 			convert = {standInPrecise = cv.standInPrecise == true, standInPreciseAt = cv.standInPreciseAt},
-			misc = {autorejoin2 = misc.autorejoin2 == true, console = misc.console == true},
+			misc = {
+				autorejoin2 = misc.autorejoin2 == true, console = misc.console == true,
+				anonymous = misc.anonymous == true, farmmultiplefields = misc.farmmultiplefields == true,
+			},
 			rbc = {enabled = rbc.enabled == true, precise = rbc.precise == true, autorejoin = rbc.autorejoin == true},
 			serverhop = {enabled = hop.enabled == true},
-			vars = {movement = vars.movement, walkspeedenabled = vars.walkspeedenabled == true, walkspeed = vars.walkspeed},
-			diagnostics = {capture = enabled, auto_send = K.accountGet("kkAutoSend", true) ~= false, key_saved = getKey() ~= ""},
+			vars = {
+				movement = vars.movement, walkspeedenabled = vars.walkspeedenabled == true,
+				walkspeed = vars.walkspeed, walkdynamic = vars.walkdynamic == true,
+				walkspeed2 = vars.walkspeed2, tweenspeed = vars.tweenspeed,
+				jumpshortcuts = vars.jumpshortcuts == true, cannon = vars.cannon == true,
+			},
+			autoGlitter = {enabled = cfgValue("autoGlitter", "enabled") == true},
+			autoBlender = {enabled = cfgValue("autoBlender", "enabled") == true},
+			ant = {enabled = cfgValue("ant", "enabled") == true},
+			planters = {enabled = cfgValue("planters", "enabled") == true},
+			autoquest = {enabled = cfgValue("autoquest", "enabled") == true},
+			detected = {fastraretween = cfgValue("detected", "fastraretween") == true},
+			face = {method = cfgValue("face", "method")},
+			diagnostics = {
+				capture = enabled, auto_send = K.accountGet("kkAutoSend", false) == true,
+				key_saved = getKey() ~= "",
+			},
 		}
 	end
 	local function reportErrorCode(message)
@@ -12718,17 +13356,231 @@ local Stability = (function()
 	end
 	local function eventListForReport(secrets)
 		local timeline = {}
+		local bySeq = {}
 		for _, event in ipairs(orderedEvents()) do
+			bySeq[event.seq] = event
+		end
+		for _, event in ipairs(orderedCriticalEvents()) do
+			bySeq[event.seq] = event
+		end
+		local events = {}
+		for _, event in pairs(bySeq) do events[#events + 1] = event end
+		table.sort(events, function(a, b) return (tonumber(a.seq) or 0) < (tonumber(b.seq) or 0) end)
+		for _, event in ipairs(events) do
 			timeline[#timeline + 1] = {
 				seq = event.seq,
 				t_s = event.t,
 				at_utc = iso(event.wall),
+				at_epoch = event.wall,
 				kind = event.kind,
 				level = event.level,
+				critical = event.critical == true or nil,
 				data = safeCopy(event.data, secrets, 0, nil),
 			}
 		end
 		return timeline
+	end
+	local function copyList(list, secrets)
+		local result = {}
+		for _, item in ipairs(list or {}) do
+			result[#result + 1] = safeCopy(item, secrets, 0, nil, 10000)
+		end
+		return result
+	end
+	local function movementReport(secrets)
+		local current = readMovement()
+		local history = copyList(orderedStore(
+			movementHistory, movementHead, movementCount, MAX_MOVEMENT_HISTORY
+		), secrets)
+		local movementChanges = {}
+		for _, entry in ipairs(settingsHistory) do
+			local changes = {}
+			for _, change in ipairs(entry.changes or {}) do
+				if type(change.field) == "string" and change.field:match("^vars%.") then
+					changes[#changes + 1] = change
+				end
+			end
+			if #changes > 0 then
+				movementChanges[#movementChanges + 1] = safeCopy({
+					t = entry.t, wall = entry.wall, at_utc = entry.at_utc, changes = changes,
+				}, secrets, 0, nil, 10000)
+			end
+		end
+		return {
+			current = safeCopy(current, secrets, 0, nil, 20000),
+			history = history,
+			settings_changes = movementChanges,
+			history_limit = MAX_MOVEMENT_HISTORY,
+			history_sample_interval_s = MOVEMENT_EVERY,
+			peak_physical_speed = perf.movement_peak_speed,
+			peak_horizontal_speed = perf.movement_peak_horizontal_speed,
+			max_observed_walkspeed = perf.walkspeed_max,
+			method = "passive polling of the live Humanoid, root velocity, input state, script ownership and the game's cached PlayerMovespeed modifier; source and manual/automatic labels are heuristics, not conclusions",
+		}
+	end
+	local function backgroundReport(secrets)
+		local current = readBackground()
+		return {
+			current = safeCopy(current, secrets, 0, nil, 20000),
+			history = copyList(backgroundHistory, secrets),
+			settings_history = copyList(settingsHistory, secrets),
+			active_while_stopped = current.active_while_stopped,
+			stop_scope_conflict = current.stop_scope_conflict,
+			stop_scope_conflict_names = current.stop_scope_conflict_names,
+			exception_sources = safeCopy(errors.by_source, secrets, 0, nil, 10000),
+			warning_sources = safeCopy(errors.warnings_by_source, secrets, 0, nil, 10000),
+			note = "Thread and connection names are local registrations. A registered name means the script still holds a worker/connection; it is not by itself proof of a cause.",
+		}
+	end
+	local function diagnosticsReport(secrets)
+		local elapsedMs = math.max(1, elapsed() * 1000)
+		local syncMs = overhead.collect.total_ms + overhead.write.total_ms + overhead.incident.total_ms
+		return {
+			build = BUILD,
+			base_revision = BASE_REVISION,
+			report_schema = REPORT_SCHEMA,
+			schema_revision = SCHEMA_REVISION,
+			capture_enabled = enabled,
+			auto_send_enabled = K.accountGet("kkAutoSend", false) == true,
+			defaults = {capture = false, auto_send = false},
+			ring = {
+				window_s = WINDOW,
+				max_events = MAX_EVENTS,
+				max_critical_events = MAX_CRITICAL_EVENTS,
+				general_events = ringCount,
+				critical_events = criticalCount,
+				restored_from = ringRestoredFrom,
+			},
+			collection = {
+				movement_samples = movementCount,
+				settings_changes = #settingsHistory,
+				background_changes = #backgroundHistory,
+				collector_tick = collectorTick,
+			},
+			overhead = {
+				collect = safeCopy(overhead.collect, secrets, 0, nil, 1000),
+				write = safeCopy(overhead.write, secrets, 0, nil, 1000),
+				http = safeCopy(overhead.http, secrets, 0, nil, 1000),
+				incident = safeCopy(overhead.incident, secrets, 0, nil, 1000),
+				sync_total_ms = syncMs,
+				session_elapsed_ms = elapsedMs,
+				sync_share_percent = syncMs / elapsedMs * 100,
+				http_share_percent = overhead.http.total_ms / elapsedMs * 100,
+				method = "os.clock around measured diagnostic work; write includes file verification, http includes the executor HTTP call duration",
+			},
+			workers = {
+				heartbeat_connected = heartbeatConnection ~= nil,
+				workers_attached = workersAttached,
+				worker_count = #workerHandles,
+			},
+		}
+	end
+	local function buildHypotheses(report)
+		local perf = report.performance or {}
+		local timing = report.timing or {}
+		local movement = report.movement or {}
+		local background = report.background or {}
+		local components = report.components or {}
+		local incident = report.incident or {}
+		local network = perf.network or {}
+		local current = movement.current or {}
+		local backgroundCurrent = background.current or {}
+		local flags = backgroundCurrent.flags or {}
+		local errors = report.errors or {}
+		return {
+			note = "Independent evidence buckets, not conclusions. No entry establishes a disconnect cause; a server-side cause is not observable from the client.",
+			farming_engine = {
+				kind = "hypothesis", assessment = "not_determined",
+				evidence = {
+					active_pass = report.summary and report.summary.active_pass ~= nil,
+					pass_count = timing.pass_count,
+					slow_passes = timing.slow_passes,
+					target_stage = incident.target_stage,
+					target_failure = incident.target_failure,
+					autofarm_enabled = flags.autofarm_enabled,
+					autofarm_thread = flags.autofarm_thread,
+					autofarm_exceptions = errors.by_source and errors.by_source.autofarm or 0,
+				},
+			},
+			precision_accumulation = {
+				kind = "hypothesis", assessment = "not_determined",
+				evidence = {
+					precision = components.precision,
+					tracked_tables = components.tracked_tables,
+					tracked_total = components.tracked_total,
+					live_objects = components.live,
+					lua_heap_kb_max = perf.memory and perf.memory.lua_heap_kb_max,
+				},
+			},
+			character_movement = {
+				kind = "hypothesis", assessment = "not_determined",
+				evidence = {
+					stop_everything = current.stop == true,
+					source = current.source,
+					humanoid_walkspeed = current.humanoid_walkspeed,
+					physical_speed = current.physical_speed,
+					horizontal_speed = current.horizontal_speed,
+					humanoid_state = current.humanoid_state,
+					character = current.character,
+					walk_speed_settings = current.settings,
+					walkspeed_thread = flags.walkspeed_thread,
+					stop_scope_conflict_names = background.stop_scope_conflict_names,
+					history_samples = #(movement.history or {}),
+					settings_changes = #(movement.settings_changes or {}),
+				},
+			},
+			background_activity = {
+				kind = "hypothesis", assessment = "not_determined",
+				evidence = {
+					stop = backgroundCurrent.stop,
+					thread_names = backgroundCurrent.thread_names,
+					connection_names = backgroundCurrent.connections,
+					active_while_stopped = background.active_while_stopped,
+					stop_scope_conflict_names = background.stop_scope_conflict_names,
+					exception_sources = background.exception_sources,
+					settings_change_count = #(background.settings_history or {}),
+				},
+			},
+			network_disconnect = {
+				kind = "hypothesis", assessment = "not_determined",
+				evidence = {
+					error_code = incident.error_code,
+					incident_message = incident.message,
+					system_error = incident.system_error,
+					ping_ms = network.ping_ms,
+					receive_kbps = network.receive_kbps,
+					send_kbps = network.send_kbps,
+					disconnect_state = flags.disconnect,
+				},
+			},
+			memory_leak = {
+				kind = "hypothesis", assessment = "not_determined",
+				evidence = {
+					lua_heap_kb = perf.memory and perf.memory.lua_heap_kb,
+					lua_heap_kb_max = perf.memory and perf.memory.lua_heap_kb_max,
+					total_memory_mb = perf.memory and perf.memory.total_memory_mb,
+					total_memory_mb_max = perf.memory and perf.memory.total_memory_mb_max,
+					tracked_total = components.tracked_total,
+				},
+			},
+			client_freeze = {
+				kind = "hypothesis", assessment = "not_determined",
+				evidence = {
+					last_heartbeat_age_ms = perf.last_heartbeat_age_ms,
+					slow_frames = perf.slow_frames,
+					frame_gap_max_ms = perf.frame_gap_max_ms,
+					fps_min = perf.fps and perf.fps.min,
+					last_sample = perf.last_sample,
+				},
+			},
+			unestablished_server_cause = {
+				kind = "hypothesis", assessment = "not_determined", observable = false,
+				evidence = {
+					client_side_only = true,
+					note = "The client report cannot establish a server-side reason or a server-initiated disconnect cause.",
+				},
+			},
+		}
 	end
 	local function buildReport(kind, extra)
 		local secrets = secretValues()
@@ -12753,6 +13605,7 @@ local Stability = (function()
 		end
 		local report = {
 			schema = REPORT_SCHEMA,
+			schema_revision = SCHEMA_REVISION,
 			report_id = newId(),
 			kind = kind,
 			generated_at_utc = iso(wallNow()),
@@ -12760,6 +13613,9 @@ local Stability = (function()
 			app = {
 				name = "Konturnaya Karta",
 				build = BUILD,
+				base_revision = BASE_REVISION,
+				report_schema = REPORT_SCHEMA,
+				schema_revision = SCHEMA_REVISION,
 				platform = try(function() return identifyexecutor and identifyexecutor() end),
 				place_id = tostring(game.PlaceId),
 				place_version = game.PlaceVersion,
@@ -12772,6 +13628,7 @@ local Stability = (function()
 				job_id = tostring(game.JobId),
 				profile = state and state.config,
 				build = BUILD,
+				client_id = sessionId,
 			},
 			summary = {
 				kind = kind,
@@ -12797,6 +13654,8 @@ local Stability = (function()
 				warnings = errors.warnings,
 				last = errors.last,
 				last_warning = errors.last_warning,
+				by_source = safeCopy(errors.by_source, secrets, 0, nil, 10000),
+				warnings_by_source = safeCopy(errors.warnings_by_source, secrets, 0, nil, 10000),
 			},
 			performance = {
 				fps = {
@@ -12805,6 +13664,7 @@ local Stability = (function()
 				},
 				frame_gap_max_ms = perf.frame_gap_max_ms,
 				slow_frames = perf.slow_frames,
+				slow_frames_since_last_sample = perf.last_sample and perf.last_sample.slow_frames_since_last_sample or nil,
 				heartbeats = heartbeatTotal,
 				last_heartbeat_age_ms = (clock() - lastHeartbeatClock) * 1000,
 				memory = {
@@ -12821,6 +13681,9 @@ local Stability = (function()
 				end)(),
 				last_sample = perf.last_sample,
 				scheduler = perf.scheduler,
+				movement_peak_speed = perf.movement_peak_speed,
+				movement_peak_horizontal_speed = perf.movement_peak_horizontal_speed,
+				max_observed_walkspeed = perf.walkspeed_max,
 			},
 			timing = {
 				method = "os.clock wall time; synchronous_ms is measured from explicitly wrapped CPU-bound scopes; wait_estimated_ms is the remainder and excludes untracked synchronous work",
@@ -12845,11 +13708,15 @@ local Stability = (function()
 				queued = false,
 				manual = false,
 				key_saved = getKey() ~= "",
-				auto_send = K.accountGet("kkAutoSend", true) ~= false,
+				auto_send = K.accountGet("kkAutoSend", false) == true,
 				outbox_attempts = 0,
 				last_error = nil,
 			},
 		}
+		report.movement = movementReport(secrets)
+		report.background = backgroundReport(secrets)
+		report.diagnostics = diagnosticsReport(secrets)
+		report.hypotheses = buildHypotheses(report)
 		return report
 	end
 	local function trimForDisk(report)
@@ -12866,9 +13733,48 @@ local Stability = (function()
 			report.timeline = trimmed
 			raw = encode(report)
 		end
+		while #raw > MAX_REPORT_CHARS and type(report.movement) == "table"
+			and type(report.movement.history) == "table" and #report.movement.history > 40 do
+			local history = report.movement.history
+			local keep = math.max(40, math.floor(#history / 2))
+			local trimmed = {}
+			for i = #history - keep + 1, #history do trimmed[#trimmed + 1] = history[i] end
+			report.movement.history = trimmed
+			report.summary.movement_history_truncated = true
+			raw = encode(report)
+		end
+		while #raw > MAX_REPORT_CHARS and type(report.background) == "table"
+			and type(report.background.history) == "table" and #report.background.history > 20 do
+			local history = report.background.history
+			local keep = math.max(20, math.floor(#history / 2))
+			local trimmed = {}
+			for i = #history - keep + 1, #history do trimmed[#trimmed + 1] = history[i] end
+			report.background.history = trimmed
+			report.summary.background_history_truncated = true
+			raw = encode(report)
+		end
+		while #raw > MAX_REPORT_CHARS and type(report.background) == "table"
+			and type(report.background.settings_history) == "table" and #report.background.settings_history > 20 do
+			local history = report.background.settings_history
+			local keep = math.max(20, math.floor(#history / 2))
+			local trimmed = {}
+			for i = #history - keep + 1, #history do trimmed[#trimmed + 1] = history[i] end
+			report.background.settings_history = trimmed
+			report.summary.settings_history_truncated = true
+			raw = encode(report)
+		end
 		if #raw > MAX_REPORT_CHARS then
 			report.timeline = {}
 			report.components = nil
+			report.movement = report.movement and {
+				current = report.movement.current,
+				peak_physical_speed = report.movement.peak_physical_speed,
+				method = report.movement.method,
+			} or nil
+			if type(report.background) == "table" then
+				report.background.history = {}
+				report.background.settings_history = {}
+			end
 			raw = encode(report)
 		end
 		return raw
@@ -12883,46 +13789,78 @@ local Stability = (function()
 		return trimForDisk(envelope)
 	end
 	local function writeFile(path, raw)
+		local startedAt = clock()
 		local ok = pcall(writefile, path, raw)
-		if not ok then return false end
-		local readOk, data = pcall(readfile, path)
-		return readOk and data == raw
+		local verified = false
+		if ok then
+			local readOk, data = pcall(readfile, path)
+			verified = readOk and data == raw
+		end
+		recordCost("write", clock() - startedAt)
+		return verified
+	end
+	local function metaPathFor(client)
+		return clientsDir .. "/" .. client .. ".json"
+	end
+	local function ringPathFor(client, slot)
+		return ringDir .. "/" .. client .. "-slot-" .. tostring(slot) .. ".json"
+	end
+	local function pendingPathFor(client, id, revision)
+		return pendingDir .. "/" .. client .. "." .. id .. "." .. tostring(revision or 1) .. ".json"
+	end
+	local function outboxPathFor(client, id)
+		return outboxDir .. "/" .. client .. "." .. id .. ".json"
 	end
 	local function pendingPath(id, revision)
-		return pendingDir .. "/" .. id .. "." .. tostring(revision or 1) .. ".json"
+		return pendingPathFor(sessionId, id, revision)
 	end
 	local function outboxPath(id)
-		return outboxDir .. "/" .. id .. ".json"
+		return outboxPathFor(sessionId, id)
 	end
-	local function pendingFiles()
+	local function listNames(dir)
 		local files = {}
-		if not ensureDir(pendingDir) then return files end
-		local ok, list = pcall(listfiles, pendingDir)
+		if not ensureDir(dir) then return files end
+		local ok, list = pcall(listfiles, dir)
 		if not ok or type(list) ~= "table" then return files end
 		for _, file in ipairs(list) do
 			local name = tostring(file):match("([^/\\]+)$")
-			if name and name:match("^[%w_%-]+%.%d+%.json$") then files[#files + 1] = name end
-		end
-		return files
-	end
-	local function outboxFiles()
-		local files = {}
-		if not ensureDir(outboxDir) then return files end
-		local ok, list = pcall(listfiles, outboxDir)
-		if not ok or type(list) ~= "table" then return files end
-		for _, file in ipairs(list) do
-			local name = tostring(file):match("([^/\\]+)$")
-			if name and name:match("^[%w_%-]+%.json$") then files[#files + 1] = name end
+			if name then files[#files + 1] = name end
 		end
 		table.sort(files)
 		return files
 	end
-	local function removePending(id)
-		for _, name in ipairs(pendingFiles()) do
-			if name:match("^" .. id .. "%.") then
+	local function pendingFilesFor(client)
+		local files = {}
+		local escaped = escapePattern(client)
+		for _, name in ipairs(listNames(pendingDir)) do
+			if name:match("^" .. escaped .. "%.[%w_%-]+%.%d+%.json$") then files[#files + 1] = name end
+		end
+		return files
+	end
+	local function outboxFilesFor(client)
+		local files = {}
+		local escaped = escapePattern(client)
+		for _, name in ipairs(listNames(outboxDir)) do
+			if name:match("^" .. escaped .. "%.[%w_%-]+%.json$") then files[#files + 1] = name end
+		end
+		return files
+	end
+	local function pendingFiles()
+		return pendingFilesFor(sessionId)
+	end
+	local function outboxFiles()
+		return outboxFilesFor(sessionId)
+	end
+	local function removePendingFor(client, id)
+		local prefix = client .. "." .. id .. "."
+		for _, name in ipairs(pendingFilesFor(client)) do
+			if name:sub(1, #prefix) == prefix then
 				remove(pendingDir .. "/" .. name)
 			end
 		end
+	end
+	local function removePending(id)
+		removePendingFor(sessionId, id)
 	end
 	local function readJson(path)
 		if not fileExists(path) then return nil end
@@ -12943,7 +13881,8 @@ local Stability = (function()
 		local path = pendingPath(incident.report.report_id, incident.revision)
 		if not writeFile(path, raw) then return false end
 		for _, name in ipairs(pendingFiles()) do
-			if name:match("^" .. incident.report.report_id .. "%.") and name ~= incident.report.report_id .. "." .. tostring(incident.revision) .. ".json" then
+			if name:match("^" .. escapePattern(sessionId) .. "%." .. escapePattern(incident.report.report_id) .. "%.%d+%.json$")
+				and name ~= sessionId .. "." .. incident.report.report_id .. "." .. tostring(incident.revision) .. ".json" then
 				remove(pendingDir .. "/" .. name)
 			end
 		end
@@ -12968,6 +13907,34 @@ local Stability = (function()
 			remove(outboxDir .. "/" .. entries[i].name)
 		end
 	end
+	local function writeIncidentOutbox(incident)
+		local report = incident.report
+		report.summary = report.summary or {}
+		report.delivery = report.delivery or {}
+		if ensureDir(outboxDir) and writeFile(outboxPath(report.report_id), trimForDisk(report)) then
+			incident.awaitingOutbox = false
+			report.delivery.queued = true
+			removePending(report.report_id)
+			pruneOutbox()
+			updateDeliveryNotice()
+			lastOutboxNotice = report.report_id
+			return true
+		end
+		incident.awaitingOutbox = true
+		incident.nextOutboxTry = clock() + 2
+		report.delivery.queued = false
+		report.delivery.last_error = "outbox_write_failed"
+		if enabled and started then
+			local event = addEvent("delivery", {
+				report_id = report.report_id, status = "outbox_write_failed",
+			}, "warn", true)
+			if event then
+				report.timeline[#report.timeline + 1] = event
+			end
+		end
+		updateDeliveryNotice()
+		return false
+	end
 	local function finalizeIncident(status, extra)
 		local incident = currentIncident
 		if not incident then return end
@@ -12982,22 +13949,22 @@ local Stability = (function()
 		report.summary = report.summary or {}
 		report.summary.recovery_status = status
 		report.delivery = report.delivery or {}
+		incident.finalStatus = status
+		incident.finalExtra = extra
 		report.delivery.queued = true
-		if ensureDir(outboxDir) and writeFile(outboxPath(report.report_id), trimForDisk(report)) then
-			removePending(report.report_id)
-			pruneOutbox()
-			updateDeliveryNotice()
-			lastOutboxNotice = report.report_id
-		end
 		if enabled and started and flushRing then
 			pcall(flushRing)
 		end
-		currentIncident = nil
+		if writeIncidentOutbox(incident) then
+			incident.finalStatus = nil
+			incident.finalExtra = nil
+			currentIncident = nil
+		end
 	end
 	local function publishIncident()
 		local incident = currentIncident
 		if not incident then return end
-		writePending(incident)
+		incident.pendingDirty = not writePending(incident)
 		updateDeliveryNotice()
 	end
 	local function systemErrorInfo(message)
@@ -13020,6 +13987,12 @@ local Stability = (function()
 	function M.beginIncident(message)
 		if not enabled then return nil end
 		if currentIncident then return currentIncident.report end
+		local startedAt = clock()
+		if started then
+			pcall(sampleMovement)
+			pcall(sampleSettings)
+			pcall(sampleBackground)
+		end
 		addEvent("incident", { message = redact(tostring(message or "")) }, "error")
 		local report = buildReport("disconnect", { message = message })
 		report.incident.system_error = systemErrorInfo(message)
@@ -13032,16 +14005,18 @@ local Stability = (function()
 			network_likely = nil,
 		}
 		currentIncident = { report = report, revision = 1 }
-		writePending(currentIncident)
+		currentIncident.pendingDirty = not writePending(currentIncident)
 		if enabled and started and flushRing then
 			pcall(flushRing)
 		end
+		recordCost("incident", clock() - startedAt)
 		updateDeliveryNotice()
 		return report
 	end
 	function M.updateIncident(snapshot)
 		local incident = currentIncident
 		if not incident then return end
+		if not enabled or incident.awaitingOutbox then return end
 		local recovery = safeCopy(snapshot or {}, secretValues(), 0, nil)
 		incident.report.recovery = recovery
 		incident.revision += 1
@@ -13058,6 +14033,7 @@ local Stability = (function()
 			},
 		}
 		-- Keep the incident file useful even if the process ends before the next sample.
+		event = storeEvent(event, true)
 		incident.report.timeline[#incident.report.timeline + 1] = event
 		if recovery.terminal then
 			finalizeIncident(recovery.status or "finished", {
@@ -13079,18 +14055,26 @@ local Stability = (function()
 			publishIncident()
 		end
 	end
+	local function noteErrorSource(level, source)
+		local key = tostring(source or "unknown")
+		local target = level == "error" and errors.by_source or errors.warnings_by_source
+		target[key] = (tonumber(target[key]) or 0) + 1
+	end
 	function M.log(level, message)
 		if not started or not enabled then return end
 		if level == "Info" or level == "Debug" or level == "Table" then return end
 		local text = redact(tostring(message or ""))
 		if level == "Error" then
+			noteErrorSource("error", "logger")
 			addEvent("log", { level = "error", text = text }, "error")
 		else
+			noteErrorSource("warn", "logger")
 			addEvent("log", { level = "warning", text = text }, "warn")
 		end
 	end
 	function M.exception(source, err)
 		if not started or not enabled then return end
+		noteErrorSource("error", source)
 		addEvent("exception", { source = tostring(source), message = redact(tostring(err)) }, "error")
 	end
 	function M.syncBegin(name, data)
@@ -13240,7 +14224,9 @@ local Stability = (function()
 		if key and key ~= "" then headers["Authorization"] = "Bearer " .. key end
 		local options = { Url = API_BASE .. path, Method = method, Headers = headers }
 		if body then options.Body = body end
+		local startedAt = clock()
 		local ok, result = pcall(http_request, options)
+		recordCost("http", clock() - startedAt)
 		if not ok then return { ok = false, reason = "network", detail = redact(tostring(result)) } end
 		if type(result) ~= "table" then return { ok = false, reason = "network", detail = "no response" } end
 		local status = tonumber(result.StatusCode)
@@ -13387,7 +14373,7 @@ local Stability = (function()
 		if not validKey(key) then return end
 		if clock() < apiBlockedUntil then return end
 		if clock() < outboxNextTry then return end
-		local autoSend = K.accountGet("kkAutoSend", true) ~= false
+		local autoSend = K.accountGet("kkAutoSend", false) == true
 		if not enabled and not autoSend then
 			-- Capture disabled also pauses automatic sends. Manual reports still pass below.
 		end
@@ -13427,6 +14413,10 @@ local Stability = (function()
 			if ui and ui.Notify then ui.Notify("Telegram", "Diagnostics are still starting.") end
 			return false
 		end
+		if not enabled then
+			if ui and ui.Notify then ui.Notify("Telegram", "Enable Capture Diagnostics first.") end
+			return false
+		end
 		local key = getKey()
 		if not validKey(key) then
 			if ui and ui.Notify then ui.Notify("Telegram", "Add a valid API key first.") end
@@ -13453,39 +14443,45 @@ local Stability = (function()
 	end
 	local recoverPending
 	function M.setEnabled(value)
-		local normalized = value ~= false
+		local normalized = value == true
 		if normalized == enabled then return end
-		enabled = normalized
-		K.accountSet("diagnosticsEnabled", enabled)
-		if enabled then
-			local gen = sessionGeneration
+		if normalized then
+			enabled = true
+			K.accountSet("diagnosticsEnabled", true)
 			if started then
-				recoverPending()
-				addEvent("session", { event = "diagnostics_enabled" }, "info")
-				if not heartbeatConnection then
-					heartbeatConnection = RunService.Heartbeat:Connect(function(dt)
-						if gen ~= sessionGeneration then return end
-						heartbeatTotal += 1
-						frameCount += 1
-						framesSinceSample += 1
-						frameGapMax = math.max(frameGapMax, dt)
-						frameTimeTotal += dt
-						if activePass then
-							activePass.heartbeats += 1
-						end
-						lastHeartbeatClock = clock()
-					end)
+				ensureDir(clientsDir)
+				ensureDir(ringDir)
+				ensureDir(pendingDir)
+				ensureDir(outboxDir)
+				captureGeneration += 1
+				if not previousRecoveryAttempted then recoverPending() end
+				addEvent("session", {event = "diagnostics_enabled", build = BUILD}, "info", true)
+				writeMeta()
+				flushRing()
+				attachCaptureWorkers()
+			end
+		else
+			if started then
+				addEvent("session", {event = "diagnostics_disabled", build = BUILD}, "info", true)
+			end
+			enabled = false
+			K.accountSet("diagnosticsEnabled", false)
+			if started then
+				stopCaptureWorkers()
+				if currentIncident and not currentIncident.awaitingOutbox then
+					finalizeIncident("capture_disabled", {final_reason = "capture_disabled"})
 				end
+				flushRing()
 			end
 		end
 		updateDeliveryNotice()
 	end
 	function M.isEnabled() return enabled end
 	function M.setAutoSend(value)
-		K.accountSet("kkAutoSend", value ~= false)
+		K.accountSet("kkAutoSend", value == true)
 		updateDeliveryNotice()
 	end
-	function M.isAutoSend() return K.accountGet("kkAutoSend", true) ~= false end
+	function M.isAutoSend() return K.accountGet("kkAutoSend", false) == true end
 	function M.pendingCount()
 		local ok, list = pcall(outboxFiles)
 		return ok and #list or 0
@@ -13498,67 +14494,298 @@ local Stability = (function()
 	end
 	local function ringSnapshot()
 		local events = eventListForReport(secretValues())
+		local secrets = secretValues()
+		local movement = currentMovement or readMovement()
+		local background = currentBackground or readBackground()
+		local diagnostics = diagnosticsReport(secrets)
+		diagnostics.overhead = nil
 		return {
-			version = 1,
+			version = 2,
+			client_id = sessionId,
 			session_id = sessionId,
 			build = BUILD,
+			base_revision = BASE_REVISION,
 			started_at_utc = iso(sessionStartEpoch),
 			started_epoch = sessionStartEpoch,
 			saved_at_utc = iso(wallNow()),
 			saved_epoch = wallNow(),
 			running = started and not sealed,
+			capture = enabled,
 			place_id = tostring(game.PlaceId),
+			place_version = game.PlaceVersion,
 			job_id = tostring(game.JobId),
 			user_id = tostring(localPlayer.UserId),
+			platform = try(function() return identifyexecutor and identifyexecutor() end),
 			events = events,
+			movement = {
+				current = safeCopy(movement, secrets, 0, nil, 20000),
+				history = copyList(orderedStore(
+					movementHistory, movementHead, movementCount, MAX_MOVEMENT_HISTORY
+				), secrets),
+				peak_physical_speed = perf.movement_peak_speed,
+				peak_horizontal_speed = perf.movement_peak_horizontal_speed,
+				max_observed_walkspeed = perf.walkspeed_max,
+			},
+			background = {
+				current = safeCopy(background, secrets, 0, nil, 20000),
+				history = copyList(backgroundHistory, secrets),
+				settings_history = copyList(settingsHistory, secrets),
+				exception_sources = safeCopy(errors.by_source, secrets, 0, nil, 10000),
+			},
+			performance = {
+				fps = {
+					last = perf.fps_last, min = perf.fps_min ~= math.huge and perf.fps_min or nil,
+					max = perf.fps_max,
+				},
+				frame_gap_max_ms = perf.frame_gap_max_ms,
+				slow_frames = perf.slow_frames,
+				heartbeats = heartbeatTotal,
+				memory = {
+					lua_heap_kb_max = perf.lua_heap_kb_max,
+					total_memory_mb_max = perf.total_memory_mb_max,
+				},
+				network = safeCopy(networkInfo(), secrets, 0, nil, 1000),
+				last_sample = safeCopy(perf.last_sample, secrets, 0, nil, 10000),
+				scheduler = safeCopy(perf.scheduler, secrets, 0, nil, 1000),
+				movement_peak_speed = perf.movement_peak_speed,
+				movement_peak_horizontal_speed = perf.movement_peak_horizontal_speed,
+				max_observed_walkspeed = perf.walkspeed_max,
+			},
+			errors = {
+				total = errors.total, warnings = errors.warnings,
+				last = errors.last, last_warning = errors.last_warning,
+				by_source = safeCopy(errors.by_source, secrets, 0, nil, 10000),
+				warnings_by_source = safeCopy(errors.warnings_by_source, secrets, 0, nil, 10000),
+			},
+			configuration = configuration(),
+			diagnostics = diagnostics,
 		}
 	end
 	flushRing = function()
 		prune()
-		if not ensureDir(ringDir) then return end
+		if not ensureDir(ringDir) or not ensureDir(clientsDir) then return false end
 		ringSlot = 1 - ringSlot
 		local raw = encode(ringSnapshot())
-		pcall(writefile, ringDir .. "/slot-" .. tostring(ringSlot) .. ".json", raw)
+		local ringOk = writeFile(ringPathFor(sessionId, ringSlot), raw)
+		local metaOk = writeMeta()
+		return ringOk and metaOk
 	end
-	function M.stop()
-		sealed = true
+	writeMeta = function()
+		if not ensureDir(clientsDir) then return false end
+		local raw = encode({
+			version = 2,
+			user_id = userId,
+			client_id = sessionId,
+			build = BUILD,
+			base_revision = BASE_REVISION,
+			started_at_utc = iso(sessionStartEpoch),
+			started_epoch = sessionStartEpoch,
+			saved_at_utc = iso(wallNow()),
+			saved_epoch = wallNow(),
+			running = started and not sealed,
+			capture = enabled,
+			place_id = tostring(game.PlaceId),
+			job_id = tostring(game.JobId),
+		})
+		local ok = writeFile(metaPath, raw)
+		if ok then clientMetaWritten = true end
+		return ok
+	end
+	stopCaptureWorkers = function()
+		captureGeneration += 1
+		workersAttached = false
 		if heartbeatConnection then
 			pcall(function() heartbeatConnection:Disconnect() end)
 			heartbeatConnection = nil
 		end
-		if started then
+		local handles = workerHandles
+		workerHandles = {}
+		for _, handle in ipairs(handles) do
+			pcall(task.cancel, handle)
+		end
+	end
+	local function retryIncidentWrites(force)
+		local incident = currentIncident
+		if not incident then return end
+		if incident.awaitingOutbox then
+			if force == true or clock() >= (incident.nextOutboxTry or 0) then
+				if writeIncidentOutbox(incident) then currentIncident = nil end
+			end
+		elseif incident.pendingDirty then
+			incident.pendingDirty = not writePending(incident)
+		end
+		updateDeliveryNotice()
+	end
+	attachCaptureWorkers = function()
+		if workersAttached or not started or not enabled then return end
+		workersAttached = true
+		local gen = captureGeneration
+		local function spawnWorker(name, fn)
+			local handle = task.spawn(function()
+				local ok, err = pcall(fn, gen)
+				if not ok and started and enabled and gen == captureGeneration then
+					M.exception("diagnostics_" .. tostring(name), err)
+				end
+			end)
+			if handle then workerHandles[#workerHandles + 1] = handle end
+		end
+		lastHeartbeatClock = clock()
+		sampleLastClock = clock()
+		heartbeatConnection = RunService.Heartbeat:Connect(function(dt)
+			if not enabled or gen ~= captureGeneration then return end
+			heartbeatTotal += 1
+			frameCount += 1
+			framesSinceSample += 1
+			frameGapMax = math.max(frameGapMax, dt)
+			frameGapMaxSinceSample = math.max(frameGapMaxSinceSample, dt)
+			frameTimeTotal += dt
+			if dt >= SLOW_FRAME_SECONDS then
+				perf.slow_frames += 1
+				slowFramesSinceSample += 1
+			end
+			if activePass then activePass.heartbeats += 1 end
+			lastHeartbeatClock = clock()
+		end)
+		spawnWorker("collector", function(token)
+			while started and enabled and token == captureGeneration do
+				task.wait(MOVEMENT_EVERY)
+				if not started or not enabled or token ~= captureGeneration then break end
+				collectOnce()
+			end
+		end)
+		spawnWorker("writer", function(token)
+			local ringTicks = 0
+			while started and enabled and token == captureGeneration do
+				task.wait(META_WRITE_EVERY)
+				if not started or not enabled or token ~= captureGeneration then break end
+				writeMeta()
+				ringTicks += META_WRITE_EVERY
+				if ringTicks >= RING_WRITE_EVERY then
+					ringTicks = 0
+					flushRing()
+				end
+				retryIncidentWrites()
+			end
+		end)
+		spawnWorker("sender", function(token)
+			while started and enabled and token == captureGeneration do
+				task.wait(SENDER_EVERY)
+				if not started or not enabled or token ~= captureGeneration then break end
+				if K.accountGet("kkAutoSend", false) == true and validKey(getKey()) then
+					M.processOutbox()
+				end
+			end
+		end)
+		local function scheduleAutoLinkCheck()
+			if enabled and validKey(getKey()) then
+				task.delay(3, function()
+					if started and enabled and gen == captureGeneration then
+						M.checkLink(false)
+					end
+				end)
+			end
+		end
+		scheduleAutoLinkCheck()
+	end
+	function M.stop()
+		if not started then
+			sealed = true
+			return
+		end
+		if enabled then
+			addEvent("session", {event = "stopped_clean", build = BUILD}, "info", true)
+		end
+		if currentIncident then
+			pcall(publishIncident)
+		end
+		sealed = true
+		stopCaptureWorkers()
+		if enabled or clientMetaWritten then
 			pcall(flushRing)
 		end
-		sessionGeneration += 1
 		started = false
 	end
-	recoverPending = function()
+	local function readClientMeta(client)
+		local meta = readJson(metaPathFor(client))
+		if type(meta) ~= "table" then return nil end
+		return meta
+	end
+	local function readLatestRing(client)
+		local best
+		for slot = 0, 1 do
+			local data = readJson(ringPathFor(client, slot))
+			if data and tostring(data.session_id) == tostring(client)
+				and type(data.saved_epoch) == "number" and data.saved_epoch > 0 then
+				if not best or data.saved_epoch > (best.saved_epoch or 0) then best = data end
+			end
+		end
+		return best
+	end
+	local function removeRingFiles(client)
+		remove(ringPathFor(client, 0))
+		remove(ringPathFor(client, 1))
+	end
+	local function clientHasSessionReport(client, sessionId)
+		local target = tostring(sessionId)
+		for _, name in ipairs(pendingFilesFor(client)) do
+			local data = readJson(pendingDir .. "/" .. name)
+			if data and data.session and tostring(data.session.id) == target then return true end
+		end
+		for _, name in ipairs(outboxFilesFor(client)) do
+			local data = readJson(outboxDir .. "/" .. name)
+			if data and data.session and tostring(data.session.id) == target then return true end
+		end
+		return false
+	end
+	local function removeClientMetaIfEmpty(client)
+		if #pendingFilesFor(client) > 0 or #outboxFilesFor(client) > 0 then return end
+		if fileExists(ringPathFor(client, 0)) or fileExists(ringPathFor(client, 1)) then return end
+		remove(metaPathFor(client))
+	end
+	local function adoptOutbox(client)
+		local complete = true
+		for _, name in ipairs(outboxFilesFor(client)) do
+			local source = outboxDir .. "/" .. name
+			local report = readJson(source)
+			if report and type(report.report_id) == "string" then
+				local target = outboxPathFor(sessionId, report.report_id)
+				if fileExists(target) then
+					remove(source)
+				elseif writeFile(target, trimForDisk(report)) then
+					remove(source)
+				else
+					complete = false
+				end
+			else
+				complete = false
+			end
+		end
+		return complete
+	end
+	local function adoptPending(client)
 		local pending = {}
-		for _, name in ipairs(pendingFiles()) do
+		for _, name in ipairs(pendingFilesFor(client)) do
 			local data = readJson(pendingDir .. "/" .. name)
 			if data and type(data.report_id) == "string" then
 				local id = data.report_id
 				local previous = pending[id]
-				if not previous or (tonumber(data.recovery and data.recovery.revision) or 0) > (tonumber(previous.recovery and previous.recovery.revision) or 0) then
-					pending[id] = data
-				end
-			elseif data then
-				remove(pendingDir .. "/" .. name)
+				local revision = tonumber(data.recovery and data.recovery.revision) or 0
+				local previousRevision = previous and (tonumber(previous.recovery and previous.recovery.revision) or 0) or -1
+				if not previous or revision > previousRevision then pending[id] = data end
 			end
 		end
+		local complete = true
 		for id, report in pairs(pending) do
 			local recovery = report.recovery or {}
 			local status = recovery.status
-			if status == "teleport_started" or status == "unconfirmed" then
+			local finalStatus = nil
+			if tostring(report.session and report.session.user_id) ~= userId then
+				complete = false
+			elseif status == "teleport_started" then
 				local age = 0
-				-- The report wall clock is stable enough for a coarse freshness check.
-				if type(report.generated_at_utc) == "string" then
-					age = (os.time() - (tonumber(report.generated_epoch or 0) or 0))
-					if report.generated_epoch == nil then age = 0 end
-				end
-				local sameUser = report.session and report.session.user_id == tostring(localPlayer.UserId)
+				if type(report.generated_epoch) == "number" then age = os.time() - report.generated_epoch end
 				local samePlace = report.app and tostring(report.app.place_id) == tostring(game.PlaceId)
-				if status == "teleport_started" and sameUser and samePlace and age <= 900 then
+				if samePlace and age >= 0 and age <= 900 then
 					recovery.status = "confirmed"
 					recovery.confirmation = "next_session"
 					recovery.confirmed_at_utc = iso(wallNow())
@@ -13566,46 +14793,103 @@ local Stability = (function()
 					recovery.status = "unconfirmed"
 					recovery.confirmation = "not_observed"
 				end
+				finalStatus = recovery.status
+			elseif status == "confirmed" or status == "finished" or status == "failed"
+				or status == "unconfirmed" or status == "interrupted" or status == "capture_disabled"
+				or status == "skipped" or status == "not_applicable" then
+				finalStatus = status
+			else
+				recovery.status = "interrupted"
+				recovery.confirmation = "not_observed"
+				finalStatus = recovery.status
+			end
+			if finalStatus then
+				recovery.recovered_at_utc = iso(wallNow())
 				report.recovery = recovery
 				report.summary = report.summary or {}
 				report.summary.recovery_status = recovery.status
 				report.delivery = report.delivery or {}
 				report.delivery.queued = true
-				if ensureDir(outboxDir) then
-					writeFile(outboxPath(id), trimForDisk(report))
-					removePending(id)
+				if ensureDir(outboxDir) and writeFile(outboxPathFor(sessionId, id), trimForDisk(report)) then
+					removePendingFor(client, id)
+				else
+					complete = false
 				end
-			elseif status ~= "confirmed" then
-				recovery.status = "interrupted"
-				recovery.confirmation = "not_observed"
-				report.recovery = recovery
-				report.summary = report.summary or {}
-				report.summary.recovery_status = recovery.status
-				if ensureDir(outboxDir) then
-					writeFile(outboxPath(id), trimForDisk(report))
-					removePending(id)
+			else
+				complete = false
+			end
+		end
+		return complete
+	end
+	local function restoreSnapshot(candidate)
+		local secrets = secretValues()
+		local now = wallNow()
+		local imported = 0
+		for _, raw in ipairs(candidate.events or {}) do
+			local wall = tonumber(raw.at_epoch)
+			if wall == nil then
+				wall = (tonumber(candidate.started_epoch) or 0) + (tonumber(raw.t_s) or 0)
+			end
+			if wall >= now - WINDOW then
+				local seq = tonumber(raw.seq) or 0
+				if seq <= sequence then seq = sequence + 1 end
+				sequence = math.max(sequence, seq)
+				local event = {
+					seq = seq,
+					t = wall - sessionStartEpoch,
+					wall = wall,
+					kind = tostring(raw.kind or "event"),
+					level = tostring(raw.level or "info"),
+					data = safeCopy(raw.data or {}, secrets, 0, nil, 10000),
+					critical = raw.critical == true or nil,
+				}
+				storeEvent(event, true)
+				imported += 1
+			end
+		end
+		local movement = candidate.movement
+		if movement and type(movement.history) == "table" and movementCount == 0 then
+			for _, raw in ipairs(movement.history) do
+				local wall = tonumber(raw.wall)
+				if wall and wall >= now - WINDOW then
+					local item = safeCopy(raw, secrets, 0, nil, 20000)
+					item.t = wall - sessionStartEpoch
+					movementHead, movementCount = pushStore(
+						movementHistory, movementHead, movementCount, MAX_MOVEMENT_HISTORY, item
+					)
 				end
 			end
 		end
-		updateDeliveryNotice()
-	end
-	local function readCrashCandidate()
-		local best
-		for slot = 0, 1 do
-			local data = readJson(ringDir .. "/slot-" .. tostring(slot) .. ".json")
-			if data and data.running == true and type(data.events) == "table"
-				and data.session_id ~= sessionId and type(data.saved_epoch) == "number"
-				and os.time() - data.saved_epoch <= 900 then
-				if not best or data.saved_epoch > (best.saved_epoch or 0) then best = data end
+		local background = candidate.background
+		if background and type(background.settings_history) == "table" and #settingsHistory == 0 then
+			for _, raw in ipairs(background.settings_history) do
+				local wall = tonumber(raw.wall)
+				if wall and wall >= now - WINDOW then
+					settingsHistory[#settingsHistory + 1] = safeCopy(raw, secrets, 0, nil, 10000)
+					while #settingsHistory > MAX_SETTINGS_HISTORY do table.remove(settingsHistory, 1) end
+				end
 			end
 		end
-		return best
+		if background and type(background.history) == "table" and #backgroundHistory == 0 then
+			for _, raw in ipairs(background.history) do
+				local wall = tonumber(raw.wall)
+				if wall and wall >= now - WINDOW then
+					backgroundHistory[#backgroundHistory + 1] = safeCopy(raw, secrets, 0, nil, 10000)
+					while #backgroundHistory > MAX_BACKGROUND_HISTORY do table.remove(backgroundHistory, 1) end
+				end
+			end
+		end
+		ringRestoredFrom = {
+			client_id = candidate.client_id or candidate.session_id,
+			session_id = candidate.session_id,
+			saved_at_utc = candidate.saved_at_utc,
+			saved_epoch = candidate.saved_epoch,
+			events_imported = imported,
+			movement_samples = movementCount,
+		}
+		return imported
 	end
-	local function clearRingSnapshots()
-		remove(ringDir .. "/slot-0.json")
-		remove(ringDir .. "/slot-1.json")
-	end
-	local function crashReportFromSnapshot(candidate)
+	local function crashReportFromSnapshot(client, candidate)
 		local timeline = candidate.events or {}
 		local hasIncident, lastSample, lastEvent
 		local errorCount, warningCount = 0, 0
@@ -13613,36 +14897,37 @@ local Stability = (function()
 			if event.kind == "incident" then hasIncident = true end
 			if event.kind == "sample" then lastSample = event.data end
 			if event.level == "error" then errorCount += 1 end
-			if event.kind == "log" and event.level == "warn" then warningCount += 1 end
+			if event.level == "warn" then warningCount += 1 end
 			lastEvent = event
 		end
 		if hasIncident then return nil end
-		for _, name in ipairs(pendingFiles()) do
-			local pending = readJson(pendingDir .. "/" .. name)
-			if pending and pending.session and tostring(pending.session.id) == tostring(candidate.session_id) then
-				return nil
-			end
+		if clientHasSessionReport(client, candidate.session_id) then return nil end
+		if type(candidate.saved_epoch) ~= "number" or os.time() - candidate.saved_epoch > MAX_CRASH_AGE then
+			return nil
 		end
-		for _, name in ipairs(outboxFiles()) do
-			local queued = readJson(outboxDir .. "/" .. name)
-			if queued and queued.session and tostring(queued.session.id) == tostring(candidate.session_id) then
-				return nil
-			end
-		end
+		local secrets = secretValues()
+		local crashSession = tostring(candidate.session_id or candidate.client_id or newId())
+		local crashId = "crash-" .. crashSession:gsub("[^%w_%-]", "")
 		local report = {
 			schema = REPORT_SCHEMA,
-			report_id = newId(),
+			schema_revision = SCHEMA_REVISION,
+			report_id = crashId,
 			kind = "unclean_shutdown",
-			generated_at_utc = iso(wallNow()),
-			generated_epoch = wallNow(),
+			generated_at_utc = candidate.saved_at_utc or iso(wallNow()),
+			generated_epoch = candidate.saved_epoch or wallNow(),
 			app = {
 				name = "Konturnaya Karta",
 				build = candidate.build or BUILD,
-				platform = try(function() return identifyexecutor and identifyexecutor() end),
+				base_revision = candidate.base_revision or BASE_REVISION,
+				report_schema = REPORT_SCHEMA,
+				schema_revision = SCHEMA_REVISION,
+				platform = candidate.platform or "unavailable_in_ring_snapshot",
 				place_id = candidate.place_id,
+				place_version = candidate.place_version,
 			},
 			session = {
 				id = candidate.session_id,
+				client_id = candidate.client_id or candidate.session_id,
 				started_at_utc = candidate.started_at_utc,
 				user_id = candidate.user_id,
 				job_id = candidate.job_id,
@@ -13653,147 +14938,230 @@ local Stability = (function()
 				restored_from_ring = true,
 				saved_at_utc = candidate.saved_at_utc,
 				last_event_kind = lastEvent and lastEvent.kind or nil,
-				last_event_t_s = lastEvent and lastEvent.t or nil,
+				last_event_t_s = lastEvent and lastEvent.t_s or lastEvent and lastEvent.t or nil,
+				recovery_status = "not_applicable",
 			},
 			incident = {
 				message = "The previous Konturnaya Karta session ended without a clean diagnostic finalization.",
-				received_at_utc = iso(wallNow()),
+				received_at_utc = candidate.saved_at_utc or iso(wallNow()),
 				last_event_kind = lastEvent and lastEvent.kind or nil,
-				last_event_t_s = lastEvent and lastEvent.t or nil,
+				last_event_t_s = lastEvent and lastEvent.t_s or lastEvent and lastEvent.t or nil,
 			},
-			timeline = timeline,
-			errors = {total = errorCount, warnings = warningCount, recent = nil},
-			performance = {
+			timeline = copyList(timeline, secrets),
+			errors = candidate.errors or {total = errorCount, warnings = warningCount},
+			performance = candidate.performance or {
 				last_sample = lastSample,
 				restored_from_ring = true,
 			},
 			components = {note = "Not available in an unclean-shutdown snapshot; see timeline sample entries."},
-			configuration = {note = "Not available in an unclean-shutdown snapshot."},
+			configuration = candidate.configuration or {note = "Not available in an unclean-shutdown snapshot."},
 			recovery = {status = "not_applicable", attempts = {}, history = {}},
 			delivery = {
 				queued = true, manual = false, key_saved = getKey() ~= "",
-				auto_send = K.accountGet("kkAutoSend", true) ~= false, outbox_attempts = 0,
+				auto_send = K.accountGet("kkAutoSend", false) == true, outbox_attempts = 0,
 			},
 		}
+		report.movement = candidate.movement or {
+			current = readMovement(),
+			history = {},
+			method = "crash snapshot; movement history was unavailable",
+		}
+		report.background = candidate.background or {
+			current = readBackground(),
+			history = {},
+			settings_history = {},
+		}
+		report.diagnostics = candidate.diagnostics or {
+			build = candidate.build or BUILD,
+			base_revision = candidate.base_revision or BASE_REVISION,
+			report_schema = REPORT_SCHEMA,
+			schema_revision = SCHEMA_REVISION,
+			note = "Crash snapshot; no live diagnostics summary.",
+		}
+		report.hypotheses = buildHypotheses(report)
 		return report
+	end
+	local function recoverStaleClient(client, meta)
+		local ring = readLatestRing(client)
+		local crashOk = true
+		if ring and ring.running == true then
+			local report = crashReportFromSnapshot(client, ring)
+			if report then
+				if ensureDir(outboxDir)
+					and writeFile(outboxPathFor(sessionId, report.report_id), trimForDisk(report)) then
+					pruneOutbox()
+					lastOutboxNotice = report.report_id
+				else
+					crashOk = false
+				end
+			end
+		end
+		adoptOutbox(client)
+		adoptPending(client)
+		if crashOk then
+			removeRingFiles(client)
+			removeClientMetaIfEmpty(client)
+		end
+	end
+	local function adoptClientArtifacts(client)
+		local outboxOk = adoptOutbox(client)
+		local pendingOk = adoptPending(client)
+		return outboxOk and pendingOk
+	end
+	recoverPending = function()
+		if previousRecoveryAttempted or not (started and enabled) then return end
+		previousRecoveryAttempted = true
+		local metas = {}
+		for _, name in ipairs(listNames(clientsDir)) do
+			local client = name:match("^([%w_%-]+)%.json$")
+			if client and client ~= sessionId then
+				local meta = readClientMeta(client)
+				if meta and tostring(meta.user_id) == userId then
+					metas[#metas + 1] = {client = client, meta = meta}
+				end
+			end
+		end
+		table.sort(metas, function(a, b)
+			return (tonumber(a.meta.saved_epoch) or 0) > (tonumber(b.meta.saved_epoch) or 0)
+		end)
+		local clean, running = {}, {}
+		for _, entry in ipairs(metas) do
+			if entry.meta.running == true then
+				if entry.meta.capture == true then
+					running[#running + 1] = entry
+				end
+			else
+				clean[#clean + 1] = entry
+			end
+		end
+		local restoreEntry
+		for _, entry in ipairs(clean) do
+			adoptClientArtifacts(entry.client)
+			local ring = readLatestRing(entry.client)
+			entry.ring = ring
+			if ring and entry.meta.capture == true and not restoreEntry then restoreEntry = entry end
+		end
+		local restored = 0
+		if restoreEntry and ringCount == 0 and movementCount == 0 then
+			restored = restoreSnapshot(restoreEntry.ring)
+			if restored > 0 then
+				addEvent("session", {
+					event = "ring_restored_from_previous",
+					source_client_id = restoreEntry.client,
+					source_session_id = restoreEntry.ring.session_id,
+					events_imported = restored,
+					window_s = WINDOW,
+				}, "info", true)
+			end
+		end
+		local flushOk = true
+		if restoreEntry or #clean > 0 then
+			flushOk = flushRing() == true
+		end
+		if flushOk then
+			for _, entry in ipairs(clean) do
+				removeRingFiles(entry.client)
+				removeClientMetaIfEmpty(entry.client)
+			end
+		end
+		if #running > 0 then
+			local gen = captureGeneration
+			local expected = {}
+			for _, entry in ipairs(running) do
+				expected[entry.client] = tonumber(entry.meta.saved_epoch) or 0
+			end
+			task.delay(PROBE_SECONDS, function()
+				if not started or not enabled or gen ~= captureGeneration then return end
+				for _, entry in ipairs(running) do
+					local meta = readClientMeta(entry.client)
+					if meta and meta.capture == true and tostring(meta.user_id) == userId then
+						local saved = tonumber(meta.saved_epoch) or 0
+						if meta.running ~= true then
+							adoptClientArtifacts(entry.client)
+						elseif saved > (expected[entry.client] or 0) then
+							-- Another live client is still updating its lease.
+						else
+							recoverStaleClient(entry.client, meta)
+						end
+					end
+				end
+				updateDeliveryNotice()
+			end)
+		end
+		updateDeliveryNotice()
 	end
 	function M.start()
 		if started then return end
-		ensureDir(root)
-		ensureDir(pendingDir)
-		ensureDir(outboxDir)
-		ensureDir(ringDir)
 		sealed = false
 		started = true
-		sessionGeneration += 1
-		local gen = sessionGeneration
-		enabled = K.accountGet("diagnosticsEnabled", true) ~= false
-		local crashCandidate = enabled and readCrashCandidate() or nil
-		lastHeartbeatClock = clock()
-		sampleLastClock = clock()
-		heartbeatConnection = RunService.Heartbeat:Connect(function(dt)
-			if gen ~= sessionGeneration then return end
-			heartbeatTotal += 1
-			frameCount += 1
-			framesSinceSample += 1
-			frameGapMax = math.max(frameGapMax, dt)
-			frameTimeTotal += dt
-			if activePass then activePass.heartbeats += 1 end
-			lastHeartbeatClock = clock()
-		end)
+		enabled = K.accountGet("diagnosticsEnabled", false) == true
 		if enabled then
-			if crashCandidate then
-				local report = crashReportFromSnapshot(crashCandidate)
-				if report and ensureDir(outboxDir) then
-					writeFile(outboxPath(report.report_id), trimForDisk(report))
-				end
-			end
-			clearRingSnapshots()
+			ensureDir(clientsDir)
+			ensureDir(ringDir)
+			ensureDir(pendingDir)
+			ensureDir(outboxDir)
+			captureGeneration += 1
+			lastHeartbeatClock = clock()
+			sampleLastClock = clock()
+			writeMeta()
 			recoverPending()
 			addEvent("session", {
-				event = "started", build = BUILD, place_id = tostring(game.PlaceId),
+				event = "started", build = BUILD, base_revision = BASE_REVISION,
+				place_id = tostring(game.PlaceId),
 				job_id = tostring(game.JobId), user_id = tostring(localPlayer.UserId),
-			}, "info")
+				capture = true,
+			}, "info", true)
 			flushRing()
-		end
-		task.spawn(function()
-			while started and gen == sessionGeneration do
-				task.wait(SAMPLE_EVERY)
-				if not started or gen ~= sessionGeneration then break end
-				if enabled then
-					local now = clock()
-					local span = math.max(0.001, now - sampleLastClock)
-					local fps = framesSinceSample / span
-					if fps > 0 then
-						perf.fps_last = fps
-						perf.fps_min = math.min(perf.fps_min, fps)
-						perf.fps_max = math.max(perf.fps_max, fps)
-					end
-					perf.frame_gap_max_ms = math.max(perf.frame_gap_max_ms, frameGapMax * 1000)
-					if frameGapMax >= 0.05 then perf.slow_frames += 1 end
-					local memory = memoryInfo()
-					local network = networkInfo()
-					if type(memory.lua_heap_kb) == "number" then
-						perf.lua_heap_kb_max = math.max(perf.lua_heap_kb_max, memory.lua_heap_kb)
-					end
-					if type(memory.total_memory_mb) == "number" then
-						perf.total_memory_mb_max = math.max(perf.total_memory_mb_max, memory.total_memory_mb)
-					end
-					if type(network.ping_ms) == "number" then
-						perf.ping_ms_max = math.max(perf.ping_ms_max, network.ping_ms)
-						perf.ping_ms_min = math.min(perf.ping_ms_min, network.ping_ms)
-					end
-					local scheduler = schedulerInfo()
-					perf.scheduler = scheduler or perf.scheduler
-					if scheduler and scheduler.queue and type(scheduler.queue.recent) == "table" then
-						for _, item in ipairs(scheduler.queue.recent) do
-							if type(item.id) == "number" and item.id > lastSchedulerId then
-								lastSchedulerId = item.id
-								if (tonumber(item.duration_ms) or 0) >= 100 or item.outcome == "Failed" or item.outcome == "Timeout" or item.outcome == "Cancelled" then
-									addEvent("scheduler", item, item.outcome == "Failed" and "error" or "info")
-								end
-							end
-						end
-					end
-					perf.last_sample = {
-						at_utc = iso(wallNow()), fps = fps,
-						frame_gap_max_ms = frameGapMax * 1000,
-						heartbeats = heartbeatTotal,
-						memory = memory, network = network,
-						active_pass = activePass and activePass.id or nil,
-						last_heartbeat_age_ms = (now - lastHeartbeatClock) * 1000,
-						scheduler = scheduler and {
-							state = scheduler.state,
-							metrics = scheduler.queue and scheduler.queue.metrics,
-						} or nil,
-					}
-					addEvent("sample", perf.last_sample)
-					prune()
-					flushRing()
-					sampleLastClock = now
-					framesSinceSample = 0
-					frameGapMax = 0
-				end
-				if started and gen == sessionGeneration then
-					M.processOutbox()
-				end
-			end
-		end)
-		if enabled and validKey(getKey()) then
-			task.delay(3, function()
-				if started and gen == sessionGeneration and enabled then
-					M.checkLink(false)
-				end
-			end)
+			attachCaptureWorkers()
 		end
 	end
 	function M.version()
-		return {build = BUILD, schema = REPORT_SCHEMA, api_base = API_BASE}
+		return {
+			build = BUILD, base_revision = BASE_REVISION,
+			schema = REPORT_SCHEMA, schema_revision = SCHEMA_REVISION,
+			api_base = API_BASE,
+		}
 	end
 	M._test = {
 		redact = redact, sanitize = sanitize, buildReport = buildReport,
 		reportErrorCode = reportErrorCode, getKey = getKey, validKey = validKey,
 		httpJson = httpJson, sessionId = function() return sessionId end,
+		readMovement = readMovement, readBackground = readBackground,
+		sampleMovement = sampleMovement, sampleSettings = sampleSettings,
+		sampleBackground = sampleBackground, samplePerformance = samplePerformance,
+		collectOnce = collectOnce,
+		flushNow = function() return flushRing() end,
+		metaNow = function() return writeMeta() end,
+		addEvent = addEvent,
+		ringCounts = function()
+			return {general = ringCount, critical = criticalCount, sequence = sequence}
+		end,
+		movementCount = function() return movementCount end,
+		settingsHistory = function() return settingsHistory end,
+		backgroundHistory = function() return backgroundHistory end,
+		workerState = function()
+			return {
+				attached = workersAttached, count = #workerHandles,
+				heartbeat = heartbeatConnection ~= nil, generation = captureGeneration,
+			}
+		end,
+		paths = function()
+			return {
+				account_root = accountRoot, clients_dir = clientsDir,
+				ring_dir = ringDir, pending_dir = pendingDir, outbox_dir = outboxDir,
+				meta_path = metaPath,
+			}
+		end,
+		writeIncidentOutbox = writeIncidentOutbox,
+		writePending = writePending,
+		finalizeIncident = finalizeIncident,
+		adoptPending = adoptPending, adoptOutbox = adoptOutbox,
+		readLatestRing = readLatestRing, restoreSnapshot = restoreSnapshot,
+		crashReportFromSnapshot = crashReportFromSnapshot,
+		recoverPrevious = function() recoverPending() end,
+		recoverStaleClient = recoverStaleClient,
+		outboxFiles = outboxFiles, pendingFiles = pendingFiles,
+		retryIncidents = function() retryIncidentWrites(true) end,
 	}
 	return M
 end)()
@@ -72699,12 +74067,17 @@ which bees and get all 3 targets if
 				local statusLabel = telegramFolder.AddLabel(Stability.statusText())
 				local keyLabel = telegramFolder.AddLabel(Stability.hasKey() and "API key: saved locally" or "API key: not set")
 				local pendingLabel = telegramFolder.AddLabel("Queued reports: " .. tostring(Stability.pendingCount()))
+				local stateLabel = telegramFolder.AddLabel("")
 				local function refreshTelegram()
 					if statusLabel then statusLabel.Text = Stability.statusText() end
 					if keyLabel then
 						keyLabel.Text = Stability.hasKey() and "API key: saved locally (hidden)" or "API key: not set"
 					end
 					if pendingLabel then pendingLabel.Text = "Queued reports: " .. tostring(Stability.pendingCount()) end
+					if stateLabel then
+						stateLabel.Text = "Capture: " .. (Stability.isEnabled() and "ON" or "OFF")
+							.. " · Auto-send: " .. (Stability.isAutoSend() and "ON" or "OFF")
+					end
 				end
 				Stability.setStatusListener(refreshTelegram)
 
@@ -72723,7 +74096,7 @@ which bees and get all 3 targets if
 					Stability.setEnabled(enabled)
 					refreshTelegram()
 				end, nil, nil, {
-					Tooltip = "Keeps the last five minutes of events in a ring buffer and writes periodic crash-safe snapshots under KK/diagnostics.",
+					Tooltip = "Off by default. When enabled, keeps the last five minutes of events in a ring buffer and writes periodic crash-safe snapshots under KK/diagnostics for this Roblox account and client session. Turning it off stops the collector, writer and heartbeat handlers.",
 				})
 				captureSwitch.Set(Stability.isEnabled())
 
@@ -72732,7 +74105,7 @@ which bees and get all 3 targets if
 					Stability.setAutoSend(enabled)
 					refreshTelegram()
 				end, nil, nil, {
-					Tooltip = "After a disconnect, sends one JSON report with the incident and recovery history. If the network is unavailable, it stays queued and is retried later.",
+					Tooltip = "Off by default. After a disconnect, sends one JSON report with the incident and recovery history. Requires Capture Diagnostics. If the network is unavailable, it stays queued and is retried later.",
 				})
 				autoSendSwitch.Set(Stability.isAutoSend())
 
@@ -72757,7 +74130,7 @@ which bees and get all 3 targets if
 					end)
 				end)
 
-				telegramFolder.AddLabel("Telegram report delivery uses the MichaelSwarm server. The Telegram bot token is never stored in Konturnaya Karta.")
+				telegramFolder.AddLabel("Capture and auto-send are both OFF by default. Telegram report delivery uses the MichaelSwarm server. The Telegram bot token is never stored in Konturnaya Karta.")
 				refreshTelegram()
 				telegramFolder.Toggle(true, true)
 			end
