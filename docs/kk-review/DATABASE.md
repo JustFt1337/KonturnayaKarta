@@ -14,10 +14,10 @@
 |1 credentials|uid PK, argon_phc, changed_at. Только после проверки почты|
 |1 web_sessions|sid PK, uid, iid, epoch, token_H U, csrf_H, label_E, created_at, seen_at, expires_at, elevated_at?, revoked_at?, FK(uid,iid)|
 |1 challenges|id PK, purpose, secret_H U, code_H? U, uid?, sid?, state, attempts, context_E, expires_at, consumed_at?. Контекст фиксирует цель, версии, предложенный адрес или scopes. До регистрации uid=NULL. Для непустых uid и sid требовать существующего владельца и совпадение сессии|
-|2 licenses|uid PK, state CHECK enabled/revoked, activated_at, ends_at CHECK > activated_at, profile_limit CHECK ≥0, plan?, rev|
+|2 licenses|uid PK, state CHECK enabled/revoked, activated_at, ends_at CHECK > activated_at, profile_limit CHECK ≥0, plan?, rev, security_generation INTEGER ≥1|
 |2 grants|uid FK licenses, feature из реестра, PK(uid,feature)|
 |2 profiles|pid PK, uid, label_E, roblox_H?, roblox_E?, proof CHECK claimed/verified, evidence_E?, verified_at?, assignment CHECK assigned/free/suspended_limit, assigned_at?, rev, U(uid,pid), U(uid,roblox_H). Для verified обязательны свидетельство, ID и дата|
-|2 devices|did PK, uid,pid, token_H U, label_E, epoch, lic_rev, profile_rev, created_at, seen_at?, expires_at, revoked_at?, U(uid,pid,did)|
+|2 devices|did PK, uid,pid, token_H U, label_E, epoch, security_generation, profile_rev, created_at, seen_at?, expires_at, revoked_at?, U(uid,pid,did)|
 |2 scopes|did FK devices, scope, PK(did,scope)|
 |2 audit|event PK, request_id U, actor_ref, subject_ref, action, reason_code, before_E?, after_E?, digest_H, at. Псевдонимы без FK, без контактов, тел и секретов|
 |2 staff|uid PK, staff_sub_H U, role CHECK moderator/admin/license_operator. Назначение с двумя согласующими и аудитом|
@@ -26,14 +26,14 @@
 |3 integration|uid,pid, rev, upload_consent CHECK 0/1, last_contact_at?, PK(uid,pid). Смена согласия и получателя повышает интеграционную rev и rev настроек атомарно|
 |3 recipients|rid PK, uid,pid, iid, rev, enabled CHECK 0/1, U(uid,pid), U(uid,pid,rid), FK(uid,iid) только telegram по проверке сервиса|
 |3 stats_preferences|uid,pid, rev, settings_E, PK(uid,pid)|
-|3 stats_latest|uid,pid,did,rid, recipient_rev, report_id, window_start, window_end, partial CHECK 0/1, observed_at, accepted_at, summary_E, coverage_E, status, file_id_E?, PK(uid,pid). Ровно одна строка максимум|
+|3 stats_latest|uid,pid,source_ref? (псевдоним без FK на устройство), rid?, recipient_rev?, report_id, window_start, window_end, partial CHECK 0/1, observed_at, accepted_at, summary_E, coverage_E, status, file_id_E?, PK(uid,pid). Ровно одна строка максимум|
 |3 stats_dedup|uid,pid, kind, event_id, digest_H, expires_at, PK(uid,pid,kind,event_id)|
 |3 stats_jobs|job PK, uid,pid,did,rid, recipient_rev, settings_rev, kind, event_id, state, attempts, due_at, lease_until?, expires_at, payload_E, U(uid,pid,kind,event_id). Версии доступа через неизменяемое устройство|
 |3 operations|uid, request_id, digest_H, result_id?, expires_at, PK(uid,request_id). Для повторов команд профиля, без выдаваемых секретов|
 
-Для асинхронных команд без устройства в stats_jobs выделить kind=test с did NULL и инициирующей сессией sid FK web_sessions CASCADE (sid nullable для остальных команд), без доступа к данным. Для повтора использовать исходное устройство и проверять инициатора. Для заданий из бота вместо sid допускается проверенный iid получателя с закреплённой ревизией. Для теста из кабинета проверять активность sid, право stats и получателя. Тест в личном чате до регистрации выполняется отдельно на синтетике.
+Для асинхронных команд без устройства в stats_jobs выделить kind=test с did NULL и инициирующей сессией sid FK web_sessions CASCADE (sid nullable для остальных команд), без доступа к данным. Для повтора did NULL, проверять текущего инициатора и согласие получателя. Для заданий из бота вместо sid допускается проверенный iid получателя с закреплённой ревизией. Для теста из кабинета проверять активность sid, право stats и получателя. Тест в личном чате до регистрации выполняется отдельно на синтетике.
 
-Индексы profiles(uid,assignment,assigned_at,pid), devices(uid,pid,revoked_at), web_sessions(uid,revoked_at), identities(uid,iid), licenses(ends_at), audit(subject_ref,at), stats_jobs(state,due_at), stats_jobs(uid,pid,did), по expires_at для всех TTL-таблиц. Для свободных профилей assigned_at NULL. Внешние ключи проверять на каждом соединении. Получателя при отзыве отключить, увеличить rev и удалить связанные jobs/latest до перепривязки. Аккаунт, активные методы, назначения и отзыв меняются через одну точку записи. Статус expired вычисляемый. Миграция 4 — [каталог](../../CloudConfigs/DATABASE.md), 5 — личные темы из Studio.
+Индексы profiles(uid,assignment,assigned_at,pid), devices(uid,pid,revoked_at), web_sessions(uid,revoked_at), identities(uid,iid), licenses(ends_at), audit(subject_ref,at), stats_jobs(state,due_at), stats_jobs(uid,pid,did), по expires_at для всех TTL-таблиц. Для свободных профилей assigned_at NULL. Внешние ключи проверять на каждом соединении. Получателя при отзыве отключить, увеличить rev и удалить связанные jobs, обнулить rid, recipient_rev и file_id в latest до перепривязки. Для latest нет каскада от устройства или получателя. Владельцем остаётся профиль. Аккаунт, активные методы, назначения и отзыв меняются через одну точку записи. Статус expired вычисляемый. Миграция 4 — [каталог](../../CloudConfigs/DATABASE.md), 5 — личные темы из Studio.
 
 ## Эксплуатация и стирание
 

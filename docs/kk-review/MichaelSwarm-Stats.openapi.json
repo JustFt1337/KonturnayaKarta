@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MichaelSwarm Statistics",
-    "version": "1.0.0-rc.1",
+    "version": "1.0.0-rc.2",
     "description": "Design.md governs cross-field checks. UTC seconds, UTF-8, max 524288 bytes, no compression."
   },
   "paths": {
@@ -453,7 +453,7 @@
     "/kk/v1/profiles/{id}/stats/latest": {
       "get": {
         "operationId": "latest",
-        "description": "Recheck owner, device, grant and recipient. Never return file_id",
+        "description": "Current owner, entitlement and profile. Telegram and source device not required for web read.",
         "security": [
           {
             "Web": []
@@ -820,31 +820,6 @@
           "key": {
             "type": "string",
             "enum": [
-              "haste",
-              "melody",
-              "redboost",
-              "blueboost",
-              "whiteboost",
-              "focus",
-              "bombcombo",
-              "balloonaura",
-              "jbshare",
-              "babylove",
-              "inspire",
-              "bear",
-              "pollenmark",
-              "honeymark",
-              "festivemark",
-              "popstar",
-              "scorchingstar",
-              "gummystar",
-              "guiding",
-              "reindeerfetch",
-              "balloonpollen",
-              "fieldcorruption",
-              "flameheat",
-              "precision",
-              "precisemark",
               "clock",
               "blessing",
               "bloat",
@@ -890,6 +865,69 @@
           "unit",
           "value",
           "at_s"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "key": {
+                  "enum": [
+                    "clock"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "unit": {
+                  "const": "stacks"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "key": {
+                  "enum": [
+                    "comforting",
+                    "motivating",
+                    "satisfying",
+                    "refreshing",
+                    "invigorating"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "unit": {
+                  "const": "percent"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "key": {
+                  "enum": [
+                    "blessing",
+                    "bloat",
+                    "tideblessing",
+                    "mondo"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "unit": {
+                  "const": "seconds"
+                }
+              }
+            }
+          }
         ]
       },
       "Planter": {
@@ -946,6 +984,16 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 3600
+          },
+          "nectar": {
+            "enum": [
+              null,
+              "comforting",
+              "motivating",
+              "satisfying",
+              "refreshing",
+              "invigorating"
+            ]
           }
         },
         "required": [
@@ -954,7 +1002,8 @@
           "field_id",
           "remaining_s",
           "growth_pct",
-          "at_s"
+          "at_s",
+          "nectar"
         ]
       },
       "Summary": {
@@ -1281,17 +1330,7 @@
                     "fieldcorruption",
                     "flameheat",
                     "precision",
-                    "precisemark",
-                    "clock",
-                    "blessing",
-                    "bloat",
-                    "tideblessing",
-                    "mondo",
-                    "comforting",
-                    "motivating",
-                    "satisfying",
-                    "refreshing",
-                    "invigorating"
+                    "precisemark"
                   ]
                 },
                 "unit": {
@@ -1341,6 +1380,101 @@
                 "key",
                 "unit",
                 "samples"
+              ],
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "key": {
+                        "enum": [
+                          "haste",
+                          "melody",
+                          "redboost",
+                          "blueboost",
+                          "whiteboost",
+                          "focus",
+                          "bombcombo",
+                          "balloonaura",
+                          "jbshare",
+                          "inspire",
+                          "pollenmark",
+                          "honeymark",
+                          "festivemark",
+                          "precision",
+                          "precisemark"
+                        ]
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "unit": {
+                        "const": "stacks"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "key": {
+                        "enum": [
+                          "babylove",
+                          "bear",
+                          "popstar",
+                          "scorchingstar",
+                          "gummystar",
+                          "guiding",
+                          "reindeerfetch"
+                        ]
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "unit": {
+                        "const": "flag"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "key": {
+                        "enum": [
+                          "fieldcorruption",
+                          "flameheat"
+                        ]
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "unit": {
+                        "const": "percent"
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "key": {
+                        "enum": [
+                          "balloonpollen"
+                        ]
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "unit": {
+                        "const": "pollen"
+                      }
+                    }
+                  }
+                }
               ]
             },
             "maxItems": 25,
@@ -1543,11 +1677,50 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
+              },
+              "phase_s": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "gather": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "convert": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "other": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "paused": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "unknown": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "gather",
+                  "convert",
+                  "other",
+                  "paused",
+                  "unknown"
+                ]
               }
             },
             "required": [
               "net",
-              "observed_s"
+              "observed_s",
+              "phase_s"
             ]
           },
           "summary": {
