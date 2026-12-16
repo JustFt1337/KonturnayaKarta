@@ -5,6 +5,11 @@ function KartaUI.Account(host)
     local parent = player and player:WaitForChild("PlayerGui", 10)
     if not parent then return nil end
     local device = Device(host, game:GetService("HttpService"))
+    local roleNames={owner="Owner",admin="Admin",moderator="Moderator",user="Member"}
+    local function roleName(value)
+        return roleNames[value] or (type(value)=="string" and #value>0
+            and string.upper(string.sub(value,1,1))..string.sub(value,2) or "Member")
+    end
     local w = Core.new(Themes, {Theme="Amethyst"}, Motion)
     w.appearance.ReducedMotion = host.reducedMotion == true
     GlassMaterial(w, Core.make, {UseBlur=false})
@@ -181,8 +186,9 @@ function KartaUI.Account(host)
     end
     local function link(p,id,s,x,y,width,fn)
         local text=w:label(p,s,x,y,width,34,"Description","Text","Center")
-        if id=="Register" or id=="Recover" then
-            text.TextXAlignment=id=="Register" and Enum.TextXAlignment.Left or Enum.TextXAlignment.Right
+        if id=="Register" or id=="Recover" or id=="Activate" then
+            text.TextXAlignment=id=="Register" and Enum.TextXAlignment.Left
+                or id=="Recover" and Enum.TextXAlignment.Right or Enum.TextXAlignment.Center
             text.RichText=true
             text.Text="<u>"..s.."</u>"
         end
@@ -264,7 +270,7 @@ function KartaUI.Account(host)
     local login,readyBar,proceed
     local function verify(n, token, saved)
         progress(172)
-        local data, reason, denied = invoke(n, device.check, token)
+        local data, reason, code, denied = invoke(n, device.check, token)
         if not current(n) then
             if not saved then task.spawn(device.revoke,token) end
             return
@@ -273,7 +279,7 @@ function KartaUI.Account(host)
             if not saved then task.spawn(device.revoke,token) end
             if denied and saved then invoke(n, device.forget) end
             if not current(n) then return end
-            return login(reason, saved and not denied and token or nil)
+            return login(reason, saved and not denied and token or nil, nil, code)
         end
         if not saved and not remember then invoke(n, device.forget) end
         if not current(n) then return end
@@ -299,7 +305,7 @@ function KartaUI.Account(host)
         w:label(identity,"@"..data.username,88,32,300,22,"Caption","Text")
         w:label(identity,"KK ID "..tostring(data.kkid),88,54,153,22,"Caption","Text")
         local badges=table.concat(data.badges or {}," · ")
-        w:label(identity,(data.role or "Member")..(badges~="" and " · "..badges or ""),240,54,146,22,"Caption","Accent","Right")
+        w:label(identity,roleName(data.role)..(badges~="" and " · "..badges or ""),240,54,146,22,"Caption","Accent","Right")
         local lic=panel(p,0,202,400,96)
         w:label(lic,"License active",22,7,354,22,"Caption","Text")
         w:label(lic,term,22,29,354,36,"Brand","Accent")
@@ -313,13 +319,39 @@ function KartaUI.Account(host)
         greetingEnds=os.clock()+w:duration("Exit")+w:duration("Entrance")
         account=data
     end
-    function login(reason,retry,method)
+    function login(reason,retry,method,code)
         serial+=1
         local n=serial
         local issue=reason~=nil and not reason:find("storage")
         local p=page(issue and "ConnectionProblem" or "Authentication",true)
         local busy,pending=false,nil
         local status,primary,first,second,toggle,alternate
+        local access={
+            no_license={title="License required",text="Activate a key on the official website to continue.",
+                detail="Open the website, sign in and activate your KK key. Return here and retry.",icon="link",
+                route="activate",actionLabel="Open activation"},
+            license_expired={title="License expired",text="Activate a new key or extend your license on the website.",
+                detail="The device cannot reconnect until the license is active again.",icon="link",
+                route="activate",actionLabel="Open activation"},
+            license_revoked={title="License revoked",text="This license was revoked. Check your account on the website.",
+                detail="Activate a valid license before reconnecting this device.",icon="eye-off",
+                route="license",actionLabel="Open license"},
+            feature={title="Feature unavailable",text="This license does not include the required feature.",
+                detail="Check your license on the website.",icon="eye-off",route="license",
+                actionLabel="Open license"},
+            profile={title="Profile unavailable",text="The selected profile is no longer active.",
+                detail="Choose or create an active profile on the website, then reconnect this device.",
+                icon="layout-grid",route="profiles",actionLabel="Manage profiles"},
+            account_suspended={title="Account suspended",text="This KK Account cannot use KARTA right now.",
+                detail="Check your account on the website or contact support.",icon="eye-off",
+                route="account",actionLabel="Open account"},
+            device_revoked={title="Device revoked",text="This device was disconnected from your KK Account.",
+                detail="Sign in again to connect this device, or review devices on the website.",
+                icon="wifi-off",route="devices",actionLabel="Open devices",relogin=true},
+            device_expired={title="Session expired",text="This device session has expired.",
+                detail="Sign in again to connect this device.",icon="wifi-off",
+                route="devices",actionLabel="Open devices",relogin=true},
+        }
         local function back()
             if not current(n) then return end
             if pending then task.spawn(device.cancel,pending) end
@@ -328,8 +360,8 @@ function KartaUI.Account(host)
         local function message(s)
             if current(n) and status then status.Text=s end
         end
-        local function help(route)
-            local text,manual=device.visit(route,nil,true)
+        local function help(route,copyOnly)
+            local text,manual=device.visit(route,nil,copyOnly~=false)
             if not current(n) then return end
             if manual then
                 local linkBox=linkField(w,p,0,441,400,device.link(route))
@@ -337,9 +369,15 @@ function KartaUI.Account(host)
                 linkBox.FocusLost:Connect(function() linkBox.Parent:Destroy() end)
             else message(text) end
         end
-        local function links(y)
-            link(p,"Register","Create account",0,y,128,function() help("register") end)
-            link(p,"Recover","Forgot password?",258,y,142,function() help("recover") end)
+        local function links(y,activation)
+            if activation then
+                link(p,"Register","Create account",0,y,120,function() help("register") end)
+                link(p,"Activate","Activate key",120,y,108,function() help("activate",false) end)
+                link(p,"Recover","Forgot password?",230,y,170,function() help("recover") end)
+            else
+                link(p,"Register","Create account",0,y,128,function() help("register") end)
+                link(p,"Recover","Forgot password?",258,y,142,function() help("recover") end)
+            end
         end
         local function start(browser,resume)
             if busy or not current(n) then return end
@@ -348,12 +386,12 @@ function KartaUI.Account(host)
             primary.Text="Connecting…"
             if retry and resume then return verify(n,retry,true) end
             local began=os.clock()
-            local challenge,err=invoke(n,device.begin)
+            local challenge,err,problem=invoke(n,device.begin)
             if not current(n) then
                 if challenge then task.spawn(device.cancel,challenge.device_code) end
                 return
             end
-            if not challenge then return login(err,nil,browser) end
+            if not challenge then return login(err,nil,browser,problem) end
             pending=challenge.device_code
             local pin=challenge.user_code
             local browserCode=browser and pin or nil
@@ -443,14 +481,14 @@ function KartaUI.Account(host)
                 task.wait(math.min(host.preview and .25 or interval,math.max(0,deadline-os.clock())))
                 if not current(n) then return end
                 if os.clock()>=deadline then break end
-                local token, why = invoke(n, device.poll, pending)
+                local token, why, problem = invoke(n, device.poll, pending)
                 if not current(n) then
                     if token then task.spawn(device.revoke,token) end
                     return
                 end
                 if token == nil then
                     task.spawn(device.cancel,pending)
-                    return login(why,nil,browser)
+                    return login(why,nil,browser,problem)
                 end
                 if token then
                     pending=nil
@@ -460,9 +498,32 @@ function KartaUI.Account(host)
                 end
             until os.clock() >= deadline
             task.spawn(device.cancel,pending)
-            login("Code expired · try again",nil,browser)
+            login("Code expired · try again",nil,browser,"expired")
         end
         if issue then
+            local state=access[code or ""]
+            if state then
+                heading(p,state.title,state.text)
+                local box=panel(p,0,124,400,98)
+                local icon=w:box(box,18,22,58,58,14,"White",.86)
+                lucide(w,icon,state.icon,10,10,38,"Secondary")
+                w:label(box,reason,90,12,298,32,"SectionTitle","White").TextSize=20
+                w:label(box,state.detail,90,44,292,47,"Description","Text").TextWrapped=true
+                status=center(p,"",405,18,"Caption","Muted")
+                if state.relogin then
+                    primary,first=action(p,"Retry","Sign in again",0,244,400,function() login() end,true,50)
+                    local ignored
+                    ignored,alternate=action(p,"Open",state.actionLabel,0,304,400,function() help(state.route,false) end)
+                else
+                    primary,first=action(p,"Open",state.actionLabel,0,244,400,function() help(state.route,false) end,true,50)
+                    local ignored
+                    ignored,alternate=action(p,"Retry","Retry",0,304,400,function() start(method~=false,true) end)
+                end
+                local ignored
+                ignored,second=action(p,"DeviceCode","Use device code",0,358,400,function() start(false) end)
+                link(p,"Cancel","Cancel",100,423,200,cancel)
+                return
+            end
             local expired=reason:find("expired")~=nil
             heading(p,expired and "Code expired" or "Connection problem",expired and "Request a fresh code to link this device." or "We could not connect to KK Account.")
             local box=panel(p,0,124,400,98)
@@ -515,7 +576,7 @@ function KartaUI.Account(host)
             for _,label in {primary,alt,code} do label.TextTransparency=.5 end
             message("Connection unavailable")
         end
-        links(405)
+        links(405,true)
         link(p,"Cancel","Cancel",100,443,200,back)
     end
     task.defer(function()
@@ -600,7 +661,7 @@ function KartaUI.Account(host)
             view:label(row, account.display and account.display ~= "" and account.display or account.username, 88, 12, width-102, 32, "SectionTitle")
             view:label(row, "@" .. account.username .. "   ·   KK " .. tostring(account.kkid), 88, 44, width-102, 26, "Caption")
             row.Size=UDim2.fromOffset(width,128)
-            local role=account.role or "—"
+            local role=roleName(account.role)
             local marks=table.concat(account.badges or {},"  /  ")
             view:label(row,role,16,84,96,28,"NavigationLabel","Text")
             if marks~="" and width>156 then
@@ -628,7 +689,7 @@ function KartaUI.Account(host)
             busy = true
             labels.Device.Text = logout and "Disconnecting…" or "Checking permission…"
             local done = false
-            local function finish(result, reason, denied, cleared)
+            local function finish(result, reason, code, denied, cleared)
                 if done then return end
                 done, busy = true, false
                 if logout or denied then
@@ -642,14 +703,33 @@ function KartaUI.Account(host)
                     refresh()
                     f.Refresh()
                 else
+                    local licenseProblems = {
+                        no_license="No active license",
+                        license_expired="License expired",
+                        license_revoked="License revoked",
+                    }
+                    local licenseProblem = licenseProblems[code or ""]
+                    if licenseProblem then
+                        labels.License.Text = "License   ·   " .. licenseProblem
+                    end
                     labels.Device.Text = reason or "Offline · retry"
                 end
             end
-            task.delay(12, function() finish(nil, "Network timeout · retry") end)
-            task.spawn(function() finish((logout and device.logout or device.check)()) end)
+            task.delay(12, function() finish(nil, "Network timeout · retry", nil, false, nil) end)
+            task.spawn(function()
+                if logout then
+                    local result, reason, problem, cleared = device.logout()
+                    finish(result, reason, problem, false, cleared)
+                else
+                    local result, reason, problem, denied = device.check()
+                    finish(result, reason, problem, denied, nil)
+                end
+            end)
         end
         f.AddButton("Refresh connection", function() run(false) end)
-        for _, item in {{"Manage account", "account"}, {"Telegram", "telegram"}} do
+        for _, item in {{"Manage account", "account"}, {"Profiles", "profiles"},
+            {"License", "license"}, {"Devices", "devices"}, {"Statistics", "stats"},
+            {"Telegram", "telegram"}} do
             f.AddButton(item[1], function()
                 local view = ui.window
                 local width = math.min(view.W-18, 412)
@@ -666,4 +746,3 @@ function KartaUI.Account(host)
     end
     return api
 end
-

@@ -6,18 +6,30 @@ import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 
 const directory = mkdtempSync(join(tmpdir(), "kk-device-"));
+const python = process.env.KK_PYTHON || "python3";
 const state = await LuauState.createAsync();
 try {
     const bundle = join(directory, "phase-a");
-    execFileSync("python3", ["KartaUI/account/build.py", bundle]);
+    execFileSync(python, ["KartaUI/account/build.py", bundle]);
     const src = readFileSync(bundle, "utf8");
     // Parse the full build, execute only the isolated device module.
     state.loadstring(src, "phase-a", true);
     assert.ok(src.indexOf("return UI.Account(") < src.indexOf("while not game:IsLoaded()"));
     assert.match(src, /kk\.attach\(ui\)\nui\.Mount\(\)\nK\.appearance\(ui\)\nkk\.reveal/);
     const preview=join(directory,"preview");
-    execFileSync("python3",["KartaUI/account/build.py",preview,"--preview"]);
+    execFileSync(python,["KartaUI/account/build.py",preview,"--preview"]);
     state.loadstring(readFileSync(preview,"utf8"),"preview",true);
+    const model=join(directory,"KartaPreview.rbxmx");
+    const place=join(directory,"KartaPreview.rbxlx");
+    execFileSync(python,["KartaUI/account/build.py",model,"--preview"]);
+    execFileSync(python,["KartaUI/account/build.py",place,"--preview"]);
+    const modelXml=readFileSync(model,"utf8");
+    const placeXml=readFileSync(place,"utf8");
+    assert.match(modelXml,/ProtectedString name="Source"/);
+    assert.match(modelXml,/KartaPreview/);
+    assert.match(placeXml,/class="StarterPlayer"/);
+    assert.match(placeXml,/class="StarterPlayerScripts"/);
+    assert.match(placeXml,/KartaPreview/);
     const startupSource=readFileSync(preview,"utf8");
     assert.doesNotMatch(startupSource,/LocaleId|Atlas|[А-Яа-яЁё]/);
     assert.match(startupSource,/username="KonturnayaKarta"/);
@@ -26,7 +38,7 @@ try {
     const startup=state.loadstring(harness.replace("-- INSERT UI",()=>ui),"startup",true);
     assert.deepEqual(await startup(),[true]);
     const custom=join(directory,"stage");
-    execFileSync("python3",["KartaUI/account/build.py",custom,"--origin","https://stage.example.org","--bot","KKdemo_bot"]);
+    execFileSync(python,["KartaUI/account/build.py",custom,"--origin","https://stage.example.org","--bot","KKdemo_bot"]);
     const configured=readFileSync(custom,"utf8");
     assert.ok(configured.includes('local site = "https://stage.example.org"'));
     assert.ok(configured.includes("https://t.me/KKdemo_bot"));
@@ -45,6 +57,10 @@ local data = {
     approve = {token=token},
     account = {username="KonturnayaKarta", kkid=1, state="active",profile="KonturnayaKarta",license={status="active",features={"stats"}}},
     logout = {},
+    err_no_license = {error="no_license"},
+    err_license_expired = {error="license_expired"},
+    err_device_revoked = {error="device_revoked"},
+    err_wait = {error="wait"},
 }
 local http = {
     JSONDecode=function(_,v) return assert(data[v]) end,
@@ -96,18 +112,24 @@ assert(d.logout() and calls==6 and not vault)
 assert(d.accept(issued,true))
 local restarted=Device(host,http)
 assert(restarted.check(restarted.saved()).profile=="KonturnayaKarta" and pairs==2)
-host.request=function() return {StatusCode=403} end
-local inactive,_,revoked=restarted.check(restarted.saved())
-assert(not inactive and not revoked and restarted.saved()==token)
-host.request=function() return {StatusCode=401} end
-local result,_,denied=d.check()
-assert(not result and denied)
+host.request=function() return {StatusCode=403,Body="err_no_license"} end
+local inactive,_,problem,revoked=restarted.check(restarted.saved())
+assert(not inactive and problem=="no_license" and not revoked and restarted.saved()==token)
+host.request=function() return {StatusCode=403,Body="err_license_expired"} end
+local expired,_,expiredCode=restarted.check(restarted.saved())
+assert(not expired and expiredCode=="license_expired" and restarted.saved()==token)
+host.request=function() return {StatusCode=401,Body="err_device_revoked"} end
+local result,_,deniedCode,denied=d.check()
+assert(not result and deniedCode=="device_revoked" and denied)
 assert(d.forget() and not d.saved())
+host.request=function() return {StatusCode=429,Body="err_wait"} end
+assert(d.poll(secret)==false)
 host.request=function() error(secret) end
-local value,reason=d.begin()
-assert(value==nil and not reason:find(secret))
+local value,reason,code=d.begin()
+assert(value==nil and code=="network" and not reason:find(secret))
 host.request=function() return {StatusCode=200, Body="unknown"} end
-assert(not d.begin())
+local invalid,invalidReason,invalidCode=d.begin()
+assert(not invalid and invalidReason=="Invalid response · retry" and invalidCode=="invalid")
 host.request=function(r)
     assert(r.Url:match("/pair/poll$"))
     return {StatusCode=200,Body="logout"}

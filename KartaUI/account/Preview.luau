@@ -18,7 +18,7 @@ function demo.request(request)
         return {StatusCode=401,Body="{}"}
     else
         data={username="KonturnayaKarta",kkid=100000001,license={status=mode=="expired" and "expired" or "active",features={"stats"},slots=3},
-            state="active",profile="Studio",role="Member",badges={"Owner"},used=1,seen=now,expires=now+86400}
+            state="active",profile="Studio",role="Member",badges={"Beta Tester"},used=1,seen=now,expires=now+86400}
     end
     return {StatusCode=200,Body=http:JSONEncode(data)}
 end

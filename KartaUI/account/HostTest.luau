@@ -96,4 +96,21 @@ onWait=function()
 end
 assert(not UI.Account(host) and not saved and phase==2)
 assert(tweenCount>0)
+signals.no_license={error="no_license"}
+host.request=function(req)
+    assert(req.Url:match("/device$"))
+    return {StatusCode=403,Body="no_license"}
+end
+saved,opened="https://review.invalid|"..key,nil
+phase=0
+onWait=function()
+    phase+=1
+    if phase==1 then
+        click("Open")
+    elseif phase==2 then
+        assert(opened and opened:match("/activate$"))
+        click("Cancel")
+    end
+end
+assert(not UI.Account(host) and saved=="https://review.invalid|"..key and phase==2 and opened:match("/activate$"))
 return true
