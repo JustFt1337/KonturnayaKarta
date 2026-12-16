@@ -1,11 +1,11 @@
 # Konturnaya Karta · архитектура и задания
 
-Редакция 5 · 16 декабря 2026 · только документация для ревью. [Решения владельца](ADR.md) → [порядок реализации](ROADMAP.md) → [матрица приёмки](ACCEPTANCE_TESTS.md). Первый разрешённый шаг — синтетический Classic. Ни один этап не обозначает наличие production-функции.
+Редакция 6 · 16 декабря 2026 · только документация для ревью. [Решения владельца](ADR.md) → [порядок реализации](ROADMAP.md) → [матрица приёмки](ACCEPTANCE_TESTS.md). Текущий этап — [KKartaBot и закрытый синтетический S1](STANDALONE.md). Ни один этап не обозначает наличие production-функции.
 
 |Область|Нормативные документы|
 |---|---|
 |Интеграция и границы|[Адаптер и сверка PR](ACCOUNT_ARCHITECTURE.md), [итоги ревью](Review.md)|
-|Telegram Statistics и Dashboard|[Правила](Design.md), [OpenAPI](MichaelSwarm-Stats.openapi.json)|
+|Telegram Statistics и Dashboard|[Правила](Design.md), [S1](Statistics-S1.openapi.json), [проект rc.3](MichaelSwarm-Stats.openapi.json)|
 |KK Account|[Вход](AUTHENTICATION.md), [устройства](DEVICE_SESSIONS.md), [лицензия](LICENSING.md), [OpenAPI](API.openapi.json)|
 |Хранение|[Схема и восстановление](DATABASE.md), [перенос](MIGRATION.md)|
 |Допуск|[Угрозы и источники](SECURITY.md), [расчёты](CAPACITY.md)|
