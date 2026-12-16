@@ -59,6 +59,7 @@ cases.oldKeys.rbc.buydrives = false;
 cases.oldKeys.amulet.ant = true;
 cases.oldKeys.amulet.ant2 = {Type: "Diamond", P1: {["+ Bee Attack"]: [true, true, 5]}};
 cases.oldKeys.amulet.antold = false;
+cases.oldKeys.misc.autorejoin = true;
 cases.mixed = clone(defaults);
 cases.mixed.rbc.minround = 9;
 cases.mixed.rbc.quitround = true;
@@ -243,6 +244,7 @@ assert(osnap.rbc.upgrades.Refactor[4]["Round 8"]==true)
 assert(osnap.rbc.beeprioritiesenabled and osnap.rbc.beepriorities.Bomber==1 and osnap.rbc.beepriorityrounds.Bomber==3)
 assert(not osnap.rbc.materials and not osnap.rbc.materialsenabled)
 assert(osnap.rbc.buydrives and next(osnap.rbc.buydrives)==nil)
+assert(osnap.misc.autorejoin2==true and osnap.misc.autorejoin==nil)
 
 -- Mixed Atlas/Karta data keeps the current Karta fields authoritative.
 local mraw,mreport,msnap=parseCase("mixed")

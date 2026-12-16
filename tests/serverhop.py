@@ -62,7 +62,9 @@ assert 'elseif route.kind == "job" then' in src
 assert "function flow.rejoin(reason, selectedRoutes)" in src
 assert "state.newTeleportFlow = newTeleportFlow" in src
 assert "if state.serverHopTeleportFlow and state.serverHopTeleportFlow.onTeleportInitFailed" in src
-assert "not state.serverHopTransfer and not state.serverHopActive" in src
+assert 'if state.rbcTransfer then return "rbc_transfer" end' in src
+assert 'if state.serverHopTransfer then return "server_hop_transfer" end' in src
+assert 'if state.serverHopActive then return "server_hop_active" end' in src
 
 assert "local function createServerHop(env)" in src
 assert "function client:start()" in src and "function client:stop(reason)" in src

@@ -1040,6 +1040,7 @@ stopMovement = function()
 	end
 end
 
+local Stability
 local threads = { list = {} }
 local connections = { list = {} }
 
@@ -3329,6 +3330,8 @@ local K = (function()
 		K.flush()
 		local data = pack(load(name))
 		data.settings.webhook = nil
+		data.settings.telegram = nil
+		data.settings.telegramApiKey = nil
 		data.settings.misc.follow = nil
 		return encode(data)
 	end
@@ -3512,6 +3515,35 @@ local K = (function()
 			if isfile(old) then pcall(delfile, old) end
 		end
 	end
+	function K.accountGet(key, default)
+		if type(K.account) ~= "table" then return default end
+		local value = K.account[key]
+		if value == nil then return default end
+		return value
+	end
+	local function updateAccount(values)
+		if type(K.account) ~= "table" then K.account = {} end
+		local data = clone(K.account)
+		local changed = false
+		for key, value in pairs(values) do
+			if data[key] ~= value then changed = true end
+			data[key] = value
+		end
+		if not changed then return true end
+		local ok, err = pcall(write, account, data)
+		if not ok then
+			warn("KartaConfig", "Account settings: " .. tostring(err))
+			return false
+		end
+		K.account = data
+		return true
+	end
+	function K.accountSet(key, value)
+		return updateAccount({ [key] = value })
+	end
+	function K.accountPatch(values)
+		return updateAccount(values)
+	end
 	return K
 end)()
 
@@ -3684,6 +3716,9 @@ function threads:Launch(id, delay, callback, ...)
 	-- Publish before spawn, which may run to completion synchronously.
 	local worker = coroutine.create(function(...)
 		local ok, err = pcall(callback, ...)
+		if not ok and tostring(err) ~= "return" and Stability and Stability.exception then
+			pcall(Stability.exception, "thread:" .. tostring(id), err)
+		end
 		local current = coroutine.running()
 		if self.list[id] == current then self.list[id] = nil end
 		if self.retire then self.retire(current) end
@@ -3750,7 +3785,7 @@ end
 
 local ScreenGui = Instance.new("ScreenGui")
 local mobileToggleButton, controls, currentField, position, currentFieldName, vector, availableFields, setField, getFieldAt, isPathClear
-local randomFieldPosition, updateAvailableFields, tracked, watchBalloons, watchClouds, watchDupedTokens, watchStations, watchAlerts, watchFlames, watchFlowers
+local randomFieldPosition, updateAvailableFields, tracked, buffs, watchBalloons, watchClouds, watchDupedTokens, watchStations, watchAlerts, watchFlames, watchFlowers
 local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor, tokenFilter
 
 do
@@ -12055,6 +12090,7 @@ local tabStickers = {
     RBC = "rbxassetid://17047440768",
     Stats = "rbxassetid://15460478724",
     Dashboard = "rbxassetid://15460476313",
+    Integrations = "rbxassetid://15460476313",
     Config = "rbxassetid://15460478123",
     Debug = "rbxassetid://15482935014",
 }
@@ -12231,6 +12267,3051 @@ ui=Bridge(UI,{store=K,profiles=Profiles,screen=ScreenGui,config=cfg,save=saveCon
     upgradeText={},upgradeScreen=function() return state.rbc.frame.MainFrame.Box.UpgradeSelectScreen end,
     incomeUpgrades=function() return state.rbc.cogupgrades end,
     tokenCatalog=tokenCatalog,manifest=manifest,tabStickers=tabStickers,format=formatNumber,amulets=amulets,prepareAmulets=prepareAmulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
+-- BEGIN DISCONNECT DIAGNOSTICS
+Stability = (function()
+	local M = {}
+	local BUILD = "2.0.0-diag.phase2"
+	local BASE_REVISION = "4cbab85"
+	local API_BASE = "https://auth.michaelswarm.site/kk"
+	local REPORT_SCHEMA = "kk.diagnostics.report/1"
+	local SCHEMA_REVISION = 2
+	local WINDOW = 300
+	local MAX_EVENTS = 2400
+	local MAX_CRITICAL_EVENTS = 900
+	local MAX_MOVEMENT_HISTORY = 600
+	local MAX_SETTINGS_HISTORY = 200
+	local MAX_BACKGROUND_HISTORY = 200
+	local MAX_REPORT_CHARS = 1850000
+	local MAX_OUTBOX = 24
+	local MOVEMENT_EVERY = 0.5
+	local RING_WRITE_EVERY = 5
+	local META_WRITE_EVERY = 1
+	local SENDER_EVERY = 2
+	local PROBE_SECONDS = 2.5
+	local STALE_CLIENT_SECONDS = 120
+	local SLOW_FRAME_SECONDS = 0.05
+	local MAX_CRASH_AGE = 900
+	local root = "KK/diagnostics"
+	local clock = os.clock
+	local function newId()
+		local ok, guid = pcall(function() return HttpService:GenerateGUID(false) end)
+		if ok and type(guid) == "string" then
+			return (guid:gsub("%-", ""))
+		end
+		return tostring(os.time()) .. tostring(math.random(100000, 999999)) .. tostring(localPlayer.UserId)
+	end
+	local sessionId = newId()
+	local userId = tostring(localPlayer.UserId)
+	local userSegment = userId:gsub("[^%w_%-]", "_")
+	local accountRoot = root .. "/accounts/" .. userSegment
+	local clientsDir = accountRoot .. "/clients"
+	local ringDir = accountRoot .. "/ring"
+	local pendingDir = accountRoot .. "/pending"
+	local outboxDir = accountRoot .. "/outbox"
+	local rejectedDir = accountRoot .. "/rejected"
+	local metaPath = clientsDir .. "/" .. sessionId .. ".json"
+	local sessionStartClock = clock()
+	local sessionStartEpoch = os.time()
+	local function iso(seconds)
+		return os.date("!%Y-%m-%dT%H:%M:%SZ", math.floor(seconds or os.time()))
+	end
+	local function elapsed()
+		return clock() - sessionStartClock
+	end
+	local function wallNow()
+		return sessionStartEpoch + elapsed()
+	end
+	local function try(fn)
+		local ok, value = pcall(fn)
+		if ok then return value end
+	end
+	local function ensureDir(path)
+		if type(path) ~= "string" or path == "" then return false end
+		local function exists(part)
+			local ok, value = pcall(isfolder, part)
+			return ok and value == true
+		end
+		if exists(path) then return true end
+		local current = ""
+		for part in path:gmatch("[^/\\]+") do
+			current = current == "" and part or (current .. "/" .. part)
+			if not exists(current) then
+				local ok = pcall(makefolder, current)
+				if not ok then return false end
+			end
+		end
+		return exists(path)
+	end
+	local function remove(path)
+		if isfile(path) then
+			pcall(delfile, path)
+		end
+	end
+	local function fileExists(path)
+		local ok, value = pcall(isfile, path)
+		return ok and value == true
+	end
+	local function encode(value)
+		return HttpService:JSONEncode(value)
+	end
+	local function decode(raw)
+		return HttpService:JSONDecode(raw)
+	end
+	local function escapePattern(text)
+		return (text:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%1"))
+	end
+	local function secretValues()
+		local list = {}
+		local function add(value)
+			if type(value) == "string" and #value >= 8 and not table.find(list, value) then
+				list[#list + 1] = value
+			end
+		end
+		if type(K.account) == "table" then
+			add(K.account.key)
+			add(K.account.telegramApiKey)
+		end
+		if type(cfg) == "table" and type(cfg.webhook) == "table" then
+			add(cfg.webhook.key)
+			add(cfg.webhook.url)
+		end
+		return list
+	end
+	local function redact(text)
+		if type(text) ~= "string" then return text end
+		local value = text
+		for _, secret in ipairs(secretValues()) do
+			value = value:gsub(escapePattern(secret), "[REDACTED]")
+		end
+		value = value:gsub("[Kk][Kk]_[%w_%-]+", "kk_[REDACTED]")
+		value = value:gsub("[Bb]earer%s+%S+", "Bearer [REDACTED]")
+		value = value:gsub("[Aa][Pp][Ii][_%-]?[Kk][Ee][Yy]%s*[:=]%s*%S+", "api_key=[REDACTED]")
+		value = value:gsub("[Pp]assword%s*[:=]%s*%S+", "password=[REDACTED]")
+		value = value:gsub("[Tt]oken%s*[:=]%s*%S+", "token=[REDACTED]")
+		if #value > 3000 then
+			value = value:sub(1, 3000) .. "…"
+		end
+		return value
+	end
+	local safeDiagnosticCounters = {tokens = true, tokenlink = true, dupedtokens = true}
+	local function isSafeDiagnosticCounter(key, value)
+		if type(key) ~= "string" or not safeDiagnosticCounters[string.lower(key)] then return false end
+		if type(value) == "number" then return true end
+		if type(value) == "string" then
+			return value:match("^%d+$") ~= nil or value:match("^>=%d+$") ~= nil
+		end
+		return false
+	end
+	local function safeCopy(value, secrets, depth, keyName, limit)
+		local countLimit = limit or 100
+		if type(value) == "string" then
+			local text = value
+			for _, secret in ipairs(secrets) do
+				text = text:gsub(escapePattern(secret), "[REDACTED]")
+			end
+			text = text:gsub("[Kk][Kk]_[%w_%-]+", "kk_[REDACTED]")
+			text = text:gsub("[Bb]earer%s+%S+", "Bearer [REDACTED]")
+			text = text:gsub("[Aa][Pp][Ii][_%-]?[Kk][Ee][Yy]%s*[:=]%s*%S+", "api_key=[REDACTED]")
+			text = text:gsub("[Pp]assword%s*[:=]%s*%S+", "password=[REDACTED]")
+			text = text:gsub("[Tt]oken%s*[:=]%s*%S+", "token=[REDACTED]")
+			if #text > 4000 then text = text:sub(1, 4000) .. "…" end
+			return text
+		elseif type(value) == "number" or type(value) == "boolean" then
+			return value
+		elseif type(value) ~= "table" then
+			return nil
+		end
+		if depth >= 7 then return "[truncated]" end
+		local result = {}
+		local count = 0
+		for key, item in pairs(value) do
+			local safeCounter = type(key) == "string" and isSafeDiagnosticCounter(key, item)
+			if type(key) == "string" then
+				local lower = string.lower(key)
+				if not safeCounter and (lower == "api_key" or lower == "apikey" or string.find(lower, "password", 1, true)
+					or string.find(lower, "secret", 1, true) or string.find(lower, "token", 1, true)
+					or string.find(lower, "authorization", 1, true) or string.find(lower, "cookie", 1, true)
+					or string.find(lower, "webhook", 1, true)) then
+					result[key] = "[REDACTED]"
+					count += 1
+					if count >= countLimit then result._truncated = true break end
+					continue
+				end
+			end
+			if type(key) ~= "string" and type(key) ~= "number" then continue end
+			count += 1
+			if count > countLimit then result._truncated = true break end
+			result[key] = safeCopy(item, secrets, depth + 1, keyName, countLimit)
+		end
+		return result
+	end
+	local function sanitize(value)
+		return safeCopy(value, secretValues(), 0, nil)
+	end
+	local ring = {}
+	local ringHead, ringCount, sequence = 1, 0, 0
+	local criticalRing = {}
+	local criticalHead, criticalCount = 1, 0
+	local enabled = false
+	local started = false
+	local sealed = false
+	local captureGeneration = 0
+	local lastHeartbeatClock = sessionStartClock
+	local heartbeatConnection = nil
+	local workerHandles = {}
+	local workersAttached = false
+	local previousRecoveryAttempted = false
+	local clientMetaWritten = false
+	local heartbeatTotal = 0
+	local frameCount = 0
+	local frameTimeTotal = 0
+	local frameGapMax = 0
+	local frameGapMaxSinceSample = 0
+	local framesSinceSample = 0
+	local slowFramesSinceSample = 0
+	local sampleLastClock = sessionStartClock
+	local lastSchedulerId = 0
+	local pageContext = {}
+	local errors = {
+		total = 0, warnings = 0, last = nil, last_warning = nil,
+		by_source = {}, warnings_by_source = {},
+	}
+	local perf = {
+		fps_min = math.huge, fps_max = 0, fps_last = 0,
+		frame_gap_max_ms = 0, slow_frames = 0,
+		lua_heap_kb_max = 0, total_memory_mb_max = 0,
+		ping_ms_max = 0, ping_ms_min = math.huge,
+		pass_count = 0, pass_max_ms = 0, pass_total_ms = 0, pass_slow = 0,
+		sync_count = 0, sync_max_ms = 0, sync_total_ms = 0,
+		last_sample = nil, scheduler = nil,
+		movement_peak_speed = 0, movement_peak_horizontal_speed = 0,
+		walkspeed_max = 0, slow_frames_at_last_sample = 0,
+	}
+	local overhead = {
+		collect = {count = 0, total_ms = 0, max_ms = 0, last_ms = 0},
+		write = {count = 0, total_ms = 0, max_ms = 0, last_ms = 0},
+		http = {count = 0, total_ms = 0, max_ms = 0, last_ms = 0},
+		incident = {count = 0, total_ms = 0, max_ms = 0, last_ms = 0},
+	}
+	local activePass = nil
+	local passSequence = 0
+	local currentIncident = nil
+	local flushRing
+	local writeMeta
+	local attachCaptureWorkers
+	local stopCaptureWorkers
+	local movementHistory = {}
+	local movementHead, movementCount = 1, 0
+	local settingsHistory = {}
+	local backgroundHistory = {}
+	local currentMovement = nil
+	local currentBackground = nil
+	local lastMovement = nil
+	local lastSettings = nil
+	local lastBackgroundSignature = nil
+	local lastStopConflictSignature = nil
+	local ringRestoredFrom = nil
+	local link = {known = false, ok = false, reason = "not_checked"}
+	local statusListener = nil
+	local apiBlockedUntil = 0
+	local apiLastError = nil
+	local outboxNextTry = 0
+	local outboxFailures = 0
+	local lastOutboxNotice = nil
+	local outboxBusy = false
+	local outboxBusyGeneration = 0
+	local ringSlot = 0
+	local function countEvents()
+		return ringCount
+	end
+	local function orderedStore(store, head, count, capacity)
+		local result = {}
+		if count <= 0 then return result end
+		for i = 0, count - 1 do
+			local item = store[(head + i - 1) % capacity + 1]
+			if item then result[#result + 1] = item end
+		end
+		return result
+	end
+	local function orderedEvents()
+		return orderedStore(ring, ringHead, ringCount, MAX_EVENTS)
+	end
+	local function orderedCriticalEvents()
+		return orderedStore(criticalRing, criticalHead, criticalCount, MAX_CRITICAL_EVENTS)
+	end
+	local function pruneStore(store, head, count, capacity)
+		local cutoff = elapsed() - WINDOW
+		while count > 0 do
+			local item = store[head]
+			if item and item.t >= cutoff then break end
+			store[head] = nil
+			head = head % capacity + 1
+			count -= 1
+		end
+		while count > capacity do
+			store[head] = nil
+			head = head % capacity + 1
+			count -= 1
+		end
+		return head, count
+	end
+	local function prune()
+		ringHead, ringCount = pruneStore(ring, ringHead, ringCount, MAX_EVENTS)
+		criticalHead, criticalCount = pruneStore(criticalRing, criticalHead, criticalCount, MAX_CRITICAL_EVENTS)
+	end
+	local function pushStore(store, head, count, capacity, event)
+		if count < capacity then
+			store[(head + count - 1) % capacity + 1] = event
+			count += 1
+		else
+			store[head] = event
+			head = head % capacity + 1
+		end
+		return head, count
+	end
+	local criticalKinds = {
+		incident = true, incident_note = true, recovery = true, exception = true,
+		session = true, stop_everything = true, settings = true, background = true,
+		movement_anomaly = true, delivery = true,
+	}
+	local function storeEvent(event, countAsError)
+		local critical = event.critical == true or event.level == "error" or event.level == "warn"
+			or criticalKinds[event.kind] == true
+		if event.critical == true then critical = true end
+		if critical then event.critical = true end
+		ringHead, ringCount = pushStore(ring, ringHead, ringCount, MAX_EVENTS, event)
+		if critical then
+			criticalHead, criticalCount = pushStore(criticalRing, criticalHead, criticalCount, MAX_CRITICAL_EVENTS, event)
+		end
+		if countAsError ~= false and event.level == "error" then
+			errors.total += 1
+			errors.last = redact(tostring(event.data and (event.data.message or event.data.error or event.data.text) or event.kind))
+		elseif countAsError ~= false and event.level == "warn" then
+			errors.warnings += 1
+			errors.last_warning = redact(tostring(event.data and (event.data.message or event.data.error or event.data.text) or event.kind))
+		end
+		prune()
+		return event
+	end
+	local function addEvent(kind, data, level, forceCritical)
+		if not started or not enabled then return end
+		sequence += 1
+		local event = {
+			seq = sequence,
+			t = elapsed(),
+			wall = wallNow(),
+			kind = kind,
+			level = level or "info",
+			data = data or {},
+			critical = forceCritical == true or nil,
+		}
+		return storeEvent(event, true)
+	end
+	local function stateSnapshot()
+		local result = {}
+		local function add(name, value)
+			result[name] = value
+		end
+		add("autofarm_enabled", cfg and cfg.autofarm and cfg.autofarm.enabled == true)
+		add("farm_epoch", state and state.farmEpoch)
+		add("target_stage", state and state.targetStage)
+		add("target_failure", state and state.targetFailure)
+		add("farm_pass_active", activePass ~= nil)
+		add("disconnect", state and state.disconnect == true)
+		add("stop_everything", state and state.stop == true)
+		add("rbc_enabled", cfg and cfg.rbc and cfg.rbc.enabled == true)
+		add("rbc_transfer", state and state.rbcTransfer ~= nil)
+		add("server_hop_active", state and state.serverHopActive == true)
+		add("server_hop_transfer", state and state.serverHopTransfer ~= nil)
+		add("field", currentFieldName)
+		add("pass_owner", state and state.passOwner ~= nil)
+		add("threads", 0)
+		add("connections", 0)
+		local function countMap(value, limit)
+			if type(value) ~= "table" then return 0, false end
+			local n = 0
+			for _ in pairs(value) do
+				n += 1
+				if n >= limit then return n, true end
+			end
+			return n, false
+		end
+		result.threads = countMap(threads and threads.list, 10000)
+		result.connections = countMap(connections and connections.list, 10000)
+		if type(threads) == "table" and type(threads.list) == "table" then
+			result.thread_slots = countMap(threads.list, 1000)
+		end
+		if type(tracked) == "table" then
+			local sizes = {}
+			local total = 0
+			local limit = 5000
+			for _, name in ipairs({
+				"precise", "precise2", "precisegroup", "precisemark", "marks",
+				"tokens", "tokenlink", "bubbles", "clouds", "coconuts", "combococonuts",
+				"flames", "petals", "showers", "mobs", "dupedtokens", "dupedsmiley",
+				"dupedbear", "fuzzbombs", "triangulate", "leaves", "stations",
+			}) do
+				local count, cut = countMap(tracked[name], limit)
+				sizes[name] = cut and (">=" .. tostring(count)) or count
+				total += count
+			end
+			result.tracked_tables = sizes
+			result.tracked_total = total
+			result.tracked_precise2 = countMap(tracked.precise2, limit)
+			result.tracked_precisegroup = countMap(tracked.precisegroup, limit)
+			result.precise_source = state and state.precise and "event" or "live_objects"
+			if type(tracked.precisionStations) == "function" then
+				result.precision_stations = try(function()
+					local ok, n = true, 0
+					for _ in pairs(tracked.precisionStations()) do n += 1 end
+					return n
+				end)
+			end
+		end
+		if type(tokenFilter) == "table" and type(tokenFilter.list) == "table" then
+			result.hooked_functions = countMap(tokenFilter.list, 1000)
+		end
+		local precision = {present = false}
+		if type(buffs) == "table" and buffs.Precision then
+			local p = buffs.Precision
+			precision.present = true
+			precision.stack_text = try(function() return p.Text and p.Text.Text end)
+			precision.bar_scale = try(function() return p.Percent and p.Percent.Size and p.Percent.Size.Y and p.Percent.Size.Y.Scale end)
+			precision.remaining_s = precision.bar_scale and precision.bar_scale * 60 or nil
+			precision.tile_parent = try(function() return p.Tile and p.Tile.Parent ~= nil end)
+		end
+		precision.track_precise = cfg and cfg.autofarm and cfg.autofarm.trackprecise == true
+		precision.maintain = try(function() return state.precisionNeedsMaintain and state.precisionNeedsMaintain() end)
+		precision.can_use_mark = try(function() return state.canUsePreciseMark and state.canUsePreciseMark({}, cfg.autofarm, buffs.Precision) end)
+		precision.minimum_s = cfg and cfg.autofarm and cfg.autofarm.precisemin
+		precision.stand_in = cfg and cfg.convert and cfg.convert.standInPrecise == true
+		precision.stand_at = cfg and cfg.convert and cfg.convert.standInPreciseAt
+		precision.stand_reached = try(function()
+			return cfg.convert.standInPrecise and localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100 >= cfg.convert.standInPreciseAt
+		end)
+		result.precision = precision
+		local live = {particles = 0, crosshair = 0, area_ring = 0, stations = 0, target_practice_stations = 0}
+		local particles = workspace:FindFirstChild("Particles")
+		if particles then
+			local seen = 0
+			for _, child in ipairs(particles:GetChildren()) do
+				seen += 1
+				if seen > 5000 then break end
+				live.particles += 1
+				if child.Name == "Crosshair" then live.crosshair += 1
+				elseif child.Name == "AreaRing" then live.area_ring += 1 end
+			end
+		end
+		local stations = workspace:FindFirstChild("Stations")
+		if stations then
+			local seen = 0
+			for _, child in ipairs(stations:GetChildren()) do
+				seen += 1
+				if seen > 2000 then break end
+				live.stations += 1
+				local sign = child:FindFirstChild("Sign")
+				local decal = sign and sign:FindFirstChild("FrontDecal")
+				if decal and type(decal.Texture) == "string" and decal.Texture:match("8173559749") then
+					live.target_practice_stations += 1
+				end
+			end
+		end
+		result.live = live
+		if activePass then
+			result.active_pass = {
+				id = activePass.id,
+				started_at = activePass.startedT,
+				duration_ms = (clock() - activePass.started) * 1000,
+				heartbeats = activePass.heartbeats,
+				synchronous_ms = activePass.syncMs * 1000,
+				field = activePass.field,
+				epoch = activePass.epoch,
+				stage = state and state.targetStage,
+			}
+		end
+		return result
+	end
+	local function memoryInfo()
+		local lua = try(function() return gcinfo() end)
+		local total = try(function() return getService("Stats"):GetTotalMemoryUsageMb() end)
+		return {
+			lua_heap_kb = type(lua) == "number" and lua or nil,
+			total_memory_mb = type(total) == "number" and total or nil,
+		}
+	end
+	local function networkInfo()
+		local result = {}
+		local ping = try(function() return localPlayer:GetNetworkPing() * 1000 end)
+		local stats = try(function() return getService("Stats") end)
+		if type(ping) ~= "number" and stats then
+			ping = try(function() return stats.Network.ServerStatsItem["Data Ping"].Value end)
+		end
+		result.ping_ms = type(ping) == "number" and ping or nil
+		if stats then
+			result.receive_kbps = try(function() return stats.DataReceiveKbps end)
+			result.send_kbps = try(function() return stats.DataSendKbps end)
+		end
+		if type(result.receive_kbps) ~= "number" then result.receive_kbps = nil end
+		if type(result.send_kbps) ~= "number" then result.send_kbps = nil end
+		return result
+	end
+	local function schedulerInfo()
+		if not (ui and ui.services and ui.services.snapshot) then return nil end
+		local snapshot = try(function() return ui.services.snapshot() end)
+		if type(snapshot) ~= "table" then return nil end
+		local queue = snapshot.queue
+		if type(queue) ~= "table" then return nil end
+		return {
+			state = snapshot.state,
+			queue = {
+				size = queue.size,
+				active = queue.active,
+				running = queue.running,
+				waiting = queue.waiting,
+				metrics = queue.metrics,
+				recent = try(function()
+					local list = {}
+					local events = queue.log and queue.log.events or {}
+					for i = math.max(1, #events - 7), #events do
+						local event = events[i]
+						list[#list + 1] = {
+							id = event.id, name = event.name, outcome = event.outcome,
+							detail = event.detail, wait_ms = event.waitTime and event.waitTime * 1000 or nil,
+							duration_ms = event.duration and event.duration * 1000 or nil,
+						}
+					end
+					return list
+				end),
+			},
+		}
+	end
+	local function recordCost(name, duration)
+		local item = overhead[name]
+		if not item then return end
+		local ms = math.max(0, duration * 1000)
+		item.count += 1
+		item.total_ms += ms
+		item.max_ms = math.max(item.max_ms, ms)
+		item.last_ms = ms
+	end
+	local function cfgValue(section, key)
+		local group = cfg and cfg[section]
+		return type(group) == "table" and group[key] or nil
+	end
+	local function threadRegistered(name)
+		return try(function()
+			return threads and threads.Get and threads:Get(name) ~= nil
+		end) == true
+	end
+	local function threadStatus(name)
+		local worker = try(function()
+			return threads and threads.Get and threads:Get(name)
+		end)
+		if worker == nil then return nil end
+		return try(function() return coroutine.status(worker) end) or "unknown"
+	end
+	local movementKeyNames = {
+		W = true, A = true, S = true, D = true,
+		Up = true, Down = true, Left = true, Right = true,
+		Space = true,
+	}
+	local function readPlayerInput()
+		local result = {keyboard = false, keys = {}, gamepad = false, touch = false}
+		result.touch = try(function() return UserInputService and UserInputService.TouchEnabled == true end) == true
+		local pressed = try(function() return UserInputService and UserInputService:GetKeysPressed() end)
+		if type(pressed) == "table" then
+			for _, input in ipairs(pressed) do
+				local code = try(function() return input.KeyCode end)
+				local name = try(function() return code and code.Name end)
+				if type(name) == "string" and movementKeyNames[name] then
+					result.keyboard = true
+					result.keys[#result.keys + 1] = name
+				end
+			end
+		end
+		table.sort(result.keys)
+		result.gamepad = try(function()
+			if not (UserInputService and UserInputService.GetGamepadState) then return false end
+			local items = UserInputService:GetGamepadState(Enum.UserInputType.Gamepad1)
+			for _, input in ipairs(items or {}) do
+				local code = input.KeyCode
+				if code == Enum.KeyCode.Thumbstick1 or code == Enum.KeyCode.Thumbstick2 then
+					if input.Position and input.Position.Magnitude > 0.15 then return true end
+				end
+			end
+			return false
+		end) == true
+		return result
+	end
+	local function vectorTable(value)
+		if not value then return nil end
+		return {
+			x = try(function() return value.X end),
+			y = try(function() return value.Y end),
+			z = try(function() return value.Z end),
+		}
+	end
+	local function readMovement()
+		local vars = cfg and cfg.vars or {}
+		local character = try(function() return localPlayer.Character end)
+		local humanoid = try(function() return character and character:FindFirstChild("Humanoid") end)
+		if not humanoid then
+			humanoid = try(function() return character and character:FindFirstChildOfClass("Humanoid") end)
+		end
+		local root = try(function() return character and character:FindFirstChild("HumanoidRootPart") end)
+		local actual = try(function() return humanoid and humanoid.WalkSpeed end)
+		if type(actual) ~= "number" then actual = nil end
+		local velocity = try(function() return root and root.AssemblyLinearVelocity end)
+		if velocity == nil then velocity = try(function() return root and root.Velocity end) end
+		local vx = try(function() return velocity and velocity.X end) or 0
+		local vy = try(function() return velocity and velocity.Y end) or 0
+		local vz = try(function() return velocity and velocity.Z end) or 0
+		local physicalSpeed = math.sqrt(vx * vx + vy * vy + vz * vz)
+		local horizontalSpeed = math.sqrt(vx * vx + vz * vz)
+		local moveDirection = try(function() return humanoid and humanoid.MoveDirection end)
+		local moveX = try(function() return moveDirection and moveDirection.X end) or 0
+		local moveY = try(function() return moveDirection and moveDirection.Y end) or 0
+		local moveZ = try(function() return moveDirection and moveDirection.Z end) or 0
+		local walkToPoint = try(function() return humanoid and humanoid.WalkToPoint end)
+		local humanoidState = try(function()
+			local value = humanoid and humanoid:GetState()
+			return value and value.Name or nil
+		end)
+		local modifiers = try(function()
+			if not (gameApi and gameApi.Cache) then return nil end
+			return gameApi:Cache({"ModifierCaches", "Value"})
+		end)
+		local modifier = try(function()
+			return modifiers and modifiers.PlayerMovespeed and modifiers.PlayerMovespeed._
+		end)
+		if type(modifier) ~= "number" then modifier = nil end
+		local configured = tonumber(vars.walkspeed) or 0
+		local multiplier = tonumber(vars.walkspeed2) or 1
+		local dynamicTarget
+		if modifier then
+			dynamicTarget = modifier * multiplier
+			if configured > 0 and configured < dynamicTarget then dynamicTarget = configured end
+		end
+		local input = readPlayerInput()
+		local autoWalk = try(function() return state and state.walkOwned and state.walkOwned() == true end) == true
+		local farmPass = try(function() return state and state.passOwner ~= nil end) == true
+		local farmThread = threadRegistered("Autofarm")
+		local automaticThreads = {}
+		for _, name in ipairs({"Autofarm", "autodig", "fasttween", "face", "antistuck"}) do
+			if threadRegistered(name) then automaticThreads[#automaticThreads + 1] = name end
+		end
+		local moving = horizontalSpeed > 0.5 or math.sqrt(moveX * moveX + moveY * moveY + moveZ * moveZ) > 0.05
+		local stop = try(function() return state and state.stop == true end) == true
+		local source
+		if stop then
+			source = "stop_everything"
+		elseif autoWalk then
+			source = "automatic_walk"
+		elseif farmPass or (farmThread and moving) then
+			source = "automatic_farm"
+		elseif input.keyboard or input.gamepad then
+			source = "manual_input"
+		elseif moving then
+			source = "manual_or_unclassified"
+		else
+			source = "idle"
+		end
+		local characterState = {
+			exists = character ~= nil,
+			humanoid_present = humanoid ~= nil,
+			root_present = root ~= nil,
+			alive = try(function() return humanoid and humanoid.Health > 0 end) == true,
+			health = try(function() return humanoid and humanoid.Health end),
+			max_health = try(function() return humanoid and humanoid.MaxHealth end),
+			seated = try(function() return humanoid and humanoid.Sit == true end) == true,
+			platform_stand = try(function() return humanoid and humanoid.PlatformStand == true end) == true,
+			jumping = try(function() return humanoid and humanoid.Jump == true end) == true,
+			floor_material = try(function()
+				local material = humanoid and humanoid.FloorMaterial
+				return material and material.Name or nil
+			end),
+			move_direction = {x = moveX, y = moveY, z = moveZ},
+			walk_to_point = vectorTable(walkToPoint),
+		}
+		return {
+			t = elapsed(),
+			wall = wallNow(),
+			at_utc = iso(wallNow()),
+			humanoid_walkspeed = actual,
+			settings = {
+				walkspeedenabled = vars.walkspeedenabled == true,
+				walkspeed = vars.walkspeed,
+				walkdynamic = vars.walkdynamic == true,
+				walkspeed2 = vars.walkspeed2,
+				movement = vars.movement,
+				tweenspeed = vars.tweenspeed,
+			},
+			player_movespeed_modifier = modifier,
+			dynamic_target_walkspeed = dynamicTarget,
+			physical_speed = physicalSpeed,
+			horizontal_speed = horizontalSpeed,
+			vertical_speed = vy,
+			velocity = {x = vx, y = vy, z = vz},
+			humanoid_state = humanoidState,
+			character = characterState,
+			input = input,
+			automatic_walk = autoWalk,
+			farm_pass_active = farmPass,
+			autofarm_thread = farmThread,
+			automatic_threads = automaticThreads,
+			stop = stop,
+			source = source,
+		}
+	end
+	local function sampleMovement()
+		local sample = readMovement()
+		if not sample then return nil end
+		local previous = lastMovement
+		lastMovement = sample
+		currentMovement = sample
+		movementHead, movementCount = pushStore(
+			movementHistory, movementHead, movementCount, MAX_MOVEMENT_HISTORY, sample
+		)
+		if type(sample.physical_speed) == "number" then
+			perf.movement_peak_speed = math.max(perf.movement_peak_speed, sample.physical_speed)
+		end
+		if type(sample.horizontal_speed) == "number" then
+			perf.movement_peak_horizontal_speed = math.max(perf.movement_peak_horizontal_speed, sample.horizontal_speed)
+		end
+		if type(sample.humanoid_walkspeed) == "number" then
+			perf.walkspeed_max = math.max(perf.walkspeed_max, sample.humanoid_walkspeed)
+		end
+		if previous then
+			if previous.stop ~= sample.stop then
+				addEvent("stop_everything", {
+					stop = sample.stop,
+					before = {
+						walk_speed = previous.humanoid_walkspeed, source = previous.source,
+						automatic_walk = previous.automatic_walk, stop = previous.stop,
+						walkspeed_thread = threadRegistered("walkspeed"),
+					},
+					after = {
+						walk_speed = sample.humanoid_walkspeed, source = sample.source,
+						automatic_walk = sample.automatic_walk, stop = sample.stop,
+						walkspeed_thread = threadRegistered("walkspeed"),
+						autofarm_thread = threadRegistered("Autofarm"),
+						auto_enabled = cfg and cfg.autofarm and cfg.autofarm.enabled == true,
+					},
+				}, "info", true)
+			end
+			if previous.humanoid_walkspeed ~= sample.humanoid_walkspeed then
+				addEvent("movement", {
+					event = "walkspeed_changed",
+					previous = previous.humanoid_walkspeed,
+					current = sample.humanoid_walkspeed,
+					source = sample.source,
+					stop = sample.stop,
+				}, "info", true)
+			end
+			if previous.source ~= sample.source then
+				addEvent("movement", {
+					event = "source_changed",
+					previous = previous.source, current = sample.source,
+					physical_speed = sample.physical_speed,
+					horizontal_speed = sample.horizontal_speed,
+					stop = sample.stop,
+				}, "info")
+			end
+			if previous.humanoid_state ~= sample.humanoid_state and sample.humanoid_state then
+				addEvent("movement", {
+					event = "humanoid_state_changed",
+					previous = previous.humanoid_state, current = sample.humanoid_state,
+					stop = sample.stop,
+				}, "info")
+			end
+		end
+		return sample
+	end
+	local function keySettingsValues()
+		return {
+			profile = tostring(state and state.config or ""),
+			["vars.movement"] = cfgValue("vars", "movement"),
+			["vars.walkspeedenabled"] = cfgValue("vars", "walkspeedenabled") == true,
+			["vars.walkspeed"] = cfgValue("vars", "walkspeed"),
+			["vars.walkdynamic"] = cfgValue("vars", "walkdynamic") == true,
+			["vars.walkspeed2"] = cfgValue("vars", "walkspeed2"),
+			["vars.tweenspeed"] = cfgValue("vars", "tweenspeed"),
+			["vars.jumpshortcuts"] = cfgValue("vars", "jumpshortcuts") == true,
+			["vars.cannon"] = cfgValue("vars", "cannon") == true,
+			["autofarm.enabled"] = cfgValue("autofarm", "enabled") == true,
+			["autofarm.autodig"] = cfgValue("autofarm", "autodig") == true,
+			["autofarm.trackprecise"] = cfgValue("autofarm", "trackprecise") == true,
+			["autofarm.farmprecise"] = cfgValue("autofarm", "farmprecise") == true,
+			["autofarm.farmprecisemark"] = cfgValue("autofarm", "farmprecisemark") == true,
+			["autofarm.precisemarkstand"] = cfgValue("autofarm", "precisemarkstand") == true,
+			["autofarm.precisemin"] = cfgValue("autofarm", "precisemin"),
+			["autofarm.farmposenabled"] = cfgValue("autofarm", "farmposenabled") == true,
+			["autofarm.farmposition"] = cfgValue("autofarm", "farmposition") == true,
+			["autofarm.autoxflame"] = cfgValue("autofarm", "autoxflame") == true,
+			["autofarm.autoscorchingstar"] = cfgValue("autofarm", "autoscorchingstar") == true,
+			["convert.convertHoney"] = cfgValue("convert", "convertHoney") == true,
+			["convert.convertHoneyAt"] = cfgValue("convert", "convertHoneyAt"),
+			["convert.standInPrecise"] = cfgValue("convert", "standInPrecise") == true,
+			["convert.standInPreciseAt"] = cfgValue("convert", "standInPreciseAt"),
+			["misc.autorejoin2"] = cfgValue("misc", "autorejoin2") == true,
+			["misc.anonymous"] = cfgValue("misc", "anonymous") == true,
+			["misc.farmmultiplefields"] = cfgValue("misc", "farmmultiplefields") == true,
+			["rbc.enabled"] = cfgValue("rbc", "enabled") == true,
+			["rbc.precise"] = cfgValue("rbc", "precise") == true,
+			["rbc.autorejoin"] = cfgValue("rbc", "autorejoin") == true,
+			["serverhop.enabled"] = cfgValue("serverhop", "enabled") == true,
+			["autoGlitter.enabled"] = cfgValue("autoGlitter", "enabled") == true,
+			["autoBlender.enabled"] = cfgValue("autoBlender", "enabled") == true,
+			["ant.enabled"] = cfgValue("ant", "enabled") == true,
+			["planters.enabled"] = cfgValue("planters", "enabled") == true,
+			["autoquest.enabled"] = cfgValue("autoquest", "enabled") == true,
+			["detected.fastraretween"] = cfgValue("detected", "fastraretween") == true,
+			["face.method"] = cfgValue("face", "method"),
+		}
+	end
+	local function sampleSettings()
+		local current = keySettingsValues()
+		if lastSettings == nil then
+			lastSettings = current
+			return
+		end
+		local changes = {}
+		for field, value in pairs(current) do
+			local old = lastSettings[field]
+			if old ~= value then
+				changes[#changes + 1] = {field = field, old = old, new = value}
+			end
+		end
+		for field, old in pairs(lastSettings) do
+			if current[field] == nil then
+				changes[#changes + 1] = {field = field, old = old, new = nil}
+			end
+		end
+		lastSettings = current
+		if #changes == 0 then return end
+		table.sort(changes, function(a, b) return a.field < b.field end)
+		local entry = {
+			t = elapsed(), wall = wallNow(), at_utc = iso(wallNow()),
+			changes = changes,
+			stop = state and state.stop == true,
+		}
+		settingsHistory[#settingsHistory + 1] = entry
+		while #settingsHistory > MAX_SETTINGS_HISTORY do table.remove(settingsHistory, 1) end
+		addEvent("settings", {
+			changes = changes,
+			profile = current.profile,
+			stop = entry.stop,
+		}, "info", true)
+	end
+	local function namedThreads()
+		local result, numeric = {}, 0
+		if type(threads) == "table" and type(threads.list) == "table" then
+			for key, worker in pairs(threads.list) do
+				if type(key) == "string" then
+					result[#result + 1] = {
+						name = key,
+						status = try(function() return coroutine.status(worker) end) or "unknown",
+					}
+				else
+					numeric += 1
+				end
+			end
+		end
+		table.sort(result, function(a, b) return a.name < b.name end)
+		return result, numeric
+	end
+	local function connectionNames()
+		local result, numeric = {}, 0
+		if type(connections) == "table" and type(connections.list) == "table" then
+			for key in pairs(connections.list) do
+				if type(key) == "number" then
+					numeric += 1
+				else
+					result[#result + 1] = tostring(key)
+				end
+			end
+		end
+		table.sort(result)
+		return result, numeric
+	end
+	local function backgroundFlags()
+		return {
+			stop_everything = try(function() return state and state.stop == true end) == true,
+			disconnect = try(function() return state and state.disconnect == true end) == true,
+			autofarm_enabled = cfgValue("autofarm", "enabled") == true,
+			autofarm_thread = threadRegistered("Autofarm"),
+			autodig_enabled = cfgValue("autofarm", "autodig") == true,
+			autodig_thread = threadRegistered("autodig"),
+			walkspeed_enabled = cfgValue("vars", "walkspeedenabled") == true,
+			walkspeed_thread = threadRegistered("walkspeed"),
+			auto_glitter_enabled = cfgValue("autoGlitter", "enabled") == true,
+			auto_glitter_thread = threadRegistered("Auto Glitter"),
+			auto_blender_enabled = cfgValue("autoBlender", "enabled") == true,
+			auto_blender_thread = threadRegistered("Auto Blender"),
+			server_hop_enabled = cfgValue("serverhop", "enabled") == true,
+			server_hop_thread = threadRegistered("ServerHop"),
+			fast_tween_thread = threadRegistered("fasttween"),
+			face_thread = threadRegistered("face"),
+			automatic_walk = try(function() return state and state.walkOwned and state.walkOwned() == true end) == true,
+			farm_pass_active = try(function() return state and state.passOwner ~= nil end) == true,
+			server_hop_active = try(function() return state and state.serverHopActive == true end) == true,
+			rbc_transfer = try(function() return state and state.rbcTransfer ~= nil end) == true,
+			server_hop_transfer = try(function() return state and state.serverHopTransfer ~= nil end) == true,
+			target_stage = try(function() return state and state.targetStage end),
+			target_failure = try(function() return state and state.targetFailure end),
+		}
+	end
+	local function readBackground()
+		local threadList, numericThreads = namedThreads()
+		local connectionList, numericConnections = connectionNames()
+		local names = {}
+		for _, item in ipairs(threadList) do names[#names + 1] = item.name end
+		local stop = try(function() return state and state.stop == true end) == true
+		local activeWhileStopped
+		if stop then
+			activeWhileStopped = {}
+			for _, name in ipairs(names) do activeWhileStopped[#activeWhileStopped + 1] = name end
+		end
+		local conflictNames = {}
+		if stop then
+			if threadRegistered("walkspeed") then conflictNames[#conflictNames + 1] = "walkspeed" end
+			if threadRegistered("Autofarm") then conflictNames[#conflictNames + 1] = "Autofarm" end
+			if try(function() return state and state.walkOwned and state.walkOwned() == true end) == true then
+				conflictNames[#conflictNames + 1] = "state.walk"
+			end
+		end
+		return {
+			stop = stop,
+			thread_names = names,
+			threads = threadList,
+			thread_count = #threadList,
+			numeric_thread_count = numericThreads,
+			connections = connectionList,
+			connection_count = #connectionList,
+			numeric_connection_count = numericConnections,
+			flags = backgroundFlags(),
+			active_while_stopped = activeWhileStopped,
+			stop_scope_conflict = #conflictNames > 0,
+			stop_scope_conflict_names = conflictNames,
+		}
+	end
+	local function backgroundSignature(item)
+		local threadParts = {}
+		for _, entry in ipairs(item.threads or {}) do
+			threadParts[#threadParts + 1] = entry.name .. "=" .. tostring(entry.status)
+		end
+		return tostring(item.stop) .. "|" .. table.concat(threadParts, ",") .. "|" .. table.concat(item.connections or {}, ",")
+	end
+	local function sampleBackground()
+		local current = readBackground()
+		local signature = backgroundSignature(current)
+		if lastBackgroundSignature == nil then
+			lastBackgroundSignature = signature
+			currentBackground = current
+			return current
+		end
+		if signature ~= lastBackgroundSignature then
+			lastBackgroundSignature = signature
+			local entry = {
+				t = elapsed(), wall = wallNow(), at_utc = iso(wallNow()),
+				stop = current.stop,
+				threads = current.threads,
+				connections = current.connections,
+				flags = current.flags,
+				active_while_stopped = current.active_while_stopped,
+				stop_scope_conflict_names = current.stop_scope_conflict_names,
+			}
+			backgroundHistory[#backgroundHistory + 1] = entry
+			while #backgroundHistory > MAX_BACKGROUND_HISTORY do table.remove(backgroundHistory, 1) end
+			addEvent("background", entry, "info", true)
+		end
+		currentBackground = current
+		return current
+	end
+	local function samplePerformance()
+		local now = clock()
+		local span = math.max(0.001, now - sampleLastClock)
+		local fps = framesSinceSample / span
+		if fps > 0 then
+			perf.fps_last = fps
+			perf.fps_min = math.min(perf.fps_min, fps)
+			perf.fps_max = math.max(perf.fps_max, fps)
+		end
+		perf.frame_gap_max_ms = math.max(perf.frame_gap_max_ms, frameGapMaxSinceSample * 1000)
+		local memory = memoryInfo()
+		local network = networkInfo()
+		if type(memory.lua_heap_kb) == "number" then
+			perf.lua_heap_kb_max = math.max(perf.lua_heap_kb_max, memory.lua_heap_kb)
+		end
+		if type(memory.total_memory_mb) == "number" then
+			perf.total_memory_mb_max = math.max(perf.total_memory_mb_max, memory.total_memory_mb)
+		end
+		if type(network.ping_ms) == "number" then
+			perf.ping_ms_max = math.max(perf.ping_ms_max, network.ping_ms)
+			perf.ping_ms_min = math.min(perf.ping_ms_min, network.ping_ms)
+		end
+		local scheduler = schedulerInfo()
+		perf.scheduler = scheduler or perf.scheduler
+		if scheduler and scheduler.queue and type(scheduler.queue.recent) == "table" then
+			for _, item in ipairs(scheduler.queue.recent) do
+				if type(item.id) == "number" and item.id > lastSchedulerId then
+					lastSchedulerId = item.id
+					if (tonumber(item.duration_ms) or 0) >= 100 or item.outcome == "Failed"
+						or item.outcome == "Timeout" or item.outcome == "Cancelled" then
+						addEvent("scheduler", item, item.outcome == "Failed" and "error" or "info")
+					end
+				end
+			end
+		end
+		local intervalGapMs = frameGapMaxSinceSample * 1000
+		local intervalSlow = slowFramesSinceSample
+		perf.last_sample = {
+			at_utc = iso(wallNow()), fps = fps,
+			frame_gap_max_ms = intervalGapMs,
+			frame_gap_max_global_ms = perf.frame_gap_max_ms,
+			slow_frames_since_last_sample = intervalSlow,
+			slow_frames_total = perf.slow_frames,
+			heartbeats = heartbeatTotal,
+			memory = memory, network = network,
+			active_pass = activePass and activePass.id or nil,
+			last_heartbeat_age_ms = (now - lastHeartbeatClock) * 1000,
+			scheduler = scheduler and {
+				state = scheduler.state,
+				metrics = scheduler.queue and scheduler.queue.metrics,
+			} or nil,
+		}
+		addEvent("sample", perf.last_sample)
+		sampleLastClock = now
+		framesSinceSample = 0
+		frameGapMaxSinceSample = 0
+		slowFramesSinceSample = 0
+	end
+	local collectorTick = 0
+	local function collectOnce()
+		if not started or not enabled then return false end
+		local startedAt = clock()
+		local ok, err = pcall(function()
+			sampleMovement()
+			collectorTick += 1
+			if collectorTick % 2 == 0 then
+				sampleSettings()
+				sampleBackground()
+			end
+			if collectorTick % 10 == 0 then
+				samplePerformance()
+			end
+		end)
+		recordCost("collect", clock() - startedAt)
+		if not ok then
+			addEvent("exception", {source = "diagnostics_collect", message = redact(tostring(err))}, "error")
+		end
+		return ok
+	end
+	local getKey, validKey
+	getKey = function()
+		local value = K.accountGet("telegramApiKey", "")
+		if type(value) ~= "string" then return "" end
+		return value:match("^%s*(.-)%s*$") or ""
+	end
+	validKey = function(value)
+		return type(value) == "string" and #value >= 20 and #value <= 160 and value:match("^kk_[%w_%-]+$") ~= nil
+	end
+	local function configuration()
+		local af = cfg and cfg.autofarm or {}
+		local misc = cfg and cfg.misc or {}
+		local cv = cfg and cfg.convert or {}
+		local rbc = cfg and cfg.rbc or {}
+		local hop = cfg and cfg.serverhop or {}
+		local vars = cfg and cfg.vars or {}
+		return {
+			profile = state and state.config,
+			autofarm = {
+				enabled = af.enabled == true, trackprecise = af.trackprecise == true,
+				farmprecise = af.farmprecise == true, farmprecisemark = af.farmprecisemark == true,
+				precisemarkstand = af.precisemarkstand == true, precisemin = af.precisemin,
+				auto_xflame = af.autoxflame == true, autoscorchingstar = af.autoscorchingstar == true,
+				autodig = af.autodig == true, farmposenabled = af.farmposenabled == true,
+				farmposition = af.farmposition == true,
+			},
+			convert = {standInPrecise = cv.standInPrecise == true, standInPreciseAt = cv.standInPreciseAt},
+			misc = {
+				autorejoin2 = misc.autorejoin2 == true, console = misc.console == true,
+				anonymous = misc.anonymous == true, farmmultiplefields = misc.farmmultiplefields == true,
+			},
+			rbc = {enabled = rbc.enabled == true, precise = rbc.precise == true, autorejoin = rbc.autorejoin == true},
+			serverhop = {enabled = hop.enabled == true},
+			vars = {
+				movement = vars.movement, walkspeedenabled = vars.walkspeedenabled == true,
+				walkspeed = vars.walkspeed, walkdynamic = vars.walkdynamic == true,
+				walkspeed2 = vars.walkspeed2, tweenspeed = vars.tweenspeed,
+				jumpshortcuts = vars.jumpshortcuts == true, cannon = vars.cannon == true,
+			},
+			autoGlitter = {enabled = cfgValue("autoGlitter", "enabled") == true},
+			autoBlender = {enabled = cfgValue("autoBlender", "enabled") == true},
+			ant = {enabled = cfgValue("ant", "enabled") == true},
+			planters = {enabled = cfgValue("planters", "enabled") == true},
+			autoquest = {enabled = cfgValue("autoquest", "enabled") == true},
+			detected = {fastraretween = cfgValue("detected", "fastraretween") == true},
+			face = {method = cfgValue("face", "method")},
+			diagnostics = {
+				capture = enabled, auto_send = K.accountGet("kkAutoSend", false) == true,
+				key_saved = getKey() ~= "",
+			},
+		}
+	end
+	local function reportErrorCode(message)
+		if type(message) ~= "string" then return nil end
+		local code = message:match("[Ee]rror [Cc]ode:%s*(%d%d%d)") or message:match("%((%d%d%d)%)")
+		if code then return code end
+		code = message:match("%f[%d](%d%d%d)%f[%D]")
+		return code
+	end
+	local function eventListForReport(secrets)
+		local timeline = {}
+		local bySeq = {}
+		for _, event in ipairs(orderedEvents()) do
+			bySeq[event.seq] = event
+		end
+		for _, event in ipairs(orderedCriticalEvents()) do
+			bySeq[event.seq] = event
+		end
+		local events = {}
+		for _, event in pairs(bySeq) do events[#events + 1] = event end
+		table.sort(events, function(a, b) return (tonumber(a.seq) or 0) < (tonumber(b.seq) or 0) end)
+		for _, event in ipairs(events) do
+			timeline[#timeline + 1] = {
+				seq = event.seq,
+				t_s = event.t,
+				at_utc = iso(event.wall),
+				at_epoch = event.wall,
+				kind = event.kind,
+				level = event.level,
+				critical = event.critical == true or nil,
+				data = safeCopy(event.data, secrets, 0, nil),
+			}
+		end
+		return timeline
+	end
+	local function copyList(list, secrets)
+		local result = {}
+		for _, item in ipairs(list or {}) do
+			result[#result + 1] = safeCopy(item, secrets, 0, nil, 10000)
+		end
+		return result
+	end
+	local function movementReport(secrets)
+		local current = readMovement()
+		local history = copyList(orderedStore(
+			movementHistory, movementHead, movementCount, MAX_MOVEMENT_HISTORY
+		), secrets)
+		local movementChanges = {}
+		for _, entry in ipairs(settingsHistory) do
+			local changes = {}
+			for _, change in ipairs(entry.changes or {}) do
+				if type(change.field) == "string" and change.field:match("^vars%.") then
+					changes[#changes + 1] = change
+				end
+			end
+			if #changes > 0 then
+				movementChanges[#movementChanges + 1] = safeCopy({
+					t = entry.t, wall = entry.wall, at_utc = entry.at_utc, changes = changes,
+				}, secrets, 0, nil, 10000)
+			end
+		end
+		return {
+			current = safeCopy(current, secrets, 0, nil, 20000),
+			history = history,
+			settings_changes = movementChanges,
+			history_limit = MAX_MOVEMENT_HISTORY,
+			history_sample_interval_s = MOVEMENT_EVERY,
+			peak_physical_speed = perf.movement_peak_speed,
+			peak_horizontal_speed = perf.movement_peak_horizontal_speed,
+			max_observed_walkspeed = perf.walkspeed_max,
+			method = "passive polling of the live Humanoid, root velocity, input state, script ownership and the game's cached PlayerMovespeed modifier; source and manual/automatic labels are heuristics, not conclusions",
+		}
+	end
+	local function backgroundReport(secrets)
+		local current = readBackground()
+		return {
+			current = safeCopy(current, secrets, 0, nil, 20000),
+			history = copyList(backgroundHistory, secrets),
+			settings_history = copyList(settingsHistory, secrets),
+			active_while_stopped = current.active_while_stopped,
+			stop_scope_conflict = current.stop_scope_conflict,
+			stop_scope_conflict_names = current.stop_scope_conflict_names,
+			exception_sources = safeCopy(errors.by_source, secrets, 0, nil, 10000),
+			warning_sources = safeCopy(errors.warnings_by_source, secrets, 0, nil, 10000),
+			note = "Thread and connection names are local registrations. A registered name means the script still holds a worker/connection; it is not by itself proof of a cause.",
+		}
+	end
+	local function diagnosticsReport(secrets)
+		local elapsedMs = math.max(1, elapsed() * 1000)
+		local syncMs = overhead.collect.total_ms + overhead.write.total_ms + overhead.incident.total_ms
+		return {
+			build = BUILD,
+			base_revision = BASE_REVISION,
+			report_schema = REPORT_SCHEMA,
+			schema_revision = SCHEMA_REVISION,
+			capture_enabled = enabled,
+			auto_send_enabled = K.accountGet("kkAutoSend", false) == true,
+			defaults = {capture = false, auto_send = false},
+			ring = {
+				window_s = WINDOW,
+				max_events = MAX_EVENTS,
+				max_critical_events = MAX_CRITICAL_EVENTS,
+				general_events = ringCount,
+				critical_events = criticalCount,
+				restored_from = ringRestoredFrom,
+			},
+			collection = {
+				movement_samples = movementCount,
+				settings_changes = #settingsHistory,
+				background_changes = #backgroundHistory,
+				collector_tick = collectorTick,
+			},
+			overhead = {
+				collect = safeCopy(overhead.collect, secrets, 0, nil, 1000),
+				write = safeCopy(overhead.write, secrets, 0, nil, 1000),
+				http = safeCopy(overhead.http, secrets, 0, nil, 1000),
+				incident = safeCopy(overhead.incident, secrets, 0, nil, 1000),
+				sync_total_ms = syncMs,
+				session_elapsed_ms = elapsedMs,
+				sync_share_percent = syncMs / elapsedMs * 100,
+				http_share_percent = overhead.http.total_ms / elapsedMs * 100,
+				method = "os.clock around measured diagnostic work; write includes file verification, http includes the executor HTTP call duration",
+			},
+			workers = {
+				heartbeat_connected = heartbeatConnection ~= nil,
+				workers_attached = workersAttached,
+				worker_count = #workerHandles,
+			},
+		}
+	end
+	local function buildHypotheses(report)
+		local perf = report.performance or {}
+		local timing = report.timing or {}
+		local movement = report.movement or {}
+		local background = report.background or {}
+		local components = report.components or {}
+		local incident = report.incident or {}
+		local network = perf.network or {}
+		local current = movement.current or {}
+		local backgroundCurrent = background.current or {}
+		local flags = backgroundCurrent.flags or {}
+		local errors = report.errors or {}
+		return {
+			note = "Independent evidence buckets, not conclusions. No entry establishes a disconnect cause; a server-side cause is not observable from the client.",
+			farming_engine = {
+				kind = "hypothesis", assessment = "not_determined",
+				evidence = {
+					active_pass = report.summary and report.summary.active_pass ~= nil,
+					pass_count = timing.pass_count,
+					slow_passes = timing.slow_passes,
+					target_stage = incident.target_stage,
+					target_failure = incident.target_failure,
+					autofarm_enabled = flags.autofarm_enabled,
+					autofarm_thread = flags.autofarm_thread,
+					autofarm_exceptions = errors.by_source and errors.by_source.autofarm or 0,
+				},
+			},
+			precision_accumulation = {
+				kind = "hypothesis", assessment = "not_determined",
+				evidence = {
+					precision = components.precision,
+					tracked_tables = components.tracked_tables,
+					tracked_total = components.tracked_total,
+					live_objects = components.live,
+					lua_heap_kb_max = perf.memory and perf.memory.lua_heap_kb_max,
+				},
+			},
+			character_movement = {
+				kind = "hypothesis", assessment = "not_determined",
+				evidence = {
+					stop_everything = current.stop == true,
+					source = current.source,
+					humanoid_walkspeed = current.humanoid_walkspeed,
+					physical_speed = current.physical_speed,
+					horizontal_speed = current.horizontal_speed,
+					humanoid_state = current.humanoid_state,
+					character = current.character,
+					walk_speed_settings = current.settings,
+					walkspeed_thread = flags.walkspeed_thread,
+					stop_scope_conflict_names = background.stop_scope_conflict_names,
+					history_samples = #(movement.history or {}),
+					settings_changes = #(movement.settings_changes or {}),
+				},
+			},
+			background_activity = {
+				kind = "hypothesis", assessment = "not_determined",
+				evidence = {
+					stop = backgroundCurrent.stop,
+					thread_names = backgroundCurrent.thread_names,
+					connection_names = backgroundCurrent.connections,
+					active_while_stopped = background.active_while_stopped,
+					stop_scope_conflict_names = background.stop_scope_conflict_names,
+					exception_sources = background.exception_sources,
+					settings_change_count = #(background.settings_history or {}),
+				},
+			},
+			network_disconnect = {
+				kind = "hypothesis", assessment = "not_determined",
+				evidence = {
+					error_code = incident.error_code,
+					incident_message = incident.message,
+					system_error = incident.system_error,
+					ping_ms = network.ping_ms,
+					receive_kbps = network.receive_kbps,
+					send_kbps = network.send_kbps,
+					disconnect_state = flags.disconnect,
+				},
+			},
+			memory_leak = {
+				kind = "hypothesis", assessment = "not_determined",
+				evidence = {
+					lua_heap_kb = perf.memory and perf.memory.lua_heap_kb,
+					lua_heap_kb_max = perf.memory and perf.memory.lua_heap_kb_max,
+					total_memory_mb = perf.memory and perf.memory.total_memory_mb,
+					total_memory_mb_max = perf.memory and perf.memory.total_memory_mb_max,
+					tracked_total = components.tracked_total,
+				},
+			},
+			client_freeze = {
+				kind = "hypothesis", assessment = "not_determined",
+				evidence = {
+					last_heartbeat_age_ms = perf.last_heartbeat_age_ms,
+					slow_frames = perf.slow_frames,
+					frame_gap_max_ms = perf.frame_gap_max_ms,
+					fps_min = perf.fps and perf.fps.min,
+					last_sample = perf.last_sample,
+				},
+			},
+			unestablished_server_cause = {
+				kind = "hypothesis", assessment = "not_determined", observable = false,
+				evidence = {
+					client_side_only = true,
+					note = "The client report cannot establish a server-side reason or a server-initiated disconnect cause.",
+				},
+			},
+		}
+	end
+	local function buildReport(kind, extra)
+		local secrets = secretValues()
+		local now = clock()
+		local memory = memoryInfo()
+		local network = networkInfo()
+		local pass = activePass and {
+			id = activePass.id,
+			started_at = activePass.startedT,
+			duration_ms = (now - activePass.started) * 1000,
+			heartbeats = activePass.heartbeats,
+			synchronous_ms = activePass.syncMs * 1000,
+			field = activePass.field,
+			epoch = activePass.epoch,
+		} or nil
+		local farmTrace = {active = false}
+		if state and state.farmTrace and type(state.farmReport) == "function" then
+			local rows = try(function() return state.farmReport() end)
+			if type(rows) == "table" then
+				farmTrace = safeCopy({active = true, rows = rows}, secrets, 0, nil)
+			end
+		end
+		local report = {
+			schema = REPORT_SCHEMA,
+			schema_revision = SCHEMA_REVISION,
+			report_id = newId(),
+			kind = kind,
+			generated_at_utc = iso(wallNow()),
+			generated_epoch = wallNow(),
+			app = {
+				name = "Konturnaya Karta",
+				build = BUILD,
+				base_revision = BASE_REVISION,
+				report_schema = REPORT_SCHEMA,
+				schema_revision = SCHEMA_REVISION,
+				platform = try(function() return identifyexecutor and identifyexecutor() end),
+				place_id = tostring(game.PlaceId),
+				place_version = game.PlaceVersion,
+			},
+			session = {
+				id = sessionId,
+				started_at_utc = iso(sessionStartEpoch),
+				uptime_s = now - sessionStartClock,
+				user_id = tostring(localPlayer.UserId),
+				job_id = tostring(game.JobId),
+				profile = state and state.config,
+				build = BUILD,
+				client_id = sessionId,
+			},
+			summary = {
+				kind = kind,
+				capture_enabled = enabled,
+				uptime_s = now - sessionStartClock,
+				pass_count = perf.pass_count,
+				pass_max_ms = perf.pass_max_ms,
+				last_heartbeat_age_ms = (clock() - lastHeartbeatClock) * 1000,
+				active_pass = pass,
+			},
+			incident = {
+				message = extra and redact(extra.message),
+				error_code = extra and reportErrorCode(extra.message),
+				received_at_utc = iso(wallNow()),
+				last_heartbeat_age_ms = (clock() - lastHeartbeatClock) * 1000,
+				active_pass = pass,
+				target_stage = state and state.targetStage,
+				target_failure = state and redact(tostring(state and state.targetFailure or "")),
+			},
+			timeline = eventListForReport(secrets),
+			errors = {
+				total = errors.total,
+				warnings = errors.warnings,
+				last = errors.last,
+				last_warning = errors.last_warning,
+				by_source = safeCopy(errors.by_source, secrets, 0, nil, 10000),
+				warnings_by_source = safeCopy(errors.warnings_by_source, secrets, 0, nil, 10000),
+			},
+			performance = {
+				fps = {
+					last = perf.fps_last, min = perf.fps_min ~= math.huge and perf.fps_min or nil,
+					max = perf.fps_max,
+				},
+				frame_gap_max_ms = perf.frame_gap_max_ms,
+				slow_frames = perf.slow_frames,
+				slow_frames_since_last_sample = perf.last_sample and perf.last_sample.slow_frames_since_last_sample or nil,
+				heartbeats = heartbeatTotal,
+				last_heartbeat_age_ms = (clock() - lastHeartbeatClock) * 1000,
+				memory = {
+					lua_heap_kb = memory.lua_heap_kb,
+					total_memory_mb = memory.total_memory_mb,
+					lua_heap_kb_max = perf.lua_heap_kb_max,
+					total_memory_mb_max = perf.total_memory_mb_max,
+				},
+				network = (function()
+					local n = network
+					n.ping_ms_max = perf.ping_ms_max > 0 and perf.ping_ms_max or nil
+					n.ping_ms_min = perf.ping_ms_min ~= math.huge and perf.ping_ms_min or nil
+					return n
+				end)(),
+				last_sample = perf.last_sample,
+				scheduler = perf.scheduler,
+				movement_peak_speed = perf.movement_peak_speed,
+				movement_peak_horizontal_speed = perf.movement_peak_horizontal_speed,
+				max_observed_walkspeed = perf.walkspeed_max,
+			},
+			timing = {
+				method = "os.clock wall time; synchronous_ms is measured from explicitly wrapped CPU-bound scopes; wait_estimated_ms is the remainder and excludes untracked synchronous work",
+				pass_count = perf.pass_count,
+				pass_max_ms = perf.pass_max_ms,
+				pass_total_ms = perf.pass_total_ms,
+				slow_passes = perf.pass_slow,
+				synchronous_scopes = perf.sync_count,
+				synchronous_total_ms = perf.sync_total_ms,
+				synchronous_max_ms = perf.sync_max_ms,
+				farm_trace = farmTrace,
+			},
+			components = stateSnapshot(),
+			configuration = configuration(),
+			recovery = {
+				status = "pending",
+				attempts = {},
+				enabled = cfg and cfg.misc and cfg.misc.autorejoin2 == true,
+				history = {},
+			},
+			delivery = {
+				queued = false,
+				manual = false,
+				key_saved = getKey() ~= "",
+				auto_send = K.accountGet("kkAutoSend", false) == true,
+				outbox_attempts = 0,
+				last_error = nil,
+			},
+		}
+		report.movement = movementReport(secrets)
+		report.background = backgroundReport(secrets)
+		report.diagnostics = diagnosticsReport(secrets)
+		report.hypotheses = buildHypotheses(report)
+		return report
+	end
+	local function trimForDisk(report, limit)
+		local maxChars = tonumber(limit) or MAX_REPORT_CHARS
+		local raw = encode(report)
+		if #raw <= maxChars then return raw end
+		report.summary = report.summary or {}
+		report.summary.timeline_truncated = true
+		local function isCritical(event)
+			return type(event) == "table" and (
+				event.critical == true or event.level == "error" or event.level == "warn"
+				or criticalKinds[event.kind] == true
+			)
+		end
+		local function rebuildTimeline(normalKeep)
+			local critical, normal = {}, {}
+			for _, event in ipairs(type(report.timeline) == "table" and report.timeline or {}) do
+				if isCritical(event) then
+					critical[#critical + 1] = event
+				else
+					normal[#normal + 1] = event
+				end
+			end
+			local result = {}
+			local keep = math.max(0, math.min(#normal, math.floor(normalKeep)))
+			local first = #normal - keep + 1
+			for i = math.max(1, first), #normal do result[#result + 1] = normal[i] end
+			for _, event in ipairs(critical) do result[#result + 1] = event end
+			table.sort(result, function(a, b)
+				return (tonumber(a.seq) or 0) < (tonumber(b.seq) or 0)
+			end)
+			report.timeline = result
+			report.summary.critical_events_preserved = #critical
+			report.summary.noncritical_events_retained = keep
+			return keep, #critical
+		end
+		local normalKeep = 0
+		if type(report.timeline) == "table" then
+			for _, event in ipairs(report.timeline) do
+				if not isCritical(event) then normalKeep += 1 end
+			end
+		end
+		while #raw > maxChars and normalKeep > 40 do
+			normalKeep = math.max(40, math.floor(normalKeep / 2))
+			local kept = rebuildTimeline(normalKeep)
+			normalKeep = kept
+			raw = encode(report)
+		end
+		while #raw > maxChars and type(report.movement) == "table"
+			and type(report.movement.history) == "table" and #report.movement.history > 40 do
+			local history = report.movement.history
+			local keep = math.max(40, math.floor(#history / 2))
+			local trimmed = {}
+			for i = #history - keep + 1, #history do trimmed[#trimmed + 1] = history[i] end
+			report.movement.history = trimmed
+			report.summary.movement_history_truncated = true
+			raw = encode(report)
+		end
+		while #raw > maxChars and type(report.background) == "table"
+			and type(report.background.history) == "table" and #report.background.history > 20 do
+			local history = report.background.history
+			local keep = math.max(20, math.floor(#history / 2))
+			local trimmed = {}
+			for i = #history - keep + 1, #history do trimmed[#trimmed + 1] = history[i] end
+			report.background.history = trimmed
+			report.summary.background_history_truncated = true
+			raw = encode(report)
+		end
+		while #raw > maxChars and type(report.background) == "table"
+			and type(report.background.settings_history) == "table" and #report.background.settings_history > 20 do
+			local history = report.background.settings_history
+			local keep = math.max(20, math.floor(#history / 2))
+			local trimmed = {}
+			for i = #history - keep + 1, #history do trimmed[#trimmed + 1] = history[i] end
+			report.background.settings_history = trimmed
+			report.summary.settings_history_truncated = true
+			raw = encode(report)
+		end
+		if #raw > maxChars then
+			rebuildTimeline(0)
+			report.components = nil
+			report.movement = report.movement and {
+				current = report.movement.current,
+				peak_physical_speed = report.movement.peak_physical_speed,
+				method = report.movement.method,
+			} or nil
+			if type(report.background) == "table" then
+				report.background.history = {}
+				report.background.settings_history = {}
+			end
+			raw = encode(report)
+		end
+		if #raw > maxChars then
+			report.summary.critical_event_data_compacted = true
+			local kept = 80
+			while #raw > maxChars and kept >= 0 do
+				local remaining = 0
+				for i = #(report.timeline or {}), 1, -1 do
+					local event = report.timeline[i]
+					if isCritical(event) then
+						remaining += 1
+						if remaining > kept then
+							event.data = {trimmed = true}
+						end
+					end
+				end
+				if kept == 80 then kept = 20
+				elseif kept == 20 then kept = 0
+				else kept = -1 end
+				raw = encode(report)
+				if kept < 0 then break end
+			end
+		end
+		return raw
+	end
+	local function uploadEnvelope(report)
+		-- Delivery bookkeeping is local-only. Mutating it between retries must not
+		-- change the content hash that the server uses for report_id idempotency.
+		local envelope = {}
+		for key, value in pairs(report) do
+			if key ~= "delivery" then envelope[key] = value end
+		end
+		return trimForDisk(envelope)
+	end
+	local function writeFile(path, raw)
+		local startedAt = clock()
+		local ok = pcall(writefile, path, raw)
+		local verified = false
+		if ok then
+			local readOk, data = pcall(readfile, path)
+			verified = readOk and data == raw
+		end
+		recordCost("write", clock() - startedAt)
+		return verified
+	end
+	local function metaPathFor(client)
+		return clientsDir .. "/" .. client .. ".json"
+	end
+	local function ringPathFor(client, slot)
+		return ringDir .. "/" .. client .. "-slot-" .. tostring(slot) .. ".json"
+	end
+	local function pendingPathFor(client, id, revision)
+		return pendingDir .. "/" .. client .. "." .. id .. "." .. tostring(revision or 1) .. ".json"
+	end
+	local function outboxPathFor(client, id)
+		return outboxDir .. "/" .. client .. "." .. id .. ".json"
+	end
+	local function rejectedPathFor(client, id)
+		return rejectedDir .. "/" .. client .. "." .. id .. ".json"
+	end
+	local function pendingPath(id, revision)
+		return pendingPathFor(sessionId, id, revision)
+	end
+	local function outboxPath(id)
+		return outboxPathFor(sessionId, id)
+	end
+	local function listNames(dir)
+		local files = {}
+		if not ensureDir(dir) then return files end
+		local ok, list = pcall(listfiles, dir)
+		if not ok or type(list) ~= "table" then return files end
+		for _, file in ipairs(list) do
+			local name = tostring(file):match("([^/\\]+)$")
+			if name then files[#files + 1] = name end
+		end
+		table.sort(files)
+		return files
+	end
+	local function pendingFilesFor(client)
+		local files = {}
+		local escaped = escapePattern(client)
+		for _, name in ipairs(listNames(pendingDir)) do
+			if name:match("^" .. escaped .. "%.[%w_%-]+%.%d+%.json$") then files[#files + 1] = name end
+		end
+		return files
+	end
+	local function outboxFilesFor(client)
+		local files = {}
+		local escaped = escapePattern(client)
+		for _, name in ipairs(listNames(outboxDir)) do
+			if name:match("^" .. escaped .. "%.[%w_%-]+%.json$") then files[#files + 1] = name end
+		end
+		return files
+	end
+	local function pendingFiles()
+		return pendingFilesFor(sessionId)
+	end
+	local function outboxFiles()
+		return outboxFilesFor(sessionId)
+	end
+	local function removePendingFor(client, id)
+		local prefix = client .. "." .. id .. "."
+		for _, name in ipairs(pendingFilesFor(client)) do
+			if name:sub(1, #prefix) == prefix then
+				remove(pendingDir .. "/" .. name)
+			end
+		end
+	end
+	local function removePending(id)
+		removePendingFor(sessionId, id)
+	end
+	local function readJson(path)
+		if not fileExists(path) then return nil end
+		local ok, raw = pcall(readfile, path)
+		if not ok or type(raw) ~= "string" then return nil end
+		local decoded, data = pcall(decode, raw)
+		if decoded and type(data) == "table" then return data end
+		return nil
+	end
+	local function updateDeliveryNotice()
+		if statusListener then pcall(statusListener) end
+	end
+	local function writePending(incident)
+		if not ensureDir(pendingDir) then return false end
+		incident.report.recovery = incident.report.recovery or {}
+		incident.report.recovery.revision = incident.revision
+		local raw = trimForDisk(incident.report)
+		local path = pendingPath(incident.report.report_id, incident.revision)
+		if not writeFile(path, raw) then return false end
+		for _, name in ipairs(pendingFiles()) do
+			if name:match("^" .. escapePattern(sessionId) .. "%." .. escapePattern(incident.report.report_id) .. "%.%d+%.json$")
+				and name ~= sessionId .. "." .. incident.report.report_id .. "." .. tostring(incident.revision) .. ".json" then
+				remove(pendingDir .. "/" .. name)
+			end
+		end
+		return true
+	end
+	local function pruneOutbox()
+		local files = outboxFiles()
+		if #files <= MAX_OUTBOX then return end
+		local entries = {}
+		for _, name in ipairs(files) do
+			local report = readJson(outboxDir .. "/" .. name)
+			local stamp = report and tonumber(report.generated_at_utc and 0 or 0) or 0
+			if report then
+				local rawStamp = report.generated_at_utc
+				stamp = type(rawStamp) == "string" and rawStamp or ""
+			end
+			entries[#entries + 1] = {name = name, stamp = tostring(stamp)}
+		end
+		table.sort(entries, function(a, b) return a.stamp < b.stamp end)
+		local removeCount = #entries - MAX_OUTBOX
+		for i = 1, removeCount do
+			remove(outboxDir .. "/" .. entries[i].name)
+		end
+	end
+	local function writeIncidentOutbox(incident)
+		local report = incident.report
+		report.summary = report.summary or {}
+		report.delivery = report.delivery or {}
+		if ensureDir(outboxDir) and writeFile(outboxPath(report.report_id), trimForDisk(report)) then
+			incident.awaitingOutbox = false
+			report.delivery.queued = true
+			removePending(report.report_id)
+			pruneOutbox()
+			updateDeliveryNotice()
+			lastOutboxNotice = report.report_id
+			return true
+		end
+		incident.awaitingOutbox = true
+		incident.nextOutboxTry = clock() + 2
+		report.delivery.queued = false
+		report.delivery.last_error = "outbox_write_failed"
+		if enabled and started then
+			local event = addEvent("delivery", {
+				report_id = report.report_id, status = "outbox_write_failed",
+			}, "warn", true)
+			if event then
+				report.timeline[#report.timeline + 1] = event
+			end
+		end
+		updateDeliveryNotice()
+		return false
+	end
+	local function finalizeIncident(status, extra)
+		local incident = currentIncident
+		if not incident then return end
+		local report = incident.report
+		report.recovery = report.recovery or {}
+		report.recovery.status = status
+		report.recovery.revision = incident.revision
+		if extra then
+			for key, value in pairs(extra) do report.recovery[key] = value end
+		end
+		report.recovery.finalized_at_utc = iso(wallNow())
+		report.summary = report.summary or {}
+		report.summary.recovery_status = status
+		report.delivery = report.delivery or {}
+		incident.finalStatus = status
+		incident.finalExtra = extra
+		report.delivery.queued = true
+		if enabled and started and flushRing then
+			pcall(flushRing)
+		end
+		if writeIncidentOutbox(incident) then
+			incident.finalStatus = nil
+			incident.finalExtra = nil
+			currentIncident = nil
+		end
+	end
+	local function publishIncident()
+		local incident = currentIncident
+		if not incident then return end
+		incident.pendingDirty = not writePending(incident)
+		updateDeliveryNotice()
+	end
+	local function systemErrorInfo(message)
+		local service = try(function() return getService("GuiService") end)
+		local info = { message = redact(tostring(message or "")) }
+		if service then
+			local apiMessage = try(function() return service:GetErrorMessage() end)
+			if type(apiMessage) == "string" and apiMessage ~= "" then
+				info.api_message = redact(apiMessage)
+			end
+			local errorType = try(function() return service:GetErrorType() end)
+			if errorType ~= nil then
+				info.error_type = try(function() return errorType.Name end) or tostring(errorType)
+			end
+			local details = try(function() return service:GetErrorDetails() end)
+			if details ~= nil then info.details = details end
+		end
+		return safeCopy(info, secretValues(), 0, nil)
+	end
+	function M.beginIncident(message)
+		if not enabled then return nil end
+		if currentIncident then return currentIncident.report end
+		local startedAt = clock()
+		if started then
+			pcall(sampleMovement)
+			pcall(sampleSettings)
+			pcall(sampleBackground)
+		end
+		addEvent("incident", { message = redact(tostring(message or "")) }, "error")
+		local report = buildReport("disconnect", { message = message })
+		report.incident.system_error = systemErrorInfo(message)
+		report.recovery = {
+			status = "starting",
+			enabled = cfg and cfg.misc and cfg.misc.autorejoin2 == true,
+			attempts = {},
+			history = {},
+			started_at_utc = iso(wallNow()),
+			network_likely = nil,
+		}
+		currentIncident = { report = report, revision = 1 }
+		currentIncident.pendingDirty = not writePending(currentIncident)
+		if enabled and started and flushRing then
+			pcall(flushRing)
+		end
+		recordCost("incident", clock() - startedAt)
+		updateDeliveryNotice()
+		return report
+	end
+	function M.updateIncident(snapshot)
+		local incident = currentIncident
+		if not incident then return end
+		if not enabled or incident.awaitingOutbox then return end
+		local recovery = safeCopy(snapshot or {}, secretValues(), 0, nil)
+		incident.report.recovery = recovery
+		incident.revision += 1
+		recovery.revision = incident.revision
+		sequence += 1
+		local event = {
+			seq = sequence, t = elapsed(), wall = wallNow(), kind = "recovery",
+			level = "info", data = {
+				status = recovery.status, reason = recovery.reason,
+				attempt = recovery.attempt and recovery.attempt.number or nil,
+				route = recovery.attempt and recovery.attempt.route or nil,
+				outcome = recovery.attempt and recovery.attempt.outcome or nil,
+				next_delay_s = recovery.next_delay_s,
+			},
+		}
+		-- Keep the incident file useful even if the process ends before the next sample.
+		event = storeEvent(event, true)
+		incident.report.timeline[#incident.report.timeline + 1] = event
+		if recovery.terminal then
+			finalizeIncident(recovery.status or "finished", {
+				attempts = recovery.attempts or {},
+				history = recovery.history or {},
+				started_at_utc = recovery.started_at_utc,
+				finished_at_utc = iso(wallNow()),
+				final_reason = recovery.reason,
+			})
+		else
+			publishIncident()
+		end
+	end
+	function M.noteIncident(message)
+		if not enabled then return end
+		addEvent("incident_note", { message = redact(tostring(message or "")) }, "warn")
+		if currentIncident then
+			currentIncident.revision += 1
+			publishIncident()
+		end
+	end
+	local function noteErrorSource(level, source)
+		local key = tostring(source or "unknown")
+		local target = level == "error" and errors.by_source or errors.warnings_by_source
+		target[key] = (tonumber(target[key]) or 0) + 1
+	end
+	function M.log(level, message)
+		if not started or not enabled then return end
+		if level == "Info" or level == "Debug" or level == "Table" then return end
+		local text = redact(tostring(message or ""))
+		if level == "Error" then
+			noteErrorSource("error", "logger")
+			addEvent("log", { level = "error", text = text }, "error")
+		else
+			noteErrorSource("warn", "logger")
+			addEvent("log", { level = "warning", text = text }, "warn")
+		end
+	end
+	function M.exception(source, err)
+		if not started or not enabled then return end
+		noteErrorSource("error", source)
+		addEvent("exception", { source = tostring(source), message = redact(tostring(err)) }, "error")
+	end
+	function M.syncBegin(name, data)
+		return { name = tostring(name), started = clock(), pass = activePass, data = data }
+	end
+	function M.syncEnd(scope, extra)
+		if type(scope) ~= "table" then return 0 end
+		local duration = clock() - scope.started
+		perf.sync_count += 1
+		perf.sync_total_ms += duration * 1000
+		perf.sync_max_ms = math.max(perf.sync_max_ms, duration * 1000)
+		local pass = scope.pass
+		if pass and activePass == pass then
+			pass.syncMs = (pass.syncMs or 0) + duration
+		end
+		if duration >= 0.1 then
+			local data = {}
+			if type(scope.data) == "table" then
+				for key, value in pairs(scope.data) do data[key] = value end
+			end
+			if type(extra) == "table" then
+				for key, value in pairs(extra) do data[key] = value end
+			end
+			data.scope = scope.name
+			data.duration_ms = duration * 1000
+			addEvent("sync", data, extra and extra.error and "error" or "info")
+		end
+		return duration
+	end
+	function M.passBegin()
+		passSequence += 1
+		local pass = {
+			id = passSequence, started = clock(), startedT = elapsed(),
+			heartbeats = 0, syncMs = 0,
+			field = currentFieldName, epoch = state and state.farmEpoch,
+		}
+		activePass = pass
+		return pass
+	end
+	function M.passFinish(pass, ok, err)
+		if type(pass) ~= "table" then return end
+		local duration = clock() - pass.started
+		if activePass == pass then activePass = nil end
+		perf.pass_count += 1
+		perf.pass_total_ms += duration * 1000
+		perf.pass_max_ms = math.max(perf.pass_max_ms, duration * 1000)
+		local failed = ok == false and tostring(err) ~= "return"
+		if failed then
+			perf.pass_slow += 1
+		elseif duration >= 0.75 then
+			perf.pass_slow += 1
+		end
+		if duration >= 0.75 or failed then
+			local syncMs = (pass.syncMs or 0) * 1000
+			local item = {
+				duration_ms = duration * 1000,
+				synchronous_ms = syncMs,
+				wait_estimated_ms = math.max(0, duration * 1000 - syncMs),
+				heartbeats = pass.heartbeats,
+				pass_id = pass.id,
+				field = currentFieldName,
+				epoch = state and state.farmEpoch,
+				stage = state and state.targetStage,
+				target_failure = state and state.targetFailure,
+			}
+			if failed then
+				item.error = redact(tostring(err))
+				addEvent("pass", item, "error")
+			else
+				addEvent("pass", item, "info")
+			end
+		end
+		if failed then
+			M.exception("autofarm", err)
+		end
+	end
+	function M.setStatusListener(listener)
+		statusListener = listener
+	end
+	function M.linkStatus(text)
+		return {
+			known = link.known, ok = link.ok, reason = link.reason,
+			roblox_id = link.roblox_id, telegram_linked = link.telegram_linked,
+			license_active = link.license_active, license_expires_at = link.license_expires_at,
+			key_fingerprint = link.key_fingerprint, pending_reports = link.pending_reports,
+			delivered_reports = link.delivered_reports, checked_at = link.checked_at,
+			text = text,
+		}
+	end
+	function M.statusText()
+		local key = getKey()
+		if key == "" then return "Not connected: add the API key issued by the Telegram bot." end
+		if not link.known then return "Not checked yet." end
+		if link.reason == "unauthorized" then
+			return "API key was rejected. Generate a new key in Telegram and paste it here."
+		elseif link.reason == "network" then
+			return "Server is unreachable. The key is kept; saved reports will be retried."
+		elseif link.reason == "invalid" then
+			return "API key format is invalid."
+		elseif link.ok then
+			local parts = {"Connected"}
+			if link.roblox_id then parts[#parts + 1] = "Roblox " .. tostring(link.roblox_id) end
+			if link.telegram_linked == false then
+				parts[#parts + 1] = "Telegram binding missing"
+			end
+			if link.license_active then
+				parts[#parts + 1] = "KK license active" .. (link.license_expires_at and (" until " .. tostring(link.license_expires_at)) or "")
+			else
+				parts[#parts + 1] = "KK license inactive"
+			end
+			return table.concat(parts, " · ")
+		end
+		return "Connection status is unavailable."
+	end
+	function M.setKey(value)
+		local normalized = type(value) == "string" and (value:match("^%s*(.-)%s*$") or "") or ""
+		if normalized == "" then
+			if not K.accountSet("telegramApiKey", "") then return false, "save" end
+			link = {known = true, ok = false, reason = "no_key", checked_at = iso(wallNow())}
+			apiBlockedUntil = 0
+			outboxNextTry = 0
+			outboxFailures = 0
+			updateDeliveryNotice()
+			return true
+		end
+		if not validKey(normalized) then
+			return false, "format"
+		end
+		if not K.accountSet("telegramApiKey", normalized) then
+			return false, "save"
+		end
+		link = {known = false, ok = false, reason = "not_checked"}
+		apiBlockedUntil = 0
+		outboxNextTry = 0
+		outboxFailures = 0
+		updateDeliveryNotice()
+		return true
+	end
+	function M.savedKey()
+		return getKey()
+	end
+	function M.hasKey()
+		return validKey(getKey())
+	end
+	local function httpJson(method, path, body, key)
+		local headers = { ["Content-Type"] = "application/json" }
+		if key and key ~= "" then headers["Authorization"] = "Bearer " .. key end
+		local options = { Url = API_BASE .. path, Method = method, Headers = headers }
+		if body then options.Body = body end
+		local startedAt = clock()
+		local ok, result = pcall(http_request, options)
+		recordCost("http", clock() - startedAt)
+		if not ok then return { ok = false, reason = "network", detail = redact(tostring(result)) } end
+		if type(result) ~= "table" then return { ok = false, reason = "network", detail = "no response" } end
+		local status = tonumber(result.StatusCode)
+		local responseBody = type(result.Body) == "string" and result.Body or ""
+		local decoded = nil
+		if responseBody ~= "" then
+			local success, value = pcall(decode, responseBody)
+			if success and type(value) == "table" then decoded = value end
+		end
+		if not status then
+			if result.Success == false then
+				return { ok = false, reason = "network", detail = "request failed" }
+			end
+			return { ok = false, reason = "network", detail = "missing HTTP status" }
+		end
+		return { ok = status >= 200 and status < 300, status = status, body = responseBody, json = decoded }
+	end
+	local function setLink(result)
+		link.known = true
+		link.checked_at = iso(wallNow())
+		if not result or result.reason then
+			link.ok = false
+			link.reason = result and result.reason or "network"
+		elseif result.status == 401 then
+			link.ok = false
+			link.reason = "unauthorized"
+		elseif result.status == 429 then
+			link.ok = false
+			link.reason = "rate_limited"
+		elseif result.status ~= 200 or type(result.json) ~= "table" or result.json.ok ~= true then
+			link.ok = false
+			link.reason = "server"
+		else
+			local data = result.json
+			if type(data.account) ~= "table" then
+				link.ok = false
+				link.reason = "server"
+			else
+				local account = data.account
+				local license = type(account.license) == "table" and account.license or {}
+				local key = type(account.api_key) == "table" and account.api_key or {}
+				local reports = type(account.reports) == "table" and account.reports or {}
+				link.ok = true
+				link.reason = nil
+				link.roblox_id = account.roblox_id
+				link.telegram_linked = account.telegram_linked == true
+				link.license_active = license.active == true
+				link.license_expires_at = license.expires_at
+				link.key_fingerprint = key.fingerprint
+				link.pending_reports = reports.pending
+				link.delivered_reports = reports.delivered
+			end
+		end
+		updateDeliveryNotice()
+		return link
+	end
+	function M.checkLink(notify)
+		local key = getKey()
+		if key == "" then
+			link.known = true
+			link.ok = false
+			link.reason = "no_key"
+			updateDeliveryNotice()
+			return false
+		end
+		link.known = true
+		link.reason = "checking"
+		updateDeliveryNotice()
+		local result = httpJson("GET", "/me", nil, key)
+		setLink(result)
+		if notify and ui and ui.Notify then
+			ui.Notify("Telegram", M.statusText())
+		end
+		return link.ok == true
+	end
+	function M.unlinkClient()
+		local key = getKey()
+		if key == "" then
+			if ui and ui.Notify then ui.Notify("Telegram", "No API key is configured.") end
+			return true
+		end
+		local result = httpJson("POST", "/unlink", "{}", key)
+		if result.status == 200 or result.status == 401 or result.status == 403 then
+			K.accountSet("telegramApiKey", "")
+			link = { known = true, ok = false, reason = "no_key", checked_at = iso(wallNow()) }
+			updateDeliveryNotice()
+			if ui and ui.Notify then ui.Notify("Telegram", "API key unlinked. The server key was revoked.") end
+			return true
+		end
+		if ui and ui.Notify then ui.Notify("Telegram", "Could not reach the server. The key was kept; try again or revoke it in Telegram.") end
+		return false
+	end
+	local function permanentFailure(result, status)
+		local reason = "http_" .. tostring(status)
+		if type(result) == "table" and type(result.json) == "table" then
+			local value = result.json.error or result.json.message or result.json.code
+			if type(value) == "string" and value ~= "" then reason = redact(value) end
+		end
+		return {
+			http_status = status,
+			reason = reason,
+			at_utc = iso(wallNow()),
+		}
+	end
+	local function prepareRejectedReport(report, failure)
+		report.delivery = report.delivery or {}
+		report.delivery.permanent_error = failure
+		report.delivery.queued = false
+		report.rejection = {
+			http_status = failure.http_status,
+			reason = failure.reason,
+			at_utc = failure.at_utc,
+			local_only = true,
+		}
+	end
+	local function quarantineReport(reportPath, report, failure)
+		if type(report) ~= "table" or type(report.report_id) ~= "string"
+			or type(failure) ~= "table" then return false end
+		prepareRejectedReport(report, failure)
+		local rejectedPath = rejectedPathFor(sessionId, report.report_id)
+		if ensureDir(rejectedDir) and writeFile(rejectedPath, trimForDisk(report)) then
+			remove(reportPath)
+			removePending(report.report_id)
+			addEvent("delivery", {
+				report_id = report.report_id, status = "rejected_local",
+				http = failure.http_status, reason = failure.reason,
+			}, "warn", true)
+			updateDeliveryNotice()
+			return true
+		end
+		-- Persist the permanent marker in outbox so the next pass can retry the
+		-- local move without sending the same invalid report again.
+		writeFile(reportPath, trimForDisk(report))
+		updateDeliveryNotice()
+		return false
+	end
+	function M.uploadReport(reportPath, report, manual)
+		local key = getKey()
+		if not validKey(key) then return false, "no_key" end
+		local raw = uploadEnvelope(report)
+		local result = httpJson("POST", "/reports", raw, key)
+		local lastError = result.reason or result.status and ("HTTP " .. tostring(result.status)) or "unknown"
+		if result.status == 200 or result.status == 202 then
+			remove(reportPath)
+			removePending(report.report_id)
+			apiBlockedUntil = 0
+			apiLastError = nil
+			outboxFailures = 0
+			outboxNextTry = 0
+			addEvent("delivery", { report_id = report.report_id, status = "sent", manual = manual == true }, "info")
+			updateDeliveryNotice()
+			if ui and ui.Notify then ui.Notify("Telegram", "Diagnostic report sent.") end
+			return true
+		elseif result.status == 401 or result.status == 403 then
+			apiBlockedUntil = clock() + 60
+			apiLastError = "authorization"
+			addEvent("delivery", { report_id = report.report_id, status = "rejected", http = result.status }, "warn")
+			if ui and ui.Notify then ui.Notify("Telegram", "The server rejected the API key or license. Check the connection in Telegram.") end
+			updateDeliveryNotice()
+			return false, "authorization"
+		elseif result.status == 400 or result.status == 409 or result.status == 413 or result.status == 415 then
+			-- A permanent validation/identity conflict must not be retried forever,
+			-- but the local report is evidence: keep it in rejected/ with the reason.
+			local failure = permanentFailure(result, result.status)
+			local moved = quarantineReport(reportPath, report, failure)
+			if not moved then
+				addEvent("delivery", {
+					report_id = report.report_id, status = "rejected_local_deferred",
+					http = result.status, reason = failure.reason,
+				}, "error", true)
+			end
+			if ui and ui.Notify then
+				ui.Notify("Telegram", moved
+					and ("The server rejected the report (HTTP " .. tostring(result.status) .. "). It was kept locally.")
+					or ("The server rejected the report (HTTP " .. tostring(result.status) .. "), but the local rejected copy could not be written."))
+			end
+			updateDeliveryNotice()
+			return false, moved and "rejected" or "rejected_deferred"
+		elseif result.status == 429 then
+			apiBlockedUntil = clock() + 30
+			apiLastError = "rate_limited"
+			return false, "rate_limited"
+		else
+			apiLastError = lastError
+		end
+		report.delivery = report.delivery or {}
+		report.delivery.outbox_attempts = (tonumber(report.delivery.outbox_attempts) or 0) + 1
+		report.delivery.last_error = lastError
+		report.delivery.last_attempt_utc = iso(wallNow())
+		writeFile(reportPath, trimForDisk(report))
+		addEvent("delivery", { report_id = report.report_id, status = "retry", http = result.status, error = lastError }, "warn")
+		updateDeliveryNotice()
+		return false, result.reason or "retry"
+	end
+	function M.processOutbox()
+		if not started then return end
+		if outboxBusy and outboxBusyGeneration == captureGeneration then return end
+		local key = getKey()
+		if not validKey(key) then return end
+		if clock() < apiBlockedUntil then return end
+		if clock() < outboxNextTry then return end
+		local autoSend = K.accountGet("kkAutoSend", false) == true
+		local busyGeneration = captureGeneration
+		outboxBusy = true
+		outboxBusyGeneration = busyGeneration
+		local ok, err = pcall(function()
+			for _, name in ipairs(outboxFiles()) do
+				local path = outboxDir .. "/" .. name
+				if not fileExists(path) then continue end
+				local report = readJson(path)
+				if not report or type(report.report_id) ~= "string" then
+					-- A read/decode failure is not permission to destroy evidence.
+					-- Keep the file for a later pass or manual inspection.
+					continue
+				end
+				local delivery = type(report.delivery) == "table" and report.delivery or nil
+				if delivery and type(delivery.permanent_error) == "table" then
+					if not quarantineReport(path, report, delivery.permanent_error) then
+						outboxNextTry = clock() + 2
+						break
+					end
+					continue
+				end
+				local manual = delivery and delivery.manual == true
+				if not manual and (not enabled or not autoSend) then
+					continue
+				end
+				if not validKey(getKey()) then break end
+				local sent, reason = M.uploadReport(path, report, manual)
+				if not sent and (reason == "authorization" or reason == "no_key") then break end
+				if not sent then
+					-- Respect server throttling across the whole queue.
+					if reason == "rate_limited" or reason == "network" or reason == "retry" then
+						outboxFailures += 1
+						outboxNextTry = clock() + (reason == "rate_limited" and 30 or math.min(60, 2 ^ math.min(outboxFailures, 6)))
+						break
+					elseif reason == "rejected_deferred" then
+						outboxNextTry = clock() + 2
+						break
+					end
+				end
+			end
+		end)
+		if outboxBusyGeneration == busyGeneration then
+			outboxBusy = false
+			outboxBusyGeneration = 0
+		end
+		if not ok then
+			M.exception("outbox", err)
+		end
+	end
+	function M.sendManualReport()
+		if not started then
+			if ui and ui.Notify then ui.Notify("Telegram", "Diagnostics are still starting.") end
+			return false
+		end
+		if not enabled then
+			if ui and ui.Notify then ui.Notify("Telegram", "Enable Capture Diagnostics first.") end
+			return false
+		end
+		local key = getKey()
+		if not validKey(key) then
+			if ui and ui.Notify then ui.Notify("Telegram", "Add a valid API key first.") end
+			return false
+		end
+		local report = buildReport("manual", nil)
+		report.delivery.manual = true
+		report.delivery.queued = true
+		report.recovery = { status = "not_applicable", attempts = {}, history = {} }
+		report.summary = report.summary or {}
+		report.summary.report_type = "manual"
+		if not ensureDir(outboxDir) or not writeFile(outboxPath(report.report_id), trimForDisk(report)) then
+			if ui and ui.Notify then ui.Notify("Telegram", "Could not save the report locally.") end
+			return false
+		end
+		pruneOutbox()
+		updateDeliveryNotice()
+		if ui and ui.Notify then ui.Notify("Telegram", "Report queued for delivery.") end
+		task.spawn(function()
+			M.processOutbox()
+			M.checkLink(false)
+		end)
+		return true
+	end
+	local recoverPending
+	function M.setEnabled(value)
+		local normalized = value == true
+		if normalized == enabled then return end
+		if normalized then
+			enabled = true
+			K.accountSet("diagnosticsEnabled", true)
+			if started then
+				ensureDir(clientsDir)
+				ensureDir(ringDir)
+				ensureDir(pendingDir)
+				ensureDir(outboxDir)
+				ensureDir(rejectedDir)
+				captureGeneration += 1
+				sealed = false
+				if not previousRecoveryAttempted then recoverPending() end
+				addEvent("session", {event = "diagnostics_enabled", build = BUILD}, "info", true)
+				writeMeta()
+				flushRing()
+				attachCaptureWorkers()
+			end
+		else
+			if started then
+				addEvent("session", {event = "diagnostics_disabled", build = BUILD}, "info", true)
+			end
+			enabled = false
+			K.accountSet("diagnosticsEnabled", false)
+			if started then
+				stopCaptureWorkers()
+				if currentIncident and not currentIncident.awaitingOutbox then
+					finalizeIncident("capture_disabled", {final_reason = "capture_disabled"})
+				end
+				sealed = true
+				flushRing()
+			end
+		end
+		updateDeliveryNotice()
+	end
+	function M.isEnabled() return enabled end
+	function M.setAutoSend(value)
+		K.accountSet("kkAutoSend", value == true)
+		updateDeliveryNotice()
+	end
+	function M.isAutoSend() return K.accountGet("kkAutoSend", false) == true end
+	function M.pendingCount()
+		local ok, list = pcall(outboxFiles)
+		return ok and #list or 0
+	end
+	function M.savePending()
+		if currentIncident then
+			currentIncident.revision += 1
+			publishIncident()
+		end
+	end
+	local function ringSnapshot()
+		local events = eventListForReport(secretValues())
+		local secrets = secretValues()
+		local movement = currentMovement or readMovement()
+		local background = currentBackground or readBackground()
+		local diagnostics = diagnosticsReport(secrets)
+		diagnostics.overhead = nil
+		return {
+			version = 2,
+			client_id = sessionId,
+			session_id = sessionId,
+			build = BUILD,
+			base_revision = BASE_REVISION,
+			started_at_utc = iso(sessionStartEpoch),
+			started_epoch = sessionStartEpoch,
+			saved_at_utc = iso(wallNow()),
+			saved_epoch = wallNow(),
+			running = started and not sealed,
+			capture = enabled,
+			place_id = tostring(game.PlaceId),
+			place_version = game.PlaceVersion,
+			job_id = tostring(game.JobId),
+			user_id = tostring(localPlayer.UserId),
+			platform = try(function() return identifyexecutor and identifyexecutor() end),
+			events = events,
+			movement = {
+				current = safeCopy(movement, secrets, 0, nil, 20000),
+				history = copyList(orderedStore(
+					movementHistory, movementHead, movementCount, MAX_MOVEMENT_HISTORY
+				), secrets),
+				peak_physical_speed = perf.movement_peak_speed,
+				peak_horizontal_speed = perf.movement_peak_horizontal_speed,
+				max_observed_walkspeed = perf.walkspeed_max,
+			},
+			background = {
+				current = safeCopy(background, secrets, 0, nil, 20000),
+				history = copyList(backgroundHistory, secrets),
+				settings_history = copyList(settingsHistory, secrets),
+				exception_sources = safeCopy(errors.by_source, secrets, 0, nil, 10000),
+			},
+			performance = {
+				fps = {
+					last = perf.fps_last, min = perf.fps_min ~= math.huge and perf.fps_min or nil,
+					max = perf.fps_max,
+				},
+				frame_gap_max_ms = perf.frame_gap_max_ms,
+				slow_frames = perf.slow_frames,
+				heartbeats = heartbeatTotal,
+				memory = {
+					lua_heap_kb_max = perf.lua_heap_kb_max,
+					total_memory_mb_max = perf.total_memory_mb_max,
+				},
+				network = safeCopy(networkInfo(), secrets, 0, nil, 1000),
+				last_sample = safeCopy(perf.last_sample, secrets, 0, nil, 10000),
+				scheduler = safeCopy(perf.scheduler, secrets, 0, nil, 1000),
+				movement_peak_speed = perf.movement_peak_speed,
+				movement_peak_horizontal_speed = perf.movement_peak_horizontal_speed,
+				max_observed_walkspeed = perf.walkspeed_max,
+			},
+			errors = {
+				total = errors.total, warnings = errors.warnings,
+				last = errors.last, last_warning = errors.last_warning,
+				by_source = safeCopy(errors.by_source, secrets, 0, nil, 10000),
+				warnings_by_source = safeCopy(errors.warnings_by_source, secrets, 0, nil, 10000),
+			},
+			configuration = configuration(),
+			diagnostics = diagnostics,
+		}
+	end
+	flushRing = function()
+		prune()
+		if not ensureDir(ringDir) or not ensureDir(clientsDir) then return false end
+		ringSlot = 1 - ringSlot
+		local raw = encode(ringSnapshot())
+		local ringOk = writeFile(ringPathFor(sessionId, ringSlot), raw)
+		local metaOk = writeMeta()
+		return ringOk and metaOk
+	end
+	writeMeta = function()
+		if not ensureDir(clientsDir) then return false end
+		local raw = encode({
+			version = 2,
+			user_id = userId,
+			client_id = sessionId,
+			build = BUILD,
+			base_revision = BASE_REVISION,
+			started_at_utc = iso(sessionStartEpoch),
+			started_epoch = sessionStartEpoch,
+			saved_at_utc = iso(wallNow()),
+			saved_epoch = wallNow(),
+			running = started and not sealed,
+			capture = enabled,
+			place_id = tostring(game.PlaceId),
+			job_id = tostring(game.JobId),
+		})
+		local ok = writeFile(metaPath, raw)
+		if ok then clientMetaWritten = true end
+		return ok
+	end
+	stopCaptureWorkers = function()
+		captureGeneration += 1
+		workersAttached = false
+		outboxBusy = false
+		if heartbeatConnection then
+			pcall(function() heartbeatConnection:Disconnect() end)
+			heartbeatConnection = nil
+		end
+		local handles = workerHandles
+		workerHandles = {}
+		for _, handle in ipairs(handles) do
+			pcall(task.cancel, handle)
+		end
+	end
+	local function retryIncidentWrites(force)
+		local incident = currentIncident
+		if not incident then return end
+		if incident.awaitingOutbox then
+			if force == true or clock() >= (incident.nextOutboxTry or 0) then
+				if writeIncidentOutbox(incident) then currentIncident = nil end
+			end
+		elseif incident.pendingDirty then
+			incident.pendingDirty = not writePending(incident)
+		end
+		updateDeliveryNotice()
+	end
+	attachCaptureWorkers = function()
+		if workersAttached or not started or not enabled then return end
+		workersAttached = true
+		local gen = captureGeneration
+		local function spawnWorker(name, fn)
+			local handle = task.spawn(function()
+				local ok, err = pcall(fn, gen)
+				if not ok and started and enabled and gen == captureGeneration then
+					M.exception("diagnostics_" .. tostring(name), err)
+				end
+			end)
+			if handle then workerHandles[#workerHandles + 1] = handle end
+		end
+		lastHeartbeatClock = clock()
+		sampleLastClock = clock()
+		heartbeatConnection = RunService.Heartbeat:Connect(function(dt)
+			if not enabled or gen ~= captureGeneration then return end
+			heartbeatTotal += 1
+			frameCount += 1
+			framesSinceSample += 1
+			frameGapMax = math.max(frameGapMax, dt)
+			frameGapMaxSinceSample = math.max(frameGapMaxSinceSample, dt)
+			frameTimeTotal += dt
+			if dt >= SLOW_FRAME_SECONDS then
+				perf.slow_frames += 1
+				slowFramesSinceSample += 1
+			end
+			if activePass then activePass.heartbeats += 1 end
+			lastHeartbeatClock = clock()
+		end)
+		spawnWorker("collector", function(token)
+			while started and enabled and token == captureGeneration do
+				task.wait(MOVEMENT_EVERY)
+				if not started or not enabled or token ~= captureGeneration then break end
+				collectOnce()
+			end
+		end)
+		spawnWorker("writer", function(token)
+			local ringTicks = 0
+			while started and enabled and token == captureGeneration do
+				task.wait(META_WRITE_EVERY)
+				if not started or not enabled or token ~= captureGeneration then break end
+				writeMeta()
+				ringTicks += META_WRITE_EVERY
+				if ringTicks >= RING_WRITE_EVERY then
+					ringTicks = 0
+					flushRing()
+				end
+				retryIncidentWrites()
+			end
+		end)
+		spawnWorker("sender", function(token)
+			while started and enabled and token == captureGeneration do
+				task.wait(SENDER_EVERY)
+				if not started or not enabled or token ~= captureGeneration then break end
+				if K.accountGet("kkAutoSend", false) == true and validKey(getKey()) then
+					M.processOutbox()
+				end
+			end
+		end)
+		local function scheduleAutoLinkCheck()
+			if enabled and validKey(getKey()) then
+				task.delay(3, function()
+					if started and enabled and gen == captureGeneration then
+						M.checkLink(false)
+					end
+				end)
+			end
+		end
+		scheduleAutoLinkCheck()
+	end
+	function M.stop()
+		if not started then
+			sealed = true
+			return
+		end
+		if enabled then
+			addEvent("session", {event = "stopped_clean", build = BUILD}, "info", true)
+		end
+		if currentIncident then
+			pcall(publishIncident)
+		end
+		sealed = true
+		stopCaptureWorkers()
+		if enabled or clientMetaWritten then
+			pcall(flushRing)
+		end
+		started = false
+	end
+	local function readClientMeta(client)
+		local meta = readJson(metaPathFor(client))
+		if type(meta) ~= "table" then return nil end
+		return meta
+	end
+	local function readLatestRing(client)
+		local best
+		for slot = 0, 1 do
+			local data = readJson(ringPathFor(client, slot))
+			if data and tostring(data.session_id) == tostring(client)
+				and type(data.saved_epoch) == "number" and data.saved_epoch > 0 then
+				if not best or data.saved_epoch > (best.saved_epoch or 0) then best = data end
+			end
+		end
+		return best
+	end
+	local function removeRingFiles(client)
+		remove(ringPathFor(client, 0))
+		remove(ringPathFor(client, 1))
+	end
+	local function clientHasSessionReport(client, sessionId)
+		local target = tostring(sessionId)
+		for _, name in ipairs(pendingFilesFor(client)) do
+			local data = readJson(pendingDir .. "/" .. name)
+			if data and data.session and tostring(data.session.id) == target then return true end
+		end
+		for _, name in ipairs(outboxFilesFor(client)) do
+			local data = readJson(outboxDir .. "/" .. name)
+			if data and data.session and tostring(data.session.id) == target then return true end
+		end
+		return false
+	end
+	local function removeClientMetaIfEmpty(client)
+		if #pendingFilesFor(client) > 0 or #outboxFilesFor(client) > 0 then return end
+		if fileExists(ringPathFor(client, 0)) or fileExists(ringPathFor(client, 1)) then return end
+		remove(metaPathFor(client))
+	end
+	local function adoptOutbox(client)
+		local complete = true
+		for _, name in ipairs(outboxFilesFor(client)) do
+			local source = outboxDir .. "/" .. name
+			local report = readJson(source)
+			if report and type(report.report_id) == "string" then
+				local target = outboxPathFor(sessionId, report.report_id)
+				if fileExists(target) then
+					remove(source)
+				elseif writeFile(target, trimForDisk(report)) then
+					remove(source)
+				else
+					complete = false
+				end
+			else
+				complete = false
+			end
+		end
+		return complete
+	end
+	local function adoptPending(client)
+		local pending = {}
+		for _, name in ipairs(pendingFilesFor(client)) do
+			local data = readJson(pendingDir .. "/" .. name)
+			if data and type(data.report_id) == "string" then
+				local id = data.report_id
+				local previous = pending[id]
+				local revision = tonumber(data.recovery and data.recovery.revision) or 0
+				local previousRevision = previous and (tonumber(previous.recovery and previous.recovery.revision) or 0) or -1
+				if not previous or revision > previousRevision then pending[id] = data end
+			end
+		end
+		local complete = true
+		for id, report in pairs(pending) do
+			local recovery = report.recovery or {}
+			local status = recovery.status
+			local finalStatus = nil
+			if tostring(report.session and report.session.user_id) ~= userId then
+				complete = false
+			elseif status == "teleport_started" then
+				local age = 0
+				if type(report.generated_epoch) == "number" then age = os.time() - report.generated_epoch end
+				local samePlace = report.app and tostring(report.app.place_id) == tostring(game.PlaceId)
+				if samePlace and age >= 0 and age <= 900 then
+					recovery.status = "confirmed"
+					recovery.confirmation = "next_session"
+					recovery.confirmed_at_utc = iso(wallNow())
+				else
+					recovery.status = "unconfirmed"
+					recovery.confirmation = "not_observed"
+				end
+				finalStatus = recovery.status
+			elseif status == "confirmed" or status == "finished" or status == "failed"
+				or status == "unconfirmed" or status == "interrupted" or status == "capture_disabled"
+				or status == "skipped" or status == "not_applicable" then
+				finalStatus = status
+			else
+				recovery.status = "interrupted"
+				recovery.confirmation = "not_observed"
+				finalStatus = recovery.status
+			end
+			if finalStatus then
+				recovery.recovered_at_utc = iso(wallNow())
+				report.recovery = recovery
+				report.summary = report.summary or {}
+				report.summary.recovery_status = recovery.status
+				report.delivery = report.delivery or {}
+				report.delivery.queued = true
+				if ensureDir(outboxDir) and writeFile(outboxPathFor(sessionId, id), trimForDisk(report)) then
+					removePendingFor(client, id)
+				else
+					complete = false
+				end
+			else
+				complete = false
+			end
+		end
+		return complete
+	end
+	local function restoreSnapshot(candidate)
+		local secrets = secretValues()
+		local now = wallNow()
+		local imported = 0
+		for _, raw in ipairs(candidate.events or {}) do
+			local wall = tonumber(raw.at_epoch)
+			if wall == nil then
+				wall = (tonumber(candidate.started_epoch) or 0) + (tonumber(raw.t_s) or 0)
+			end
+			if wall >= now - WINDOW then
+				local seq = tonumber(raw.seq) or 0
+				if seq <= sequence then seq = sequence + 1 end
+				sequence = math.max(sequence, seq)
+				local event = {
+					seq = seq,
+					t = wall - sessionStartEpoch,
+					wall = wall,
+					kind = tostring(raw.kind or "event"),
+					level = tostring(raw.level or "info"),
+					data = safeCopy(raw.data or {}, secrets, 0, nil, 10000),
+					critical = raw.critical == true or nil,
+				}
+				storeEvent(event, true)
+				imported += 1
+			end
+		end
+		local movement = candidate.movement
+		if movement and type(movement.history) == "table" and movementCount == 0 then
+			for _, raw in ipairs(movement.history) do
+				local wall = tonumber(raw.wall)
+				if wall and wall >= now - WINDOW then
+					local item = safeCopy(raw, secrets, 0, nil, 20000)
+					item.t = wall - sessionStartEpoch
+					movementHead, movementCount = pushStore(
+						movementHistory, movementHead, movementCount, MAX_MOVEMENT_HISTORY, item
+					)
+				end
+			end
+		end
+		local background = candidate.background
+		if background and type(background.settings_history) == "table" and #settingsHistory == 0 then
+			for _, raw in ipairs(background.settings_history) do
+				local wall = tonumber(raw.wall)
+				if wall and wall >= now - WINDOW then
+					settingsHistory[#settingsHistory + 1] = safeCopy(raw, secrets, 0, nil, 10000)
+					while #settingsHistory > MAX_SETTINGS_HISTORY do table.remove(settingsHistory, 1) end
+				end
+			end
+		end
+		if background and type(background.history) == "table" and #backgroundHistory == 0 then
+			for _, raw in ipairs(background.history) do
+				local wall = tonumber(raw.wall)
+				if wall and wall >= now - WINDOW then
+					backgroundHistory[#backgroundHistory + 1] = safeCopy(raw, secrets, 0, nil, 10000)
+					while #backgroundHistory > MAX_BACKGROUND_HISTORY do table.remove(backgroundHistory, 1) end
+				end
+			end
+		end
+		ringRestoredFrom = {
+			client_id = candidate.client_id or candidate.session_id,
+			session_id = candidate.session_id,
+			saved_at_utc = candidate.saved_at_utc,
+			saved_epoch = candidate.saved_epoch,
+			events_imported = imported,
+			movement_samples = movementCount,
+		}
+		return imported
+	end
+	local function crashReportFromSnapshot(client, candidate)
+		local timeline = candidate.events or {}
+		local hasIncident, lastSample, lastEvent
+		local errorCount, warningCount = 0, 0
+		for _, event in ipairs(timeline) do
+			if event.kind == "incident" then hasIncident = true end
+			if event.kind == "sample" then lastSample = event.data end
+			if event.level == "error" then errorCount += 1 end
+			if event.level == "warn" then warningCount += 1 end
+			lastEvent = event
+		end
+		if hasIncident then return nil end
+		if clientHasSessionReport(client, candidate.session_id) then return nil end
+		if type(candidate.saved_epoch) ~= "number" or os.time() - candidate.saved_epoch > MAX_CRASH_AGE then
+			return nil
+		end
+		local secrets = secretValues()
+		local crashSession = tostring(candidate.session_id or candidate.client_id or newId())
+		local crashId = "crash-" .. crashSession:gsub("[^%w_%-]", "")
+		local report = {
+			schema = REPORT_SCHEMA,
+			schema_revision = SCHEMA_REVISION,
+			report_id = crashId,
+			kind = "unclean_shutdown",
+			generated_at_utc = candidate.saved_at_utc or iso(wallNow()),
+			generated_epoch = candidate.saved_epoch or wallNow(),
+			app = {
+				name = "Konturnaya Karta",
+				build = candidate.build or BUILD,
+				base_revision = candidate.base_revision or BASE_REVISION,
+				report_schema = REPORT_SCHEMA,
+				schema_revision = SCHEMA_REVISION,
+				platform = candidate.platform or "unavailable_in_ring_snapshot",
+				place_id = candidate.place_id,
+				place_version = candidate.place_version,
+			},
+			session = {
+				id = candidate.session_id,
+				client_id = candidate.client_id or candidate.session_id,
+				started_at_utc = candidate.started_at_utc,
+				user_id = candidate.user_id,
+				job_id = candidate.job_id,
+				build = candidate.build or BUILD,
+			},
+			summary = {
+				kind = "unclean_shutdown",
+				restored_from_ring = true,
+				saved_at_utc = candidate.saved_at_utc,
+				last_event_kind = lastEvent and lastEvent.kind or nil,
+				last_event_t_s = lastEvent and lastEvent.t_s or lastEvent and lastEvent.t or nil,
+				recovery_status = "not_applicable",
+			},
+			incident = {
+				message = "The previous Konturnaya Karta session ended without a clean diagnostic finalization.",
+				received_at_utc = candidate.saved_at_utc or iso(wallNow()),
+				last_event_kind = lastEvent and lastEvent.kind or nil,
+				last_event_t_s = lastEvent and lastEvent.t_s or lastEvent and lastEvent.t or nil,
+			},
+			timeline = copyList(timeline, secrets),
+			errors = candidate.errors or {total = errorCount, warnings = warningCount},
+			performance = candidate.performance or {
+				last_sample = lastSample,
+				restored_from_ring = true,
+			},
+			components = {note = "Not available in an unclean-shutdown snapshot; see timeline sample entries."},
+			configuration = candidate.configuration or {note = "Not available in an unclean-shutdown snapshot."},
+			recovery = {status = "not_applicable", attempts = {}, history = {}},
+			delivery = {
+				queued = true, manual = false, key_saved = getKey() ~= "",
+				auto_send = K.accountGet("kkAutoSend", false) == true, outbox_attempts = 0,
+			},
+		}
+		report.movement = candidate.movement or {
+			current = readMovement(),
+			history = {},
+			method = "crash snapshot; movement history was unavailable",
+		}
+		report.background = candidate.background or {
+			current = readBackground(),
+			history = {},
+			settings_history = {},
+		}
+		report.diagnostics = candidate.diagnostics or {
+			build = candidate.build or BUILD,
+			base_revision = candidate.base_revision or BASE_REVISION,
+			report_schema = REPORT_SCHEMA,
+			schema_revision = SCHEMA_REVISION,
+			note = "Crash snapshot; no live diagnostics summary.",
+		}
+		report.hypotheses = buildHypotheses(report)
+		return report
+	end
+	local function recoverStaleClient(client, meta)
+		local ring = readLatestRing(client)
+		local crashOk = true
+		if ring and ring.running == true then
+			local report = crashReportFromSnapshot(client, ring)
+			if report then
+				if ensureDir(outboxDir)
+					and writeFile(outboxPathFor(sessionId, report.report_id), trimForDisk(report)) then
+					pruneOutbox()
+					lastOutboxNotice = report.report_id
+				else
+					crashOk = false
+				end
+			end
+		end
+		adoptOutbox(client)
+		adoptPending(client)
+		if crashOk then
+			removeRingFiles(client)
+			removeClientMetaIfEmpty(client)
+		end
+	end
+	local function adoptClientArtifacts(client)
+		local outboxOk = adoptOutbox(client)
+		local pendingOk = adoptPending(client)
+		return outboxOk and pendingOk
+	end
+	recoverPending = function()
+		if previousRecoveryAttempted or not (started and enabled) then return end
+		previousRecoveryAttempted = true
+		local metas = {}
+		for _, name in ipairs(listNames(clientsDir)) do
+			local client = name:match("^([%w_%-]+)%.json$")
+			if client and client ~= sessionId then
+				local meta = readClientMeta(client)
+				if meta and tostring(meta.user_id) == userId then
+					metas[#metas + 1] = {client = client, meta = meta}
+				end
+			end
+		end
+		table.sort(metas, function(a, b)
+			return (tonumber(a.meta.saved_epoch) or 0) > (tonumber(b.meta.saved_epoch) or 0)
+		end)
+		local clean, running = {}, {}
+		for _, entry in ipairs(metas) do
+			if entry.meta.running == true then
+				if entry.meta.capture == true then
+					running[#running + 1] = entry
+				end
+			else
+				clean[#clean + 1] = entry
+			end
+		end
+		local restoreEntry
+		for _, entry in ipairs(clean) do
+			adoptClientArtifacts(entry.client)
+			local ring = readLatestRing(entry.client)
+			entry.ring = ring
+			if ring and entry.meta.capture == true and not restoreEntry then restoreEntry = entry end
+		end
+		local restored = 0
+		if restoreEntry and ringCount == 0 and movementCount == 0 then
+			restored = restoreSnapshot(restoreEntry.ring)
+			if restored > 0 then
+				addEvent("session", {
+					event = "ring_restored_from_previous",
+					source_client_id = restoreEntry.client,
+					source_session_id = restoreEntry.ring.session_id,
+					events_imported = restored,
+					window_s = WINDOW,
+				}, "info", true)
+			end
+		end
+		local flushOk = true
+		if restoreEntry or #clean > 0 then
+			flushOk = flushRing() == true
+		end
+		if flushOk then
+			for _, entry in ipairs(clean) do
+				removeRingFiles(entry.client)
+				removeClientMetaIfEmpty(entry.client)
+			end
+		end
+		if #running > 0 then
+			local gen = captureGeneration
+			local expected = {}
+			for _, entry in ipairs(running) do
+				expected[entry.client] = tonumber(entry.meta.saved_epoch) or 0
+			end
+			task.delay(PROBE_SECONDS, function()
+				if not started or not enabled or gen ~= captureGeneration then return end
+				for _, entry in ipairs(running) do
+					local meta = readClientMeta(entry.client)
+					if meta and meta.capture == true and tostring(meta.user_id) == userId then
+						local saved = tonumber(meta.saved_epoch) or 0
+						if meta.running ~= true then
+							adoptClientArtifacts(entry.client)
+						elseif saved > (expected[entry.client] or 0) then
+							-- Another live client is still updating its lease.
+						else
+							recoverStaleClient(entry.client, meta)
+						end
+					end
+				end
+				updateDeliveryNotice()
+			end)
+		end
+		updateDeliveryNotice()
+	end
+	function M.start()
+		if started then return end
+		sealed = false
+		started = true
+		enabled = K.accountGet("diagnosticsEnabled", false) == true
+		if enabled then
+			ensureDir(clientsDir)
+			ensureDir(ringDir)
+			ensureDir(pendingDir)
+			ensureDir(outboxDir)
+			ensureDir(rejectedDir)
+			captureGeneration += 1
+			lastHeartbeatClock = clock()
+			sampleLastClock = clock()
+			writeMeta()
+			recoverPending()
+			addEvent("session", {
+				event = "started", build = BUILD, base_revision = BASE_REVISION,
+				place_id = tostring(game.PlaceId),
+				job_id = tostring(game.JobId), user_id = tostring(localPlayer.UserId),
+				capture = true,
+			}, "info", true)
+			flushRing()
+			attachCaptureWorkers()
+		end
+	end
+	function M.version()
+		return {
+			build = BUILD, base_revision = BASE_REVISION,
+			schema = REPORT_SCHEMA, schema_revision = SCHEMA_REVISION,
+			api_base = API_BASE,
+		}
+	end
+	M._test = {
+		redact = redact, sanitize = sanitize, buildReport = buildReport,
+		reportErrorCode = reportErrorCode, getKey = getKey, validKey = validKey,
+		httpJson = httpJson, sessionId = function() return sessionId end,
+		readMovement = readMovement, readBackground = readBackground,
+		sampleMovement = sampleMovement, sampleSettings = sampleSettings,
+		sampleBackground = sampleBackground, samplePerformance = samplePerformance,
+		collectOnce = collectOnce,
+		flushNow = function() return flushRing() end,
+		metaNow = function() return writeMeta() end,
+		addEvent = addEvent,
+		ringCounts = function()
+			return {general = ringCount, critical = criticalCount, sequence = sequence}
+		end,
+		movementCount = function() return movementCount end,
+		settingsHistory = function() return settingsHistory end,
+		backgroundHistory = function() return backgroundHistory end,
+		workerState = function()
+			return {
+				attached = workersAttached, count = #workerHandles,
+				heartbeat = heartbeatConnection ~= nil, generation = captureGeneration,
+				outbox_busy = outboxBusy, outbox_busy_generation = outboxBusyGeneration,
+			}
+		end,
+		paths = function()
+			return {
+				account_root = accountRoot, clients_dir = clientsDir,
+				ring_dir = ringDir, pending_dir = pendingDir, outbox_dir = outboxDir,
+				rejected_dir = rejectedDir, meta_path = metaPath,
+			}
+		end,
+		writeIncidentOutbox = writeIncidentOutbox,
+		writePending = writePending,
+		finalizeIncident = finalizeIncident,
+		adoptPending = adoptPending, adoptOutbox = adoptOutbox,
+		readLatestRing = readLatestRing, restoreSnapshot = restoreSnapshot,
+		crashReportFromSnapshot = crashReportFromSnapshot,
+		recoverPrevious = function() recoverPending() end,
+		recoverStaleClient = recoverStaleClient,
+		outboxFiles = outboxFiles, pendingFiles = pendingFiles,
+		retryIncidents = function() retryIncidentWrites(true) end,
+		trimForDisk = trimForDisk,
+		isSafeDiagnosticCounter = isSafeDiagnosticCounter,
+	}
+	return M
+end)()
+-- END DISCONNECT DIAGNOSTICS
 Host(ui,logger)
 		local now = os.clock()
 		local pendingLogs = {}
@@ -12261,6 +15342,9 @@ Host(ui,logger)
 			end
 
 			local prefix = "[" .. os.date("%X") .. "] [" .. level .. "] "
+			if level ~= "Table" and Stability then
+				pcall(Stability.log, level, message)
+			end
 			for match in string.gmatch(message, "([^\n]+)") do
 				local text = prefix .. match
 prefix = ""
@@ -12335,7 +15419,7 @@ end
 		toys = ui.AddTab("Toys", nil, true),
 		rbc = ui.AddTab("RBC", nil, true),
 		stats = ui.AddTab("Stats", nil, true),
-		webhook = ui.AddTab("Dashboard", nil, true),
+		webhook = ui.AddTab("Integrations", nil, true),
 		config = ui.AddTab("Config", nil, true),
 		debug = ui.AddTab("Debug", nil, true),
 	}
@@ -13499,6 +16583,336 @@ end
 	})
 	state.rbcRejoinFlow = rbcTeleportFlow
 	state.newTeleportFlow = newTeleportFlow
+-- BEGIN AUTO REJOIN FLOW
+local function newAutoRejoinFlow(env)
+	local flow = {}
+	local state = assert(env.state, "Missing recovery state")
+	local service = assert(env.service, "Missing TeleportService")
+	local player = assert(env.player, "Missing player")
+	local game = assert(env.game, "Missing game")
+	local task_ = env.task or task
+	local clock = env.clock or os.clock
+	local getConfig = env.config or function() return env.cfg end
+	local after = env.after or function(delay, fn) return task_.delay(delay, fn) end
+	local onEvent = env.event or function() end
+	local maxAttempts = env.maxAttempts or 6
+	local teleportTimeout = env.timeout or 8
+	local grace = env.grace or 60
+	local backoff = env.backoff or {1, 2, 4, 8, 16}
+	local terminalResults = {}
+	for _, name in ipairs({"Unauthorized", "GameNotFound", "GameEnded", "GamePrivate", "GameFull",
+		"GamePaused", "Restricted", "RestrictedPlace"}) do
+		terminalResults[name] = true
+	end
+
+	local function continueLabel(flag)
+		local value = type(flag) == "table" and flag.stateName or nil
+		return value
+	end
+	local function nameOf(value)
+		if value == nil then return nil end
+		if type(value) == "string" then return value end
+		local ok, name = pcall(function() return value.Name end)
+		if ok and type(name) == "string" then return name end
+		return tostring(value)
+	end
+	local function enabled()
+		local cfg = getConfig()
+		return state.disconnect == true and cfg and cfg.misc and cfg.misc.autorejoin2 == true
+	end
+	local function conflict()
+		if state.rbcTransfer then return "rbc_transfer" end
+		if state.serverHopTransfer then return "server_hop_transfer" end
+		if state.serverHopActive then return "server_hop_active" end
+	end
+	local function networkMessage(message)
+		local text = string.lower(tostring(message or ""))
+		if text:find("internet", 1, true) or text:find("connection", 1, true)
+			or text:find("network", 1, true) or text:find("reconnect", 1, true)
+			or text:find("lost connection", 1, true) or text:find("try again", 1, true)
+			or text:find("timeout", 1, true) or text:find("disconnect", 1, true)
+			or text:find("277", 1, true) or text:find("279", 1, true) then
+			return true
+		end
+		return false
+	end
+	local function addHistory(status, reason)
+		flow.history[#flow.history + 1] = {
+			status = status,
+			reason = reason,
+			at_s = flow.startedAt and (clock() - flow.startedAt) or nil,
+		}
+	end
+	local function update()
+		local snapshot = flow:snapshot()
+		onEvent("recovery.update", snapshot)
+		if env.update then
+			env.update(snapshot)
+		end
+	end
+	function flow:snapshot()
+		return {
+			status = self.status,
+			terminal = self.terminal == true,
+			reason = self.reason,
+			message = self.message,
+			network_likely = self.networkLikely,
+			enabled = enabled(),
+			max_attempts = self.limit,
+			attempt_count = self.attemptCount,
+			attempts = self.attempts,
+			history = self.history,
+			delay_s = self.nextDelay,
+			started_at_s = self.startedAt,
+			grace = self.started and self.graceDelay or nil,
+		}
+	end
+	local function finish(status, reason)
+		if flow.terminal then return flow:snapshot() end
+		flow.terminal = true
+		flow.started = false
+		flow.awaiting = false
+		flow.status = status
+		flow.reason = reason or status
+		flow.nextDelay = nil
+		flow.retrySerial = (flow.retrySerial or 0) + 1
+		flow.timeoutSerial = (flow.timeoutSerial or 0) + 1
+		flow.graceSerial = (flow.graceSerial or 0) + 1
+		addHistory(status, flow.reason)
+		update()
+		return flow:snapshot()
+	end
+	function flow:confirm()
+		if flow.terminal and flow.status == "confirmed" then return flow:snapshot() end
+		flow.confirmed = true
+		return finish("confirmed", "Recovery confirmed by a subsequent session")
+	end
+	local function scheduleTimeout(request)
+		flow.timeoutSerial = (flow.timeoutSerial or 0) + 1
+		local token = flow.timeoutSerial
+		after(teleportTimeout, function()
+			if token ~= flow.timeoutSerial or flow.terminal or flow.current ~= request
+				or request.started or not flow.awaiting then
+				return
+			end
+			flow.awaiting = false
+			request.outcome = "timeout"
+			request.detail = "timeout"
+			if flow.attemptCount >= flow.limit then
+				finish("exhausted", "Teleport confirmation timeout")
+				return
+			end
+			local delay = backoff[math.min(#backoff, flow.attemptCount)] or 8
+			flow.status = "waiting"
+			flow.reason = "timeout"
+			flow.nextDelay = delay
+			flow.retrySerial = (flow.retrySerial or 0) + 1
+			local retryToken = flow.retrySerial
+			addHistory("waiting", "timeout")
+			update()
+			after(delay, function()
+				if retryToken ~= flow.retrySerial or flow.terminal then return end
+				flow.nextDelay = nil
+				if not enabled() then finish("cancelled", "Auto Rejoin disabled") return end
+				local reason = conflict()
+				if reason then finish("skipped", "conflict:" .. reason) return end
+				flow.status = "attempting"
+				flow:attempt()
+			end)
+		end)
+	end
+	local function failRequest(request, kind, detail, resultName)
+		if flow.terminal or flow.current ~= request then return end
+		if flow.started then
+			flow.started = false
+			flow.awaiting = true
+		end
+		flow.timeoutSerial = (flow.timeoutSerial or 0) + 1
+		request.outcome = kind
+		request.detail = detail
+		request.result = resultName
+		flow.awaiting = false
+		if request.route == "public" and resultName and terminalResults[resultName] then
+			finish("failed", "terminal:" .. resultName)
+			return
+		end
+		if flow.attemptCount >= flow.limit then
+			finish("exhausted", detail or kind)
+			return
+		end
+		local delay = backoff[math.min(#backoff, flow.attemptCount)] or 8
+		flow.status = "waiting"
+		flow.reason = detail or kind
+		flow.nextDelay = delay
+		flow.retrySerial = (flow.retrySerial or 0) + 1
+		local token = flow.retrySerial
+		addHistory("waiting", flow.reason)
+		update()
+		after(delay, function()
+			if token ~= flow.retrySerial or flow.terminal then return end
+			flow.nextDelay = nil
+			if not enabled() then finish("cancelled", "Auto Rejoin disabled") return end
+			local reason = conflict()
+			if reason then finish("skipped", "conflict:" .. reason) return end
+			flow.status = "attempting"
+			flow:attempt()
+		end)
+	end
+	function flow:attempt()
+		if flow.terminal then return end
+		if not enabled() then finish("cancelled", "Auto Rejoin disabled") return end
+		local reason = conflict()
+		if reason then finish("skipped", "conflict:" .. reason) return end
+		if flow.attemptCount >= flow.limit then
+			finish("exhausted", "Attempt limit reached after " .. tostring(flow.attemptCount))
+			return
+		end
+		flow.attemptCount += 1
+		local useSame = flow.networkLikely and not flow.sameTried and type(game.JobId) == "string" and game.JobId ~= ""
+			and type(service.TeleportToPlaceInstance) == "function"
+		local route = useSame and "same" or "public"
+		if useSame then flow.sameTried = true end
+		local request = {
+			number = flow.attemptCount,
+			route = route,
+			started = false,
+			outcome = "pending",
+			at_s = flow.startedAt and (clock() - flow.startedAt) or 0,
+		}
+		flow.current = request
+		flow.attempts[#flow.attempts + 1] = request
+		flow.awaiting = true
+		flow.started = false
+		request.accepted = true
+		flow.status = "attempting"
+		flow.reason = nil
+		addHistory("attempt", route)
+		update()
+		pcall(function() service:TeleportCancel() end)
+		local sent, result
+		if route == "same" then
+			sent, result = pcall(function() service:TeleportToPlaceInstance(game.PlaceId, game.JobId, player) end)
+		else
+			sent, result = pcall(function() service:Teleport(game.PlaceId, player) end)
+		end
+		if not sent then
+			if flow.terminal or flow.current ~= request or request.outcome ~= "pending" then return end
+			request.accepted = false
+			request.error = tostring(result)
+			failRequest(request, "call_failed", tostring(result), nil)
+			return
+		end
+		if flow.terminal or flow.current ~= request or flow.started or request.outcome ~= "pending" then return end
+		scheduleTimeout(request)
+	end
+	function flow:onDisconnect(message)
+		if flow.terminal then return flow:snapshot() end
+		if flow.status and flow.status ~= "idle" then return flow:snapshot() end
+		flow.message = tostring(message or "")
+		flow.startedAt = clock()
+		flow.terminal = false
+		flow.history = {}
+		flow.attempts = {}
+		flow.attemptCount = 0
+		flow.current = nil
+		flow.started = false
+		flow.awaiting = false
+		flow.status = "starting"
+		flow.networkLikely = networkMessage(flow.message)
+		flow.sameTried = false
+		flow.limit = flow.networkLikely and maxAttempts or 1
+		flow.retrySerial = 0
+		flow.timeoutSerial = 0
+		flow.graceSerial = 0
+		if env.begin then env.begin(flow.message) end
+		addHistory("disconnect", flow.networkLikely and "network_likely" or "other")
+		local cfg = getConfig()
+		if not (cfg and cfg.misc and cfg.misc.autorejoin2 == true) then
+			return finish("disabled", "Auto Rejoin is disabled")
+		end
+		local blocked = conflict()
+		if blocked then
+			return finish("skipped", "conflict:" .. blocked)
+		end
+		update()
+		flow:attempt()
+		return flow:snapshot()
+	end
+	function flow:onTeleportInitFailed(who, result, message, place, options)
+		if who ~= player then return false end
+		if flow.terminal or not flow.current then return false end
+		if not enabled() then return false end
+		if place ~= nil and place ~= game.PlaceId then return false end
+		local request = flow.current
+		if not request.accepted or not (flow.awaiting or flow.started) then return false end
+		local resultName = nameOf(result)
+		flow.started = false
+		flow.awaiting = true
+		failRequest(request, "teleport_failed", message and tostring(message) or (resultName or "Teleport failed"), resultName)
+		return true
+	end
+	function flow:onTeleportState(teleportState, place, spawn)
+		if not flow.current or flow.terminal or not (flow.awaiting or flow.started) then return false end
+		local stateName = nameOf(teleportState)
+		if stateName == "Started" or stateName == "WaitingForServer" or stateName == "InProgress" then
+			if flow.started then return true end
+			flow.started = true
+			flow.awaiting = false
+			flow.status = "teleport_started"
+			flow.reason = stateName
+			flow.current.outcome = "teleport_started"
+			flow.current.state = stateName
+			flow.graceDelay = grace
+			flow.timeoutSerial = (flow.timeoutSerial or 0) + 1
+			flow.retrySerial = (flow.retrySerial or 0) + 1
+			addHistory("teleport_started", stateName)
+			update()
+			flow.graceSerial = (flow.graceSerial or 0) + 1
+			local token = flow.graceSerial
+			after(grace, function()
+				if token ~= flow.graceSerial or flow.terminal or not flow.started then return end
+				finish("unconfirmed", "Teleport started but no new session confirmed it")
+			end)
+			return true
+		elseif stateName == "Failed" then
+			if flow.started then
+				flow.started = false
+				flow.awaiting = true
+				failRequest(flow.current, "teleport_state_failed", "OnTeleport Failed", "Failed")
+				return true
+			end
+		end
+		return false
+	end
+	function flow:reset()
+		flow.status = "idle"
+		flow.terminal = false
+		flow.reason = nil
+		flow.current = nil
+		flow.attempts = {}
+		flow.history = {}
+		flow.attemptCount = 0
+		flow.started = false
+		flow.awaiting = false
+		flow.nextDelay = nil
+		flow.limit = maxAttempts
+	end
+	flow:reset()
+	return flow
+end
+-- END AUTO REJOIN FLOW
+	local autoRejoinFlow = newAutoRejoinFlow({
+		state = state,
+		service = TeleportService,
+		player = localPlayer,
+		game = game,
+		task = task,
+		clock = os.clock,
+		config = function() return cfg end,
+		begin = function(message) Stability.beginIncident(message) end,
+		update = function(snapshot) Stability.updateIncident(snapshot) end,
+	})
+	state.autoRejoinFlow = autoRejoinFlow
 	if localPlayer.OnTeleport then
 		pcall(function()
 			connections:Add("teleportstate", localPlayer.OnTeleport:Connect(function(teleportState, placeId, spawnName)
@@ -13506,12 +16920,16 @@ end
 				if state.serverHopTeleportFlow then
 					state.serverHopTeleportFlow.onTeleportState(teleportState, placeId, spawnName)
 				end
+				if state.autoRejoinFlow then
+					state.autoRejoinFlow.onTeleportState(teleportState, placeId, spawnName)
+				end
 			end))
 		end)
 	end
 
 	connections:Add("disconnect", getService("GuiService").ErrorMessageChanged:Connect(function(kickMessage)
-		if not state.disconnect and cfg.webhook.dashboard and cfg.webhook.key ~= "" then
+		local firstDisconnect = not state.disconnect
+		if firstDisconnect and cfg.webhook.dashboard and cfg.webhook.key ~= "" then
 			local entries = {{log_level = "error", content = "Kick message: " .. kickMessage}}
 			threadCount += 1
 			threads:Add(threadCount, function()
@@ -13528,10 +16946,8 @@ end
 		stats.Disconnects = stats.Disconnects + 1
 		state.disconnect = true
 
-		if cfg.misc.autorejoin2 and not state.rbcTransfer and not state.serverHopTransfer and not state.serverHopActive then
-			task.wait(3)
-			TeleportService:TeleportCancel()
-			TeleportService:Teleport(game.PlaceId, localPlayer)
+		if firstDisconnect and state.autoRejoinFlow then
+			state.autoRejoinFlow.onDisconnect(kickMessage)
 		end
 	end))
 
@@ -13539,12 +16955,7 @@ end
 		if player ~= localPlayer then return end
 		if rbcTeleportFlow.onTeleportInitFailed(player, result, message, place, options) then return end
 		if state.serverHopTeleportFlow and state.serverHopTeleportFlow.onTeleportInitFailed(player, result, message, place, options) then return end
-		if state.serverHopActive then return end
-		if not cfg.misc.autorejoin2 then return end
-		task.wait(3)
-		if state.rbcTransfer or state.serverHopTransfer or state.serverHopActive or not cfg.misc.autorejoin2 then return end
-		TeleportService:TeleportCancel()
-		TeleportService:Teleport(game.PlaceId, localPlayer)
+		if state.autoRejoinFlow and state.autoRejoinFlow.onTeleportInitFailed(player, result, message, place, options) then return end
 	end))
 
 	-- BEGIN PARTICLE EVENTS
@@ -14680,7 +18091,7 @@ local function setJumpPaths(enable)
 end
 
 local tweenTo
-local goTo, goToField, buffs, pickBoostedField, memoryMatch, handleAmuletPopup, autoStarAmulet, autoMoonAmulet, skipDialog
+local goTo, goToField, pickBoostedField, memoryMatch, handleAmuletPopup, autoStarAmulet, autoMoonAmulet, skipDialog
 local closePopups, claimHive, autoGiftedBasic, autoMutations, autoRoyalJelly, reportStatus, useToyTimed, farmState, nextMoveTime, tokenPriority
 local patterns, pickTarget, collectObject, collectTarget, farmStep, walkPattern, farmFor, setFacing, equipAccessory, equipCollector
 local getAggroMobs, findPlanter, planterRewards, useItems, doAntChallenge, windShrine, useBlender, useDispensers, bagPercent, shouldConvert
@@ -53406,6 +56817,9 @@ do
 					if kind == "return" then error(kind, 0) end
 					if state.farmTrace then state.farmCount("Precision exception") end
 					state.targetFailure = "Precision · " .. tostring(kind)
+					if Stability and Stability.exception then
+						Stability.exception("precision", state.targetFailure)
+					end
 					return
 				end
 				if kind then state.targetStage = kind end
@@ -54238,7 +57652,12 @@ do
 			state.targetStage = nil
 			local trace = state.farmTrace
 			local started = trace and os.clock()
+			local pickScope = Stability and Stability.syncBegin("pickTarget", {
+				rbc = options.rbc == true, rbcPrep = options.rbcPrep == true,
+				precisionPrep = options.precisionPrep == true, loot = options.loot == true,
+			})
 			local targetKind, targetObject = pickTarget(options)
+			if pickScope then Stability.syncEnd(pickScope, { ok = true, kind = targetKind }) end
 			if trace then state.farmTiming(trace,"Selection",started) end
 			state.checkFarmPass()
 			if options.checkPuff then options.checkPuff() end
@@ -67835,6 +71254,7 @@ end
 				state.passOwner, state.passEpoch = coroutine.running(), state.farmEpoch
 				local trace = state.farmTrace
 				local started = trace and os.clock()
+				local pass = Stability and Stability.passBegin()
 				local n, O = pcall(function()
 					if cfg.rbc.enabled then
 						rbcAmuletCheck()
@@ -67854,6 +71274,7 @@ end
 					state.farmTiming(trace,"Full pass",started)
 					if not n then state.farmCount(O=="return" and "Pass cancelled" or "Pass exception") end
 				end
+				if pass then Stability.passFinish(pass, n, O) end
 				if state.passOwner == coroutine.running() then state.passOwner = nil end
 
 				if not n and O ~= "return" and not string.find(O, "invalid key to 'next'", 1, true) then
@@ -67867,6 +71288,7 @@ end
 end
 
 ScreenGui.Destroying:Connect(function()
+	if Stability then Stability.stop() end
 	if state.serverHop then state.serverHop:shutdown() end
 	state.serverHopTeleportFlow = nil
 		if tracked and tracked.closeWorld then tracked.closeWorld() end
@@ -68382,6 +71804,7 @@ local function validateProgressionRoute(route)
 end
 K.validateRoute = validateProgressionRoute
 K.start(ui.Notify)
+Stability.start()
 planterInfo.timers = K.timers
 
 local setupAttempts = 0
@@ -70745,7 +74168,7 @@ which bees and get all 3 targets if
 
 			do
 				local webhook = controls.webhook
-				local dashboardFolder = webhook.AddFolder("Dashboard Settings")
+				local dashboardFolder = webhook.AddFolder("Dashboard")
 				local webhook2 = cfg.webhook
 
 				dashboardFolder.AddSwitch("Enabled", function(enabled)
@@ -70783,6 +74206,79 @@ which bees and get all 3 targets if
 				end, 86)
 
 				dashboardFolder.Toggle(true, true)
+			end
+
+			do
+				local telegramFolder = webhook.AddFolder("Telegram")
+				local statusLabel = telegramFolder.AddLabel(Stability.statusText())
+				local keyLabel = telegramFolder.AddLabel(Stability.hasKey() and "API key: saved locally" or "API key: not set")
+				local pendingLabel = telegramFolder.AddLabel("Queued reports: " .. tostring(Stability.pendingCount()))
+				local stateLabel = telegramFolder.AddLabel("")
+				local function refreshTelegram()
+					if statusLabel then statusLabel.Text = Stability.statusText() end
+					if keyLabel then
+						keyLabel.Text = Stability.hasKey() and "API key: saved locally (hidden)" or "API key: not set"
+					end
+					if pendingLabel then pendingLabel.Text = "Queued reports: " .. tostring(Stability.pendingCount()) end
+					if stateLabel then
+						stateLabel.Text = "Capture: " .. (Stability.isEnabled() and "ON" or "OFF")
+							.. " · Auto-send: " .. (Stability.isAutoSend() and "ON" or "OFF")
+					end
+				end
+				Stability.setStatusListener(refreshTelegram)
+
+				telegramFolder.AddTextBox("API Key", function(value)
+					local ok, reason = Stability.setKey(value)
+					if not ok then
+						ui.Notify("Telegram", reason == "format" and "API key format is invalid. Expected kk_..." or "Could not save the API key.")
+					end
+					refreshTelegram()
+				end, Stability.savedKey(), true, {
+					Tooltip = "Personal key from MichaelSwarm → Статистика → Konturnaya Karta. It is stored outside the profile and is excluded from exported CFG files.",
+				})
+
+				local captureSwitch
+				captureSwitch = telegramFolder.AddSwitch("Capture Diagnostics", function(enabled)
+					Stability.setEnabled(enabled)
+					refreshTelegram()
+				end, nil, nil, {
+					Tooltip = "Off by default. When enabled, keeps the last five minutes of events in a ring buffer and writes periodic crash-safe snapshots under KK/diagnostics for this Roblox account and client session. Turning it off stops the collector, writer and heartbeat handlers.",
+				})
+				captureSwitch.Set(Stability.isEnabled())
+
+				local autoSendSwitch
+				autoSendSwitch = telegramFolder.AddSwitch("Auto-Send Diagnostics", function(enabled)
+					Stability.setAutoSend(enabled)
+					refreshTelegram()
+				end, nil, nil, {
+					Tooltip = "Off by default. After a disconnect, sends one JSON report with the incident and recovery history. Requires Capture Diagnostics. If the network is unavailable, it stays queued and is retried later.",
+				})
+				autoSendSwitch.Set(Stability.isAutoSend())
+
+				telegramFolder.AddButton("Check Connection", function()
+					task.spawn(function()
+						Stability.checkLink(true)
+						refreshTelegram()
+					end)
+				end)
+
+				telegramFolder.AddButton("Send Diagnostic Report Now", function()
+					task.spawn(function()
+						Stability.sendManualReport()
+						refreshTelegram()
+					end)
+				end)
+
+				telegramFolder.AddButton("Unlink API Key", function()
+					task.spawn(function()
+						Stability.unlinkClient()
+						refreshTelegram()
+					end)
+				end)
+
+				telegramFolder.AddLabel("Capture and auto-send are both OFF by default. Telegram report delivery uses the MichaelSwarm server. The Telegram bot token is never stored in Konturnaya Karta.")
+				refreshTelegram()
+				telegramFolder.Toggle(true, true)
 			end
 
 			do
