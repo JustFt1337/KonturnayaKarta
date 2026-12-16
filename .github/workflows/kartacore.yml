@@ -64,6 +64,8 @@ jobs:
           git diff --exit-code -- KartaUI/dist/KartaUI.luau
       - name: Install isolated Luau runtime for Node
         run: npm install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund luau-web@1.5.1
+      - name: Compile Phase A review build and test device sign-in
+        run: node KartaUI/account/check.mjs
       - name: Check KartaConfig and built-in profiles
         run: node KartaConfig/check.mjs
       - name: Check Atlas 1.2 R6 profile import compatibility
