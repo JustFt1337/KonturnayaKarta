@@ -12744,6 +12744,13 @@ local Stability = (function()
 			field = activePass.field,
 			epoch = activePass.epoch,
 		} or nil
+		local farmTrace = {active = false}
+		if state and state.farmTrace and type(state.farmReport) == "function" then
+			local rows = try(function() return state.farmReport() end)
+			if type(rows) == "table" then
+				farmTrace = safeCopy({active = true, rows = rows}, secrets, 0, nil)
+			end
+		end
 		local report = {
 			schema = REPORT_SCHEMA,
 			report_id = newId(),
@@ -12824,6 +12831,7 @@ local Stability = (function()
 				synchronous_scopes = perf.sync_count,
 				synchronous_total_ms = perf.sync_total_ms,
 				synchronous_max_ms = perf.sync_max_ms,
+				farm_trace = farmTrace,
 			},
 			components = stateSnapshot(),
 			configuration = configuration(),
@@ -56130,12 +56138,12 @@ do
 			state.targetStage = nil
 			local trace = state.farmTrace
 			local started = trace and os.clock()
-			local pickScope = Stability.syncBegin("pickTarget", {
+			local pickScope = Stability and Stability.syncBegin("pickTarget", {
 				rbc = options.rbc == true, rbcPrep = options.rbcPrep == true,
 				precisionPrep = options.precisionPrep == true, loot = options.loot == true,
 			})
 			local targetKind, targetObject = pickTarget(options)
-			Stability.syncEnd(pickScope, { ok = true, kind = targetKind })
+			if pickScope then Stability.syncEnd(pickScope, { ok = true, kind = targetKind }) end
 			if trace then state.farmTiming(trace,"Selection",started) end
 			state.checkFarmPass()
 			if options.checkPuff then options.checkPuff() end
@@ -69732,7 +69740,7 @@ end
 				state.passOwner, state.passEpoch = coroutine.running(), state.farmEpoch
 				local trace = state.farmTrace
 				local started = trace and os.clock()
-				local pass = Stability.passBegin()
+				local pass = Stability and Stability.passBegin()
 				local n, O = pcall(function()
 					if cfg.rbc.enabled then
 						rbcAmuletCheck()
@@ -69752,7 +69760,7 @@ end
 					state.farmTiming(trace,"Full pass",started)
 					if not n then state.farmCount(O=="return" and "Pass cancelled" or "Pass exception") end
 				end
-				Stability.passFinish(pass, n, O)
+				if pass then Stability.passFinish(pass, n, O) end
 				if state.passOwner == coroutine.running() then state.passOwner = nil end
 
 				if not n and O ~= "return" and not string.find(O, "invalid key to 'next'", 1, true) then
