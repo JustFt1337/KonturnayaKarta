@@ -17,6 +17,9 @@ function KartaUI.Account(host)
     })
     w.gui = screen
     local offset = UDim2.fromOffset
+    local backdrop = w:box(screen, 0, 0, 0, 0, nil, "Panel", 1)
+    backdrop.Size = UDim2.fromScale(1,1)
+    w:animate(backdrop, {BackgroundTransparency=.06}, "Entrance")
     local canvas = w:box(screen, 0, 0, 420, 208, nil, nil, nil, "CanvasGroup")
     canvas.AnchorPoint = Vector2.new(.5, .5)
     canvas.Position = UDim2.fromScale(.5, .5)
@@ -35,10 +38,10 @@ function KartaUI.Account(host)
     end
     local brand = center(card, "KARTA", 29, 48, "Brand")
     brand.TextSize = 38
-    local track = w:box(card, 158, 88, 104, 3, 2, "Surface")
+    local track = w:box(card, 106, 88, 208, 3, 2, "Surface")
     local light = w:box(track, 0, 0, 5, 3, 2, "Accent")
     local function progress(n)
-        w:animate(light, {Size=offset(n, 3)}, "Expressive")
+        w:animate(light, {Size=offset(n*2, 3)}, "Expressive")
     end
     progress(24)
     w:animate(canvas, {GroupTransparency=0}, "Entrance")
@@ -129,13 +132,22 @@ function KartaUI.Account(host)
         local stored = invoke(n, device.accept, token, remember and not saved)
         if not current(n) then return end
         progress(104)
-        local p = page(215)
-        center(p, tr("С возвращением, ","Welcome back, ") .. (data.display and data.display ~= "" and data.display or data.username), 108, 36, "SectionTitle")
-        local state = center(p, (stored and (saved or remember)) and tr("Подключено  ·  Загружаем настройки","Connected  ·  Loading settings") or tr("Подключено  ·  Без сохранения","Connected  ·  Memory only"), 148, 32, "Description")
+        local p = page(300)
+        local avatar = w:box(p, 182, 108, 56, 56, 28, "Active")
+        if type(data.avatar) == "string" and data.avatar:match("^rbxassetid://%d+$") then
+            local image = w:box(avatar,0,0,56,56,28,nil,nil,"ImageLabel")
+            image.Image = data.avatar
+        else
+            w:label(avatar, string.upper(string.sub(data.username,1,utf8.offset(data.username,2) and utf8.offset(data.username,2)-1 or -1)),0,0,56,56,"NumericValue","Accent","Center")
+        end
+        local term = data.license.ends and os.date("!%Y-%m-%d", data.license.ends) or "Lifetime"
+        center(p, term.."    /    "..data.profile, 211, 26, "Body", "Accent")
+        center(p, tr("С возвращением, ","Welcome back, ") .. (data.display and data.display ~= "" and data.display or data.username), 170, 36, "SectionTitle")
+        local state = center(p, (stored and (saved or remember)) and tr("Подключено  ·  Загружаем настройки","Connected  ·  Loading settings") or tr("Подключено  ·  Без сохранения","Connected  ·  Memory only"), 243, 32, "Description")
         task.delay(30, function()
             if w.dead then return end
             state.Text = tr("Загрузка затянулась  ·  Скрыть","Startup delayed  ·  Dismiss")
-            w:button(p, 40, 145, 340, 42, function() w:Destroy() end)
+            w:button(p, 40, 240, 340, 42, function() w:Destroy() end)
         end)
         task.delay(90, function() if not w.dead then w:Destroy() end end)
         greetingEnds = os.clock()+w:duration("Entrance")
@@ -258,14 +270,16 @@ function KartaUI.Account(host)
         w:button(p, 140, 452, 140, 30, abandon)
     end
     local splash = page(208)
-    center(splash, tr("Проверяем устройство","Checking this device"), 110, 30, "Description")
+    local step = center(splash, tr("Проверяем устройство","Checking this device"), 110, 30, "Description")
     center(splash, tr("Отмена","Cancel"), 150, 32, "Caption")
     w:button(splash, 140, 150, 140, 32, cancel)
     task.defer(function()
         local token,storageError = invoke(0, device.saved)
         if storageError then device.canRemember=false remember=false end
         if not current(0) then return end
-        if token then verify(0, token, true) else login(storageError or tr("Логин или почта и пароль на сайте","Username or email and password on the site")) end
+        if token then
+            step.Text = tr("Проверяем лицензию и профиль","Checking license and profile")
+            verify(0, token, true) else login(storageError or tr("Пароль вводится только на сайте","Enter your password only on the website")) end
     end)
     while not account and not cancelled and screen.Parent do task.wait() end
     if not account then
@@ -275,6 +289,7 @@ function KartaUI.Account(host)
     end
 
     local api = {UI=KartaUI}
+    if host.preview then api.previewData = account end
     function api.reveal(window)
         if w.dead then return end
         window:Minimize(true, true)
@@ -287,6 +302,7 @@ function KartaUI.Account(host)
             if not window.dead then window.root.Parent.Visible=true window:Minimize(false) end
             return
         end
+        w:animate(backdrop, {BackgroundTransparency=1}, "Exit")
         w:animate(canvas, {GroupTransparency=1}, "Exit")
         task.delay(w:duration("Exit"), function()
             w:Destroy()
@@ -318,12 +334,13 @@ function KartaUI.Account(host)
             return 98
         end)
         local labels = {}
-        for _, name in {"Account", "Badges", "License", "Profiles", "Device", "Expires", "Last contact"} do
+        for _, name in {"Account", "Role", "Badges", "License", "Profiles", "Device", "Expires", "Last contact"} do
             labels[name] = f.AddLabel("")
         end
         local function refresh()
             local lic = account.license
             labels.Account.Text = tr("Аккаунт   ·   ","Account   ·   ") .. tr("активен",account.state)
+            labels.Role.Text = tr("Роль   ·   ","Role   ·   ") .. (account.role or "—")
             labels.Badges.Text = tr("Значки   ·   ","Badges   ·   ") .. (#(account.badges or {}) > 0 and table.concat(account.badges, "   /   ") or "—")
             labels.License.Text = tr("Лицензия   ·   ","License   ·   ") .. tr("активна",lic.status) .. "   /   " .. (lic.ends and date(lic.ends) or tr("Бессрочно","Lifetime"))
             labels.Profiles.Text = string.format(tr("Профили   ·   %s/%s   /   %s","Profiles   ·   %s/%s   /   %s"), account.used, lic.slots, account.profile)
