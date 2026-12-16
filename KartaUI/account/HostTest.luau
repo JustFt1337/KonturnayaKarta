@@ -44,7 +44,7 @@ local Color3={fromHex=color,new=color}
 local TweenInfo, ColorSequence, NumberSequence, NumberSequenceKeypoint={new=pair},{new=pair},{new=pair},{new=pair}
 local http={JSONEncode=function(_,v) return v.cancel and "cancel" or "poll" end,
     JSONDecode=function(_,v) return signals[v] end}
-local player={LocaleId="en",WaitForChild=function() return {} end}
+local player={WaitForChild=function() return {} end}
 local game={GetService=function(_,name)
     if name=="UserInputService" then return {InputChanged=signal(),InputEnded=signal(),InputBegan=signal()} end
     if name=="Players" then return {LocalPlayer=player} end
@@ -61,7 +61,7 @@ end}
 local key="kkd_"..string.rep("k",43)
 signals.begin={user_code="ABCDEF2345",device_code=string.rep("x",43)}
 signals.poll={token=key}
-signals.device={username="Atlas",kkid=1,state="active",profile="Test",license={status="active",features={"stats"}}}
+signals.device={username="KonturnayaKarta",kkid=1,state="active",profile="Test",license={status="active",features={"stats"}}}
 local saved,opened,starts,cancels=nil,nil,0,0
 local host={open=function(url) opened=url end,
     vault={read=function() return saved end,save=function(v) saved=v end,clear=function() saved=nil end},
@@ -78,7 +78,6 @@ assert(UI.Account(host) and saved and starts==1 and opened:match("/pair#ABCDEF23
 onWait=function() error("valid saved session showed login") end
 assert(UI.Account(host) and starts==1)
 saved,opened=nil,nil
-host.lang="ru"
 onWait=function(dt) if not dt then click("DeviceCode") end end
 assert(UI.Account(host) and not opened and starts==2)
 saved=nil

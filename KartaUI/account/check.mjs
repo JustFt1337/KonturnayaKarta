@@ -18,6 +18,9 @@ try {
     const preview=join(directory,"preview");
     execFileSync("python3",["KartaUI/account/build.py",preview,"--preview"]);
     state.loadstring(readFileSync(preview,"utf8"),"preview",true);
+    const startupSource=readFileSync(preview,"utf8");
+    assert.doesNotMatch(startupSource,/LocaleId|Atlas|[А-Яа-яЁё]/);
+    assert.match(startupSource,/username="KonturnayaKarta"/);
     const harness=readFileSync("KartaUI/account/HostTest.luau","utf8");
     const ui=readFileSync(preview,"utf8").split("-- Studio-only")[0];
     const startup=state.loadstring(harness.replace("-- INSERT UI",()=>ui),"startup",true);
@@ -40,7 +43,7 @@ local data = {
     begin = {user_code="ABCDEF3425", device_code=secret},
     wait = {pending=true},
     approve = {token=token},
-    account = {username="tester", kkid=1, state="active",profile="Atlas",license={status="active",features={"stats"}}},
+    account = {username="KonturnayaKarta", kkid=1, state="active",profile="KonturnayaKarta",license={status="active",features={"stats"}}},
     logout = {},
 }
 local http = {
@@ -88,11 +91,11 @@ local issued=assert(d.poll(challenge.device_code))
 assert(d.check(issued).kkid==1 and vault==nil)
 assert(d.accept(issued,false) and vault==nil)
 assert(d.accept(issued,true) and Device(host,http).saved()==token)
-assert(d.check().username=="tester")
+assert(d.check().username=="KonturnayaKarta")
 assert(d.logout() and calls==6 and not vault)
 assert(d.accept(issued,true))
 local restarted=Device(host,http)
-assert(restarted.check(restarted.saved()).profile=="Atlas" and pairs==2)
+assert(restarted.check(restarted.saved()).profile=="KonturnayaKarta" and pairs==2)
 host.request=function() return {StatusCode=403} end
 local inactive,_,revoked=restarted.check(restarted.saved())
 assert(not inactive and not revoked and restarted.saved()==token)

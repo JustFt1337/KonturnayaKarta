@@ -1,7 +1,6 @@
 -- The browser receives a comparison code only. No account password, cookies or
 -- exchange secrets cross this adapter. Host exceptions never reach the logger.
-return function(host, http, tr)
-    tr = tr or function(_, en) return en end
+return function(host, http)
     local self = {}
     local bearer
     local site = "https://kk.michaelswarm.site"
@@ -23,35 +22,35 @@ return function(host, http, tr)
         local url = self.link(route, code)
         if host.open and not copyOnly then
             local ok, opened = pcall(host.open, url)
-            if ok and opened ~= false then return tr("Открыто в браузере","Opened in browser") end
+            if ok and opened ~= false then return "Opened in browser" end
         end
         if host.copy then
             local ok, copied = pcall(host.copy, url)
-            if ok and copied ~= false then return tr("Ссылка скопирована","Copied") end
+            if ok and copied ~= false then return "Copied" end
         end
-        return tr("Выделите ссылку для копирования","Select link to copy")
+        return "Select link to copy", true
     end
     local function post(path, data, token)
-        if not host.request then return nil, tr("HTTPS недоступен","HTTPS unavailable in this host") end
+        if not host.request then return nil, "HTTPS unavailable in this host" end
         local headers = {["Content-Type"]="application/json"}
         if token then headers.Authorization = "Bearer " .. token end
         local ok, response = pcall(host.request, {
             Url=site .. "/kk/v1/" .. path, Method="POST", Headers=headers,
             Body=data and http:JSONEncode(data) or "{}", Redirect=false,
         })
-        if not ok or type(response) ~= "table" then return nil, tr("Нет связи. Повторите попытку","Offline · try again") end
+        if not ok or type(response) ~= "table" then return nil, "Offline · try again" end
         local status = tonumber(response.StatusCode) or 0
-        if status == 429 then return nil, tr("Слишком часто. Повторите позже","Too many attempts · try later") end
-        if status == 410 then return nil, tr("Код истёк или запрос отменён","Code expired or cancelled") end
-        if status == 401 then return nil, tr("Сессия истекла или отозвана","Session expired or revoked"), true end
-        if status == 403 then return nil, tr("Проверьте лицензию и профиль","Check your license and profile") end
+        if status == 429 then return nil, "Too many attempts · try later" end
+        if status == 410 then return nil, "Code expired or cancelled" end
+        if status == 401 then return nil, "Session expired or revoked", true end
+        if status == 403 then return nil, "Check your license and profile" end
         if status == 204 then return {} end
         if status < 200 or status > 299 or type(response.Body) ~= "string" or #response.Body > 32768 then
-            return nil, tr("Сервис недоступен. Повторите позже","Server unavailable · retry")
+            return nil, "Server unavailable · retry"
         end
         local parsed, result = pcall(http.JSONDecode, http, response.Body)
         if parsed and type(result) == "table" then return result end
-        return nil, tr("Ошибка ответа сервера","Invalid response · retry")
+        return nil, "Invalid response · retry"
     end
     local vault = host.vault
     self.canRemember = type(vault)=="table" and type(vault.read)=="function"
@@ -65,7 +64,7 @@ return function(host, http, tr)
             local ok, value = pcall(vault.read, site)
             if not ok then
                 self.canRemember, self.rememberDefault = false, false
-                return nil, tr("Хранилище недоступно","Secure storage unavailable")
+                return nil, "Secure storage unavailable"
             end
             if type(value)=="string" and value:sub(1,#site+1)==site.."|" then
                 local token=value:sub(#site+2)
@@ -79,7 +78,7 @@ return function(host, http, tr)
         local result, reason = post("pair")
         if not result then return nil, reason end
         if type(result.device_code)=="string" and #result.device_code==43 and codeOK(result.user_code) then return result end
-        return nil, tr("Неверный код","Invalid code · retry")
+        return nil, "Invalid code · retry"
     end
     function self.cancel(secret)
         return post("pair/poll", {device_code=secret,cancel=true})
@@ -89,7 +88,7 @@ return function(host, http, tr)
         if not result then return nil, reason end
         if result.pending == true then return false end
         if valid(result.token) then return result.token end
-        return nil, tr("Запрос отклонён","Connection refused")
+        return nil, "Connection refused"
     end
     function self.check(token)
         local data, reason, denied = post("device", nil, token or bearer)
@@ -97,7 +96,7 @@ return function(host, http, tr)
         if type(data.username)~="string" or type(data.license)~="table" or not data.kkid
             or data.state~="active" or data.license.status~="active" or type(data.profile)~="string"
             or type(data.license.features)~="table" then
-            return nil, tr("Проверьте доступ в кабинете","Check access in your account")
+            return nil, "Check access in your account"
         end
         return data
     end
