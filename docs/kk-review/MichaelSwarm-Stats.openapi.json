@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MichaelSwarm Statistics",
-    "version": "1.0.0-rc.2",
+    "version": "1.0.0-rc.3",
     "description": "Design.md governs cross-field checks. UTC seconds, UTF-8, max 524288 bytes, no compression."
   },
   "paths": {
@@ -837,9 +837,7 @@
             "enum": [
               "stacks",
               "percent",
-              "flag",
-              "pollen",
-              "seconds"
+              "multiplier_x100"
             ]
           },
           "value": {
@@ -852,7 +850,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Clock/Blessing/Mondo stacks. Bloat/Tide multiplier in hundredths, 0 inactive, null unknown. Nectar integer percent."
           },
           "at_s": {
             "type": "integer",
@@ -872,7 +871,9 @@
               "properties": {
                 "key": {
                   "enum": [
-                    "clock"
+                    "clock",
+                    "blessing",
+                    "mondo"
                   ]
                 }
               }
@@ -912,10 +913,8 @@
               "properties": {
                 "key": {
                   "enum": [
-                    "blessing",
                     "bloat",
-                    "tideblessing",
-                    "mondo"
+                    "tideblessing"
                   ]
                 }
               }
@@ -923,7 +922,111 @@
             "then": {
               "properties": {
                 "unit": {
-                  "const": "seconds"
+                  "const": "multiplier_x100"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "key": {
+                  "const": "clock"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "value": {
+                  "maximum": 10
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "key": {
+                  "const": "blessing"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "value": {
+                  "maximum": 100
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "key": {
+                  "const": "mondo"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "value": {
+                  "maximum": 10
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "key": {
+                  "const": "bloat"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "value": {
+                  "maximum": 600,
+                  "anyOf": [
+                    {
+                      "const": 0
+                    },
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": 100
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "key": {
+                  "const": "tideblessing"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "value": {
+                  "maximum": 120,
+                  "anyOf": [
+                    {
+                      "const": 0
+                    },
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": 101
+                    }
+                  ]
                 }
               }
             }
@@ -1401,7 +1504,8 @@
                           "honeymark",
                           "festivemark",
                           "precision",
-                          "precisemark"
+                          "precisemark",
+                          "reindeerfetch"
                         ]
                       }
                     }
@@ -1424,8 +1528,7 @@
                           "popstar",
                           "scorchingstar",
                           "gummystar",
-                          "guiding",
-                          "reindeerfetch"
+                          "guiding"
                         ]
                       }
                     }
@@ -1604,7 +1707,7 @@
             "maximum": 2147483647
           },
           "registry_rev": {
-            "const": 1
+            "const": 2
           },
           "session_start": {
             "type": "integer",
@@ -2031,7 +2134,7 @@
         "additionalProperties": false,
         "properties": {
           "rev": {
-            "const": 1
+            "const": 2
           },
           "metrics": {
             "type": "array",
