@@ -17,7 +17,7 @@ if (!source.includes('pcall(Stability.exception, "thread:"')) {
 const prelude = String.raw`
 local key = "kk_" .. string.rep("Q", 43)
 local webhook = "webhook-secret-1234567890"
-local files, dirs, writeCount, writeFailure = {}, {}, 0, nil
+local files, dirs, writeCount, writeFailure, readFailure = {}, {}, 0, nil, nil
 local function isfile(path) return files[path] ~= nil end
 local function isfolder(path) return dirs[path] == true end
 local function makefolder(path) dirs[path] = true end
@@ -36,6 +36,9 @@ local function listfiles(dir)
 	return result
 end
 local function readfile(path)
+	if readFailure and path:find(readFailure, 1, true) then
+		error("simulated read failure: " .. path)
+	end
 	local value = files[path]
 	if value == nil then error("missing file: " .. tostring(path)) end
 	return value
@@ -263,10 +266,12 @@ local currentFieldName = "Dandelion Field"
 
 local httpCalls = {}
 local httpHang = false
+local httpStatus = 202
+local httpBody = "{}"
 local function http_request(options)
 	httpCalls[#httpCalls + 1] = options
 	if httpHang then task.wait(999) end
-	return {StatusCode = 202, Body = "{}"}
+	return {StatusCode = httpStatus, Body = httpBody}
 end
 
 local function readJsonFile(path)
@@ -318,6 +323,28 @@ local paths = Stability._test.paths()
 assert(paths.account_root:find("/accounts/4242", 1, true), "account scope missing")
 assert(paths.account_root:find("KK/diagnostics", 1, true), "diagnostics root missing")
 
+-- safeCopy preserves only numeric diagnostic counters, not secret-looking keys.
+tracked.tokens = {a = 1, b = 2}
+tracked.tokenlink = {a = 1}
+tracked.dupedtokens = {a = 1, b = 2, c = 3}
+local safe = Stability._test.sanitize({
+	tokens = 12, tokenlink = 3, dupedtokens = 4,
+	token = "secret-value", secretToken = "secret-value-2",
+	nested = {tokens = 5, token = "secret-value-3"},
+})
+assert(safe.tokens == 12 and safe.tokenlink == 3 and safe.dupedtokens == 4)
+assert(safe.token == "[REDACTED]" and safe.secretToken == "[REDACTED]")
+assert(safe.nested.tokens == 5 and safe.nested.token == "[REDACTED]")
+local safeStrings = Stability._test.sanitize({
+	tokens = "7", tokenlink = ">=3", dupedtokens = "not-a-counter",
+})
+assert(safeStrings.tokens == "7" and safeStrings.tokenlink == ">=3")
+assert(safeStrings.dupedtokens == "[REDACTED]")
+Stability._test.addEvent("counter_event", {
+	tokens = 12, tokenlink = 3, dupedtokens = 4,
+	token = "hidden-token", accessToken = "hidden-access-token",
+}, "info")
+
 -- Manual movement with Farming disabled must still be collected.
 cfg.autofarm.enabled = false
 state.stop = false
@@ -341,6 +368,14 @@ assert(report.movement.current.character.alive == true)
 assert(report.movement.current.humanoid_state == "Running")
 assert(report.background.current.flags.autofarm_enabled == false)
 assert(report.background.current.flags.autofarm_thread == false)
+assert(report.components.tracked_tables.tokens == 2)
+assert(report.components.tracked_tables.tokenlink == 1)
+assert(report.components.tracked_tables.dupedtokens == 3)
+local counterEvent = findTimeline(report, "counter_event")
+assert(counterEvent.data.tokens == 12 and counterEvent.data.tokenlink == 3)
+assert(counterEvent.data.dupedtokens == 4)
+assert(counterEvent.data.token == "[REDACTED]")
+assert(counterEvent.data.accessToken == "[REDACTED]")
 assert(report.diagnostics.overhead.collect.count >= 2)
 assert(report.diagnostics.collection.movement_samples >= 2)
 assert(report.diagnostics.ring.window_s == 300)
@@ -511,6 +546,94 @@ assert(#httpCalls == hungCalls, "snapshot writer performed HTTP")
 print("Phase 2 hung HTTP isolation OK")
 `);
 
+await runScenario("DiagnosticsPhase2BusyCancel", String.raw`
+K.account.diagnosticsEnabled = true
+K.account.telegramApiKey = key
+K.account.kkAutoSend = false
+Stability.start()
+local paths = Stability._test.paths()
+local report = Stability._test.buildReport("manual", nil)
+report.delivery.manual = true
+report.delivery.queued = true
+files[paths.outbox_dir .. "/" .. Stability._test.sessionId() .. "." .. report.report_id .. ".json"]
+	= HttpService:JSONEncode(report)
+httpHang = true
+local hung = task.spawn(function() Stability.processOutbox() end)
+local busy = Stability._test.workerState()
+assert(busy.outbox_busy and busy.outbox_busy_generation == busy.generation)
+local httpBefore = #httpCalls
+Stability.setEnabled(false)
+assert(not Stability._test.workerState().outbox_busy, "stopCaptureWorkers left outboxBusy set")
+Stability.setEnabled(true)
+httpHang = false
+local callsAfterEnable = #httpCalls
+Stability.processOutbox()
+assert(#httpCalls == callsAfterEnable + 1,
+	"stale outboxBusy blocked the sender after diagnostics was re-enabled")
+assert(#Stability._test.outboxFiles() == 0, "queued report was not sent after re-enable")
+print("Phase 2 outboxBusy cancellation recovery OK")
+`);
+
+await runScenario("DiagnosticsPhase2PermanentReject", String.raw`
+K.account.diagnosticsEnabled = true
+K.account.telegramApiKey = key
+K.account.kkAutoSend = false
+Stability.start()
+local paths = Stability._test.paths()
+httpStatus = 400
+httpBody = '{"ok":false,"error":"invalid_report"}'
+assert(Stability.sendManualReport())
+local rejected = listfiles(paths.rejected_dir)
+assert(#rejected == 1, "permanent HTTP error did not create a local rejected report")
+assert(#Stability._test.outboxFiles() == 0, "permanently rejected report stayed in outbox")
+local rejectedReport = HttpService:JSONDecode(readfile(rejected[1]))
+assert(rejectedReport.rejection.http_status == 400)
+assert(rejectedReport.rejection.reason == "invalid_report")
+assert(rejectedReport.delivery.permanent_error.reason == "invalid_report")
+
+-- A failed rejected write keeps the evidence in outbox with a durable marker.
+writeFailure = "/rejected/"
+assert(Stability.sendManualReport())
+assert(#Stability._test.outboxFiles() == 1)
+assert(#listfiles(paths.rejected_dir) == 1)
+local outboxName = Stability._test.outboxFiles()[1]
+local marked = HttpService:JSONDecode(readfile(paths.outbox_dir .. "/" .. outboxName))
+assert(marked.delivery.permanent_error.reason == "invalid_report")
+local httpBefore = #httpCalls
+writeFailure = nil
+Stability.setKey(key)
+Stability.processOutbox()
+assert(#httpCalls == httpBefore, "a permanently rejected report was uploaded again")
+assert(#Stability._test.outboxFiles() == 0)
+assert(#listfiles(paths.rejected_dir) == 2)
+print("Phase 2 permanent rejection retention OK")
+`);
+
+await runScenario("DiagnosticsPhase2KeyRotation", String.raw`
+K.account.diagnosticsEnabled = true
+K.account.telegramApiKey = key
+K.account.kkAutoSend = false
+Stability.start()
+local paths = Stability._test.paths()
+httpStatus = 401
+httpBody = '{"ok":false,"error":"unauthorized"}'
+assert(Stability.sendManualReport())
+assert(#Stability._test.outboxFiles() == 1, "401 deleted the queued report")
+local outboxName = Stability._test.outboxFiles()[1]
+local queued = HttpService:JSONDecode(readfile(paths.outbox_dir .. "/" .. outboxName))
+assert(queued.report_id ~= nil)
+httpStatus = 200
+httpBody = '{"ok":true}'
+local newKey = "kk_" .. string.rep("Z", 43)
+Stability.setKey(newKey)
+local httpBefore = #httpCalls
+Stability.processOutbox()
+assert(#httpCalls == httpBefore + 1, "report was not retried with the new API key")
+assert(httpCalls[#httpCalls].Headers.Authorization == "Bearer " .. newKey)
+assert(#Stability._test.outboxFiles() == 0, "report was not removed after successful retry")
+print("Phase 2 key rotation retry OK")
+`);
+
 await runScenario("DiagnosticsPhase2FileFailures", String.raw`
 K.account.diagnosticsEnabled = true
 Stability.start()
@@ -535,10 +658,29 @@ assert(first.delivery.queued == false)
 assert(first.delivery.last_error == "outbox_write_failed")
 assert(#Stability._test.pendingFiles() > 0, "pending report lost after failed outbox write")
 assert(#Stability._test.outboxFiles() == 0, "outbox write should have failed")
+Stability._test.retryIncidents()
+Stability._test.retryIncidents()
+assert(#Stability._test.pendingFiles() > 0, "pending report lost after repeated outbox failures")
 writeFailure = nil
 Stability._test.retryIncidents()
 assert(#Stability._test.pendingFiles() == 0, "pending report was not moved after retry")
 assert(#Stability._test.outboxFiles() == 1, "failed outbox report was not queued")
+
+-- A transient read failure must not delete an outbox report.
+K.account.telegramApiKey = key
+K.account.kkAutoSend = true
+local paths = Stability._test.paths()
+local queuedName = Stability._test.outboxFiles()[1]
+local queuedPath = paths.outbox_dir .. "/" .. queuedName
+local httpBefore = #httpCalls
+readFailure = "/outbox/"
+Stability.processOutbox()
+assert(files[queuedPath] ~= nil, "unreadable outbox report was deleted")
+assert(#httpCalls == httpBefore, "unreadable report was uploaded")
+readFailure = nil
+Stability.processOutbox()
+assert(files[queuedPath] == nil, "report was not sent after read recovered")
+assert(#httpCalls == httpBefore + 1)
 print("Phase 2 file failure recovery OK")
 `);
 
@@ -696,4 +838,155 @@ for _, name in ipairs(Stability._test.outboxFiles()) do
 	assert(not (report.session and report.session.user_id == "9999"), "another account's report was adopted")
 end
 print("Phase 2 recovery and client isolation OK")
+`);
+
+await runScenario("DiagnosticsPhase2Lease", String.raw`
+local now = os.time()
+local accountBase = "KK/diagnostics/accounts/4242"
+local disabledId = string.rep("5", 32)
+local activeId = string.rep("6", 32)
+local function metaFor(client, running, capture, savedOffset)
+	return {
+		version = 2, user_id = "4242", client_id = client,
+		build = "2.0.0-diag.phase2", base_revision = "4cbab85",
+		started_at_utc = "2026-01-01T00:00:00Z", started_epoch = now - 120,
+		saved_at_utc = "2026-01-01T00:01:00Z", saved_epoch = now - savedOffset,
+		running = running, capture = capture, place_id = "3719762683", job_id = "old",
+	}
+end
+local disabledReport = Stability._test.buildReport("manual", nil)
+disabledReport.delivery.manual = true
+disabledReport.delivery.queued = true
+local activeReport = Stability._test.buildReport("manual", nil)
+activeReport.delivery.manual = true
+activeReport.delivery.queued = true
+files[accountBase .. "/clients/" .. disabledId .. ".json"] = HttpService:JSONEncode(metaFor(disabledId, false, false, 10))
+local disabledOutbox = accountBase .. "/outbox/" .. disabledId .. "." .. disabledReport.report_id .. ".json"
+files[disabledOutbox] = HttpService:JSONEncode(disabledReport)
+files[accountBase .. "/clients/" .. activeId .. ".json"] = HttpService:JSONEncode(metaFor(activeId, true, true, 5))
+local activeOutbox = accountBase .. "/outbox/" .. activeId .. "." .. activeReport.report_id .. ".json"
+files[activeOutbox] = HttpService:JSONEncode(activeReport)
+
+K.account.diagnosticsEnabled = true
+K.account.kkAutoSend = false
+Stability.start()
+local paths = Stability._test.paths()
+local outs = Stability._test.outboxFiles()
+assert(#outs == 1, "clean disabled-session report was not adopted")
+local adopted = readJsonFile(paths.outbox_dir .. "/" .. outs[1])
+assert(adopted.report_id == disabledReport.report_id)
+assert(files[disabledOutbox] == nil, "disabled client outbox source was not retired")
+assert(files[accountBase .. "/clients/" .. disabledId .. ".json"] == nil,
+	"disabled client metadata was not retired")
+assert(files[activeOutbox] ~= nil, "active parallel client outbox was touched")
+assert(files[accountBase .. "/clients/" .. activeId .. ".json"] ~= nil)
+
+local activeMetaPath = accountBase .. "/clients/" .. activeId .. ".json"
+local activeMeta = readJsonFile(activeMetaPath)
+activeMeta.saved_epoch += 100
+files[activeMetaPath] = HttpService:JSONEncode(activeMeta)
+runDelayed()
+assert(files[activeOutbox] ~= nil, "active parallel client outbox was adopted after probe")
+assert(files[activeMetaPath] ~= nil, "active parallel client lease was removed")
+
+local currentMeta = readJsonFile(paths.meta_path)
+assert(currentMeta.running == true and currentMeta.capture == true)
+Stability.setEnabled(false)
+currentMeta = readJsonFile(paths.meta_path)
+assert(currentMeta.running == false and currentMeta.capture == false,
+	"disable did not close the diagnostic lease")
+assert(not Stability._test.workerState().attached)
+Stability.setEnabled(true)
+currentMeta = readJsonFile(paths.meta_path)
+assert(currentMeta.running == true and currentMeta.capture == true,
+	"re-enable did not reopen the diagnostic lease")
+assert(Stability._test.workerState().attached)
+print("Phase 2 lease, disabled recovery and parallel-client isolation OK")
+`);
+
+await runScenario("DiagnosticsPhase2Trim", String.raw`
+local limit = 12000
+local big = string.rep("x", 200)
+local timeline = {
+	{seq = 1, kind = "incident", level = "error", critical = true,
+		data = {marker = "critical-early"}},
+}
+for i = 2, 100 do
+	timeline[#timeline + 1] = {
+		seq = i, kind = "noise", level = "info", data = {text = big},
+	}
+end
+timeline[#timeline + 1] = {
+	seq = 200, kind = "exception", level = "error", critical = true,
+	data = {marker = "critical-late"},
+}
+local report = {
+	schema = "kk.diagnostics.report/1", report_id = string.rep("t", 32),
+	summary = {}, timeline = timeline,
+	movement = {history = {}}, background = {history = {}, settings_history = {}},
+	components = {big = string.rep("y", 5000)},
+}
+assert(#HttpService:JSONEncode(report) > limit)
+local raw = Stability._test.trimForDisk(report, limit)
+assert(#raw <= limit, "trimmed report is still over the limit")
+local trimmed = HttpService:JSONDecode(raw)
+local early, late = false, false
+for _, event in ipairs(trimmed.timeline) do
+	if event.kind == "incident" and event.data.marker == "critical-early" then early = true end
+	if event.kind == "exception" and event.data.marker == "critical-late" then late = true end
+end
+assert(early and late, "critical event was dropped by trimForDisk")
+assert(#trimmed.timeline < 100)
+
+-- Even an oversized critical event keeps its envelope when its data must be compacted.
+local oversized = {
+	schema = "kk.diagnostics.report/1", report_id = string.rep("u", 32),
+	summary = {}, timeline = {
+		{seq = 1, kind = "exception", level = "error", critical = true,
+			data = {text = string.rep("z", 30000)}},
+	},
+}
+local compactedRaw = Stability._test.trimForDisk(oversized, 5000)
+assert(#compactedRaw <= 5000)
+local compacted = HttpService:JSONDecode(compactedRaw)
+assert(#compacted.timeline == 1 and compacted.timeline[1].kind == "exception")
+assert(compacted.timeline[1].data.trimmed == true)
+print("Phase 2 report trimming preserves critical events OK")
+`);
+
+await runScenario("DiagnosticsPhase2Load", String.raw`
+K.account.diagnosticsEnabled = true
+K.account.kkAutoSend = false
+Stability.start()
+for _ = 1, 10 do Stability._test.collectOnce() end
+
+local collectStart = os.clock()
+for _ = 1, 1200 do Stability._test.collectOnce() end
+local collectSeconds = os.clock() - collectStart
+
+local buildStart = os.clock()
+local report = Stability._test.buildReport("manual", nil)
+local buildSeconds = os.clock() - buildStart
+local encodeStart = os.clock()
+local encoded = HttpService:JSONEncode(report)
+local encodeSeconds = os.clock() - encodeStart
+local flushStart = os.clock()
+assert(Stability._test.flushNow())
+local flushSeconds = os.clock() - flushStart
+
+for i = 1, 2400 do Stability._test.addEvent("load", {n = i}, "info") end
+local heavyBuildStart = os.clock()
+local heavy = Stability._test.buildReport("manual", nil)
+local heavyBuildSeconds = os.clock() - heavyBuildStart
+local heavyEncodeStart = os.clock()
+local heavyEncoded = HttpService:JSONEncode(heavy)
+local heavyEncodeSeconds = os.clock() - heavyEncodeStart
+
+assert(report.diagnostics.overhead.collect.count >= 1210)
+assert(#encoded > 0 and #heavyEncoded > #encoded)
+print(string.format(
+	"LOAD 1200_collect_ms=%.2f per_collect_ms=%.3f build_ms=%.2f encode_ms=%.2f flush_ms=%.2f report_bytes=%d heavy_build_ms=%.2f heavy_encode_ms=%.2f heavy_report_bytes=%d",
+	collectSeconds * 1000, collectSeconds * 1000 / 1200,
+	buildSeconds * 1000, encodeSeconds * 1000, flushSeconds * 1000, #encoded,
+	heavyBuildSeconds * 1000, heavyEncodeSeconds * 1000, #heavyEncoded))
 `);

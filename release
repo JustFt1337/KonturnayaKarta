@@ -12308,6 +12308,7 @@ Stability = (function()
 	local ringDir = accountRoot .. "/ring"
 	local pendingDir = accountRoot .. "/pending"
 	local outboxDir = accountRoot .. "/outbox"
+	local rejectedDir = accountRoot .. "/rejected"
 	local metaPath = clientsDir .. "/" .. sessionId .. ".json"
 	local sessionStartClock = clock()
 	local sessionStartEpoch = os.time()
@@ -12392,6 +12393,15 @@ Stability = (function()
 		end
 		return value
 	end
+	local safeDiagnosticCounters = {tokens = true, tokenlink = true, dupedtokens = true}
+	local function isSafeDiagnosticCounter(key, value)
+		if type(key) ~= "string" or not safeDiagnosticCounters[string.lower(key)] then return false end
+		if type(value) == "number" then return true end
+		if type(value) == "string" then
+			return value:match("^%d+$") ~= nil or value:match("^>=%d+$") ~= nil
+		end
+		return false
+	end
 	local function safeCopy(value, secrets, depth, keyName, limit)
 		local countLimit = limit or 100
 		if type(value) == "string" then
@@ -12415,12 +12425,13 @@ Stability = (function()
 		local result = {}
 		local count = 0
 		for key, item in pairs(value) do
+			local safeCounter = type(key) == "string" and isSafeDiagnosticCounter(key, item)
 			if type(key) == "string" then
 				local lower = string.lower(key)
-				if lower == "api_key" or lower == "apikey" or string.find(lower, "password", 1, true)
+				if not safeCounter and (lower == "api_key" or lower == "apikey" or string.find(lower, "password", 1, true)
 					or string.find(lower, "secret", 1, true) or string.find(lower, "token", 1, true)
 					or string.find(lower, "authorization", 1, true) or string.find(lower, "cookie", 1, true)
-					or string.find(lower, "webhook", 1, true) then
+					or string.find(lower, "webhook", 1, true)) then
 					result[key] = "[REDACTED]"
 					count += 1
 					if count >= countLimit then result._truncated = true break end
@@ -12508,6 +12519,7 @@ Stability = (function()
 	local outboxFailures = 0
 	local lastOutboxNotice = nil
 	local outboxBusy = false
+	local outboxBusyGeneration = 0
 	local ringSlot = 0
 	local function countEvents()
 		return ringCount
@@ -13719,21 +13731,53 @@ Stability = (function()
 		report.hypotheses = buildHypotheses(report)
 		return report
 	end
-	local function trimForDisk(report)
+	local function trimForDisk(report, limit)
+		local maxChars = tonumber(limit) or MAX_REPORT_CHARS
 		local raw = encode(report)
-		if #raw <= MAX_REPORT_CHARS then return raw end
+		if #raw <= maxChars then return raw end
 		report.summary = report.summary or {}
 		report.summary.timeline_truncated = true
-		while #raw > MAX_REPORT_CHARS and type(report.timeline) == "table" and #report.timeline > 40 do
-			local keep = math.max(40, math.floor(#report.timeline / 2))
-			local trimmed = {}
-			for i = #report.timeline - keep + 1, #report.timeline do
-				trimmed[#trimmed + 1] = report.timeline[i]
+		local function isCritical(event)
+			return type(event) == "table" and (
+				event.critical == true or event.level == "error" or event.level == "warn"
+				or criticalKinds[event.kind] == true
+			)
+		end
+		local function rebuildTimeline(normalKeep)
+			local critical, normal = {}, {}
+			for _, event in ipairs(type(report.timeline) == "table" and report.timeline or {}) do
+				if isCritical(event) then
+					critical[#critical + 1] = event
+				else
+					normal[#normal + 1] = event
+				end
 			end
-			report.timeline = trimmed
+			local result = {}
+			local keep = math.max(0, math.min(#normal, math.floor(normalKeep)))
+			local first = #normal - keep + 1
+			for i = math.max(1, first), #normal do result[#result + 1] = normal[i] end
+			for _, event in ipairs(critical) do result[#result + 1] = event end
+			table.sort(result, function(a, b)
+				return (tonumber(a.seq) or 0) < (tonumber(b.seq) or 0)
+			end)
+			report.timeline = result
+			report.summary.critical_events_preserved = #critical
+			report.summary.noncritical_events_retained = keep
+			return keep, #critical
+		end
+		local normalKeep = 0
+		if type(report.timeline) == "table" then
+			for _, event in ipairs(report.timeline) do
+				if not isCritical(event) then normalKeep += 1 end
+			end
+		end
+		while #raw > maxChars and normalKeep > 40 do
+			normalKeep = math.max(40, math.floor(normalKeep / 2))
+			local kept = rebuildTimeline(normalKeep)
+			normalKeep = kept
 			raw = encode(report)
 		end
-		while #raw > MAX_REPORT_CHARS and type(report.movement) == "table"
+		while #raw > maxChars and type(report.movement) == "table"
 			and type(report.movement.history) == "table" and #report.movement.history > 40 do
 			local history = report.movement.history
 			local keep = math.max(40, math.floor(#history / 2))
@@ -13743,7 +13787,7 @@ Stability = (function()
 			report.summary.movement_history_truncated = true
 			raw = encode(report)
 		end
-		while #raw > MAX_REPORT_CHARS and type(report.background) == "table"
+		while #raw > maxChars and type(report.background) == "table"
 			and type(report.background.history) == "table" and #report.background.history > 20 do
 			local history = report.background.history
 			local keep = math.max(20, math.floor(#history / 2))
@@ -13753,7 +13797,7 @@ Stability = (function()
 			report.summary.background_history_truncated = true
 			raw = encode(report)
 		end
-		while #raw > MAX_REPORT_CHARS and type(report.background) == "table"
+		while #raw > maxChars and type(report.background) == "table"
 			and type(report.background.settings_history) == "table" and #report.background.settings_history > 20 do
 			local history = report.background.settings_history
 			local keep = math.max(20, math.floor(#history / 2))
@@ -13763,8 +13807,8 @@ Stability = (function()
 			report.summary.settings_history_truncated = true
 			raw = encode(report)
 		end
-		if #raw > MAX_REPORT_CHARS then
-			report.timeline = {}
+		if #raw > maxChars then
+			rebuildTimeline(0)
 			report.components = nil
 			report.movement = report.movement and {
 				current = report.movement.current,
@@ -13776,6 +13820,27 @@ Stability = (function()
 				report.background.settings_history = {}
 			end
 			raw = encode(report)
+		end
+		if #raw > maxChars then
+			report.summary.critical_event_data_compacted = true
+			local kept = 80
+			while #raw > maxChars and kept >= 0 do
+				local remaining = 0
+				for i = #(report.timeline or {}), 1, -1 do
+					local event = report.timeline[i]
+					if isCritical(event) then
+						remaining += 1
+						if remaining > kept then
+							event.data = {trimmed = true}
+						end
+					end
+				end
+				if kept == 80 then kept = 20
+				elseif kept == 20 then kept = 0
+				else kept = -1 end
+				raw = encode(report)
+				if kept < 0 then break end
+			end
 		end
 		return raw
 	end
@@ -13810,6 +13875,9 @@ Stability = (function()
 	end
 	local function outboxPathFor(client, id)
 		return outboxDir .. "/" .. client .. "." .. id .. ".json"
+	end
+	local function rejectedPathFor(client, id)
+		return rejectedDir .. "/" .. client .. "." .. id .. ".json"
 	end
 	local function pendingPath(id, revision)
 		return pendingPathFor(sessionId, id, revision)
@@ -14319,6 +14387,50 @@ Stability = (function()
 		if ui and ui.Notify then ui.Notify("Telegram", "Could not reach the server. The key was kept; try again or revoke it in Telegram.") end
 		return false
 	end
+	local function permanentFailure(result, status)
+		local reason = "http_" .. tostring(status)
+		if type(result) == "table" and type(result.json) == "table" then
+			local value = result.json.error or result.json.message or result.json.code
+			if type(value) == "string" and value ~= "" then reason = redact(value) end
+		end
+		return {
+			http_status = status,
+			reason = reason,
+			at_utc = iso(wallNow()),
+		}
+	end
+	local function prepareRejectedReport(report, failure)
+		report.delivery = report.delivery or {}
+		report.delivery.permanent_error = failure
+		report.delivery.queued = false
+		report.rejection = {
+			http_status = failure.http_status,
+			reason = failure.reason,
+			at_utc = failure.at_utc,
+			local_only = true,
+		}
+	end
+	local function quarantineReport(reportPath, report, failure)
+		if type(report) ~= "table" or type(report.report_id) ~= "string"
+			or type(failure) ~= "table" then return false end
+		prepareRejectedReport(report, failure)
+		local rejectedPath = rejectedPathFor(sessionId, report.report_id)
+		if ensureDir(rejectedDir) and writeFile(rejectedPath, trimForDisk(report)) then
+			remove(reportPath)
+			removePending(report.report_id)
+			addEvent("delivery", {
+				report_id = report.report_id, status = "rejected_local",
+				http = failure.http_status, reason = failure.reason,
+			}, "warn", true)
+			updateDeliveryNotice()
+			return true
+		end
+		-- Persist the permanent marker in outbox so the next pass can retry the
+		-- local move without sending the same invalid report again.
+		writeFile(reportPath, trimForDisk(report))
+		updateDeliveryNotice()
+		return false
+	end
 	function M.uploadReport(reportPath, report, manual)
 		local key = getKey()
 		if not validKey(key) then return false, "no_key" end
@@ -14344,12 +14456,23 @@ Stability = (function()
 			updateDeliveryNotice()
 			return false, "authorization"
 		elseif result.status == 400 or result.status == 409 or result.status == 413 or result.status == 415 then
-			-- A permanent validation/identity conflict must not be retried forever.
-			remove(reportPath)
-			addEvent("delivery", { report_id = report.report_id, status = "discarded", http = result.status }, "error")
-			if ui and ui.Notify then ui.Notify("Telegram", "The server rejected the report format (HTTP " .. tostring(result.status) .. ").") end
+			-- A permanent validation/identity conflict must not be retried forever,
+			-- but the local report is evidence: keep it in rejected/ with the reason.
+			local failure = permanentFailure(result, result.status)
+			local moved = quarantineReport(reportPath, report, failure)
+			if not moved then
+				addEvent("delivery", {
+					report_id = report.report_id, status = "rejected_local_deferred",
+					http = result.status, reason = failure.reason,
+				}, "error", true)
+			end
+			if ui and ui.Notify then
+				ui.Notify("Telegram", moved
+					and ("The server rejected the report (HTTP " .. tostring(result.status) .. "). It was kept locally.")
+					or ("The server rejected the report (HTTP " .. tostring(result.status) .. "), but the local rejected copy could not be written."))
+			end
 			updateDeliveryNotice()
-			return false, "permanent"
+			return false, moved and "rejected" or "rejected_deferred"
 		elseif result.status == 429 then
 			apiBlockedUntil = clock() + 30
 			apiLastError = "rate_limited"
@@ -14367,26 +14490,35 @@ Stability = (function()
 		return false, result.reason or "retry"
 	end
 	function M.processOutbox()
-		if outboxBusy then return end
 		if not started then return end
+		if outboxBusy and outboxBusyGeneration == captureGeneration then return end
 		local key = getKey()
 		if not validKey(key) then return end
 		if clock() < apiBlockedUntil then return end
 		if clock() < outboxNextTry then return end
 		local autoSend = K.accountGet("kkAutoSend", false) == true
-		if not enabled and not autoSend then
-			-- Capture disabled also pauses automatic sends. Manual reports still pass below.
-		end
+		local busyGeneration = captureGeneration
 		outboxBusy = true
+		outboxBusyGeneration = busyGeneration
 		local ok, err = pcall(function()
 			for _, name in ipairs(outboxFiles()) do
 				local path = outboxDir .. "/" .. name
+				if not fileExists(path) then continue end
 				local report = readJson(path)
 				if not report or type(report.report_id) ~= "string" then
-					remove(path)
+					-- A read/decode failure is not permission to destroy evidence.
+					-- Keep the file for a later pass or manual inspection.
 					continue
 				end
-				local manual = type(report.delivery) == "table" and report.delivery.manual == true
+				local delivery = type(report.delivery) == "table" and report.delivery or nil
+				if delivery and type(delivery.permanent_error) == "table" then
+					if not quarantineReport(path, report, delivery.permanent_error) then
+						outboxNextTry = clock() + 2
+						break
+					end
+					continue
+				end
+				local manual = delivery and delivery.manual == true
 				if not manual and (not enabled or not autoSend) then
 					continue
 				end
@@ -14399,11 +14531,17 @@ Stability = (function()
 						outboxFailures += 1
 						outboxNextTry = clock() + (reason == "rate_limited" and 30 or math.min(60, 2 ^ math.min(outboxFailures, 6)))
 						break
+					elseif reason == "rejected_deferred" then
+						outboxNextTry = clock() + 2
+						break
 					end
 				end
 			end
 		end)
-		outboxBusy = false
+		if outboxBusyGeneration == busyGeneration then
+			outboxBusy = false
+			outboxBusyGeneration = 0
+		end
 		if not ok then
 			M.exception("outbox", err)
 		end
@@ -14453,7 +14591,9 @@ Stability = (function()
 				ensureDir(ringDir)
 				ensureDir(pendingDir)
 				ensureDir(outboxDir)
+				ensureDir(rejectedDir)
 				captureGeneration += 1
+				sealed = false
 				if not previousRecoveryAttempted then recoverPending() end
 				addEvent("session", {event = "diagnostics_enabled", build = BUILD}, "info", true)
 				writeMeta()
@@ -14471,6 +14611,7 @@ Stability = (function()
 				if currentIncident and not currentIncident.awaitingOutbox then
 					finalizeIncident("capture_disabled", {final_reason = "capture_disabled"})
 				end
+				sealed = true
 				flushRing()
 			end
 		end
@@ -14594,6 +14735,7 @@ Stability = (function()
 	stopCaptureWorkers = function()
 		captureGeneration += 1
 		workersAttached = false
+		outboxBusy = false
 		if heartbeatConnection then
 			pcall(function() heartbeatConnection:Disconnect() end)
 			heartbeatConnection = nil
@@ -15100,6 +15242,7 @@ Stability = (function()
 			ensureDir(ringDir)
 			ensureDir(pendingDir)
 			ensureDir(outboxDir)
+			ensureDir(rejectedDir)
 			captureGeneration += 1
 			lastHeartbeatClock = clock()
 			sampleLastClock = clock()
@@ -15143,13 +15286,14 @@ Stability = (function()
 			return {
 				attached = workersAttached, count = #workerHandles,
 				heartbeat = heartbeatConnection ~= nil, generation = captureGeneration,
+				outbox_busy = outboxBusy, outbox_busy_generation = outboxBusyGeneration,
 			}
 		end,
 		paths = function()
 			return {
 				account_root = accountRoot, clients_dir = clientsDir,
 				ring_dir = ringDir, pending_dir = pendingDir, outbox_dir = outboxDir,
-				meta_path = metaPath,
+				rejected_dir = rejectedDir, meta_path = metaPath,
 			}
 		end,
 		writeIncidentOutbox = writeIncidentOutbox,
@@ -15162,6 +15306,8 @@ Stability = (function()
 		recoverStaleClient = recoverStaleClient,
 		outboxFiles = outboxFiles, pendingFiles = pendingFiles,
 		retryIncidents = function() retryIncidentWrites(true) end,
+		trimForDisk = trimForDisk,
+		isSafeDiagnosticCounter = isSafeDiagnosticCounter,
 	}
 	return M
 end)()
