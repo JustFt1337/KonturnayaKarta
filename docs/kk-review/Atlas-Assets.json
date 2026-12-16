@@ -1,0 +1,1503 @@
+{
+  "schema": "kk.stats.research-assets/1",
+  "purpose": "Read-only cross-reference. Discord and Roblox IDs are strings, not interchangeable. PNG references identify Natro graphics, not the contents of the Atlas server.",
+  "revisions": {
+    "KonturnayaKarta": "4cbab85bbc32e683b48d7b248c13a8886e4c997d",
+    "MichaelSwarm": "4c3668a1f69ef9b399bc299afaea38d7e9f89cde",
+    "NatroMacro": "094f9c7b97e27f05e23f04beebecb7396bff5fd9"
+  },
+  "sources": {
+    "A": "DeobfAttempt/atlas super old build.lua",
+    "B": "DeobfAttempt/rewrite/atlas_v1.2_rewrite_review_r6.lua.txt",
+    "K": "release",
+    "N": "nm_image_assets/statmonitor/bitmaps.ahk",
+    "StatMonitor": "submacros/StatMonitor.ahk",
+    "natro_url": "https://github.com/NatroTeam/NatroMacro/blob/094f9c7b97e27f05e23f04beebecb7396bff5fd9/nm_image_assets/statmonitor/bitmaps.ahk",
+    "natro_license": "https://github.com/NatroTeam/NatroMacro/blob/094f9c7b97e27f05e23f04beebecb7396bff5fd9/LICENSE.md"
+  },
+  "discord": [
+    {
+      "name": "Comforting",
+      "group": "nectar",
+      "emoji": "Comforting",
+      "discord_id": "1281650571295719465",
+      "A": 938,
+      "B": 44266,
+      "K": 48008,
+      "roblox_id": "8137322789"
+    },
+    {
+      "name": "Motivating",
+      "group": "nectar",
+      "emoji": "Motivating",
+      "discord_id": "1281650572386107473",
+      "A": 939,
+      "B": 44267,
+      "K": 48009,
+      "roblox_id": "8137317537"
+    },
+    {
+      "name": "Satisfying",
+      "group": "nectar",
+      "emoji": "Satisfying",
+      "discord_id": "1281650573606781039",
+      "A": 940,
+      "B": 44268,
+      "K": 48010,
+      "roblox_id": "8137320184"
+    },
+    {
+      "name": "Refreshing",
+      "group": "nectar",
+      "emoji": "Refreshing",
+      "discord_id": "1281650568460242985",
+      "A": 941,
+      "B": 44269,
+      "K": 48011,
+      "roblox_id": "8137318809"
+    },
+    {
+      "name": "Invigorating",
+      "group": "nectar",
+      "emoji": "Invigorating",
+      "discord_id": "1281650569735442462",
+      "A": 942,
+      "B": 44270,
+      "K": 48012,
+      "roblox_id": "8137321630"
+    },
+    {
+      "name": "Paper Planter",
+      "group": "planter",
+      "emoji": "Paper",
+      "discord_id": "1304867679072555012",
+      "A": 945,
+      "B": 44273,
+      "K": 11920,
+      "roblox_id": "8310368347"
+    },
+    {
+      "name": "Ticket Planter",
+      "group": "planter",
+      "emoji": "Ticket",
+      "discord_id": "1277726200524963996",
+      "A": 946,
+      "B": 44274,
+      "K": 11921,
+      "roblox_id": "8346910600"
+    },
+    {
+      "name": "Sticker Planter",
+      "group": "planter",
+      "emoji": "Sticker",
+      "discord_id": "1277726199069540353",
+      "A": 947,
+      "B": 44275,
+      "K": 11922,
+      "roblox_id": "15742519363"
+    },
+    {
+      "name": "Festive Planter",
+      "group": "planter",
+      "emoji": "Festive",
+      "discord_id": "1301689282469171272",
+      "A": 948,
+      "B": 44276,
+      "K": 11923,
+      "roblox_id": "8310370747"
+    },
+    {
+      "name": "Plastic Planter",
+      "group": "planter",
+      "emoji": "Plastic",
+      "discord_id": "1276233244626522176",
+      "A": 949,
+      "B": 44277,
+      "K": 11924,
+      "roblox_id": "8284642158"
+    },
+    {
+      "name": "Candy Planter",
+      "group": "planter",
+      "emoji": "Candy",
+      "discord_id": "1276233242848133203",
+      "A": 950,
+      "B": 44278,
+      "K": 11925,
+      "roblox_id": "8284643507"
+    },
+    {
+      "name": "Red Clay Planter",
+      "group": "planter",
+      "emoji": "RedClay",
+      "discord_id": "1276233241229131927",
+      "A": 951,
+      "B": 44279,
+      "K": 11926,
+      "roblox_id": "8284644329"
+    },
+    {
+      "name": "Blue Clay Planter",
+      "group": "planter",
+      "emoji": "BlueClay",
+      "discord_id": "1276233239769387090",
+      "A": 952,
+      "B": 44280,
+      "K": 11927,
+      "roblox_id": "8284645953"
+    },
+    {
+      "name": "Tacky Planter",
+      "group": "planter",
+      "emoji": "Tacky",
+      "discord_id": "1276233237815103518",
+      "A": 953,
+      "B": 44281,
+      "K": 11928,
+      "roblox_id": "8284648621"
+    },
+    {
+      "name": "Pesticide Planter",
+      "group": "planter",
+      "emoji": "Pesticide",
+      "discord_id": "1276233235676008500",
+      "A": 954,
+      "B": 44282,
+      "K": 11929,
+      "roblox_id": "8284650236"
+    },
+    {
+      "name": "Petal Planter",
+      "group": "planter",
+      "emoji": "Petal",
+      "discord_id": "1276233230927794216",
+      "A": 955,
+      "B": 44283,
+      "K": 11930,
+      "roblox_id": "8284657454"
+    },
+    {
+      "name": "Heat-Treated Planter",
+      "group": "planter",
+      "emoji": "HeatTreated",
+      "discord_id": "1276233234224517282",
+      "A": 956,
+      "B": 44284,
+      "K": 11931,
+      "roblox_id": "8284652694"
+    },
+    {
+      "name": "Hydroponic Planter",
+      "group": "planter",
+      "emoji": "Hydroponic",
+      "discord_id": "1276233232794255463",
+      "A": 957,
+      "B": 44285,
+      "K": 11932,
+      "roblox_id": "8284655951"
+    },
+    {
+      "name": "The Planter Of Plenty",
+      "group": "planter",
+      "emoji": "ThePlanterOfPlenty",
+      "discord_id": "1276233229178896386",
+      "A": 958,
+      "B": 44286,
+      "K": 11933,
+      "roblox_id": "8310373847"
+    },
+    {
+      "name": "Bamboo Field",
+      "group": "field",
+      "emoji": "Bamboo",
+      "discord_id": "1291117918691528704",
+      "A": 961,
+      "B": 44289,
+      "K": 11904,
+      "roblox_id": "2908768829"
+    },
+    {
+      "name": "Blue Flower Field",
+      "group": "field",
+      "emoji": "BlueFlower",
+      "discord_id": "1291117953722486835",
+      "A": 962,
+      "B": 44290,
+      "K": 11903,
+      "roblox_id": "2908768899"
+    },
+    {
+      "name": "Cactus Field",
+      "group": "field",
+      "emoji": "Cactus",
+      "discord_id": "1291117876631175221",
+      "A": 963,
+      "B": 44291,
+      "K": 11909,
+      "roblox_id": "2908768937"
+    },
+    {
+      "name": "Clover Field",
+      "group": "field",
+      "emoji": "Clover",
+      "discord_id": "1291117828887285902",
+      "A": 964,
+      "B": 44292,
+      "K": 11902,
+      "roblox_id": "2908768973"
+    },
+    {
+      "name": "Coconut Field",
+      "group": "field",
+      "emoji": "Coconut",
+      "discord_id": "1291117831596806296",
+      "A": 965,
+      "B": 44293,
+      "K": 11914,
+      "roblox_id": "2908769010"
+    },
+    {
+      "name": "Dandelion Field",
+      "group": "field",
+      "emoji": "Dandelion",
+      "discord_id": "1291117956574478336",
+      "A": 966,
+      "B": 44294,
+      "K": 11899,
+      "roblox_id": "2908769047"
+    },
+    {
+      "name": "Mountain Top Field",
+      "group": "field",
+      "emoji": "MountainTop",
+      "discord_id": "1291117830389108768",
+      "A": 967,
+      "B": 44295,
+      "K": 11913,
+      "roblox_id": "2908769086"
+    },
+    {
+      "name": "Mushroom Field",
+      "group": "field",
+      "emoji": "Mushroom",
+      "discord_id": "1291117955387494400",
+      "A": 968,
+      "B": 44296,
+      "K": 11901,
+      "roblox_id": "2908769124"
+    },
+    {
+      "name": "Pepper Patch",
+      "group": "field",
+      "emoji": "PepperPatch",
+      "discord_id": "1291117871178715318",
+      "A": 969,
+      "B": 44297,
+      "K": 11915,
+      "roblox_id": "3835712489"
+    },
+    {
+      "name": "Pine Tree Forest",
+      "group": "field",
+      "emoji": "PineTreeForest",
+      "discord_id": "1291117872419962981",
+      "A": 970,
+      "B": 44298,
+      "K": 11911,
+      "roblox_id": "2908769190"
+    },
+    {
+      "name": "Pineapple Patch",
+      "group": "field",
+      "emoji": "Pineapple",
+      "discord_id": "1291117915721957437",
+      "A": 971,
+      "B": 44299,
+      "K": 11907,
+      "roblox_id": "2908769153"
+    },
+    {
+      "name": "Pumpkin Patch",
+      "group": "field",
+      "emoji": "PumpkinPatch",
+      "discord_id": "1291117875117031467",
+      "A": 972,
+      "B": 44300,
+      "K": 11910,
+      "roblox_id": "2908769220"
+    },
+    {
+      "name": "Rose Field",
+      "group": "field",
+      "emoji": "Rose",
+      "discord_id": "1291117873724522546",
+      "A": 973,
+      "B": 44301,
+      "K": 11912,
+      "roblox_id": "2908818982"
+    },
+    {
+      "name": "Spider Field",
+      "group": "field",
+      "emoji": "Spider",
+      "discord_id": "1291117919920722083",
+      "A": 974,
+      "B": 44302,
+      "K": 11905,
+      "roblox_id": "2908769301"
+    },
+    {
+      "name": "Strawberry Field",
+      "group": "field",
+      "emoji": "Strawberry",
+      "discord_id": "1291117952434966580",
+      "A": 975,
+      "B": 44303,
+      "K": 11906,
+      "roblox_id": "2908769330"
+    },
+    {
+      "name": "Stump Field",
+      "group": "field",
+      "emoji": "Stump",
+      "discord_id": "1291117917261266985",
+      "A": 976,
+      "B": 44304,
+      "K": 11908,
+      "roblox_id": "2908769372"
+    },
+    {
+      "name": "Sunflower Field",
+      "group": "field",
+      "emoji": "Sunflower",
+      "discord_id": "1291117957660807300",
+      "A": 977,
+      "B": 44305,
+      "K": 11900,
+      "roblox_id": "2908769405"
+    },
+    {
+      "name": "Red Drive",
+      "group": "drive",
+      "emoji": "RedDrive",
+      "discord_id": "1324186975573508126",
+      "A": 980,
+      "B": 44308,
+      "K": 12002,
+      "roblox_id": "11782094454"
+    },
+    {
+      "name": "White Drive",
+      "group": "drive",
+      "emoji": "WhiteDrive",
+      "discord_id": "1324187006598905876",
+      "A": 981,
+      "B": 44309,
+      "K": 12002,
+      "roblox_id": "11782092199"
+    },
+    {
+      "name": "Blue Drive",
+      "group": "drive",
+      "emoji": "BlueDrive",
+      "discord_id": "1324186900382351421",
+      "A": 982,
+      "B": 44310,
+      "K": 12002,
+      "roblox_id": "11782096305"
+    },
+    {
+      "name": "Glitched Drive",
+      "group": "drive",
+      "emoji": "GlitchedDrive",
+      "discord_id": "1324186946313912381",
+      "A": 983,
+      "B": 44311,
+      "K": 12003,
+      "roblox_id": "11782097887"
+    },
+    {
+      "name": "Autumn Sunhat",
+      "group": "beequip",
+      "emoji": "AutumnSunhat",
+      "discord_id": "1348657007359561768",
+      "A": 986,
+      "B": 44314
+    },
+    {
+      "name": "Bandage",
+      "group": "beequip",
+      "emoji": "Bandage",
+      "discord_id": "1348657008995471523",
+      "A": 987,
+      "B": 44315
+    },
+    {
+      "name": "Bang Snap",
+      "group": "beequip",
+      "emoji": "BangSnap",
+      "discord_id": "1348657010756816966",
+      "A": 988,
+      "B": 44316
+    },
+    {
+      "name": "Bead Lizard",
+      "group": "beequip",
+      "emoji": "BeadLizard",
+      "discord_id": "1348657012212502528",
+      "A": 989,
+      "B": 44317
+    },
+    {
+      "name": "Beret",
+      "group": "beequip",
+      "emoji": "Beret",
+      "discord_id": "1348657013613396048",
+      "A": 990,
+      "B": 44318
+    },
+    {
+      "name": "Bottle Cap",
+      "group": "beequip",
+      "emoji": "BottleCap",
+      "discord_id": "1348657048434249818",
+      "A": 991,
+      "B": 44319
+    },
+    {
+      "name": "Camo Bandana",
+      "group": "beequip",
+      "emoji": "CamoBandana",
+      "discord_id": "1348657049910906920",
+      "A": 992,
+      "B": 44320
+    },
+    {
+      "name": "Camphor Lip Balm",
+      "group": "beequip",
+      "emoji": "CamphorLipBalm",
+      "discord_id": "1348657051542224916",
+      "A": 993,
+      "B": 44321
+    },
+    {
+      "name": "Candy Ring",
+      "group": "beequip",
+      "emoji": "CandyRing",
+      "discord_id": "1348657052917960756",
+      "A": 994,
+      "B": 44322
+    },
+    {
+      "name": "Charm Bracelet",
+      "group": "beequip",
+      "emoji": "CharmBracelet",
+      "discord_id": "1348657054402875523",
+      "A": 995,
+      "B": 44323
+    },
+    {
+      "name": "Demon Talisman",
+      "group": "beequip",
+      "emoji": "DemonTalisman",
+      "discord_id": "1348657121482248282",
+      "A": 996,
+      "B": 44324
+    },
+    {
+      "name": "Kazoo",
+      "group": "beequip",
+      "emoji": "Kazoo",
+      "discord_id": "1348657122895859734",
+      "A": 997,
+      "B": 44325
+    },
+    {
+      "name": "Paperclip",
+      "group": "beequip",
+      "emoji": "Paperclip",
+      "discord_id": "1348657124795875388",
+      "A": 998,
+      "B": 44326
+    },
+    {
+      "name": "Pink Eraser",
+      "group": "beequip",
+      "emoji": "PinkEraser",
+      "discord_id": "1348657127152943195",
+      "A": 999,
+      "B": 44327
+    },
+    {
+      "name": "Rose Headband",
+      "group": "beequip",
+      "emoji": "RoseHeadband",
+      "discord_id": "1348657128839188511",
+      "A": 1000,
+      "B": 44328
+    },
+    {
+      "name": "Smiley Sticker",
+      "group": "beequip",
+      "emoji": "SmileySticker",
+      "discord_id": "1348657156324593728",
+      "A": 1001,
+      "B": 44329
+    },
+    {
+      "name": "Sweatband",
+      "group": "beequip",
+      "emoji": "Sweatband",
+      "discord_id": "1349055477534691420",
+      "A": 1002,
+      "B": 44330
+    },
+    {
+      "name": "Thimble",
+      "group": "beequip",
+      "emoji": "Thimble",
+      "discord_id": "1348657158639583352",
+      "A": 1003,
+      "B": 44331
+    },
+    {
+      "name": "Thumbtack",
+      "group": "beequip",
+      "emoji": "Thumbtack",
+      "discord_id": "1348657159835222037",
+      "A": 1004,
+      "B": 44332
+    },
+    {
+      "name": "Whistle",
+      "group": "beequip",
+      "emoji": "Whistle",
+      "discord_id": "1348657161697497200",
+      "A": 1005,
+      "B": 44333
+    },
+    {
+      "name": "PolarPower",
+      "group": "quest",
+      "emoji": "PolarPower",
+      "discord_id": "1290695100439072798",
+      "A": 42255,
+      "B": 40497,
+      "roblox_id": "247422112",
+      "K": 48091,
+      "note": "PolarBear HUD association, graphic equivalence unverified"
+    }
+  ],
+  "series": {
+    "haste": {
+      "group": "buff_values",
+      "B": 44350,
+      "K": 47980,
+      "roblox_ids": [
+        "65867881"
+      ],
+      "A": [
+        40559
+      ],
+      "N": 11
+    },
+    "melody": {
+      "group": "buff_values",
+      "B": 44351,
+      "K": 47988,
+      "roblox_ids": [
+        "253828517"
+      ],
+      "A": [
+        40567
+      ],
+      "N": 15
+    },
+    "redboost": {
+      "group": "buff_values",
+      "B": 44352,
+      "K": 47979,
+      "roblox_ids": [
+        "1442859163"
+      ],
+      "A": [
+        40558
+      ],
+      "N": 6
+    },
+    "blueboost": {
+      "group": "buff_values",
+      "B": 44353,
+      "K": 47978,
+      "roblox_ids": [
+        "1442863423"
+      ],
+      "A": [
+        40557
+      ],
+      "N": 6
+    },
+    "whiteboost": {
+      "group": "buff_values",
+      "B": 44354,
+      "N": 6
+    },
+    "focus": {
+      "group": "buff_values",
+      "B": 44355,
+      "K": 47981,
+      "roblox_ids": [
+        "1629649299"
+      ],
+      "A": [
+        40560
+      ],
+      "N": 12
+    },
+    "bombcombo": {
+      "group": "buff_values",
+      "B": 44356,
+      "K": 47982,
+      "roblox_ids": [
+        "1442725244"
+      ],
+      "A": [
+        40561
+      ],
+      "N": 5
+    },
+    "balloonaura": {
+      "group": "buff_values",
+      "B": 44357,
+      "K": 47983,
+      "roblox_ids": [
+        "8083447646"
+      ],
+      "A": [
+        40562
+      ],
+      "N": 3
+    },
+    "jbshare": {
+      "group": "buff_values",
+      "B": 44358,
+      "K": 47989,
+      "roblox_ids": [
+        "3080919019"
+      ],
+      "A": [
+        40568
+      ],
+      "N": 14
+    },
+    "babylove": {
+      "group": "buff_values",
+      "B": 44359,
+      "K": 48069,
+      "roblox_ids": [
+        "1472256444"
+      ],
+      "A": [
+        40630
+      ],
+      "N": 2
+    },
+    "inspire": {
+      "group": "buff_values",
+      "B": 44360,
+      "K": 47984,
+      "roblox_ids": [
+        "2000457501"
+      ],
+      "A": [
+        40563
+      ],
+      "N": 13
+    },
+    "bear": {
+      "group": "buff_values",
+      "B": 44361,
+      "K": 48015,
+      "roblox_ids": [
+        "1472425802",
+        "1472580249",
+        "1472532912",
+        "1472491940",
+        "1837410537",
+        "2032949183",
+        "1489734171"
+      ],
+      "A": [
+        40595,
+        40596,
+        40597,
+        40598,
+        40599,
+        40600,
+        40601
+      ],
+      "N": 4
+    },
+    "pollenmark": {
+      "group": "buff_values",
+      "B": 44362,
+      "K": 47986,
+      "roblox_ids": [
+        "2499540966"
+      ],
+      "A": [
+        40565
+      ],
+      "N": 8
+    },
+    "honeymark": {
+      "group": "buff_values",
+      "B": 44363,
+      "K": 47985,
+      "roblox_ids": [
+        "2499514197"
+      ],
+      "A": [
+        40564
+      ],
+      "N": 7
+    },
+    "festivemark": {
+      "group": "buff_values",
+      "B": 44364,
+      "K": 47987,
+      "roblox_ids": [
+        "6077288982"
+      ],
+      "A": [
+        40566
+      ],
+      "N": 9
+    },
+    "popstar": {
+      "group": "buff_values",
+      "B": 44365,
+      "K": 48060,
+      "roblox_ids": [
+        "5101328809"
+      ],
+      "A": [
+        40621
+      ],
+      "N": 17
+    },
+    "scorchingstar": {
+      "group": "buff_values",
+      "B": 44366,
+      "K": 48063,
+      "roblox_ids": [
+        "5101329167"
+      ],
+      "A": [
+        40624
+      ],
+      "N": null
+    },
+    "gummystar": {
+      "group": "buff_values",
+      "B": 44367,
+      "K": 48066,
+      "roblox_ids": [
+        "5101329457"
+      ],
+      "A": [
+        40627
+      ],
+      "N": null
+    },
+    "guiding": {
+      "group": "buff_values",
+      "B": 44368,
+      "K": 47990,
+      "roblox_ids": [
+        "5101691186"
+      ],
+      "A": [
+        40569
+      ],
+      "N": 16
+    },
+    "reindeerfetch": {
+      "group": "buff_values",
+      "B": 44369,
+      "K": 48086,
+      "roblox_ids": [
+        "6077286858"
+      ],
+      "A": [
+        40643
+      ],
+      "N": 10
+    },
+    "coconutcombo": {
+      "group": "buff_values2",
+      "B": 44372,
+      "N": null
+    },
+    "balloonpollen": {
+      "group": "buff_values2",
+      "B": 44373,
+      "N": null
+    },
+    "fieldcorruption": {
+      "group": "buff_values2",
+      "B": 44374,
+      "N": null
+    },
+    "flameheat": {
+      "group": "buff_values2",
+      "B": 44375,
+      "K": 48095,
+      "roblox_ids": [
+        "4097473201"
+      ],
+      "A": [
+        40650
+      ],
+      "N": null
+    },
+    "precision": {
+      "group": "buff_values2",
+      "B": 44376,
+      "K": 48072,
+      "roblox_ids": [
+        "8172818074"
+      ],
+      "A": [
+        40633
+      ],
+      "N": null
+    },
+    "precisemark": {
+      "group": "buff_values2",
+      "B": 44377,
+      "K": 47994,
+      "roblox_ids": [
+        "8173559749"
+      ],
+      "A": [
+        40573
+      ],
+      "N": null
+    },
+    "clock": {
+      "group": "static_buff_values",
+      "B": 45886,
+      "K": 47991,
+      "roblox_ids": [
+        "247421299"
+      ],
+      "A": [
+        40570
+      ],
+      "N": 23
+    },
+    "blessing": {
+      "group": "static_buff_values",
+      "B": 45887,
+      "K": 48081,
+      "roblox_ids": [
+        "8083443467"
+      ],
+      "A": [
+        40640
+      ],
+      "N": 21
+    },
+    "bloat": {
+      "group": "static_buff_values",
+      "B": 45888,
+      "K": 48054,
+      "roblox_ids": [
+        "5144723635"
+      ],
+      "A": [
+        40615
+      ],
+      "N": 22
+    },
+    "tideblessing": {
+      "group": "static_buff_values",
+      "B": 45889,
+      "K": 47992,
+      "roblox_ids": [
+        "7052520309"
+      ],
+      "A": [
+        40571
+      ],
+      "N": 25
+    },
+    "mondo": {
+      "group": "static_buff_values",
+      "B": 45890,
+      "K": 47993,
+      "roblox_ids": [
+        "4866023853"
+      ],
+      "A": [
+        40572
+      ],
+      "N": 24
+    }
+  },
+  "tokens": [
+    {
+      "name": "Blue Boost",
+      "id": "1442863423",
+      "texture": "1442863423",
+      "category": "ability",
+      "background": "90ff8e",
+      "tint": null,
+      "K": 11958
+    },
+    {
+      "name": "Red Boost",
+      "id": "1442859163",
+      "texture": "1442859163",
+      "category": "ability",
+      "background": "90ff8e",
+      "tint": null,
+      "K": 11959
+    },
+    {
+      "name": "Haste",
+      "id": "65867881",
+      "texture": "65867881",
+      "category": "ability",
+      "background": "f0f0f0",
+      "tint": null,
+      "K": 11960
+    },
+    {
+      "name": "Focus",
+      "id": "1629649299",
+      "texture": "1629649299",
+      "category": "ability",
+      "background": "22ff06",
+      "tint": null,
+      "K": 11961
+    },
+    {
+      "name": "Baby Love",
+      "id": "1472256444",
+      "texture": "1472256444",
+      "category": "ability",
+      "background": "8de4f3",
+      "tint": null,
+      "K": 11962
+    },
+    {
+      "name": "Melody",
+      "id": "253828517",
+      "texture": "253828517",
+      "category": "ability",
+      "background": "f0f0f0",
+      "tint": "141414",
+      "K": 11963
+    },
+    {
+      "name": "Inflate Balloon",
+      "id": "8083436978",
+      "texture": "8083436978",
+      "category": "ability",
+      "background": "fafd38",
+      "tint": "234bff",
+      "K": 11964
+    },
+    {
+      "name": "Surprise Party",
+      "id": "8083943936",
+      "texture": "8083943936",
+      "category": "ability",
+      "background": "fafd38",
+      "tint": null,
+      "K": 11965
+    },
+    {
+      "name": "Fuzz Bombs",
+      "id": "4889322534",
+      "texture": "4889322534",
+      "category": "ability",
+      "background": "ab8163",
+      "tint": null,
+      "K": 11966
+    },
+    {
+      "name": "Pollen Haze",
+      "id": "4889470194",
+      "texture": "4889470194",
+      "category": "ability",
+      "background": "8bb478",
+      "tint": null,
+      "K": 11967
+    },
+    {
+      "name": "Target Practice",
+      "id": "8173559749",
+      "texture": "8173559749",
+      "category": "ability",
+      "background": "7b3d9f",
+      "tint": null,
+      "K": 11968
+    },
+    {
+      "name": "Inferno",
+      "id": "4519549299",
+      "texture": "4519549299",
+      "category": "ability",
+      "background": "b72a18",
+      "tint": "ffdb0c",
+      "K": 11969
+    },
+    {
+      "name": "Flame Fuel",
+      "id": "4528208186",
+      "texture": "4528208186",
+      "category": "ability",
+      "background": "b72a18",
+      "tint": "141414",
+      "K": 11970
+    },
+    {
+      "name": "Summon Frog",
+      "id": "4528414666",
+      "texture": "4528414666",
+      "category": "ability",
+      "background": "4fd9a8",
+      "tint": "3d6e3f",
+      "K": 11971
+    },
+    {
+      "name": "Triangulate",
+      "id": "4519523935",
+      "texture": "4519523935",
+      "category": "ability",
+      "background": "b7bcc8",
+      "tint": null,
+      "K": 11972
+    },
+    {
+      "name": "Pollen Mark",
+      "id": "2499540966",
+      "texture": "2499540966",
+      "category": "ability",
+      "background": "fafafa",
+      "tint": null,
+      "K": 11973
+    },
+    {
+      "name": "Honey Mark",
+      "id": "2499514197",
+      "texture": "2499514197",
+      "category": "ability",
+      "background": "fafafa",
+      "tint": null,
+      "K": 11974
+    },
+    {
+      "name": "Mark Surge",
+      "id": "4528379338",
+      "texture": "4528379338",
+      "category": "ability",
+      "background": "91959f",
+      "tint": null,
+      "K": 11975
+    },
+    {
+      "name": "Festive Gift",
+      "id": "1874564120",
+      "texture": "2652424740",
+      "category": "ability",
+      "background": "640301",
+      "tint": null,
+      "K": 11976
+    },
+    {
+      "name": "Tornado",
+      "id": "3582519526",
+      "texture": "3582519526",
+      "category": "ability",
+      "background": "9fb1c5",
+      "tint": null,
+      "K": 11977
+    },
+    {
+      "name": "Snowflake",
+      "id": "6087969886",
+      "texture": "6087969886",
+      "category": "resource",
+      "background": "6ef4f0",
+      "tint": null,
+      "K": 11978
+    },
+    {
+      "name": "Gingerbread Bear",
+      "id": "6077173317",
+      "texture": "6077173317",
+      "category": "resource",
+      "background": "6ef4f0",
+      "tint": null,
+      "K": 11979
+    },
+    {
+      "name": "Sunflower Seed",
+      "id": "1952682401",
+      "texture": "1952682401",
+      "category": "resource",
+      "background": "6ef4f0",
+      "tint": null,
+      "K": 11980
+    },
+    {
+      "name": "Strawberry",
+      "id": "1952679735",
+      "texture": "1952740625",
+      "category": "resource",
+      "background": "6ef4f0",
+      "tint": null,
+      "K": 11981
+    },
+    {
+      "name": "Pineapple",
+      "id": "1952681305",
+      "texture": "1952796032",
+      "category": "resource",
+      "background": "6ef4f0",
+      "tint": null,
+      "K": 11982
+    },
+    {
+      "name": "Blueberry",
+      "id": "1952680613",
+      "texture": "2028453802",
+      "category": "resource",
+      "background": "6ef4f0",
+      "tint": null,
+      "K": 11983
+    },
+    {
+      "name": "Coconut",
+      "id": "1952681863",
+      "texture": "3012679515",
+      "category": "resource",
+      "background": "6ef4f0",
+      "tint": null,
+      "K": 11984
+    },
+    {
+      "name": "Neonberry",
+      "id": "6087992633",
+      "texture": "4483267595",
+      "category": "resource",
+      "background": "6ef4f0",
+      "tint": null,
+      "K": 11985
+    },
+    {
+      "name": "Bitterberry",
+      "id": "6087985073",
+      "texture": "4483236276",
+      "category": "resource",
+      "background": "6ef4f0",
+      "tint": null,
+      "K": 11986
+    },
+    {
+      "name": "Honey",
+      "id": "1952683491",
+      "texture": "1472135114",
+      "category": "resource",
+      "background": "dfbb1b",
+      "tint": null,
+      "K": 11987
+    },
+    {
+      "name": "Link",
+      "id": "1629547638",
+      "texture": "1629547638",
+      "category": "link",
+      "background": "ffffff",
+      "tint": "111111",
+      "K": 11988
+    },
+    {
+      "name": "Smiley",
+      "id": "5877939956",
+      "texture": "5877939956",
+      "category": "activation",
+      "background": "ffffff",
+      "tint": "000000",
+      "K": 11989
+    }
+  ],
+  "natro": [
+    {
+      "name": "babylove",
+      "N": 2
+    },
+    {
+      "name": "balloonaura",
+      "N": 3
+    },
+    {
+      "name": "bear",
+      "N": 4
+    },
+    {
+      "name": "bombcombo",
+      "N": 5
+    },
+    {
+      "name": "boost",
+      "N": 6
+    },
+    {
+      "name": "honeymark",
+      "N": 7
+    },
+    {
+      "name": "pollenmark",
+      "N": 8
+    },
+    {
+      "name": "festivemark",
+      "N": 9
+    },
+    {
+      "name": "ReindeerFetch",
+      "N": 10
+    },
+    {
+      "name": "haste",
+      "N": 11
+    },
+    {
+      "name": "focus",
+      "N": 12
+    },
+    {
+      "name": "inspire",
+      "N": 13
+    },
+    {
+      "name": "jbshare",
+      "N": 14
+    },
+    {
+      "name": "melody",
+      "N": 15
+    },
+    {
+      "name": "guiding",
+      "N": 16
+    },
+    {
+      "name": "popstar",
+      "N": 17
+    },
+    {
+      "name": "blessing",
+      "N": 21
+    },
+    {
+      "name": "bloat",
+      "N": 22
+    },
+    {
+      "name": "clock",
+      "N": 23
+    },
+    {
+      "name": "mondo",
+      "N": 24
+    },
+    {
+      "name": "tideblessing",
+      "N": 25
+    },
+    {
+      "name": "Unknown",
+      "N": 28
+    },
+    {
+      "name": "Timer",
+      "N": 29
+    },
+    {
+      "name": "BlueClayPlanter",
+      "N": 30
+    },
+    {
+      "name": "CandyPlanter",
+      "N": 31
+    },
+    {
+      "name": "FestivePlanter",
+      "N": 32
+    },
+    {
+      "name": "HeatTreatedPlanter",
+      "N": 33
+    },
+    {
+      "name": "HydroponicPlanter",
+      "N": 34
+    },
+    {
+      "name": "PaperPlanter",
+      "N": 35
+    },
+    {
+      "name": "PesticidePlanter",
+      "N": 36
+    },
+    {
+      "name": "PetalPlanter",
+      "N": 37
+    },
+    {
+      "name": "PlanterOfPlenty",
+      "N": 38
+    },
+    {
+      "name": "PlasticPlanter",
+      "N": 39
+    },
+    {
+      "name": "RedClayPlanter",
+      "N": 40
+    },
+    {
+      "name": "TackyPlanter",
+      "N": 41
+    },
+    {
+      "name": "TicketPlanter",
+      "N": 42
+    },
+    {
+      "name": "Comforting",
+      "N": 45
+    },
+    {
+      "name": "Invigorating",
+      "N": 46
+    },
+    {
+      "name": "Motivating",
+      "N": 47
+    },
+    {
+      "name": "Refreshing",
+      "N": 48
+    },
+    {
+      "name": "Satisfying",
+      "N": 49
+    },
+    {
+      "name": "NatroLogo",
+      "N": 52
+    }
+  ],
+  "fields_by_nectar": {
+    "comforting": [
+      "Pine Tree Forest",
+      "Bamboo Field",
+      "Dandelion Field"
+    ],
+    "invigorating": [
+      "Pepper Patch",
+      "Mountain Top Field",
+      "Cactus Field",
+      "Clover Field"
+    ],
+    "refreshing": [
+      "Coconut Field",
+      "Strawberry Field",
+      "Blue Flower Field"
+    ],
+    "satisfying": [
+      "Pumpkin Patch",
+      "Pineapple Patch",
+      "Sunflower Field"
+    ],
+    "motivating": [
+      "Rose Field",
+      "Spider Field",
+      "Stump Field",
+      "Mushroom Field"
+    ]
+  },
+  "layout": {
+    "canvas": [
+      2048,
+      1979
+    ],
+    "chart_order": [
+      "blueboost+redboost+whiteboost",
+      "haste",
+      "focus",
+      "bombcombo",
+      "balloonaura",
+      "inspire",
+      "reindeerfetch",
+      "honeymark",
+      "pollenmark",
+      "festivemark",
+      "passive",
+      "melody",
+      "bear",
+      "babylove",
+      "jbshare",
+      "guiding"
+    ],
+    "static_order": [
+      "clock",
+      "blessing",
+      "bloat",
+      "tideblessing",
+      "mondo"
+    ],
+    "nectar_order": [
+      "comforting",
+      "motivating",
+      "satisfying",
+      "refreshing",
+      "invigorating"
+    ],
+    "bounds_xywh": {
+      "honey": [
+        40,
+        40,
+        1395,
+        371
+      ],
+      "backpack": [
+        40,
+        450,
+        1395,
+        233
+      ],
+      "buffs": [
+        40,
+        722,
+        1395,
+        1218
+      ],
+      "right": [
+        1473,
+        40,
+        535,
+        1900
+      ]
+    },
+    "notes": "Coordinates measured from supplied preview. Natro uses a separate 6000×5800 canvas."
+  }
+}

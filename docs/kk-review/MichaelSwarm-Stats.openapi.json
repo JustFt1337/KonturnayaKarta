@@ -1,0 +1,1609 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MichaelSwarm · Telegram Statistics · Bothost",
+    "version": "1.0.0-report-draft",
+    "description": "Проект. Авторизация KK. По умолчанию раз в час один полный отчёт, до 512 KiB, без потока минутных пакетов. UTC, окно [end_utc − window_s, end_utc). Снимки баланса в начале, затем раз в 60 с и в конце. Рюкзак раз в секунду, баффы раз в 6 с, honey_12h от −720 мин до конца с шагом 4 мин. null — неизвестно. В activity первый at=0, далее строго возрастающие секунды. Числа session накопительные, stats.tickets_net знаковая разность. Тест не меняет базу сравнения. Данные не содержат ID получателя. Время, длины и сумма фаз проверяются дополнительно."
+  },
+  "security": [
+    {
+      "KK": []
+    }
+  ],
+  "paths": {
+    "/kk/stats": {
+      "post": {
+        "summary": "Принять готовый снимок или одно уведомление в очередь MichaelSwarm",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Report"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Alert"
+                  }
+                ]
+              },
+              "examples": {
+                "short_test": {
+                  "value": {
+                    "schema": "kk.stats.report/1",
+                    "report_id": "demo_report_000001",
+                    "run_id": "demo_session_00001",
+                    "end_utc": "2026-12-11T17:20:00Z",
+                    "window_s": 60,
+                    "reason": "test",
+                    "balance": "1373420000000000",
+                    "window": {
+                      "net": "6620000000000",
+                      "observed_s": 60,
+                      "phase_s": {
+                        "gather": 48,
+                        "convert": 12,
+                        "other": 0,
+                        "paused": 0,
+                        "unknown": 0
+                      },
+                      "stats": {
+                        "boss": 1,
+                        "bug": 3,
+                        "vicious": 0,
+                        "windy": 0,
+                        "planters": 2,
+                        "sprouts": 0,
+                        "tickets_net": -25,
+                        "quests": 0,
+                        "disconnects": 0
+                      }
+                    },
+                    "session": {
+                      "net": "6620000000000",
+                      "observed_s": 60,
+                      "phase_s": {
+                        "gather": 48,
+                        "convert": 12,
+                        "other": 0,
+                        "paused": 0,
+                        "unknown": 0
+                      },
+                      "stats": {
+                        "boss": 1,
+                        "bug": 3,
+                        "vicious": 0,
+                        "windy": 0,
+                        "planters": 2,
+                        "sprouts": 0,
+                        "tickets_net": -25,
+                        "quests": 0,
+                        "disconnects": 0
+                      }
+                    },
+                    "graph": {
+                      "honey": [
+                        "1366800000000000",
+                        "1373420000000000"
+                      ],
+                      "bag_pct": [
+                        0,
+                        7,
+                        14,
+                        21,
+                        28,
+                        35,
+                        42,
+                        49,
+                        56,
+                        63,
+                        70,
+                        77,
+                        84,
+                        91,
+                        98,
+                        4,
+                        11,
+                        18,
+                        25,
+                        32,
+                        39,
+                        46,
+                        53,
+                        60,
+                        67,
+                        74,
+                        81,
+                        88,
+                        95,
+                        1,
+                        8,
+                        15,
+                        22,
+                        29,
+                        36,
+                        43,
+                        50,
+                        57,
+                        64,
+                        71,
+                        78,
+                        85,
+                        92,
+                        99,
+                        5,
+                        12,
+                        19,
+                        26,
+                        33,
+                        40,
+                        47,
+                        54,
+                        61,
+                        68,
+                        75,
+                        82,
+                        89,
+                        96,
+                        2,
+                        9
+                      ],
+                      "honey_12h": [
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        "1373420000000000"
+                      ],
+                      "activity": [
+                        {
+                          "at": 0,
+                          "phase": "gather",
+                          "field": "pine_tree"
+                        },
+                        {
+                          "at": 48,
+                          "phase": "convert"
+                        }
+                      ],
+                      "buffs": {
+                        "focus": [
+                          0,
+                          2,
+                          4,
+                          6,
+                          8,
+                          10,
+                          10,
+                          10,
+                          10,
+                          null
+                        ]
+                      },
+                      "static_buffs": {
+                        "clock": 5,
+                        "blessing": 39,
+                        "bloat": 0,
+                        "tideblessing": 0,
+                        "mondo": 6
+                      },
+                      "nectar_s": {
+                        "comforting": 72576,
+                        "motivating": 68256,
+                        "satisfying": 70848,
+                        "refreshing": 82080,
+                        "invigorating": 83808
+                      },
+                      "passive": "unknown"
+                    },
+                    "item_deltas": {
+                      "ticket": {
+                        "net": -25
+                      }
+                    },
+                    "settings_rev": 7
+                  }
+                },
+                "rare": {
+                  "value": {
+                    "schema": "kk.stats.alert/1",
+                    "report_id": "demo_notice_000001",
+                    "run_id": "demo_session_00001",
+                    "end_utc": "2026-12-11T17:20:00Z",
+                    "kind": "rare",
+                    "target": "star_treat",
+                    "amount": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Задание сохранено или найден ранее принятый идентификатор. Не означает доставку.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ack"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid_request, 401 unauthorized, 403 forbidden, 409 conflict, 413 payload_too_large, 415 unsupported_media_type, 429 rate_limited, 503 busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/kk/stats/preferences": {
+      "get": {
+        "summary": "Получить эффективные настройки",
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                },
+                "example": {
+                  "rev": 7,
+                  "settings": {
+                    "enabled": true,
+                    "interval_min": 60,
+                    "period": "hour",
+                    "mode": "full",
+                    "metrics": [
+                      "net",
+                      "balance",
+                      "pace",
+                      "coverage"
+                    ],
+                    "items": [
+                      "ticket",
+                      "star_treat"
+                    ],
+                    "buffs": [
+                      "haste",
+                      "melody",
+                      "redboost",
+                      "blueboost",
+                      "whiteboost",
+                      "focus",
+                      "bombcombo",
+                      "balloonaura",
+                      "jbshare",
+                      "babylove",
+                      "inspire",
+                      "bear",
+                      "pollenmark",
+                      "honeymark",
+                      "festivemark",
+                      "popstar",
+                      "scorchingstar",
+                      "gummystar",
+                      "guiding",
+                      "reindeerfetch",
+                      "coconutcombo",
+                      "fieldcorruption",
+                      "flameheat",
+                      "precision",
+                      "precisemark"
+                    ],
+                    "charts": [
+                      "honey",
+                      "bag",
+                      "activity",
+                      "buffs",
+                      "balance12h",
+                      "nectar",
+                      "planters",
+                      "hour_balance",
+                      "session",
+                      "stats",
+                      "static_buffs"
+                    ],
+                    "alerts": [
+                      "rare",
+                      "planter",
+                      "rbc_end"
+                    ],
+                    "tz": "Europe/Moscow",
+                    "lang": "ru",
+                    "identity": "alias",
+                    "theme": "atlas",
+                    "emoji": "minimal",
+                    "quiet": [
+                      1380,
+                      480
+                    ],
+                    "compare": true,
+                    "layout": "atlas_full",
+                    "delivery": "document",
+                    "stack_mode": "gather"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid_request, 401 unauthorized, 403 forbidden, 409 conflict, 413 payload_too_large, 415 unsupported_media_type, 429 rate_limited, 503 busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Заменить при совпадении rev, вернуть новую ревизию",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preferences"
+              },
+              "example": {
+                "rev": 7,
+                "settings": {
+                  "enabled": true,
+                  "interval_min": 60,
+                  "period": "hour",
+                  "mode": "full",
+                  "metrics": [
+                    "net",
+                    "balance",
+                    "pace",
+                    "coverage"
+                  ],
+                  "items": [
+                    "ticket",
+                    "star_treat"
+                  ],
+                  "buffs": [
+                    "haste",
+                    "melody",
+                    "redboost",
+                    "blueboost",
+                    "whiteboost",
+                    "focus",
+                    "bombcombo",
+                    "balloonaura",
+                    "jbshare",
+                    "babylove",
+                    "inspire",
+                    "bear",
+                    "pollenmark",
+                    "honeymark",
+                    "festivemark",
+                    "popstar",
+                    "scorchingstar",
+                    "gummystar",
+                    "guiding",
+                    "reindeerfetch",
+                    "coconutcombo",
+                    "fieldcorruption",
+                    "flameheat",
+                    "precision",
+                    "precisemark"
+                  ],
+                  "charts": [
+                    "honey",
+                    "bag",
+                    "activity",
+                    "buffs",
+                    "balance12h",
+                    "nectar",
+                    "planters",
+                    "hour_balance",
+                    "session",
+                    "stats",
+                    "static_buffs"
+                  ],
+                  "alerts": [
+                    "rare",
+                    "planter",
+                    "rbc_end"
+                  ],
+                  "tz": "Europe/Moscow",
+                  "lang": "ru",
+                  "identity": "alias",
+                  "theme": "atlas",
+                  "emoji": "minimal",
+                  "quiet": [
+                    1380,
+                    480
+                  ],
+                  "compare": true,
+                  "layout": "atlas_full",
+                  "delivery": "document",
+                  "stack_mode": "gather"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                },
+                "example": {
+                  "rev": 7,
+                  "settings": {
+                    "enabled": true,
+                    "interval_min": 60,
+                    "period": "hour",
+                    "mode": "full",
+                    "metrics": [
+                      "net",
+                      "balance",
+                      "pace",
+                      "coverage"
+                    ],
+                    "items": [
+                      "ticket",
+                      "star_treat"
+                    ],
+                    "buffs": [
+                      "haste",
+                      "melody",
+                      "redboost",
+                      "blueboost",
+                      "whiteboost",
+                      "focus",
+                      "bombcombo",
+                      "balloonaura",
+                      "jbshare",
+                      "babylove",
+                      "inspire",
+                      "bear",
+                      "pollenmark",
+                      "honeymark",
+                      "festivemark",
+                      "popstar",
+                      "scorchingstar",
+                      "gummystar",
+                      "guiding",
+                      "reindeerfetch",
+                      "coconutcombo",
+                      "fieldcorruption",
+                      "flameheat",
+                      "precision",
+                      "precisemark"
+                    ],
+                    "charts": [
+                      "honey",
+                      "bag",
+                      "activity",
+                      "buffs",
+                      "balance12h",
+                      "nectar",
+                      "planters",
+                      "hour_balance",
+                      "session",
+                      "stats",
+                      "static_buffs"
+                    ],
+                    "alerts": [
+                      "rare",
+                      "planter",
+                      "rbc_end"
+                    ],
+                    "tz": "Europe/Moscow",
+                    "lang": "ru",
+                    "identity": "alias",
+                    "theme": "atlas",
+                    "emoji": "minimal",
+                    "quiet": [
+                      1380,
+                      480
+                    ],
+                    "compare": true,
+                    "layout": "atlas_full",
+                    "delivery": "document",
+                    "stack_mode": "gather"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid_request, 401 unauthorized, 403 forbidden, 409 conflict, 413 payload_too_large, 415 unsupported_media_type, 429 rate_limited, 503 busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "KK": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Report": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schema": {
+            "const": "kk.stats.report/1"
+          },
+          "report_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{16,64}$"
+          },
+          "run_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{16,64}$"
+          },
+          "end_utc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "window_s": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "schedule",
+              "manual",
+              "test"
+            ]
+          },
+          "balance": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,37})$"
+          },
+          "window": {
+            "$ref": "#/components/schemas/Summary"
+          },
+          "session": {
+            "$ref": "#/components/schemas/Summary"
+          },
+          "previous_hour": {
+            "$ref": "#/components/schemas/Summary"
+          },
+          "previous_session_rate": {
+            "type": "string",
+            "pattern": "^-?[0-9]{1,38}$"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/Graph"
+          },
+          "item_deltas": {
+            "type": "object",
+            "maxProperties": 100,
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]{1,48}$"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "net": {
+                  "type": "integer",
+                  "minimum": -2147483647,
+                  "maximum": 2147483647
+                },
+                "received": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "spent": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                }
+              },
+              "required": [
+                "net"
+              ]
+            }
+          },
+          "rbc": {
+            "type": "object",
+            "properties": {
+              "round": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "cogs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "phase": {
+                "type": "string",
+                "pattern": "^[a-z0-9_]{1,48}$"
+              }
+            },
+            "required": [
+              "round",
+              "cogs",
+              "phase"
+            ],
+            "additionalProperties": false
+          },
+          "settings_rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "schema",
+          "report_id",
+          "run_id",
+          "end_utc",
+          "window_s",
+          "reason",
+          "balance",
+          "window",
+          "session",
+          "graph",
+          "settings_rev"
+        ]
+      },
+      "Alert": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schema": {
+            "const": "kk.stats.alert/1"
+          },
+          "report_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{16,64}$"
+          },
+          "run_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{16,64}$"
+          },
+          "end_utc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "rare",
+              "sticker",
+              "beequip",
+              "planter",
+              "nectar_low",
+              "rbc_end",
+              "quest",
+              "boss",
+              "sprout",
+              "pace_drop"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,48}$"
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "schema",
+          "report_id",
+          "run_id",
+          "end_utc",
+          "kind",
+          "target",
+          "amount"
+        ]
+      },
+      "Graph": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "honey": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 61,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,37})$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "bag_pct": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3600,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "honey_12h": {
+            "type": "array",
+            "minItems": 181,
+            "maxItems": 181,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,37})$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "activity": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3600,
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3599
+                },
+                "phase": {
+                  "type": "string",
+                  "enum": [
+                    "gather",
+                    "convert",
+                    "other",
+                    "paused",
+                    "unknown"
+                  ]
+                },
+                "field": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_]{1,48}$"
+                },
+                "mode": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_]{1,48}$"
+                }
+              },
+              "required": [
+                "at",
+                "phase"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "buffs": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "enum": [
+                "haste",
+                "melody",
+                "redboost",
+                "blueboost",
+                "whiteboost",
+                "focus",
+                "bombcombo",
+                "balloonaura",
+                "jbshare",
+                "babylove",
+                "inspire",
+                "bear",
+                "pollenmark",
+                "honeymark",
+                "festivemark",
+                "popstar",
+                "scorchingstar",
+                "gummystar",
+                "guiding",
+                "reindeerfetch",
+                "coconutcombo",
+                "fieldcorruption",
+                "flameheat",
+                "precision",
+                "precisemark"
+              ]
+            },
+            "maxProperties": 32,
+            "additionalProperties": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 600,
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": -100000,
+                    "maximum": 100000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "static_buffs": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "enum": [
+                "clock",
+                "blessing",
+                "bloat",
+                "tideblessing",
+                "mondo"
+              ]
+            },
+            "maxProperties": 32,
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "nectar_s": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "enum": [
+                "comforting",
+                "invigorating",
+                "refreshing",
+                "satisfying",
+                "motivating"
+              ]
+            },
+            "maxProperties": 5,
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 86400
+            }
+          },
+          "passive": {
+            "type": "string",
+            "enum": [
+              "popstar",
+              "scorchingstar",
+              "gummystar",
+              "unknown"
+            ]
+          },
+          "planters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pot": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_]{1,48}$"
+                },
+                "field": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_]{1,48}$"
+                },
+                "nectar": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_]{1,48}$"
+                },
+                "growth_pct": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "eta_s": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                }
+              },
+              "required": [
+                "pot",
+                "field",
+                "growth_pct"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 3,
+            "minItems": 0
+          },
+          "balloon_pollen": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 600,
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,37})$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "honey",
+          "bag_pct",
+          "honey_12h",
+          "activity",
+          "buffs",
+          "passive"
+        ]
+      },
+      "Summary": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "net": {
+            "type": "string",
+            "pattern": "^-?[0-9]{1,38}$"
+          },
+          "observed_s": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "phase_s": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "gather": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "convert": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "other": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "paused": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "unknown": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "gather",
+              "convert",
+              "other",
+              "paused",
+              "unknown"
+            ]
+          },
+          "stats": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "boss": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bug": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "vicious": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "windy": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "planters": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "sprouts": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tickets_net": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -2147483647,
+                    "maximum": 2147483647
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "quests": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "disconnects": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "boss",
+              "bug",
+              "vicious",
+              "windy",
+              "planters",
+              "sprouts",
+              "tickets_net",
+              "quests",
+              "disconnects"
+            ]
+          }
+        },
+        "required": [
+          "net",
+          "observed_s",
+          "phase_s",
+          "stats"
+        ]
+      },
+      "Preferences": {
+        "type": "object",
+        "properties": {
+          "rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "settings": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "interval_min": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1440
+              },
+              "period": {
+                "type": "string",
+                "enum": [
+                  "hour",
+                  "run"
+                ]
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "compact",
+                  "full"
+                ]
+              },
+              "metrics": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_]{1,48}$"
+                },
+                "maxItems": 60,
+                "minItems": 0,
+                "uniqueItems": true
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_]{1,48}$"
+                },
+                "maxItems": 100,
+                "minItems": 0,
+                "uniqueItems": true
+              },
+              "buffs": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_]{1,48}$"
+                },
+                "maxItems": 32,
+                "minItems": 0,
+                "uniqueItems": true
+              },
+              "charts": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "honey",
+                    "bag",
+                    "activity",
+                    "buffs",
+                    "balance12h",
+                    "nectar",
+                    "planters",
+                    "hour_balance",
+                    "session",
+                    "stats",
+                    "static_buffs",
+                    "balloon"
+                  ]
+                },
+                "maxItems": 12,
+                "minItems": 0,
+                "uniqueItems": true
+              },
+              "alerts": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "rare",
+                    "sticker",
+                    "beequip",
+                    "planter",
+                    "nectar_low",
+                    "rbc_end",
+                    "quest",
+                    "boss",
+                    "sprout",
+                    "pace_drop"
+                  ]
+                },
+                "maxItems": 60,
+                "minItems": 0,
+                "uniqueItems": true
+              },
+              "tz": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_+/-]{1,64}$"
+              },
+              "lang": {
+                "type": "string",
+                "enum": [
+                  "ru",
+                  "en"
+                ]
+              },
+              "identity": {
+                "type": "string",
+                "enum": [
+                  "hidden",
+                  "alias",
+                  "nickname"
+                ]
+              },
+              "theme": {
+                "type": "string",
+                "enum": [
+                  "aurora",
+                  "honey",
+                  "obsidian",
+                  "atlas"
+                ]
+              },
+              "emoji": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "minimal",
+                  "full"
+                ]
+              },
+              "quiet": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1439
+                },
+                "maxItems": 2,
+                "minItems": 2
+              },
+              "compare": {
+                "type": "boolean"
+              },
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "atlas_full",
+                  "custom"
+                ]
+              },
+              "delivery": {
+                "type": "string",
+                "enum": [
+                  "document",
+                  "photo",
+                  "text"
+                ]
+              },
+              "stack_mode": {
+                "type": "string",
+                "enum": [
+                  "gather",
+                  "active",
+                  "observed"
+                ]
+              }
+            },
+            "required": [
+              "enabled",
+              "interval_min",
+              "period",
+              "mode",
+              "metrics",
+              "items",
+              "buffs",
+              "charts",
+              "alerts",
+              "tz",
+              "lang",
+              "identity",
+              "theme",
+              "emoji",
+              "quiet",
+              "compare",
+              "layout",
+              "stack_mode",
+              "delivery"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "rev",
+          "settings"
+        ],
+        "additionalProperties": false
+      },
+      "Ack": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "report_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{16,64}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "duplicate"
+            ]
+          },
+          "settings_rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "ok",
+          "report_id",
+          "status",
+          "settings_rev"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "const": false
+          },
+          "error": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,48}$"
+          }
+        },
+        "required": [
+          "ok",
+          "error"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "https://michaelswarm.site",
+      "description": "Предложенный адрес после добавления маршрутов в Worker"
+    }
+  ]
+}
