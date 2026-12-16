@@ -12992,11 +12992,29 @@ local Stability = (function()
 		writePending(incident)
 		updateDeliveryNotice()
 	end
+	local function systemErrorInfo(message)
+		local service = try(function() return getService("GuiService") end)
+		local info = { message = redact(tostring(message or "")) }
+		if service then
+			local apiMessage = try(function() return service:GetErrorMessage() end)
+			if type(apiMessage) == "string" and apiMessage ~= "" then
+				info.api_message = redact(apiMessage)
+			end
+			local errorType = try(function() return service:GetErrorType() end)
+			if errorType ~= nil then
+				info.error_type = try(function() return errorType.Name end) or tostring(errorType)
+			end
+			local details = try(function() return service:GetErrorDetails() end)
+			if details ~= nil then info.details = details end
+		end
+		return safeCopy(info, secretValues(), 0, nil)
+	end
 	function M.beginIncident(message)
 		if not enabled then return nil end
 		if currentIncident then return currentIncident.report end
 		addEvent("incident", { message = redact(tostring(message or "")) }, "error")
 		local report = buildReport("disconnect", { message = message })
+		report.incident.system_error = systemErrorInfo(message)
 		report.recovery = {
 			status = "starting",
 			enabled = cfg and cfg.misc and cfg.misc.autorejoin2 == true,
