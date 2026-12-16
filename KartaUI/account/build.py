@@ -34,6 +34,12 @@ def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
     end = source.index("\nlocal Bridge = (function()", start)
     ui = source[start:end]
     source = replace(source, ui, "local UI = kk.UI")
+    ui = (HERE / "Lucide.luau").read_text() + "\n" + ui
+    if preview:
+        anchor = "function w:icon(parent, name, x, y, size, token)"
+        ui = replace(ui, anchor, anchor + """
+        local icons = {Home="house", Map="map", Settings="layout-grid", Search="search", Min="minus", Close="x"}
+        if icons[name] then return lucide(self, parent, icons[name], x, y, size, token) end""")
     # Use the embedded Workspace metrics verbatim in both views.
     first = ui.index("local mobile = v.Y")
     last = ui.index("targetScale = target", first)
@@ -109,5 +115,5 @@ if __name__ == "__main__":
         ET.SubElement(props, "bool", name="Disabled").text = "false"
         ET.SubElement(props, "ProtectedString", name="Source").text = content
         content = ET.tostring(root, encoding="unicode")
-    with args.output.open("x", encoding="utf-8") as output:
+    with args.output.open("x", encoding="utf-8", newline="\n") as output:
         output.write(content)

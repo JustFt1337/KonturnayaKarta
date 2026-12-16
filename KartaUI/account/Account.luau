@@ -10,6 +10,15 @@ function KartaUI.Account(host)
     GlassMaterial(w, Core.make, {UseBlur=false})
     Typography(w)
     Icons(w, Core.make)
+    -- Account-only type sizes, before the window scale.
+    local label=w.label
+    local sizes={Body=19,Description=17,Caption=16,SectionTitle=21}
+    function w:label(parent,text,x,y,width,height,role,...)
+        local l=label(self,parent,text,x,y,width,height,role,...)
+        if sizes[role] then l.TextSize=sizes[role] end
+        if role=="Body" or role=="Description" then l.Font=Enum.Font.BuilderSansMedium end
+        return l
+    end
     local screen = Core.make("ScreenGui", parent, {
         Name="KartaAccount", ScreenInsets=Enum.ScreenInsets.None, ResetOnSpawn=false,
         DisplayOrder=110, ZIndexBehavior=Enum.ZIndexBehavior.Sibling,
@@ -26,11 +35,11 @@ function KartaUI.Account(host)
     local root=w:box(shell,0,0,0,0,34,"White",0)
     root.Size=UDim2.fromScale(1,1)
     local gradient=w:gradient(root,"Background","BackgroundEnd",32)
-    gradient.Color=ColorSequence.new(w.colors.Background:Lerp(w.colors.Panel,.36),w.colors.BackgroundEnd)
+    gradient.Color=ColorSequence.new(w.colors.Background:Lerp(w.colors.BackgroundEnd,.41),w.colors.BackgroundEnd:Lerp(w.colors.Background,.09))
     w:rim(root,.62)
     local upper=w:box(root,0,0,0,0)
     local lower=w:box(root,0,0,0,0)
-    local divider=w:box(root,0,0,1,1,nil,"Muted",.73)
+    local divider=w:box(root,0,0,1,1,nil,"Muted",.58)
     local waves={}
     local function contours()
         for i=0,12 do
@@ -38,16 +47,16 @@ function KartaUI.Account(host)
             for j=0,48 do
                 local t=j/48
                 local x=(.47+i*.043)*t
-                local y=(.29+i*.055)*(1+.23*t-1.23*t*t*t)
+                local y=(.29+i*.082)*(1+.24*t-1.24*t*t*t)
                 table.insert(arc,Path2DControlPoint.new(UDim2.fromScale(x,y)))
                 local r=i/12
                 local u=(.46+.54*r)*t
-                local v=1-(.9-.76*r)*(1-t)*(1+2.7*t-1.9*t*t)
+                local v=1-(.84-.74*r)*(1-t)*(1+2.4*t-2.25*t*t)
                 table.insert(wave,Path2DControlPoint.new(UDim2.fromScale(u,v)))
                 table.insert(other,Path2DControlPoint.new(UDim2.fromScale(1-u,v)))
             end
             for _,item in {{upper,arc},{lower,wave}} do
-                local path=Core.make("Path2D",item[1],{Thickness=1,Color3=w.colors.Background:Lerp(w.colors.Muted,.31)})
+                local path=Core.make("Path2D",item[1],{Thickness=1,Color3=w.colors.BackgroundEnd:Lerp(w.colors.Muted,item[1]==upper and .31 or .22)})
                 path:SetControlPoints(item[2])
                 if item[1]==lower then table.insert(waves,{path,wave,other}) end
             end
@@ -56,8 +65,8 @@ function KartaUI.Account(host)
     contours()
     local brand=w:box(root,0,0,310,116,nil,nil,nil,"CanvasGroup")
     local logo=w:label(brand,"KARTA",0,0,310,78,"Brand","White","Center")
-    logo.TextSize=82
-    w:label(brand,"Konturnaya Karta",0,78,310,28,"SectionTitle","Muted","Center")
+    logo.TextSize=81
+    w:label(brand,"Konturnaya Karta",0,76,310,28,"Body","Text","Center").TextSize=21
     brand.Visible=false
     local content,split,previous
     local dx,dy,bx,by,topLimit=0,0,0,0,0
@@ -84,18 +93,18 @@ function KartaUI.Account(host)
         place(dx,dy)
         grip.Size=offset(W,math.min(40,H*.075))
         divider.Visible=split==true and not mobile
-        divider.Size=offset(1,H-88)
-        divider.Position=offset(math.floor(W*.45),44)
-        upper.Size=offset(W*(split and .39 or .34),H*(split and .30 or .24))
+        divider.Size=offset(math.max(1,math.ceil(1/k)),H-100)
+        divider.Position=offset(math.floor(W*.45),50)
+        upper.Size=offset(W*(split and .39 or .34),H*(split and .226 or .18))
         lower.Size=offset(W*(split and .42 or .54),H*(split and .29 or .38))
         lower.Position=offset(split and 0 or W*.46,H*(split and .71 or .62))
         upper.Visible=not mobile
         lower.Visible=not mobile
-        local s=math.min(1,(H-64)/500,(W-32)/(split and 400 or 540))
+        local s=math.min(split and content and content.Name~="Authentication" and 1.035 or 1,(H-64)/500,(W-32)/(split and 400 or 540))
         if mobile and split then s=math.min(s,(H-162)/500) end
-        local x=math.floor(W*(split and not mobile and .725 or .5)-(split and 200 or 270)*s)
+        local x=math.floor(W*(split and not mobile and .725 or (mobile and .5 or .44))-(split and 200 or 270)*s)
         local y=math.floor(H/2-250*s+(mobile and split and 52 or 0))
-        brand.Position=offset(math.floor(W*(mobile and .5 or .231)-155),mobile and y-116 or H/2-68)
+        brand.Position=offset(math.floor(W*(mobile and .5 or .237)-155),mobile and y-116 or H/2-65)
         if content then
             pageScale.Scale=s
             w:animate(content,{Position=offset(x,y)},0)
@@ -152,34 +161,49 @@ function KartaUI.Account(host)
     end
     local function action(p,id,s,x,y,width,fn,primary,h)
         h=h or 46
-        local box=w:box(p,x,y,width,h,11,primary and "Accent" or "White",primary and 0 or .91)
+        local box=w:box(p,x,y,width,h,11,primary and "Accent" or "White",primary and 0 or .88)
         w:rim(box,primary and .6 or .84)
         local caption=w:label(box,s,4,0,width-8,h,primary and "SectionTitle" or "Body",primary and "Panel" or "White","Center")
-        caption.TextSize=primary and 21 or 18
+        caption.TextSize=primary and 23 or 19
+        local glyph=({Copy="copy",CopyCode="copy",Open=width<300 and "external-link" or nil})[id]
+        if glyph then
+            caption.Position=offset(18,0)
+            if width<300 then caption.TextSize=19 end
+            local mark=lucide(w,box,glyph,id=="Copy" and 149 or (id=="Open" and 23 or 34),math.floor((h-22)/2),22,primary and "Panel" or "Text")
+            w:listen(caption:GetPropertyChangedSignal("Text"),function()
+                mark.Visible=caption.Text==s
+                caption.Position=offset(mark.Visible and 18 or 4,0)
+            end)
+        end
         local btn=w:button(box,0,0,width,h,fn,13)
         btn.Name=id
         return caption,btn
     end
     local function link(p,id,s,x,y,width,fn)
-        w:label(p,s,x,y,width,34,"Description","Text","Center")
+        local text=w:label(p,s,x,y,width,34,"Description","Text","Center")
+        if id=="Register" or id=="Recover" then
+            text.TextXAlignment=id=="Register" and Enum.TextXAlignment.Left or Enum.TextXAlignment.Right
+            text.RichText=true
+            text.Text="<u>"..s.."</u>"
+        end
         local b=w:button(p,x,y,width,34,fn,9)
         b.Name=id
         return b
     end
     local splash=page("Splash")
-    local title=w:label(splash,"KARTA",0,115,300,92,"Brand","White","Center")
-    title.TextSize=94
-    w:label(splash,"Konturnaya Karta",0,204,300,34,"SectionTitle","Muted","Center").TextSize=23
-    w:label(splash,"Initializing KK Account…",6,273,520,38,"SectionTitle","White").TextSize=23
-    local track=w:box(splash,6,323,526,14,7,"White",.83)
+    local title=w:label(splash,"KARTA",0,118,266,96,"Brand","White","Center")
+    title.TextSize=99
+    w:label(splash,"Konturnaya Karta",0,202,266,34,"Body","Text","Center").TextSize=25
+    w:label(splash,"Initializing KK Account…",6,260,520,38,"SectionTitle","White").TextSize=26
+    local track=w:box(splash,6,305,526,14,7,"White",.83)
     local light=w:box(track,0,0,0,14,7,"Accent")
     local function progress(n)
         if splash==content then w:animate(light,{Size=offset(526*n/260,14)},"Fast") end
     end
-    local step=w:label(splash,"Checking device…",6,349,530,34,"Body","Muted")
+    local step=w:label(splash,"Checking device…",6,330,530,34,"Body","Muted")
     progress(86)
     if host.preview then
-        w:label(root,"DEMO",22,14,68,24,"Caption","Text","Center")
+        w:label(screen,"DEMO",12,0,68,24,"Caption","White","Center").Position=UDim2.new(0,12,1,-34)
     end
     local function linkField(window, panel, x, y, width, url)
         local strip = window:box(panel, x, y, width, 38, 11, "Panel", .1)
@@ -229,24 +253,13 @@ function KartaUI.Account(host)
         return table.unpack(reply, 2, reply.n)
     end
     local function panel(p,x,y,width,height)
-        local box=w:box(p,x,y,width,height,14,"Panel",.49)
-        w:rim(box,.69)
-        return box
+        local bright=p.Name~="Welcome"
+        local box=w:box(p,x,y,width,height,14,bright and "White" or "Panel",bright and .92 or .66)
+        return box,w:rim(box,.69)
     end
     local function heading(p,title,subtitle)
-        w:label(p,title,0,10,400,46,"Brand","White").TextSize=39
-        w:label(p,subtitle,0,58,400,28,"Body","Muted").TextSize=18
-    end
-    local function stroke(parent,x,y,a,b,color)
-        local line=w:box(parent,(x+a)/2,(y+b)/2,math.sqrt((x-a)^2+(y-b)^2),2,1,color)
-        line.AnchorPoint=Vector2.new(.5,.5)
-        line.Rotation=math.deg(math.atan2(b-y,a-x))
-    end
-    local function outline(parent,x,y,width,height,r,angle)
-        local box=w:box(parent,x,y,width,height,r)
-        box.Rotation=angle or 0
-        w:rim(box,.15)
-        return box
+        w:label(p,title,0,content.Name=="Authentication" and 14 or 21,400,50,"Brand","White").TextSize=#title>17 and 43 or 46
+        w:label(p,subtitle,0,content.Name=="Authentication" and 62 or 69,400,28,"Body","Muted").TextSize=20
     end
     local login,readyBar,proceed
     local function verify(n, token, saved)
@@ -268,16 +281,18 @@ function KartaUI.Account(host)
         if not current(n) then return end
         progress(260)
         local p=page("Welcome",true)
-        local title=w:label(p,"Welcome, "..data.username,0,8,400,46,"Brand","White")
-        title.TextSize=math.min(34,math.floor(818/(10+utf8.len(data.username))))
-        w:label(p,saved and "Your device is connected." or "Your device has been approved.",0,54,400,28,"Body","Muted")
-        local identity=panel(p,0,100,400,86)
-        local avatar=w:box(identity,18,15,56,56,28,"Active")
+        local title=w:label(p,"Welcome, "..data.username,0,20,400,46,"Brand","White")
+        title.TextSize=37
+        title.TextScaled=true
+        Core.make("UITextSizeConstraint",title,{MinTextSize=19,MaxTextSize=37})
+        w:label(p,saved and "Your device is connected." or "Your device has been approved.",0,66,400,28,"Body","Muted")
+        local identity=panel(p,0,110,400,82)
+        local avatar=w:box(identity,18,13,56,56,28,"Accent",.44)
         if type(data.avatar) == "string" and data.avatar:match("^rbxassetid://%d+$") then
             local image = w:box(avatar,0,0,56,56,28,nil,nil,"ImageLabel")
             image.Image = data.avatar
         else
-            w:label(avatar, string.upper(string.sub(data.username,1,utf8.offset(data.username,2) and utf8.offset(data.username,2)-1 or -1)),0,0,56,56,"NumericValue","Accent","Center")
+            w:label(avatar, string.upper(string.sub(data.username,1,utf8.offset(data.username,2) and utf8.offset(data.username,2)-1 or -1)),0,0,56,56,"NumericValue","White","Center")
         end
         local term = data.license.ends and os.date("!%Y-%m-%d", data.license.ends) or "Lifetime"
         w:label(identity,data.username,88,7,300,25,"SectionTitle","White")
@@ -285,16 +300,16 @@ function KartaUI.Account(host)
         w:label(identity,"KK ID "..tostring(data.kkid),88,54,153,22,"Caption","Text")
         local badges=table.concat(data.badges or {}," · ")
         w:label(identity,(data.role or "Member")..(badges~="" and " · "..badges or ""),240,54,146,22,"Caption","Accent","Right")
-        local lic=panel(p,0,199,400,99)
+        local lic=panel(p,0,202,400,96)
         w:label(lic,"License active",22,7,354,22,"Caption","Text")
         w:label(lic,term,22,29,354,36,"Brand","Accent")
         w:label(lic,string.format("Profiles   %s / %s    ·    %s",data.used or "—",data.license.slots or "—",data.profile),22,66,354,25,"Body","Text")
         w:label(p,"Preparing workspace…",0,314,400,28,"Body","Text")
-        local track=w:box(p,0,352,400,10,5,"White",.76)
+        local track=w:box(p,0,345,400,10,5,"White",.76)
         readyBar=w:box(track,0,0,0,10,5,"Accent")
         w:animate(readyBar,{Size=offset(174,10)},"Normal")
-        local _,go=action(p,"Continue","Continue",0,389,400,function() proceed=true end,true)
-        center(p,stored and (saved or remember) and "This device is remembered." or "This session is not saved on this device.",448,30,"Caption","Muted")
+        local _,go=action(p,"Continue","Continue",0,380,400,function() proceed=true end,true)
+        center(p,stored and (saved or remember) and "This device is remembered." or "This session is not saved on this device.",437,30,"Caption","Muted")
         greetingEnds=os.clock()+w:duration("Exit")+w:duration("Entrance")
         account=data
     end
@@ -366,20 +381,14 @@ function KartaUI.Account(host)
             end
             if browser then
                 heading(p,"Continue in browser","Approve this device on the website to continue.")
-                local box=panel(p,0,100,400,104)
+                local box=panel(p,0,114,400,100)
                 w:box(box,24,26,52,52,14,"White",.86)
-                outline(box,39,48,13,22,7,45)
-                outline(box,49,35,13,22,7,45)
-                stroke(box,44,58,57,45,"White")
+                lucide(w,box,"link",36,38,28,"Text")
                 w:box(box,92,17,1,70,nil,"Muted",.6)
-                w:label(box,address,107,13,282,30,"SectionTitle","White").TextSize=21
-                local pill=w:box(box,106,52,248,34,17,"White",.89)
-                status=w:label(pill,"Waiting for approval",34,0,211,34,"Caption","Text")
-                local spinner=w:box(pill,10,8,18,18)
-                for j=1,10 do
-                    local t=j*math.pi/5
-                    w:box(spinner,8+7*math.cos(t),8+7*math.sin(t),3,3,2,"Accent",j*.08)
-                end
+                w:label(box,address,107,13,282,30,"SectionTitle","White").TextSize=23
+                local pill=w:box(box,106,52,192,34,17,"White",.89)
+                status=w:label(pill,"Waiting for approval",34,0,156,34,"Caption","Text")
+                local spinner=lucide(w,pill,"loader-circle",9,7,20,"Accent")
                 if not host.reducedMotion then
                     local function turn()
                         if not current(n) or not pending then return end
@@ -389,23 +398,24 @@ function KartaUI.Account(host)
                     end
                     turn()
                 end
-                center(p,"Match this code on the website   ·   "..pin,211,32,"Description","Text")
-                label,second=action(p,"Open","Open website",0,256,400,function() visit(false) end,true)
-                local copy=action(p,"Copy","Copy link",0,312,400,function() visit(true) end)
-                outline(copy.Parent,137,14,12,14,3)
-                outline(copy.Parent,141,18,12,14,3)
-                link(p,"Back","Back",100,366,200,back)
-                links(437)
+                center(p,"Match this code on the website   ·   "..pin,217,32,"SectionTitle","Text").TextSize=19
+                label,second=action(p,"Open","Open website",0,264,400,function() visit(false) end,true)
+                action(p,"Copy","Copy link",0,320,400,function() visit(true) end)
+                link(p,"Back","Back",100,368,200,back)
+                links(431)
                 if not host.preview then visit(false) end
             else
                 heading(p,"Use device code","Enter the code on the website to link this device.")
-                local box=panel(p,0,106,400,108)
+                local box,edge=panel(p,0,120,400,108)
                 box.BackgroundColor3=w.colors.Active
-                box.BackgroundTransparency=.24
-                w:label(box,pin:sub(1,5).." "..pin:sub(6),6,0,388,108,"Brand","White","Center").TextSize=56
-                local site=panel(p,0,229,400,43)
-                center(site,address,0,43,"SectionTitle","White")
-                status=center(p,"",282,32,"Body","Text")
+                box.BackgroundTransparency=.12
+                if edge then edge.Color=w.colors.Accent edge.Thickness=1.5 edge.Transparency=.28 end
+                w:label(box,pin:sub(1,5).." "..pin:sub(6),6,0,388,108,"Brand","White","Center").TextSize=65
+                local site=panel(p,0,241,400,43)
+                local url=w:label(site,address,48,0,336,43,"SectionTitle","White","Center")
+                url.TextSize=22
+                lucide(w,site,"link",69,10,23,"Text")
+                status=center(p,"",288,32,"Body","Text")
                 local function tick()
                     if not current(n) or not pending then return end
                     local left=math.max(0,math.ceil(deadline-os.clock()))
@@ -413,17 +423,22 @@ function KartaUI.Account(host)
                     if left>0 then task.delay(1,tick) end
                 end
                 tick()
-                action(p,"CopyCode","Copy code",0,329,194,function()
+                action(p,"CopyCode","Copy code",0,337,194,function()
                     if host.copy then
                         local ok,result=pcall(host.copy,pin)
                         if ok and result~=false then message("Code copied") return end
                     end
                     selectValue(pin)
                 end,true,52)
-                label,second=action(p,"Open","Open website",206,329,194,function() visit(false) end,false,52)
-                action(p,"Back","Back",0,403,400,back)
+                label,second=action(p,"Open","Open website",206,337,194,function() visit(false) end,false,52)
+                action(p,"Back","Back",0,410,400,back)
             end
-            if host.preview then link(p,"Approve","Approve demo",123,browser and 397 or 454,154,host.approve) end
+            if host.preview then
+                local demo=w:box(screen,0,0,146,34,10,"Panel",.1)
+                demo.Position=UDim2.new(1,-156,1,-37)
+                link(demo,"Approve","Approve demo",0,0,146,host.approve)
+                p.Destroying:Once(function() demo:Destroy() end)
+            end
             repeat
                 task.wait(math.min(host.preview and .25 or interval,math.max(0,deadline-os.clock())))
                 if not current(n) then return end
@@ -450,46 +465,36 @@ function KartaUI.Account(host)
         if issue then
             local expired=reason:find("expired")~=nil
             heading(p,expired and "Code expired" or "Connection problem",expired and "Request a fresh code to link this device." or "We could not connect to KK Account.")
-            local box=panel(p,0,110,400,102)
+            local box=panel(p,0,124,400,98)
             local icon=w:box(box,18,22,58,58,14,"White",.86)
-            for radius=9,25,8 do
-                local points={}
-                for j=-8,8 do
-                    local t=j*.095
-                    table.insert(points,Path2DControlPoint.new(offset(29+radius*math.sin(t),43-radius*math.cos(t))))
-                end
-                Core.make("Path2D",icon,{Thickness=2,Color3=w.colors.Secondary}):SetControlPoints(points)
-            end
-            stroke(icon,14,47,45,11,"Secondary")
-            w:label(box,reason,90,12,298,32,"SectionTitle","White").TextSize=17
+            lucide(w,icon,"wifi-off",10,10,38,"Secondary")
+            w:label(box,reason,90,12,298,32,"SectionTitle","White").TextSize=20
             w:label(box,"Check your connection or try another sign-in method.",90,44,292,47,"Description","Text").TextWrapped=true
-            primary,first=action(p,"Retry","Retry",0,237,400,function() start(method~=false,true) end,true,50)
+            primary,first=action(p,"Retry","Retry",0,244,400,function() start(method~=false,true) end,true,50)
             local ignored
-            ignored,alternate=action(p,"Browser","Continue in browser",0,299,400,function() start(true) end)
-            ignored,second=action(p,"DeviceCode","Use device code",0,355,400,function() start(false) end)
-            link(p,"Cancel","Cancel",100,431,200,back)
+            ignored,alternate=action(p,"Browser","Continue in browser",0,304,400,function() start(true) end)
+            ignored,second=action(p,"DeviceCode","Use device code",0,358,400,function() start(false) end)
+            link(p,"Cancel","Cancel",100,423,200,back)
             return
         end
         heading(p,"Welcome back","Sign in to your KK Account.")
         -- Never mount an editable credential field in the game client.
         local function protectedField(name,y)
-            local box=w:box(p,0,y,400,40,11,"White",.91)
-            w:rim(box,.56)
-            w:label(box,name,16,0,336,40,"Body","Muted")
+            local box=w:box(p,0,y,400,42,11,"White",.91)
+            w:rim(box,.69)
+            w:label(box,name,16,0,336,42,"Body","Text")
             if name=="Password" then
-                outline(box,363,12,19,15,8,0)
-                outline(box,370,17,5,5,3,0)
-                stroke(box,362,29,382,10,"Muted")
+                lucide(w,box,"eye",362,10,22,"Text")
             end
-            local b=w:button(box,0,0,400,40,function() start(true) end,11)
+            local b=w:button(box,0,0,400,42,function() start(true) end,11)
             b.Name=name.."OnWebsite"
         end
-        protectedField("Username",95)
-        protectedField("Password",145)
-        local rail=w:box(p,355,201,45,22,11,"White",.85)
-        local dot=w:box(rail,3,3,16,16,8,"Accent")
-        w:label(p,"Remember this device",0,194,336,30,"Body","White")
-        status=w:label(p,device.canRemember and "Sign in securely on the website." or "Session only · Password entered on website.",0,221,400,22,"Caption","Muted")
+        protectedField("Username",106)
+        protectedField("Password",154)
+        local rail=w:box(p,352,204,48,25,13,"White",.85)
+        local dot=w:box(rail,3,3,19,19,10,"Accent")
+        w:label(p,"Remember this device",0,198,336,30,"Body","White")
+        status=w:label(p,device.canRemember and "Sign in securely on the website." or "Session only · Sign in on the website.",0,224,400,22,"Caption","Text")
         local function update()
             w:animate(dot,{Position=offset(remember and 26 or 3,3),BackgroundTransparency=remember and 0 or .38},"Fast")
         end
@@ -500,9 +505,9 @@ function KartaUI.Account(host)
         end)
         if not device.canRemember then remember=false toggle.Interactable=false end
         update()
-        primary,first=action(p,"SignIn","Sign in",0,257,400,function() start(true) end,true,44)
+        primary,first=action(p,"SignIn","Sign in",0,264,400,function() start(true) end,true,44)
         local alt
-        alt,alternate=action(p,"Browser","Continue in browser",0,312,400,function() start(true) end,false,39)
+        alt,alternate=action(p,"Browser","Continue in browser",0,316,400,function() start(true) end,false,39)
         local code
         code,second=action(p,"DeviceCode","Use device code",0,361,400,function() start(false) end,false,39)
         if not host.request then
@@ -510,8 +515,8 @@ function KartaUI.Account(host)
             for _,label in {primary,alt,code} do label.TextTransparency=.5 end
             message("Connection unavailable")
         end
-        links(410)
-        link(p,"Cancel","Cancel",100,451,200,back)
+        links(405)
+        link(p,"Cancel","Cancel",100,443,200,back)
     end
     task.defer(function()
         local token,storageError=invoke(0,device.saved)
