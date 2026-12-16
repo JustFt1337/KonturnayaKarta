@@ -15,6 +15,19 @@ try {
     state.loadstring(src, "phase-a", true);
     assert.ok(src.indexOf("return UI.Account(") < src.indexOf("while not game:IsLoaded()"));
     assert.match(src, /kk\.attach\(ui\)\nui\.Mount\(\)\nK\.appearance\(ui\)\nkk\.reveal/);
+    const preview=join(directory,"preview");
+    execFileSync("python3",["KartaUI/account/build.py",preview,"--preview"]);
+    state.loadstring(readFileSync(preview,"utf8"),"preview",true);
+    const harness=readFileSync("KartaUI/account/HostTest.luau","utf8");
+    const ui=readFileSync(preview,"utf8").split("-- Studio-only")[0];
+    const startup=state.loadstring(harness.replace("-- INSERT UI",()=>ui),"startup",true);
+    assert.deepEqual(await startup(),[true]);
+    const custom=join(directory,"stage");
+    execFileSync("python3",["KartaUI/account/build.py",custom,"--origin","https://stage.example.org","--bot","KKdemo_bot"]);
+    const configured=readFileSync(custom,"utf8");
+    assert.ok(configured.includes('local site = "https://stage.example.org"'));
+    assert.ok(configured.includes("https://t.me/KKdemo_bot"));
+    assert.ok(!src.includes("https://t.me/KKarta_app"));
     const device = readFileSync("KartaUI/account/Device.luau", "utf8");
     const test = state.loadstring(`
 local Device = (function()
@@ -27,7 +40,7 @@ local data = {
     begin = {user_code="ABCDEF3425", device_code=secret},
     wait = {pending=true},
     approve = {token=token},
-    account = {username="tester", kkid=1, license={status="active"}},
+    account = {username="tester", kkid=1, state="active",profile="Atlas",license={status="active",features={"stats"}}},
     logout = {},
 }
 local http = {
@@ -63,6 +76,9 @@ local host = {
     end,
 }
 local d=Device(host,http)
+assert(d.rememberDefault and not Device({},http).rememberDefault)
+assert(d.link("pair","ABCDEF3425")=="https://kk.michaelswarm.site/pair#ABCDEF3425")
+assert(not pcall(d.link,"pair",secret))
 assert(not d.saved() and not Device({},http).canRemember)
 assert(d.visit("recover")=="Copied" and copied=="https://kk.michaelswarm.site/recover")
 assert(not pcall(d.visit, "https://example.org"))
@@ -73,7 +89,13 @@ assert(d.check(issued).kkid==1 and vault==nil)
 assert(d.accept(issued,false) and vault==nil)
 assert(d.accept(issued,true) and Device(host,http).saved()==token)
 assert(d.check().username=="tester")
-assert(d.logout() and calls==6)
+assert(d.logout() and calls==6 and not vault)
+assert(d.accept(issued,true))
+local restarted=Device(host,http)
+assert(restarted.check(restarted.saved()).profile=="Atlas" and pairs==2)
+host.request=function() return {StatusCode=403} end
+local inactive,_,revoked=restarted.check(restarted.saved())
+assert(not inactive and not revoked and restarted.saved()==token)
 host.request=function() return {StatusCode=401} end
 local result,_,denied=d.check()
 assert(not result and denied)
@@ -83,6 +105,13 @@ local value,reason=d.begin()
 assert(value==nil and not reason:find(secret))
 host.request=function() return {StatusCode=200, Body="unknown"} end
 assert(not d.begin())
+host.request=function(r)
+    assert(r.Url:match("/pair/poll$"))
+    return {StatusCode=200,Body="logout"}
+end
+assert(d.cancel(secret))
+local broken=Device({vault={read=function() error(secret) end,save=function() end,clear=function() end}},http)
+assert(not broken.saved() and not broken.canRemember)
 return true
 `, "device-tests", true);
     assert.deepEqual(await test(), [true]);

@@ -5,6 +5,15 @@ on:
   pull_request:
     paths: ['release', 'tests/**', 'KartaUI/**', 'KartaConfig/**', 'RBCResearch/**', 'KartaCore/**', '.github/workflows/kartacore.yml']
   workflow_dispatch:
+    inputs:
+      origin:
+        description: "Approved HTTPS test origin without trailing slash"
+        type: string
+        required: false
+      bot:
+        description: "Approved test bot username without @"
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -66,6 +75,25 @@ jobs:
         run: npm install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund luau-web@1.5.1
       - name: Compile Phase A review build and test device sign-in
         run: node KartaUI/account/check.mjs
+      - name: Build isolated A.1 review files
+        env:
+          ORIGIN: ${{ inputs.origin || vars.KK_PUBLIC_ORIGIN }}
+          BOT: ${{ inputs.bot || vars.KK_BOT_USERNAME }}
+        run: |
+          mkdir -p review
+          python3 KartaUI/account/build.py --preview review/KartaPreview.rbxmx
+          python3 KartaUI/account/build.py --preview review/KartaPreview.client.luau
+          cp KartaUI/account/README.md review/
+          if [ -n "$ORIGIN" ] && [ -n "$BOT" ]; then
+            python3 KartaUI/account/build.py --origin "$ORIGIN" --bot "$BOT" review/KartaAccount.luau
+          else
+            python3 KartaUI/account/build.py review/KartaAccount-unconfigured.luau
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KartaAccount-A1
+          path: review/
+          retention-days: 14
       - name: Check KartaConfig and built-in profiles
         run: node KartaConfig/check.mjs
       - name: Check Atlas 1.2 R6 profile import compatibility

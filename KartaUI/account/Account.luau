@@ -4,7 +4,9 @@ function KartaUI.Account(host)
     local player = game:GetService("Players").LocalPlayer
     local parent = player and player:WaitForChild("PlayerGui", 10)
     if not parent then return nil end
-    local device = Device(host, game:GetService("HttpService"))
+    local ru = string.lower(host.lang or player.LocaleId or "en"):sub(1,2)=="ru"
+    local function tr(a,b) return ru and a or b end
+    local device = Device(host, game:GetService("HttpService"),tr)
     local w = Core.new(Themes, {Theme="Amethyst"}, Motion)
     w.appearance.ReducedMotion = host.reducedMotion == true
     GlassMaterial(w, Core.make, {UseBlur=false})
@@ -22,7 +24,7 @@ function KartaUI.Account(host)
     local scale = Core.make("UIScale", canvas, {})
     local function fit()
         local size = screen.AbsoluteSize
-        scale.Scale = math.max(.1, math.min(1, (size.X-24)/420, (size.Y-24)/482))
+        scale.Scale = math.max(.1, math.min(1, (size.X-24)/420, (size.Y-24)/500))
     end
     fit()
     w:listen(screen:GetPropertyChangedSignal("AbsoluteSize"), fit)
@@ -66,6 +68,8 @@ function KartaUI.Account(host)
         local ring = window:rim(strip, .88)
         local field = window:label(strip, url, 6, 0, width-12, 38, "Caption", "Muted", "Center", true)
         field.TextEditable = false
+        field.TextTruncate = Enum.TextTruncate.None
+        field.ClipsDescendants = true
         field.Focused:Connect(function()
             window:animate(ring, {Transparency=.35})
             field.CursorPosition = #field.Text+1
@@ -75,7 +79,8 @@ function KartaUI.Account(host)
         return field
     end
 
-    local account, cancelled, remember
+    local account, cancelled, remember, greetingEnds
+    remember = device.rememberDefault
     local serial = 0
     local function cancel()
         serial += 1
@@ -89,18 +94,32 @@ function KartaUI.Account(host)
     local function invoke(n, fn, ...)
         local args = table.pack(...)
         local reply
-        task.spawn(function() reply = table.pack(pcall(fn, table.unpack(args, 1, args.n))) end)
+        local abandoned = false
+        task.spawn(function()
+            local result = table.pack(pcall(fn, table.unpack(args, 1, args.n)))
+            if abandoned and result[1] and result[2] then
+                if fn == device.begin then device.cancel(result[2].device_code)
+                elseif fn == device.poll then device.revoke(result[2]) end
+                return
+            end
+            reply = result
+        end)
         local untilTime = os.clock()+12
         while current(n) and not reply and os.clock() < untilTime do task.wait() end
-        if not reply or not reply[1] then return nil, "Connection timed out" end
+        abandoned = true
+        if not reply or not reply[1] then return nil, tr("Сервер не ответил вовремя","Connection timed out") end
         return table.unpack(reply, 2, reply.n)
     end
     local login
     local function verify(n, token, saved)
         progress(81)
         local data, reason, denied = invoke(n, device.check, token)
-        if not current(n) then return end
+        if not current(n) then
+            if not saved then task.spawn(device.revoke,token) end
+            return
+        end
         if not data then
+            if not saved then task.spawn(device.revoke,token) end
             if denied and saved then invoke(n, device.forget) end
             if not current(n) then return end
             return login(reason, saved and not denied and token or nil)
@@ -111,91 +130,142 @@ function KartaUI.Account(host)
         if not current(n) then return end
         progress(104)
         local p = page(215)
-        center(p, "Welcome back, " .. (data.display and data.display ~= "" and data.display or data.username), 108, 36, "SectionTitle")
-        local state = center(p, stored and "Connected  ·  Loading settings" or "Connected  ·  Memory only", 148, 32, "Description")
+        center(p, tr("С возвращением, ","Welcome back, ") .. (data.display and data.display ~= "" and data.display or data.username), 108, 36, "SectionTitle")
+        local state = center(p, (stored and (saved or remember)) and tr("Подключено  ·  Загружаем настройки","Connected  ·  Loading settings") or tr("Подключено  ·  Без сохранения","Connected  ·  Memory only"), 148, 32, "Description")
         task.delay(30, function()
             if w.dead then return end
-            state.Text = "Startup delayed  ·  Dismiss"
+            state.Text = tr("Загрузка затянулась  ·  Скрыть","Startup delayed  ·  Dismiss")
             w:button(p, 40, 145, 340, 42, function() w:Destroy() end)
         end)
         task.delay(90, function() if not w.dead then w:Destroy() end end)
+        greetingEnds = os.clock()+w:duration("Entrance")
         account = data
     end
     function login(reason, retry)
         serial += 1
         local n = serial
-        local p = page(482)
+        local p = page(500)
         progress(42)
-        center(p, "Connect your KK Account", 106, 34, "SectionTitle")
-        local status = center(p, reason, 141, 27, "Caption")
-        local code = center(p, "—", 170, 40, "NumericValue", "Accent")
-        local field = linkField(w, p, 26, 217, 368, device.link("pair"))
-        local function visit(route)
-            field.Text = device.link(route)
-            status.Text = device.visit(route) .. "  ·  " .. field.Text:gsub("https://", "")
+        center(p, tr("Вход в KK Account","Sign in to KK Account"), 107, 30, "SectionTitle")
+        local status = center(p, reason, 141, 26, "Caption", retry and "Secondary" or "Muted")
+        if not host.request then status.Text=tr("Тестовый сервер не настроен","Test backend not configured") end
+        local code = center(p, host.preview and tr("ДЕМО  ·  БЕЗ СЕТИ","OFFLINE PREVIEW") or tr("Официальный сайт","Official website"), 169, 34, "NavigationLabel", "Accent")
+        local field = linkField(w, p, 26, 211, 368, device.link("pair"))
+        local route, comparison = "pair", nil
+        local function message(text)
+            if not current(n) then return end
+            status.Text = text
+            status.TextTransparency = .6
+            w:animate(status,{TextTransparency=0},"Fast")
+        end
+        local function visit(path, userCode, copyOnly)
+            route, comparison = path, userCode
+            field.Text = device.link(path,userCode)
+            task.spawn(function() message(device.visit(path,userCode,copyOnly)) end)
         end
         local busy = false
         local toggle, rememberButton
-        toggle, rememberButton = action(p, "○  Remember this device", 26, 262, 368, function()
-            remember = not remember
-            toggle.Text = (remember and "●  " or "○  ") .. "Remember this device"
-        end)
-        if not device.canRemember then
-            toggle.Text = "Memory only  ·  No secure storage"
-            toggle.TextTransparency = .35
-            rememberButton.Interactable = false
-        elseif remember then
-            toggle.Text = "●  Remember this device"
+        local function memory()
+            if not device.canRemember then
+                return tr("Нет защищённого хранилища · без сохранения","No secure storage · this session only")
+            end
+            return (remember and "●  " or "○  ") .. tr("Запомнить устройство","Remember this device")
         end
-        local label, button
-        local function start()
+        toggle, rememberButton = action(p, memory(), 26, 258, 368, function()
+            if busy then return end
+            remember = not remember
+            toggle.Text = memory()
+            w:animate(toggle,{TextTransparency=remember and 0 or .23},"Fast")
+        end)
+        toggle.TextSize = 15
+        if not device.canRemember then
+            remember = false
+            toggle.TextTransparency = .25
+            rememberButton.Interactable = false
+        end
+        local label, button, alternate, second, pending
+        local function abandon()
+            if pending then task.spawn(device.cancel,pending) end
+            if busy or retry then login(tr("Выберите способ входа","Choose how to sign in")) else cancel() end
+        end
+        local browserCode
+        local function start(browser)
             if busy or not current(n) then return end
             busy = true
-            button.Interactable = false
-            label.Text = "Connecting…"
-            w:animate(label, {TextTransparency=.38})
-            if retry then return verify(n, retry, true) end
+            button.Interactable, second.Interactable, rememberButton.Interactable = false, false, false
+            label.Text = tr("Подключаемся…","Connecting…")
+            w:animate(label,{TextTransparency=.38})
+            if retry and browser then return verify(n, retry, true) end
             local challenge, errorText = invoke(n, device.begin)
-            if not current(n) then return end
+            if not current(n) then
+                if challenge then task.spawn(device.cancel,challenge.device_code) end
+                return
+            end
             if not challenge then return login(errorText) end
+            pending = challenge.device_code
             progress(64)
-            code.Text = challenge.user_code
-            status.Text = "Compare this code in your browser"
-            field.Text = device.link("pair")
-            label.Text = "Awaiting confirmation…"
-            local deadline = os.clock()+600
+            local pin = challenge.user_code
+            code.Text = pin:sub(1,5).."   "..pin:sub(6)
+            code.TextSize = 25
+            label.Text = tr("Ожидаем подтверждения…","Waiting for approval…")
+            alternate.Text = host.preview and tr("Демо · подтвердить","Preview · approve") or tr("Открыть сайт","Open website")
+            second.Interactable = true
+            message(tr("Сверьте код на сайте","Match the code on the website"))
+            browserCode=browser and pin or nil
+            route,comparison="pair",browserCode
+            field.Text=device.link(route,comparison)
+            if browser and not host.preview then visit("pair",pin) end
+            local deadline = os.clock()+math.clamp(tonumber(challenge.expires_in) or 600,1,600)
             local interval = math.clamp(tonumber(challenge.interval) or 5, 5, 30)
             repeat
-                task.wait(interval)
+                task.wait(host.preview and .25 or interval)
                 if not current(n) then return end
-                local token, why = invoke(n, device.poll, challenge.device_code)
-                if not current(n) then return end
-                if token == nil then return login(why) end
-                if token then return verify(n, token, false) end
+                local token, why = invoke(n, device.poll, pending)
+                if not current(n) then
+                    if token then task.spawn(device.revoke,token) end
+                    return
+                end
+                if token == nil then
+                    task.spawn(device.cancel,pending)
+                    return login(why)
+                end
+                if token then
+                    pending=nil
+                    second.Interactable=false
+                    label.Text=tr("Проверяем права…","Checking access…")
+                    return verify(n, token, false)
+                end
             until os.clock() >= deadline
-            login("Code expired · try again")
+            login(tr("Код устарел. Повторите вход","Code expired · try again"))
         end
-        label, button = action(p, retry and "Retry connection" or "Sign in  ·  Get code", 26, 312, 368, start, true)
-        action(p, "Continue in browser", 26, 362, 213, function() visit("pair") end)
-        action(p, "Telegram", 247, 362, 147, function() visit("telegram") end)
-        for i, item in {{"Create KK Account","register"}, {"Forgot password?","recover"}} do
-            local x = 20+(i-1)*190
-            w:label(p, item[1], x, 410, 190, 32, "Caption", "Accent", "Center")
-            w:button(p, x, 410, 190, 32, function() visit(item[2]) end)
-        end
-        center(p, "Cancel", 443, 30, "Caption")
-        w:button(p, 140, 443, 140, 30, function()
-            if busy or retry then login("Choose a new connection") else cancel() end
+        label, button = action(p, retry and tr("Повторить подключение","Retry connection") or tr("Войти через сайт","Sign in"), 26, 309, 368, function() start(true) end, true)
+        alternate, second = action(p, tr("Код устройства","Device Code"), 26, 360, 240, function()
+            if pending then
+                if host.preview then host.approve() else visit("pair",browserCode) end
+            else start(false) end
         end)
+        if not host.request then
+            button.Interactable, second.Interactable = false, false
+            label.TextTransparency, alternate.TextTransparency = .4, .4
+        end
+        action(p, tr("Копировать","Copy link"), 275, 360, 119, function() visit(route,comparison,true) end).TextSize=15
+        for i, item in {{tr("Регистрация","Create account"),"register"}, {tr("Забыли пароль?","Forgot password?"),"recover"}, {"Telegram","telegram"}} do
+            local x = 16+(i-1)*132
+            w:label(p, item[1], x, 413, 132, 32, "Caption", "Accent", "Center")
+            w:button(p, x, 413, 132, 32, function() visit(item[2]) end)
+        end
+        center(p, tr("Отмена","Cancel"), 452, 30, "Caption")
+        w:button(p, 140, 452, 140, 30, abandon)
     end
     local splash = page(208)
-    center(splash, "Checking this device", 110, 30, "Description")
-    center(splash, "Cancel", 150, 32, "Caption")
+    center(splash, tr("Проверяем устройство","Checking this device"), 110, 30, "Description")
+    center(splash, tr("Отмена","Cancel"), 150, 32, "Caption")
     w:button(splash, 140, 150, 140, 32, cancel)
     task.defer(function()
-        local token = invoke(0, device.saved)
+        local token,storageError = invoke(0, device.saved)
+        if storageError then device.canRemember=false remember=false end
         if not current(0) then return end
-        if token then verify(0, token, true) else login("Sign in on the official site to continue") end
+        if token then verify(0, token, true) else login(storageError or tr("Логин или почта и пароль на сайте","Username or email and password on the site")) end
     end)
     while not account and not cancelled and screen.Parent do task.wait() end
     if not account then
@@ -209,6 +279,14 @@ function KartaUI.Account(host)
         if w.dead then return end
         window:Minimize(true, true)
         window.root.Parent.Visible = false
+        -- If the main window mounted during the entrance tween, finish it first.
+        -- Slow initialization has no additional delay.
+        local remaining = greetingEnds-os.clock()
+        if remaining > 0 then task.wait(remaining) end
+        if w.dead then
+            if not window.dead then window.root.Parent.Visible=true window:Minimize(false) end
+            return
+        end
         w:animate(canvas, {GroupTransparency=1}, "Exit")
         task.delay(w:duration("Exit"), function()
             w:Destroy()
@@ -220,7 +298,7 @@ function KartaUI.Account(host)
     end
     function api.attach(ui)
         local tab = ui.AddTab("KK Account")
-        local f = tab.AddFolder("Connection")
+        local f = tab.AddFolder(tr("Подключение","Connection"))
         local busy, disconnected = false, false
         local function date(seconds)
             return seconds and os.date("!%Y-%m-%d %H:%M UTC", seconds) or "—"
@@ -245,54 +323,54 @@ function KartaUI.Account(host)
         end
         local function refresh()
             local lic = account.license
-            labels.Account.Text = "Account   ·   " .. tostring(account.state)
-            labels.Badges.Text = "Badges   ·   " .. (#(account.badges or {}) > 0 and table.concat(account.badges, "   /   ") or "—")
-            labels.License.Text = "License   ·   " .. lic.status .. "   /   " .. (lic.ends and date(lic.ends) or "Lifetime")
-            labels.Profiles.Text = string.format("Profiles   ·   %s/%s   /   %s", account.used, lic.slots, account.profile)
-            labels.Device.Text = "Connected   ·   " .. tostring(account.device)
-            labels.Expires.Text = "Device expires   ·   " .. date(account.expires)
-            labels["Last contact"].Text = "Last contact   ·   " .. date(account.seen)
+            labels.Account.Text = tr("Аккаунт   ·   ","Account   ·   ") .. tr("активен",account.state)
+            labels.Badges.Text = tr("Значки   ·   ","Badges   ·   ") .. (#(account.badges or {}) > 0 and table.concat(account.badges, "   /   ") or "—")
+            labels.License.Text = tr("Лицензия   ·   ","License   ·   ") .. tr("активна",lic.status) .. "   /   " .. (lic.ends and date(lic.ends) or tr("Бессрочно","Lifetime"))
+            labels.Profiles.Text = string.format(tr("Профили   ·   %s/%s   /   %s","Profiles   ·   %s/%s   /   %s"), account.used, lic.slots, account.profile)
+            labels.Device.Text = tr("Подключено   ·   ","Connected   ·   ") .. tostring(account.device)
+            labels.Expires.Text = tr("Сессия до   ·   ","Device expires   ·   ") .. date(account.expires)
+            labels["Last contact"].Text = tr("Последняя связь   ·   ","Last contact   ·   ") .. date(account.seen)
         end
         refresh()
         local function run(logout)
             if busy or disconnected then return end
             busy = true
-            labels.Device.Text = logout and "Disconnecting…" or "Checking permission…"
+            labels.Device.Text = logout and tr("Отключаемся…","Disconnecting…") or tr("Проверяем права…","Checking permission…")
             local done = false
-            local function finish(result, reason, denied)
+            local function finish(result, reason, denied, cleared)
                 if done then return end
                 done, busy = true, false
                 if logout or denied then
                     disconnected = true
-                    local cleared = device.forget()
-                    labels.Device.Text = not cleared and "Clear device storage manually"
-                        or logout and not result and "Revocation unconfirmed · check the website"
-                        or "Disconnected · restart to sign in"
+                    if cleared==nil then cleared=device.forget() end
+                    labels.Device.Text = not cleared and tr("Очистите хранилище вручную","Clear device storage manually")
+                        or logout and not result and tr("Отзыв не подтверждён · проверьте на сайте","Revocation unconfirmed · check the website")
+                        or tr("Отключено · для входа перезапустите клиент","Disconnected · restart to sign in")
                 elseif result then
                     account = result
                     refresh()
                     f.Refresh()
                 else
-                    labels.Device.Text = reason or "Offline · retry"
+                    labels.Device.Text = reason or tr("Нет сети · повторить","Offline · retry")
                 end
             end
-            task.delay(12, function() finish(nil, "Network timeout · retry") end)
+            task.delay(12, function() finish(nil, tr("Истекло время ожидания","Network timeout · retry")) end)
             task.spawn(function() finish((logout and device.logout or device.check)()) end)
         end
-        f.AddButton("Refresh connection", function() run(false) end)
-        for _, item in {{"Manage account", "account"}, {"Telegram", "telegram"}} do
+        f.AddButton(tr("Проверить подключение","Refresh connection"), function() run(false) end)
+        for _, item in {{tr("Управление аккаунтом","Manage account"), "account"}, {"Telegram", "telegram"}} do
             f.AddButton(item[1], function()
                 local view = ui.window
                 local width = math.min(view.W-18, 412)
                 local panel = view:Overlay(width, 152)
                 view:label(panel, item[1] .. " · " .. device.visit(item[2]), 18, 8, width-36, 36, "SectionTitle")
                 linkField(view, panel, 14, 49, width-28, device.link(item[2]))
-                view:Action(panel, "Done", width-107, 99, 90, function() view:Close() end, true)
+                view:Action(panel, tr("Готово","Done"), width-107, 99, 90, function() view:Close() end, true)
             end)
         end
-        f.AddButton("Sign out of this device", function()
-            ui.window:Modal({Title="Disconnect device?", Message="Sign in again on next launch. Other devices stay connected.",
-                Confirm="Disconnect", Callback=function(ok) if ok then run(true) end end})
+        f.AddButton(tr("Выйти на этом устройстве","Sign out of this device"), function()
+            ui.window:Modal({Title=tr("Отключить устройство?","Disconnect device?"), Message=tr("При следующем запуске потребуется вход. Остальные устройства останутся подключёнными.","Sign in again on next launch. Other devices stay connected."),
+                Confirm=tr("Отключить","Disconnect"), Callback=function(ok) if ok then run(true) end end})
         end)
     end
     return api
