@@ -74,5 +74,9 @@ jobs:
         run: node tests/RuntimeFixes.mjs
       - name: Check RBC Auto Rejoin fallback and limits
         run: node tests/RBCRejoin.mjs
+      - name: Check disconnect diagnostics and Auto Rejoin lifecycle
+        run: |
+          node tests/AutoRejoin.mjs release
+          node tests/DiagnosticsReport.mjs release
       - name: Check embedded UI and extended release menu contracts
         run: node RBCResearch/release-check.mjs
