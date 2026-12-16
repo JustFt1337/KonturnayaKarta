@@ -6,6 +6,18 @@ local approved = false
 local demo = {preview=true, approve=function() approved=true end}
 local mode = script:GetAttribute("Scenario") or "active"
 local now = os.time()
+local failures = {
+    expired={code="license_expired",status=403},
+    license_expired={code="license_expired",status=403},
+    license_revoked={code="license_revoked",status=403},
+    no_license={code="no_license",status=403},
+    feature={code="feature",status=403},
+    profile={code="profile",status=403},
+    account_suspended={code="account_suspended",status=403},
+    revoked={code="device_revoked",status=401},
+    device_revoked={code="device_revoked",status=401},
+    device_expired={code="device_expired",status=401},
+}
 function demo.request(request)
     local data
     if (script:GetAttribute("Scenario") or mode)=="offline" then error("offline") end
@@ -14,10 +26,11 @@ function demo.request(request)
         data={expires_in=script:GetAttribute("CodeLifetime") or 600,user_code="KARTA23456",device_code=string.rep("x",43)}
     elseif request.Url:match("/pair/poll$") then
         data=approved and {token="kkd_"..string.rep("x",43)} or {pending=true}
-    elseif mode=="revoked" then
-        return {StatusCode=401,Body="{}"}
+    elseif failures[mode] then
+        local failure=failures[mode]
+        return {StatusCode=failure.status,Body=http:JSONEncode({error=failure.code})}
     else
-        data={username="KonturnayaKarta",kkid=100000001,license={status=mode=="expired" and "expired" or "active",features={"stats"},slots=3},
+        data={username="KonturnayaKarta",kkid=100000001,license={status="active",features={"stats"},slots=3},
             state="active",profile="Studio",role="Member",badges={"Beta Tester"},used=1,seen=now,expires=now+86400}
     end
     return {StatusCode=200,Body=http:JSONEncode(data)}

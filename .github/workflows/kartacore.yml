@@ -75,7 +75,7 @@ jobs:
         run: npm install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund luau-web@1.5.1
       - name: Compile Phase A review build and test device sign-in
         run: node KartaUI/account/check.mjs
-      - name: Build isolated A.2 + A.3 review files
+      - name: Build isolated A.4 beta files
         env:
           ORIGIN: ${{ inputs.origin || vars.KK_PUBLIC_ORIGIN || 'https://kk.michaelswarm.site' }}
           BOT: ${{ inputs.bot || vars.KK_BOT_USERNAME || 'KKarta_app' }}
@@ -87,10 +87,10 @@ jobs:
           cp KartaUI/account/README.md review/
           cp KartaUI/account/BETA_TESTER.md review/
           python3 KartaUI/account/build.py --origin "$ORIGIN" --bot "$BOT" review/KartaAccount.luau
-          (cd review && zip -q -r KartaAccount-A2-A3.zip .)
+          (cd review && zip -q -r KartaAccount-A4-Beta.zip .)
       - uses: actions/upload-artifact@v4
         with:
-          name: KartaAccount-A2-A3
+          name: KartaAccount-A4-Beta
           path: review/
           retention-days: 30
       - name: Check KartaConfig and built-in profiles

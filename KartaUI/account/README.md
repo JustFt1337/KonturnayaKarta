@@ -1,4 +1,4 @@
-# KARTA · KK Account A.2 + A.3 review build
+# KARTA · KK Account A.4 beta build
 
 [Client PR #42](https://github.com/JustFt1337/KonturnayaKarta/pull/42) ·
 [KK Account PR #4](https://github.com/JustFt1337/KKartaBot/pull/4). The checked-in
@@ -7,13 +7,13 @@ KartaUI framework, Amethyst theme, seven startup layouts and 814 × 550 geometry
 
 ## Ready artifacts
 
-CI produces the `KartaAccount-A2-A3` artifact on the account branch:
+CI produces the `KartaAccount-A4-Beta` artifact on the account branch:
 
 - `KartaAccount.luau` — the network-enabled client (the supported beta build).
 - `KartaPreview.rbxmx` — offline Studio model, inject one LocalScript.
 - `KartaPreview.rbxlx` — offline Studio place with StarterPlayerScripts.
 - `KartaPreview.client.luau` — the same preview for one LocalScript.
-- `KartaAccount-A2-A3.zip` — the files above plus this README.
+- `KartaAccount-A4-Beta.zip` — the files above plus this README.
 
 `KartaPreview*` is an offline demonstration. It sends no HTTP requests, has no
 game code and never stands in for real authentication. Production and test
@@ -28,8 +28,10 @@ clients use `KartaAccount.luau`.
    cancellation, portrait/landscape, mouse and keyboard.
 3. The preview shows a clearly labelled DEMO badge and synthetic identity data.
    `Approve demo` only simulates website approval in this offline harness.
-   Scenario attribute `offline`, `expired` or `revoked` exercises an error.
-   `CodeLifetime` can shorten the countdown.
+   Scenario attributes `offline`, `expired`/`license_expired`,
+   `license_revoked`, `no_license`, `feature`, `profile`, `account_suspended`,
+   `revoked`/`device_revoked` and `device_expired` exercise the matching error
+   or access state. `CodeLifetime` can shorten the countdown.
 4. The KK Account tab in the framework shows only account data. The preview does
    not create profiles, store credentials or emulate a secure vault.
 

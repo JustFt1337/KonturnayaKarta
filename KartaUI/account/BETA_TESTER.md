@@ -1,5 +1,9 @@
 # Konturnaya Karta · Closed Beta tester guide
 
+Use the network build `KartaAccount.luau` from the owner's
+`KartaAccount-A4-Beta` package. `KartaPreview*` is an offline Studio DEMO and
+never authenticates a real account.
+
 1. Receive your one-time license key from the owner. Treat it as a password.
 2. Open https://kk.michaelswarm.site and create a KK Account. Use a real mailbox
    you control and confirm the email link. The password is at least 8 characters;
