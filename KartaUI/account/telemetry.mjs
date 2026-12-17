@@ -1,0 +1,104 @@
+import { LuauState } from "luau-web";
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { request } from "node:https";
+
+const source = name => readFileSync(new URL(name + ".luau", import.meta.url), "utf8");
+const mod = "local T=(function()\n"+source("Telemetry")+"\nend)()\n";
+const origin = process.argv[2];
+let response;
+function send(url,body,authorization) {
+  assert.match(origin,/^https:\/\/127\.0\.0\.1:\d+$/);
+  assert.ok(url.startsWith(origin+"/kk/v2/"));
+  return new Promise((resolve,reject)=>{
+    const req=request(url,{method:"POST",ca:readFileSync(process.argv[3]),headers:{
+      Authorization:authorization,"Content-Type":"application/json"}},r=>{
+        let raw="";
+        r.on("data",b=>raw+=b);
+        r.on("end",()=>{response=JSON.parse(raw);resolve(r.statusCode)});
+    });
+    req.on("error",reject);
+    req.end(body);
+  });
+}
+const state=await LuauState.createAsync({send,field:k=>response[k]??null});
+try {
+  await state.loadstring(mod+`
+local reads=0
+local function read(k)
+    reads+=1
+    if k=="Honey" then return 0 end
+    if k=="Capacity" then error("missing") end
+    return 9007199254740992
+end
+local e=T.new(read,function() return string.rep("a",32) end)
+assert(not e.tick(1) and reads==0)
+e.configure(2,true,false,false,false)
+e.tick(2) e.tick(3)
+assert(reads==1 and e.latest.honey=="0" and not e.latest.pollen)
+assert(T.observe(read,true,0).capacity==nil and T.observe(read,true,0).pollen==nil)
+e.configure(5,true,true,true,true)
+local p=e.tick(5)
+e.finish(5,p,{rev=1,stats=true,history=true,bag=true})
+local s=e.tick(8)
+e.finish(8,s,{rev=1,sid=string.rep("f",32)})
+local first
+for i=9,80 do first=first or e.tick(i) end
+assert(first.body.points[1].t==0 and first.body.points[1].honey=="0")
+assert(first.op=="batches" and first.body.seq==1 and #first.body.points>=10)
+assert(not e.tick(90))
+local retry=e.tick(98)
+assert(retry.body==first.body)
+e.finish(98,first,{ack=1})
+assert(e.pending==1)
+e.finish(98,retry,{ack=1})
+assert(e.pending==0)
+for i=99,9000 do e.tick(i) end
+assert(not e.enabled and e.pending==0 and not e.latest)
+e.stop()
+assert(not e.tick(9999))
+`,"telemetry",true)();
+  if (origin) {
+    const device=source("Device").replace("https://kk.michaelswarm.site",origin);
+    await state.loadstring(mod+`
+local Device=(function()
+${device}
+end)()
+local function encode(x)
+    if type(x)=="string" then return string.format("%q",x) end
+    if type(x)~="table" then return tostring(x) end
+    local parts={}
+    if #x>0 then
+        for _,v in ipairs(x) do table.insert(parts,encode(v)) end
+        return "["..table.concat(parts,",").."]"
+    end
+    for k,v in x do table.insert(parts,encode(k)..":"..encode(v)) end
+    return "{"..table.concat(parts,",").."}"
+end
+local http={JSONEncode=function(_,x) return encode(x) end,JSONDecode=function()
+    local t={}
+    for _,k in {"rev","sid","stats","bag","history","ack","duplicate","error"} do t[k]=field(k) end
+    return t
+end}
+local d=Device({request=function(r)
+    assert(r.Redirect==false and r.Method=="POST")
+    return {StatusCode=send(r.Url,r.Body,r.Headers.Authorization),Body="result"}
+end},http)
+d.accept("kkd_"..string.rep("0",43),false)
+local e=T.new(function(name) return name=="Honey" and 777 or 0 end,function() return string.rep("c",32) end)
+e.configure(0,true,true,true,true)
+for i=0,70 do
+    local req=e.tick(i)
+    if req then
+        local response,err=d.telemetry(req.op,req.body)
+        assert(response,err)
+        if req.op=="batches" then assert(d.telemetry(req.op,req.body).duplicate) end
+        e.finish(i,req,response)
+    end
+end
+assert(e.last and e.pending==0)
+assert(d.telemetry("end",e.close()))
+`,"local TLS",true)();
+  }
+  console.log("Telemetry OK",origin?"including HTTPS":"offline");
+} finally {state.destroy()}
