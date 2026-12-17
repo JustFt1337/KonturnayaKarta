@@ -114,7 +114,7 @@ local function encode(x)
 end
 local http={JSONEncode=function(_,x) return encode(x) end,JSONDecode=function()
     local t={}
-    for _,k in {"rev","sid","stats","bag","history","ack","duplicate","error"} do t[k]=field(k) end
+    for _,k in {"rev","sid","stats","bag","history","ack","duplicate","error","diagnostics","ok"} do t[k]=field(k) end
     return t
 end}
 local d=Device({request=function(r)
@@ -135,6 +135,22 @@ for i=0,70 do
 end
 assert(e.last and e.pending==0)
 assert(d.telemetry("end",e.close()))
+-- Lose the first positive receipt locally. Both attempts use the real
+-- Device -> isolated HTTPS API, but the diagnostic is explicitly synthetic.
+local manual=T.manualReports(function() return string.rep("a",32) end)
+manual.on(d)
+local function advance(now,req)
+    local response,err=d.telemetry(req.op,req.body)
+    assert(response,err)
+    return manual.finish(now,req,d,false,response,err)
+end
+local confirm=manual.begin(100,d,false,"unknown")
+local incident=advance(100,confirm)
+assert(incident and d.telemetry(incident.op,incident.body).ok)
+manual.finish(100,incident,d,false,nil,"network")
+local retry=advance(103,manual.begin(103,d,false,nil))
+assert(retry.body==incident.body and not advance(104,retry))
+assert(manual.state=="Server accepted manual report")
 `,"local TLS",true)();
   }
   console.log("Telemetry OK",origin?"including HTTPS":"offline");
