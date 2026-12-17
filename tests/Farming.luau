@@ -877,6 +877,8 @@ do
 		local function dispatchTarget(
 		-- INSERT DISPATCH
 		local before,prior=now,human.target
+		local priorName=currentFieldName
+		currentFieldName="A"
 		af.farmblooms,af.farmpetals=true,true
 		local src=workspace.Particles
 		local function petal(x,field)
@@ -931,6 +933,30 @@ do
 		assert(coroutine.status(co)=="dead" and tracked.cooling(far))
 		take(src,far)
 		take(src,other)
+		local part=petal(4,A)
+		local goal=vectorCreate(12,0,0)
+		local hint={ZoneName="A",GoalPos=goal,Duration=1}
+		state.observeLocalFX("__Batch",{{"PluckedPetal",hint},{"PluckedPetal",{ZoneName="B",GoalPos=vectorCreate(3,0,0),Duration=1}}})
+		assert(select(2,pickTarget(opts))==state.petalGoals[goal])
+		local expire=pending[#pending]
+		state.observeLocalFX("PluckedPetal",hint)
+		expire()
+		assert(state.petalGoals[goal] and select(2,pickTarget(opts)).Position==goal)
+		co=coroutine.create(dispatchTarget)
+		run(co,opts)
+		assert(human.target==goal)
+		now+=1.1
+		run(co)
+		assert(coroutine.status(co)=="dead" and select(2,pickTarget(opts))==part)
+		state.observeLocalFX("PluckedPetal",{ZoneName="A",GoalPos=goal,Duration=0})
+		assert(not next(state.petalGoals))
+		co=coroutine.create(dispatchTarget)
+		run(co,opts)
+		now+=0.51
+		run(co)
+		assert(coroutine.status(co)=="dead" and tracked.cooling(part))
+		take(src,part)
+		currentFieldName=priorName
 		now,human.target=before,prior
 		af.farmblooms,af.farmpetals=nil,nil
 	end
