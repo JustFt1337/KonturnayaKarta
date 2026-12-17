@@ -22,10 +22,27 @@ mt.__eq=function(a,b) return a.X==b.X and a.Y==b.Y and a.Z==b.Z end
 local Vector3={new=vec,zero=vec(0,0,0)}
 local Vector2={new=function(x,z) return vec(x,0,z) end}
 local CFrame={new=function(x) return x end}
-local UDim2={fromScale=noop}
+local function slot(x,y)
+	return {X={Scale=0,Offset=x},Y={Scale=0,Offset=y or 0}}
+end
+local Enum={Font={Unknown="Unknown"}}
+local UDim2={fromScale=noop,fromOffset=slot}
+local function signal()
+	local s={}
+	function s:Connect(fn)
+		self.fn=fn
+		return {Disconnect=function() self.fn=nil end}
+	end
+	return s
+end
+local task={defer=function(fn,x) fn(x) end,delay=noop}
+local function getService(name)
+	assert(name=="TextService")
+	return {GetTextSize=function() return {X=230,Y=280} end}
+end
 local Instance={new=function() return {Activated={Connect=noop},Destroy=function(o) o.Parent=nil end} end}
 local labels={}
-local ui={window={Tooltip=noop}}
+local ui={window={Tooltip=function() error("unexpected second tooltip") end}}
 function ui.window:box(parent) return {Parent=parent} end
 function ui.window:label(parent)
 	local label={Parent=parent}
@@ -50,7 +67,7 @@ local function character()
 	root.Parent=object({HumanoidRootPart=root,Humanoid={Health=100}})
 	return root.Parent
 end
-local grid=object({Name="TileGrid",children={}})
+local grid=object({Name="TileGrid",children={},AbsoluteSize={X=500,Y=100},FindFirstChildWhichIsA=noop})
 local localPlayer=object({Character=character(),CoreStats={Pollen={Value=0},Capacity={Value=100}},
 	PlayerGui=object({ScreenGui=object({children={grid}})})})
 local station=object({Button={CFrame=vec(100,50,5)}})
@@ -89,7 +106,9 @@ for selected=0,15 do
 	end
 end
 local function tile(id)
-	return object({Name="IconTile",Parent=grid,Visible=true,Icon={Image="rbxassetid://"..id,Visible=true,Parent=true,ZIndex=3}})
+	return object({Name="IconTile",Parent=grid,Visible=true,Position=slot(#grid.children*50),
+		MouseEnter=signal(),MouseLeave=signal(),InputBegan=signal(),InputEnded=signal(),
+		Icon={ImageTransparency=0,Image="rbxassetid://"..id,Visible=true,Parent=true,ZIndex=3}})
 end
 local other=tile("987")
 grid.children={other}
@@ -105,8 +124,62 @@ for i,item in ipairs(items) do
 		end
 	end
 end
+local first=grid.children[2]
+local tail=tile("999")
+table.insert(grid.children,tail)
+local initial=tail.Position
+local changed=signal()
+local original="Bloxiade (x1)\\n+50,000 Capacity"
+local native={Text=original,Size=slot(120,50),Visible=true,Parent=true,
+	IsA=function(_,name) return name=="TextLabel" end,GetPropertyChangedSignal=function() return changed end}
+localPlayer.PlayerGui.GetDescendants=function() return {native} end
+for i=1,3 do observe() assert(tail.Position.X.Offset==100) end
+assert(first.Icon.Visible and first.Icon.ImageTransparency==1)
+first.MouseEnter.fn()
+assert(native.Size.Y.Offset>=280)
+local expected={"KK Bustit😎","+650,000 Capacity","+25% Blue Pollen","+75% Red Pollen","+75% White Pollen",
+	"+10% Critical Chance","+1% Super-Crit Chance","+2 Bee Attack","×1.05 Player Movespeed","+5% Bee Movespeed",
+	"+25% Bee Gather Pollen","+50% Critical Power","+250% Convert Rate","+30% Bee Attack","+50% Pollen"}
+assert(native.Text==table.concat(expected,"\\n"),native.Text)
+local pizza=table.remove(grid.children,5)
+observe()
+assert(native.Text:find("+350,000 Capacity",1,true) and not native.Text:find("+50% Pollen",1,true))
+native.Text=original
+changed.fn()
+assert(native.Text==summary)
+native.Text="Haste (x3)"
+changed.fn()
+assert(native.Text=="Haste (x3)" and native.Size.Y.Offset==50 and not changed.fn)
+first.MouseLeave.fn()
+native.Text=original
+first.MouseEnter.fn()
+settings.hideRetro=true
+observe()
+assert(tail.Position.X.Offset==50 and not badge and native.Text==original and not first.MouseEnter.fn)
+settings.hideRetro=false
+table.insert(grid.children,5,pizza)
+observe()
+assert(tail.Position.X.Offset==100)
 restore()
+assert(tail.Position==initial and first.Icon.ImageTransparency==0)
 for _,o in ipairs(grid.children) do assert(o.Visible and o.Icon.Visible) end
+-- Native slot order can differ from insertion order. Do not count duplicate tiles twice.
+local duplicate=tile(items[1].icon)
+duplicate.Position=slot(0)
+other.Position=slot(300)
+grid.children={other,pizza,first,duplicate}
+observe()
+assert(host.tile==duplicate and other.Position==first.Position)
+assert(summary:find("+350,000 Capacity",1,true))
+other.Position=slot(0,50)
+observe()
+restore()
+assert(other.Position.Y.Offset==50)
+grid.FindFirstChildWhichIsA=function() return true end
+observe()
+assert(other.Position.Y.Offset==50)
+restore()
+grid.FindFirstChildWhichIsA=noop
 grid.children={other}
 settings.autoRetro=true
 choose(0)
@@ -163,7 +236,7 @@ settings.autoRetro=false
 assert(tick(105)=="Idle" and not run.root and run.elapsed==0)
 state.closeRetro()
 assert(not badge and grid.children[1].Icon.Visible)
-print("Retro Swarm: 1,280 plans, 1–4 tiles, ownership, pause, timeout, completion, respawn and live settings OK")
+print("Retro Swarm: 1,280 plans, merged stats, native tooltip, slot reflow, ownership, pause, timeout, completion, respawn and live settings OK")
 end
 mountRetro(detectedFolder)
 end
