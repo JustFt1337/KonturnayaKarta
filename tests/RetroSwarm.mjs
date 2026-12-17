@@ -72,7 +72,7 @@ local localPlayer=object({Character=character(),CoreStats={Pollen={Value=0},Capa
 	PlayerGui=object({ScreenGui=object({children={grid}})})})
 local station=object({Button={CFrame=vec(100,50,5)}})
 local workspace=object({Flowers=object({}),ClassicMinigame=object({TycoonButtons=object({["Buy Bloxiade"]=station})})})
-local detectedFolder={Group=noop,AddModal=noop,AddSwitch=noop,Inline=function(build) assert(build({},0,300)==264) end}
+local detectedFolder={Group=noop,AddModal=noop,AddSwitch=noop,Inline=function(build) assert(build({},0,300)==358) end}
 local function formatTime(s) return s end
 ${block.slice(0,block.indexOf('threads:Add("Retro Swarm"'))}
 local settings=cfg.detected
@@ -209,11 +209,13 @@ balance=0
 assert(tick(63)=="Purchasing")
 assert(string.find(labels[1].Text,"100.0%",1,true))
 assert(tick(78)=="Error" and string.find(run.failure,"Unconfirmed purchase") and not model.active.Bloxiade)
-assert(not state.retroOwner and not run.floor and labels[7].Text=="Resume")
+assert(not state.retroOwner and not run.floor and labels[12].Text=="Resume")
 assert(tick(80)=="Error" and not state.retroOwner)
 togglePause()
 grid.children={tile(items[1].icon)}
 assert(tick(81)=="Completed" and not run.root)
+assert(labels[4].Text=="All selected boosts active" and not labels[8].Parent.Visible and not labels[10].Parent.Visible)
+assert(not labels[2].Text:find("0 / 0",1,true))
 choose(3)
 assert(tick(82)=="Farming")
 for _,flag in ipairs({"blenderMoving","stop","disconnect","convertRun","serverHopActive","serverHopTransfer","rbcTransfer","fasttween"}) do

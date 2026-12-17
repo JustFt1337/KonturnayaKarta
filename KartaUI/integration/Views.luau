@@ -164,7 +164,7 @@ local function overview(api, w, v, f, stats, data)
 	local tickers = {}
 	for i, c in data.cards do
 		local update = w:ProgressCard(b, { name = "" }, 12, 44 + (i - 1) * 82, width - 24, function()
-			w:Show(5, 1)
+			w:Show(5, 2)
 		end)
 		table.insert(tickers, function()
 			local active = c.track.Visible == true
@@ -219,7 +219,68 @@ local function overview(api, w, v, f, stats, data)
 	end
 	v.resume = v.refreshLocal
 end
+local function planterTimers(api, w, v, cards)
+	local gap, height = 12, 258
+	local stacked = v.width - 9 < 3 * 218 + 2 * gap
+	local p, width = content(w, v, stacked and 3 * height + 2 * gap + 4 or height + 4)
+	local size = stacked and width or math.floor((width - 2 * gap) / 3)
+	local updates = {}
+	for i, card in ipairs(cards) do
+		local x = stacked and 0 or (i - 1) * (size + gap)
+		local y = stacked and (i - 1) * (height + gap) or 0
+		local b = panel(w, p, x + 1, y + 1, size - 2, height)
+		local a = size - 2
+		local function picture(left, top, side)
+			local img, alt = w:Thumbnail(b, nil, left, top, side, "")
+			local previous
+			return function(key)
+				if previous ~= key then
+					previous = key
+					w.assets:Bind(img, key, alt, nil, true)
+				end
+			end
+		end
+		local pot = picture(math.floor((a - 62) / 2), 6, 62)
+		local stamp = picture(14, 101, 28)
+		local drop = picture(14, 134, 28)
+		local title = w:label(b, "", 5, 69, a - 10, 28, "SectionTitle", "Text", "Center")
+		local field = w:label(b, "", 50, 100, a - 55, 30, "Body")
+		local nectar = w:label(b, "", 50, 133, a - 55, 30, "Body")
+		local eta = w:label(b, "", 14, 170, a - 84, 30, "ControlLabel")
+		local percent = w:label(b, "", a - 70, 170, 56, 30, "SectionTitle", "Accent", "Right")
+		local track = w:box(b, 14, 205, a - 28, 6, 3, "Inactive", 0.18)
+		local fill = w:box(track, 0, 0, 0, 6, 3, "White")
+		w:gradient(fill, "Accent", "Secondary")
+		local goal = w:label(b, "", 14, 216, a - 28, 32, "Description")
+		local empty = w:label(b, "No active planter", 4, 115, a - 8, 32, "Body", "Muted", "Center")
+		updates[i] = function()
+			local active = card.track.Visible == true
+			empty.Visible = not active
+			track.Visible = active
+			title.Text = active and card.title.Text or "Slot " .. i
+			field.Text = active and card.detail.Text or ""
+			nectar.Text = active and card.nectarName.Text or ""
+			pot(api.env.image("planter", active and title.Text or "None"))
+			stamp(api.env.image("stamp", field.Text))
+			drop(api.env.image("nectar", nectar.Text))
+			eta.Text = active and card.remaining or ""
+			percent.Text = active and card.percentText or ""
+			goal.Text = active and card.goal or ""
+			fill.Size = active and card.fill.Size or UDim2.fromScale(0, 1)
+		end
+	end
+	v.refreshName, v.refreshPeriod = "PlanterTimers", 0.5
+	v.refreshLocal = function()
+		for _, update in updates do update() end
+	end
+	v.resume = v.refreshLocal
+	v.refreshLocal()
+end
+
 function V.page(api, w, v, f)
+	if f.timerCards then
+		return planterTimers(api, w, v, f.timerCards)
+	end
 	local rows, ids = {}, {}
 	local nested = false
 	local stats, data

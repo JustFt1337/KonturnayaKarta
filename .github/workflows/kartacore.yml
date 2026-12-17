@@ -73,6 +73,8 @@ jobs:
         run: node tests/LiveConfig.mjs
       - name: Check runtime regression cases and bundled Retro scenarios
         run: node tests/RuntimeFixes.mjs
+      - name: Check planter goals, nectar selection and timer cards
+        run: node tests/Planters.mjs
       - name: Check RBC Auto Rejoin fallback and limits
         run: node tests/RBCRejoin.mjs
       - name: Check RBC lifecycle and reproducible standalone bundles

@@ -31,6 +31,28 @@ local function register(kind, name, uri)
 end
 for n,id in fieldImages do register("field",n,id) end
 for n,id in planterImages do register("planter",n,id) end
+register("stamp","Sunflower Field","rbxassetid://15617806418")
+register("stamp","Stump Field","rbxassetid://15617805381")
+register("stamp","Strawberry Field","rbxassetid://15617805499")
+register("stamp","Spider Field","rbxassetid://15617805611")
+register("stamp","Rose Field","rbxassetid://15617805712")
+register("stamp","Pumpkin Patch","rbxassetid://15617805864")
+register("stamp","Pineapple Patch","rbxassetid://15617805930")
+register("stamp","Pine Tree Forest","rbxassetid://15617805993")
+register("stamp","Pepper Patch","rbxassetid://15617806096")
+register("stamp","Mushroom Field","rbxassetid://15617806189")
+register("stamp","Mountain Top Field","rbxassetid://15617806273")
+register("stamp","Clover Field","rbxassetid://15617806641")
+register("stamp","Cactus Field","rbxassetid://15617806727")
+register("stamp","Blue Flower Field","rbxassetid://15617806925")
+register("stamp","Bamboo Field","rbxassetid://15617807109")
+register("stamp","Dandelion Field","rbxassetid://15617826387")
+register("stamp","Coconut Field","rbxassetid://15617838168")
+register("nectar","Comforting","rbxassetid://8137322789")
+register("nectar","Invigorating","rbxassetid://8137321630")
+register("nectar","Motivating","rbxassetid://8137317537")
+register("nectar","Refreshing","rbxassetid://8137318809")
+register("nectar","Satisfying","rbxassetid://8137320184")
 local models = ReplicatedStorage:FindFirstChild("BeeModels")
 if models then
     for _,model in models:GetChildren() do

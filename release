@@ -9901,7 +9901,7 @@ local function catalog(api,names,kind,retro)
 				row.render(rule(row)[1])
 			end)
 			y += 46
-			note("Retro Swarm Challenge boost. Lasts until you leave the challenge.")
+			note("Retro Swarm Challenge boost. Lasts until you leave the game.")
 			note(row.item.effect,true)
 			detail.CanvasSize = UDim2.fromOffset(0,y+6)
 			return
@@ -10556,7 +10556,7 @@ local function overview(api, w, v, f, stats, data)
 	local tickers = {}
 	for i, c in data.cards do
 		local update = w:ProgressCard(b, { name = "" }, 12, 44 + (i - 1) * 82, width - 24, function()
-			w:Show(5, 1)
+			w:Show(5, 2)
 		end)
 		table.insert(tickers, function()
 			local active = c.track.Visible == true
@@ -10611,7 +10611,68 @@ local function overview(api, w, v, f, stats, data)
 	end
 	v.resume = v.refreshLocal
 end
+local function planterTimers(api, w, v, cards)
+	local gap, height = 12, 258
+	local stacked = v.width - 9 < 3 * 218 + 2 * gap
+	local p, width = content(w, v, stacked and 3 * height + 2 * gap + 4 or height + 4)
+	local size = stacked and width or math.floor((width - 2 * gap) / 3)
+	local updates = {}
+	for i, card in ipairs(cards) do
+		local x = stacked and 0 or (i - 1) * (size + gap)
+		local y = stacked and (i - 1) * (height + gap) or 0
+		local b = panel(w, p, x + 1, y + 1, size - 2, height)
+		local a = size - 2
+		local function picture(left, top, side)
+			local img, alt = w:Thumbnail(b, nil, left, top, side, "")
+			local previous
+			return function(key)
+				if previous ~= key then
+					previous = key
+					w.assets:Bind(img, key, alt, nil, true)
+				end
+			end
+		end
+		local pot = picture(math.floor((a - 62) / 2), 6, 62)
+		local stamp = picture(14, 101, 28)
+		local drop = picture(14, 134, 28)
+		local title = w:label(b, "", 5, 69, a - 10, 28, "SectionTitle", "Text", "Center")
+		local field = w:label(b, "", 50, 100, a - 55, 30, "Body")
+		local nectar = w:label(b, "", 50, 133, a - 55, 30, "Body")
+		local eta = w:label(b, "", 14, 170, a - 84, 30, "ControlLabel")
+		local percent = w:label(b, "", a - 70, 170, 56, 30, "SectionTitle", "Accent", "Right")
+		local track = w:box(b, 14, 205, a - 28, 6, 3, "Inactive", 0.18)
+		local fill = w:box(track, 0, 0, 0, 6, 3, "White")
+		w:gradient(fill, "Accent", "Secondary")
+		local goal = w:label(b, "", 14, 216, a - 28, 32, "Description")
+		local empty = w:label(b, "No active planter", 4, 115, a - 8, 32, "Body", "Muted", "Center")
+		updates[i] = function()
+			local active = card.track.Visible == true
+			empty.Visible = not active
+			track.Visible = active
+			title.Text = active and card.title.Text or "Slot " .. i
+			field.Text = active and card.detail.Text or ""
+			nectar.Text = active and card.nectarName.Text or ""
+			pot(api.env.image("planter", active and title.Text or "None"))
+			stamp(api.env.image("stamp", field.Text))
+			drop(api.env.image("nectar", nectar.Text))
+			eta.Text = active and card.remaining or ""
+			percent.Text = active and card.percentText or ""
+			goal.Text = active and card.goal or ""
+			fill.Size = active and card.fill.Size or UDim2.fromScale(0, 1)
+		end
+	end
+	v.refreshName, v.refreshPeriod = "PlanterTimers", 0.5
+	v.refreshLocal = function()
+		for _, update in updates do update() end
+	end
+	v.resume = v.refreshLocal
+	v.refreshLocal()
+end
+
 function V.page(api, w, v, f)
+	if f.timerCards then
+		return planterTimers(api, w, v, f.timerCards)
+	end
 	local rows, ids = {}, {}
 	local nested = false
 	local stats, data
@@ -12052,6 +12113,28 @@ token("Smiley", "5877939956", "activation", "ffffff", "000000")
 -- END TOKEN CATALOG
 for n,id in fieldImages do register("field",n,id) end
 for n,id in planterImages do register("planter",n,id) end
+register("stamp","Sunflower Field","rbxassetid://15617806418")
+register("stamp","Stump Field","rbxassetid://15617805381")
+register("stamp","Strawberry Field","rbxassetid://15617805499")
+register("stamp","Spider Field","rbxassetid://15617805611")
+register("stamp","Rose Field","rbxassetid://15617805712")
+register("stamp","Pumpkin Patch","rbxassetid://15617805864")
+register("stamp","Pineapple Patch","rbxassetid://15617805930")
+register("stamp","Pine Tree Forest","rbxassetid://15617805993")
+register("stamp","Pepper Patch","rbxassetid://15617806096")
+register("stamp","Mushroom Field","rbxassetid://15617806189")
+register("stamp","Mountain Top Field","rbxassetid://15617806273")
+register("stamp","Clover Field","rbxassetid://15617806641")
+register("stamp","Cactus Field","rbxassetid://15617806727")
+register("stamp","Blue Flower Field","rbxassetid://15617806925")
+register("stamp","Bamboo Field","rbxassetid://15617807109")
+register("stamp","Dandelion Field","rbxassetid://15617826387")
+register("stamp","Coconut Field","rbxassetid://15617838168")
+register("nectar","Comforting","rbxassetid://8137322789")
+register("nectar","Invigorating","rbxassetid://8137321630")
+register("nectar","Motivating","rbxassetid://8137317537")
+register("nectar","Refreshing","rbxassetid://8137318809")
+register("nectar","Satisfying","rbxassetid://8137320184")
 -- Standalone images verified in Studio. Client metadata can override these defaults.
 -- ImageLabel uses the texture of decal 122093858860307.
 register("button","Restore","rbxassetid://125707477959809")
@@ -14361,7 +14444,44 @@ mobCooldown = function(spawner, asText)
 	end
 end
 
-local function planterTimeLeft(planter, withName, v67)
+-- Match the earliest enabled harvest condition, including natural maturity.
+function planterInfo.goal(planter, hold)
+	local raw = math.clamp(planter.percent.Value, 0, 1)
+	local hours = planterInfo[planter.name]
+	local options, started
+	local settings = cfg.planters
+	if not hold and planter.name ~= "Ticket Planter" and planter.name ~= "Sticker Planter" and planter.name ~= "Festive Planter" then
+		if settings.method == "Nectar" then
+			options = settings.nectar
+		elseif settings.method == "Manual" then
+			for i = 1, 3 do
+				local slot = settings.manual["planter" .. i]
+				if slot.harvest and slot.planter == planter.name then options = slot break end
+			end
+		elseif settings.method == "Cycles" and settings.cycles.lastcycle then
+			options = settings.cycles["cycle" .. settings.cycles.lastcycle]
+			started = settings.cycles.started
+		end
+	end
+	local target = options and options.harvestatpercentage and options.harvestat or 100
+	local fraction = raw * 100 / target
+	local label = target == 100 and "Full growth" or "Goal · " .. target .. "% growth"
+	local left = hours and (target / 100 - raw) * hours * 3600
+	if options and options.harvestaftertime and hours and (settings.method ~= "Cycles" or started) then
+		local duration = options.timetoharvest * 3600
+		local elapsed = started and math.max(0, os.time() - started) or raw * hours * 3600
+		if duration - elapsed <= left then
+			fraction = elapsed / duration
+			left = duration - elapsed
+			label = (started and "Cycle · " or "Goal · ") .. options.timetoharvest .. " h"
+		end
+	end
+	fraction = math.clamp(fraction, 0, 1)
+	local remaining = fraction >= 1 and "Ready" or (left and formatTime(math.ceil(left)) .. " left" or "")
+	return fraction, remaining, label
+end
+
+local function planterTimeLeft(planter, withName, v67, display)
 	if not planter then
 		return
 	end
@@ -14421,6 +14541,8 @@ local function planterTimeLeft(planter, withName, v67)
 			end
 		end
 	end
+
+	if display then return planterInfo.goal(planter, holdForReward) end
 
 	if not holdForReward and not (cfg.planters.method ~= "Nectar" or not cfg.planters.nectar.harvestaftertime or not planterInfo[planter.name]) then
 		local remainingHours = cfg.planters.nectar.timetoharvest - planter.percent.Value * planterInfo[planter.name]
@@ -56008,47 +56130,23 @@ do
 									local buffBar = buffs.Nectar[nectarLabel]
 									local nectarLevel = buffBar and buffBar.Size.Y.Scale * 24 or 0
 
-									if planterCount == 0 or not (planterCount ~= 1 or not (nectarLevel < nectar[nectarKey .. "min2"])) then
-										table.insert(nectarCandidates, { name = nectarKey, nectar = nectarLevel, p = nectar[nectarKey .. "p"] })
-
-										if nectarLevel < nectar[nectarKey .. "min2"] then
-											table.insert(nectarCandidates, { name = nectarKey, nectar = nectarLevel, p = nectar[nectarKey .. "p"] })
-										end
+									local below = nectarLevel < nectar[nectarKey .. "min2"]
+									if planterCount == 0 or (planterCount == 1 and below) then
+										table.insert(nectarCandidates, {
+											name = nectarKey, nectar = nectarLevel, p = nectar[nectarKey .. "p"],
+											below = below, count = planterCount,
+										})
 									end
 								end
 							end
 
-							table.sort(nectarCandidates, function(entryA, entryB)
-								local scoreA = 0
-								local scoreB = 0
-
-								if not (entryA.nectar < entryB.nectar) then
-									scoreB += 1
-								else
-									scoreA += 1
-								end
-
-								if entryA.nectar < nectar[entryA.name .. "min2"] then
-									if not (entryA.p < entryB.p) then
-										scoreB += 1
-									else
-										scoreA += 1
-									end
-
-									scoreA += 2
-								end
-
-								if entryB.nectar < nectar[entryB.name .. "min2"] then
-									if not (entryA.p < entryB.p) then
-										scoreB += 1
-									else
-										scoreA += 1
-									end
-
-									scoreB += 2
-								end
-
-								return scoreA > scoreB
+							-- Reserve one slot per deficient type before doubling up at the same priority.
+							table.sort(nectarCandidates, function(a, b)
+								if a.below ~= b.below then return a.below end
+								if a.below and a.p ~= b.p then return a.p < b.p end
+								if a.count ~= b.count then return a.count < b.count end
+								if a.nectar ~= b.nectar then return a.nectar < b.nectar end
+								return a.name < b.name
 							end)
 
 							local exitTo2 = nil
@@ -68672,6 +68770,7 @@ local Home = controls.home.AddFolder("Overview")
 		["Tacky Planter"] = "rbxassetid://8284648621", ["Ticket Planter"] = "rbxassetid://8346910600",
 	}
 	local overviewPlanters, overviewNectars = Home.AddOverviewCards()
+	ui.planterCards = overviewPlanters
 	threads:Add("Stats", function()
 		while task.wait(1) do
 			local n = os.clock() - state.start
@@ -68683,7 +68782,16 @@ local Home = controls.home.AddFolder("Overview")
 			honeyPerHourLabel.Text = formatNumber(H)
 			for i, card in ipairs(overviewPlanters) do
 				local planter = tracked.planters[i]
-				local fraction = planter and planter.percent and math.clamp(planter.percent.Value, 0, 1) or 0
+				local fraction = 0
+				card.remaining, card.goal = "", ""
+				if planter and planter.percent then
+					local ok, progress, remaining, goal = pcall(planterTimeLeft, planter, false, false, true)
+					if ok then
+						fraction, card.remaining, card.goal = progress, remaining, goal
+					else
+						fraction, card.goal = math.clamp(planter.percent.Value, 0, 1), "Full growth"
+					end
+				end
 				card.detail.Visible = planter ~= nil
 				card.track.Visible = planter ~= nil
 				card.growth.Visible = planter ~= nil
@@ -68694,20 +68802,15 @@ local Home = controls.home.AddFolder("Overview")
 				if planter and planter.field then
 					for name, nectarLabel in pairs(overviewNectars) do
 						if table.find(planterInfo[string.lower(name)], planter.field) then
-card.nectarName.Text = name
+							card.nectarName.Text = name
 							break
 						end
 					end
 				end
 				card.icon.Image = planter and (planterIcons[planter.name] or "") or ""
 				card.fill.Size = UDim2.fromScale(fraction, 1)
-				card.growth.Text = planter and string.format("%.0f%%", fraction * 100) or "—"
-				if planter then
-					local ok, remaining = pcall(planterTimeLeft, planter)
-					if ok and remaining and not string.find(remaining, "%%") then
-						card.growth.Text ..= "   ·   " .. remaining
-					end
-				end
+				card.percentText = planter and math.floor(fraction * 100 + 1e-8) .. "%" or "—"
+				card.growth.Text = card.percentText .. (card.remaining ~= "" and "   ·   " .. card.remaining or "")
 			end
 			for name, label in pairs(overviewNectars) do
 				local bar = buffs and buffs.Nectar and buffs.Nectar[name]
@@ -69853,28 +69956,8 @@ which bees and get all 3 targets if
 				end, "planters", "method", { Width = 250 })
 
 				Planters.Toggle(true)
-				local planter1Label = planterTimersFolder.AddLabel("Planter 1: 0?")
-				local planter2Label = planterTimersFolder.AddLabel("Planter 2: 0?")
-				local planter3Label = planterTimersFolder.AddLabel("Planter 3: 0?")
+				planterTimersFolder.timerCards = ui.planterCards
 				planterTimersFolder.Toggle(true, true)
-
-				threads:Add("PlanterStats", function()
-					while task.wait(3) do
-						for i = 1, 3 do
-							local text = planterTimeLeft(tracked.planters[i], true) or "Planter " .. i .. ": 0?"
-
-							if i == 1 then
-								planter1Label.Text = text
-							elseif i ~= 2 then
-								if i == 3 then
-									planter3Label.Text = text
-								end
-							else
-								planter2Label.Text = text
-							end
-						end
-					end
-				end)
 
 				local planterNames = {
 					"Paper Planter",
@@ -73045,18 +73128,36 @@ Are you sure you want to enable it?]])
 						folder.AddModal("Configure Boosts",items,135,"Retro Swarm Boosts",model)
 						folder.Inline(function(parent,y,width)
 							local w = ui.window
-							local panel = w:box(parent,0,y,width,256,14,"Panel",0.15)
-							local function line(t,h,style,color)
-								local label = w:label(panel,"",12,t,width-24,h,style or "Body",color or "Text")
+							local narrow = width < 660
+							local height = narrow and 350 or 258
+							local panel = w:box(parent,0,y,width,height,14,"Panel",0.15)
+							local function line(x,t,a,h,style,color,align)
+								local label = w:label(panel,"",x,t,a,h,style or "Body",color or "Text",align)
 								label.TextWrapped = true
 								return label
 							end
-							local header = line(4,32,"SectionTitle","Accent")
-							local track = w:box(panel,12,39,width-24,6,3,"Surface",0)
+							local span = width - 32
+							local header = line(16,6,span,31,"SectionTitle","Accent")
+							local track = w:box(panel,16,41,span,6,3,"Surface",0)
 							local fill = w:box(track,0,0,0,6,3,"Accent",0)
-							local bricks,owned,nextLabel = line(50,27),line(77,44,"Caption","Muted"),line(122,28)
-							local timer,remaining = line(151,24,"Caption","Muted"),line(176,24,"Caption","Muted")
-							local button = w:Action(panel,"Stop Farm",12,208,width-24,togglePause,true,36)
+							local bricks = line(16,52,span,28)
+							local owned = line(16,81,span,narrow and 66 or 40)
+							local top = narrow and 150 or 124
+							local nextLabel = line(16,top,span,28,"ControlLabel","Accent")
+							local function metric(index,caption)
+								local cell = narrow and span or math.floor(span/3)
+								local x = 16 + (narrow and 0 or index*cell)
+								local row = top+32+(narrow and index*32 or 0)
+								local area = w:box(panel,x,row,cell-4,narrow and 30 or 42,8,"Surface",0.35)
+								w:label(area,caption,10,0,85,narrow and 30 or 42,"Description")
+								return w:label(area,"",94,0,cell-108,narrow and 30 or 42,"ControlLabel","Text","Right")
+							end
+							local elapsed = metric(0,"Elapsed")
+							local upcoming = metric(1,"Next in")
+							local finish = metric(2,"Finish in")
+							local remaining = line(16,top+30,span,narrow and 92 or 46,"Body")
+							local button = w:Action(panel,"Stop Farm",16,height-48,span,togglePause,true,36)
+
 							render = function()
 								if not panel.Parent then return end
 								-- A balance debit may arrive before the tile. Hold the bar steady
@@ -73065,19 +73166,25 @@ Are you sure you want to enable it?]])
 								local p = plan(cfg.detected,model.active,run.bricks+credit)
 								header.Text = string.format("%s   ·   %.1f%%",run.phase,p.fraction*100)
 								fill.Size = UDim2.fromScale(p.fraction,1)
-								bricks.Text = string.format("Bricks   %d / %d   ·   %d left",run.bricks,p.needed,p.remaining)
+								bricks.Text = p.nextItem and string.format("Bricks   %d / %d   ·   %d left",run.bricks,p.needed,p.remaining)
+									or string.format("Bricks   %d available",run.bricks)
 								owned.Text = "Active   "..(#p.owned>0 and table.concat(p.owned,", ") or "—")
-								nextLabel.Text = "Next   "..(p.nextItem and p.nextItem.name or "—")
-								timer.Text = "Time   "..formatTime(run.elapsed).."    ·    Next ETA   "..(p.nextItem and eta(p.nextItem.cost-run.bricks-credit) or "—")
+								nextLabel.Text = p.nextItem and "Next   "..p.nextItem.name or (p.total > 0 and "All selected boosts active" or "")
+								elapsed.Text = formatTime(run.elapsed)
+								upcoming.Text = p.nextItem and eta(p.nextItem.cost-run.bricks-credit) or ""
+								finish.Text = p.nextItem and eta(p.remaining) or ""
 								remaining.Text = run.failure or (p.total==0 and "Select at least one boost"
 									or run.phase=="Paused" and not run.paused and (cfg.rbc.enabled and cfg.autofarm.enabled
-										and "Waiting for RBC" or "Waiting for character or activity")
-									or "Finish ETA   "..eta(p.remaining))
+										and "Waiting for RBC" or "Waiting for character or activity") or "")
+								local showTimes = remaining.Text == ""
+								elapsed.Parent.Visible = showTimes
+								upcoming.Parent.Visible = showTimes and p.nextItem ~= nil
+								finish.Parent.Visible = upcoming.Parent.Visible
 								button.Text = (run.paused or run.failure) and "Resume" or "Stop Farm"
 								button.Parent.Visible = cfg.detected.autoRetro and p.nextItem ~= nil
 							end
 							render()
-							return 264
+							return height + 8
 						end)
 						local function pulse()
 							local ok,why = pcall(function()

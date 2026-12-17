@@ -1276,7 +1276,7 @@ local function catalog(api,names,kind,retro)
 				row.render(rule(row)[1])
 			end)
 			y += 46
-			note("Retro Swarm Challenge boost. Lasts until you leave the challenge.")
+			note("Retro Swarm Challenge boost. Lasts until you leave the game.")
 			note(row.item.effect,true)
 			detail.CanvasSize = UDim2.fromOffset(0,y+6)
 			return
