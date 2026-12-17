@@ -24,6 +24,39 @@ function send(url,body,authorization) {
 const state=await LuauState.createAsync({send,field:k=>response[k]??null});
 try {
   await state.loadstring(mod+`
+do
+    local reads=0
+    local view=T.new(function(name)
+        reads+=1
+        if name=="Honey" then return 0 end
+        if name=="Pollen" then return "123456789012345678901234567890" end
+        error("no permitted value")
+    end,function() return string.rep("a",32) end)
+    local function expect(now,h,p,c,age)
+        local old=reads
+        local gotH,gotP,gotC,gotAge=view.readout(now)
+        assert(h==gotH and p==gotP and c==gotC and age==gotAge)
+        assert(reads==old,"UI presentation must not read sources")
+    end
+    expect(0,"Off","Off","Off",nil)
+    view.configure(1,true,false,false,false)
+    expect(1,"Not sampled","Off","Off",nil)
+    view.tick(1)
+    expect(4.9,"0","Off","Off",3)
+    assert(reads==1)
+    view.configure(5,true,true,true,false)
+    expect(5,"Not sampled","Not sampled","Not sampled",nil)
+    local perm=view.tick(5)
+    assert(perm.op=="permissions" and reads==1)
+    view.finish(5,perm,{stats=true,bag=true,rev=1})
+    local session=view.tick(7)
+    view.finish(7,session,{sid=string.rep("f",32),rev=1})
+    expect(7,"0","123456789012345678901234567890","Unknown",0)
+    expect(11.9,"0","123456789012345678901234567890","Unknown",4)
+    assert(reads==4)
+    view.stop()
+    expect(12,"Off","Off","Off",nil)
+end
 local reads=0
 local function read(k)
     reads+=1
@@ -37,6 +70,8 @@ e.configure(2,true,false,false,false)
 e.tick(2) e.tick(3)
 assert(reads==1 and e.latest.honey=="0" and not e.latest.pollen)
 assert(T.observe(read,true,0).capacity==nil and T.observe(read,true,0).pollen==nil)
+assert(T.observe(function() return -1/math.huge end,false,0).honey=="0")
+assert(T.observe(function() return -1 end,false,0).honey==nil)
 e.configure(5,true,true,true,true)
 local p=e.tick(5)
 e.finish(5,p,{rev=1,stats=true,history=true,bag=true})
@@ -58,6 +93,8 @@ assert(not e.enabled and e.pending==0 and not e.latest)
 e.stop()
 assert(not e.tick(9999))
 `,"telemetry",true)();
+  const manualFactory = "local function moduleFor(task,os)\n"+source("Telemetry")+"\nend\n";
+  await state.loadstring(manualFactory+source("ManualReportsTest"),"manual diagnostics",true)();
   if (origin) {
     const device=source("Device").replace("https://kk.michaelswarm.site",origin);
     await state.loadstring(mod+`
@@ -77,7 +114,7 @@ local function encode(x)
 end
 local http={JSONEncode=function(_,x) return encode(x) end,JSONDecode=function()
     local t={}
-    for _,k in {"rev","sid","stats","bag","history","ack","duplicate","error"} do t[k]=field(k) end
+    for _,k in {"rev","sid","stats","bag","history","ack","duplicate","error","diagnostics","ok"} do t[k]=field(k) end
     return t
 end}
 local d=Device({request=function(r)
@@ -98,6 +135,22 @@ for i=0,70 do
 end
 assert(e.last and e.pending==0)
 assert(d.telemetry("end",e.close()))
+-- Lose the first positive receipt locally. Both attempts use the real
+-- Device -> isolated HTTPS API, but the diagnostic is explicitly synthetic.
+local manual=T.manualReports(function() return string.rep("a",32) end)
+manual.on(d)
+local function advance(now,req)
+    local response,err=d.telemetry(req.op,req.body)
+    assert(response,err)
+    return manual.finish(now,req,d,false,response,err)
+end
+local confirm=manual.begin(100,d,false,"unknown")
+local incident=advance(100,confirm)
+assert(incident and d.telemetry(incident.op,incident.body).ok)
+manual.finish(100,incident,d,false,nil,"network")
+local retry=advance(103,manual.begin(103,d,false,nil))
+assert(retry.body==incident.body and not advance(104,retry))
+assert(manual.state=="Server accepted manual report")
 `,"local TLS",true)();
   }
   console.log("Telemetry OK",origin?"including HTTPS":"offline");
