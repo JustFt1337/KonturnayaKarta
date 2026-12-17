@@ -1,5 +1,7 @@
 // Run with the same luau-web dependency as RBCResearch. No application startup.
 import {readFileSync} from "node:fs";
+import {execFileSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
 import {LuauState} from "luau-web";
 const source = readFileSync(process.argv[2] ?? "release","utf8").replace(/\r\n/g,"\n");
 function section(start,end) {
@@ -31,6 +33,11 @@ function feed(v) {
 const vm=await LuauState.createAsync({
     parse(raw){stream=[];feed(JSON.parse(raw));},
     take(){return stream.shift()},
+    projectKK1(raw){
+        return execFileSync(process.env.KK_PYTHON || "python3",
+            [fileURLToPath(new URL("./cloud_kk1.py", import.meta.url)), "project"],
+            {input:raw,encoding:"utf8",stdio:["pipe","pipe","pipe"]});
+    },
     quote(v){return JSON.stringify(v)}
 });
 try {
@@ -421,6 +428,38 @@ for _,key in ipairs({"star3","rbc3"}) do
 	assert(not files[path] and files["KK/backups/configs_Invalid.1.json"]==raw)
 end
 assert(not pcall(manager.delete,manager.account.profile))
+-- Strict cloud projection is offline and read-only; only these synthetic
+-- files in the harness are created, never switched to or bound on startup.
+do
+    local pk,pc,ps=boot(884)
+    local active=ps.config
+    local input=pk.default()
+    input.autofarm.fieldinterval=60
+    input.autofarm.autosprinkler=false
+    input.autofarm.autodig=true
+    input.rbc.preset="Red"
+    input.rbc.maxround=4
+    input.rbc.passcooldown=0
+    input.hive.amount=200
+    input.misc.dapperslots=1
+    input.autoBlender.count=10000
+    input.misc.anonymous=true
+    pk.create("Portable source",input)
+    local portable=projectKK1(pk.export("Portable source"))
+    local partial=pk.parse(portable)
+    assert(partial.rbc.preset=="Red" and partial.rbc.passcooldown==0)
+    assert(partial.misc.dapperslots==1 and partial.misc.anonymous==nil)
+    local fields=0
+    for _,section in partial do for _ in section do fields+=1 end end
+    assert(fields==9 and partial.autofarm.autosprinkler==false)
+    pk.create("Portable copy",partial)
+    local copied=HttpService:JSONDecode(pk.export("Portable copy")).settings
+    assert(copied.misc.anonymous==pk.default().misc.anonymous)
+    assert(projectKK1(pk.export("Portable copy"))==portable)
+    assert(ps.config==active)
+    pk.delete("Portable copy")
+    pk.delete("Portable source")
+end
 print("KartaConfig checks passed")
 `,"KartaConfig",true);
     await test();
