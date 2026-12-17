@@ -57958,12 +57958,14 @@ do
 			local folder=workspace:FindFirstChild("Balloons")
 			folder=folder and folder:FindFirstChild("HiveBalloons")
 			if not folder then return nil end
-			local found
+			local found,absent=nil,true
 			for _,child in ipairs(folder:GetChildren()) do
 				local root=child:FindFirstChild("BalloonRoot")
 				local owner=child:FindFirstChild("PlayerName")
+				if (not owner and not root) or (owner and (not owner.Value or owner.Value=="")) then absent=false end
 				if owner and owner.Value==localPlayer.Name or not owner and root
 					and math.abs(root.Position.X-localPlayer.SpawnPos.Value.Position.X)<0.1 then
+					absent=false
 					local label=child
 					for _,key in ipairs({"BalloonBody","GuiAttach","Gui","Bar","TextLabel"}) do
 						label=label and label:FindFirstChild(key)
@@ -57973,21 +57975,22 @@ do
 					if n==0 then found=0 end
 				end
 			end
-			return found
+			return found,absent
 		end
 
 		local function getHiveBalloon()
 			local ok,data=pcall(gameApi.Cache,gameApi,"HiveBalloon")
+			local cacheEmpty=ok and data==nil
 			local cached
 			if ok then
 				if type(data)=="table" then data=data.Pollen or data.Amount end
 				cached=data==false and 0 or volume(data)
 			end
-			local shown=modelVolume()
+			local shown,absent=modelVolume()
 			-- A disagreement about emptiness can be a delayed replication update.
 			if cached and shown and (cached==0)~=(shown==0) then return nil,nil end
 			local n=cached or shown
-			return n and n>0 and n or nil,n
+			return n and n>0 and n or nil,n,cacheEmpty and absent
 		end
 
 		local function liveBar(bar)
@@ -58407,15 +58410,16 @@ do
 		local function sample(run)
 			if run.phase=="Preparing" or run.phase=="Travelling" or run.phase=="Festive Gift"
 				or distanceTo(localPlayer.SpawnPos.Value.Position,true)>9 then
-				run.quiet=nil
+				run.quiet,run.emptySince=nil,nil
 				travel(run)
 			end
 			if not valid(run) then return "cancelled" end
 			run.comb=localPlayer.Honeycomb.Value
 			if not run.comb then error("missing hive",0) end
 			if run.balloon then
-				local _,amount=getHiveBalloon()
-				run.amount=amount
+				local _,amount,absent=getHiveBalloon()
+				-- A drained balloon can disappear without ever reporting numeric zero.
+				run.amount=absent and 0 or amount
 				run.remaining=blessing()
 			end
 			local active=readHive(run)
@@ -58434,6 +58438,14 @@ do
 			end
 			run.pollen,run.previous=pollen,run.amount
 			if active then run.presses,run.nextPress,run.idleSince=0,nil,nil end
+
+			-- Bound ambiguous end signals separately from a working balloon.
+			if pollen>0 or run.balloon and run.amount and run.amount>0
+				and (active or run.quiet or run.progress==now) then
+				run.emptySince=nil
+			else
+				run.emptySince=run.emptySince or now
+			end
 
 			-- Require repeated idle observations at the hive, including throughout optional stand.
 			if pollen==0 and (not run.balloon or run.amount==0) and idle then
@@ -58454,6 +58466,10 @@ do
 				return
 			end
 			run.quiet=nil
+			if run.emptySince and now-run.emptySince>=15 then
+				event(run,"empty bag without stable hive confirmation")
+				return "stalled"
+			end
 			if now-run.progress>120 or now-run.started>3600 then return "stalled" end
 			phase(run,"Converting")
 			if pollen>0 or run.balloon and run.amount and run.amount>0 then
