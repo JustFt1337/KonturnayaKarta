@@ -85,6 +85,13 @@ with tempfile.TemporaryDirectory() as tmp:
         spec = (root / "tests" / (name + ".luau")).read_text()
         spec = spec.replace("-- INSERT FOLLOW", section("FARM FIELD"))
         spec = spec.replace("-- INSERT FLAME", section("FLAME REFRESH"))
+        if name == "Convert" and "-- BEGIN RETRO SWARM" in src:
+            # Exercise the same session and clock as Convert, including the actual Retro pulse.
+            retro = section("RETRO SWARM")
+            assert retro.count('threads:Add("Retro Swarm"') == 1
+            joint = (root / "tests/ConvertRetro.luau").read_text()
+            spec += "\n" + joint.replace("-- INSERT ITEMS", section("RETRO ITEMS")).replace(
+                "-- INSERT CONTROLLER", retro.split('threads:Add("Retro Swarm"', 1)[0])
         path.write_text(spec.replace("-- INSERT RELEASE", section(name.upper())))
         subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
 

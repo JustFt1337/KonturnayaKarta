@@ -10,8 +10,8 @@ function section(a,b) {
 const vm=await LuauState.createAsync();
 try {
     const code = `
-local connections={list={}}
-${section("connections.Add = function","local ui = {}")}
+local connections,threads={list={}},{list={}}
+${section("-- BEGIN FARM OWNERS","-- END FARM OWNERS")}
 `;
     const run=vm.loadstring(code + `
 local cfg={rbc={enabled=true},beesmas={roboparty=false}}
