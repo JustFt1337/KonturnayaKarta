@@ -613,11 +613,15 @@ function KartaUI.Account(host, onReady)
     if onReady then onReady(device,account) end
     local api = {UI=KartaUI}
     local available = true
+    local function deadlineFor(identity)
+        return os.clock()+math.min(identity.expires, identity.license.ends or identity.expires)-identity.seen
+    end
+    local untilTime = deadlineFor(account)
     local generation = 0
     local closed = false
     api.connection = table.freeze({
         request=function(module, operation)
-            if closed or not available then return nil,"disconnected" end
+            if closed or not available or os.clock()>=untilTime then return nil,"disconnected" end
             local revision = generation
             local session=device
             local reply
@@ -626,7 +630,7 @@ function KartaUI.Account(host, onReady)
             end)
             local deadline=os.clock()+12
             while not reply and revision==generation and not closed and os.clock()<deadline do task.wait() end
-            if revision~=generation or not available or closed then return nil,"disconnected" end
+            if revision~=generation or not available or closed or os.clock()>=untilTime then return nil,"disconnected" end
             if not reply or not reply[1] then return nil,"network" end
             return reply[2],reply[3]
         end,
@@ -739,6 +743,13 @@ function KartaUI.Account(host, onReady)
             local function finish(result, reason, code, denied, cleared)
                 if done or ticket~=attempt or closed then return end
                 done, busy = true, false
+                if result and not logout and result.profile_id~=account.profile_id then
+                    result,reason,denied=nil,"Profile changed · sign in again",true
+                end
+                -- Runtime entitlement denial ends this binding. Startup vault
+                -- recovery still distinguishes entitlement from token validity.
+                if code=="license_expired" or code=="license_revoked" or code=="no_license"
+                    or code=="account_suspended" or code=="profile" then denied=true end
                 available = not logout and result~=nil
                 if logout or denied then
                     generation += 1
@@ -751,6 +762,7 @@ function KartaUI.Account(host, onReady)
                         or reason or "Disconnected · sign in again"
                 elseif result then
                     account = result
+                    untilTime=deadlineFor(account)
                     refresh()
                 else
                     generation += 1
@@ -798,6 +810,7 @@ function KartaUI.Account(host, onReady)
             end
             generation+=1
             device,account=fresh,identity
+            untilTime=deadlineFor(account)
             disconnected,available=false,true
             refresh()
             f.Refresh()

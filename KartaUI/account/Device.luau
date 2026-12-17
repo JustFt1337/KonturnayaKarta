@@ -92,7 +92,7 @@ return function(host, http)
             return nil, explain(code, status), code, true
         end
         if status < 200 or status > 299 then
-            local code = errorCode(body and body.error)
+            local code = (status==403 or status==429 or status==410) and errorCode(body and body.error)
                 or (status == 429 and "rate"
                     or status == 410 and "expired"
                     or status == 403 and "denied"
