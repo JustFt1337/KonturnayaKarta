@@ -1,4 +1,4 @@
-# KK Account в release · W2.1
+# KK Account в release · W2.1–W2.2
 
 [Архитектура и каталог](../../docs/W2/README.md) · [KKartaBot #6](https://github.com/JustFt1337/KKartaBot/pull/6) · [источник экранов #42](https://github.com/JustFt1337/KonturnayaKarta/pull/42).
 
@@ -13,7 +13,7 @@ luau-compile --null release
 node KartaUI/account/check.mjs
 ```
 
-Выходной путь должен быть новым. Для проверки parity используется luau-web 1.5.1. При правке Account, Device, Lucide или компонентов KartaUI сначала обновить dist, затем создать временный файл с --origin https://kk.michaelswarm.site --bot KKarta_app и перенести в release с CRLF. Сборка не выполняет запросов. Старый integration/build.py восстанавливает историческое состояние по pinned commit, для обновления W2 он не подходит. Preview отдельно генерируется с --preview и не проходит реальную авторизацию.
+Выходной путь должен быть новым. Для проверки parity используется luau-web 1.5.1. При правке Account, Device, Telemetry, Lucide или компонентов KartaUI сначала обновить dist, затем создать временный файл с --origin https://kk.michaelswarm.site --bot KKarta_app и перенести в release с CRLF. Сборка не выполняет запросов. Старый integration/build.py восстанавливает историческое состояние по pinned commit, для обновления W2 он не подходит. Preview отдельно генерируется с --preview и не проходит реальную авторизацию.
 
 ## Поведение
 
@@ -27,7 +27,7 @@ node KartaUI/account/check.mjs
 
 После attach доступен ui.accountConnection.request(module, operation), результат — таблица либо nil и короткая причина. Каждый запрос заново проверяет device. Модуль не получает заголовок, секрет, произвольный путь, web session или функцию транспорта. access возвращает только profile_id и expires для Statistics, Diagnostics, Dashboard, CloudConfigs (cloud_publish) и Studio при наличии соответствующего feature. Collections закрыта как unsupported до утверждения прав. Операция Statistics/preferences читает существующий GET /kk/stats/preferences. Получение доступа не означает согласие на сбор. Ротация пользователя отсеивает поздние ответы. Новые операции добавлять только явным списком вместе с проверками сервера.
 
-KartaConfig описывает локальные настройки. KK profile принадлежит uid и имеет pid. Место занимает активный профиль. Device — отдельный отзываемый grant, игровая сессия станет sid только в следующих этапах. Включение Statistics, Diagnostics, Cloud или новых отправок отсутствует.
+KartaConfig описывает локальные настройки. KK profile принадлежит uid и имеет pid. Место занимает активный профиль. Device — отдельный отзываемый grant, сервер выдаёт новый sid при старте передачи. [Каталог, согласие и приёмка W2.2](../../docs/W2/README.md).
 
 ## Проверка и ограничения
 
