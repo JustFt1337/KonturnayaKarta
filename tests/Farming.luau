@@ -870,6 +870,70 @@ do
 	currentField = A
 	local root = folder("Collectibles")
 	workspace.Collectibles = root
+	do
+		-- Exercise real selection and movement as petals fan out from a popped bloom.
+		local collectObject = function(
+		-- INSERT COLLECT
+		local function dispatchTarget(
+		-- INSERT DISPATCH
+		local before,prior=now,human.target
+		af.farmblooms,af.farmpetals=true,true
+		local src=workspace.Particles
+		local function petal(x,field)
+			local part=folder("PetalPart")
+			part.Position=point(x,field)
+			return put(src,part)
+		end
+		local close,far,other=petal(0,A),petal(4,A),petal(3,B)
+		local opts={blooms=true}
+		assert(select(2,pickTarget(opts))==far,"stem petal blocked a reachable neighbor")
+		local co=coroutine.create(dispatchTarget)
+		human.target=nil
+		run(co,opts)
+		assert(human.target==far.Position,"no movement within six studs")
+		far.Position=point(12,A)
+		now+=0.12
+		run(co)
+		assert(human.target==far.Position,"did not follow moving petal")
+		far.Position=point(1,A)
+		run(co)
+		assert(coroutine.status(co)=="dead")
+		close.Position=point(9,A)
+		assert(select(2,pickTarget(opts))==close)
+		co=coroutine.create(dispatchTarget)
+		run(co,opts)
+		take(src,close)
+		run(co)
+		assert(coroutine.status(co)=="dead")
+		far.Position=point(6,A)
+		assert(select(2,pickTarget(opts))==far,"moving part was suppressed after passing near player")
+		co=coroutine.create(dispatchTarget)
+		run(co,opts)
+		assert(human.target==far.Position)
+		far.Position=point(8,B)
+		now+=0.12
+		run(co)
+		assert(coroutine.status(co)=="dead" and human.target.X==6)
+		far.Position=point(8,A)
+		co=coroutine.create(dispatchTarget)
+		run(co,opts)
+		local owner,epoch=state.passOwner,state.passEpoch
+		state.passOwner,state.passEpoch=co,-1
+		far.Position=point(11,A)
+		now+=0.12
+		aborted(co)
+		assert(human.target.X==8)
+		state.passOwner,state.passEpoch=owner,epoch
+		co=coroutine.create(dispatchTarget)
+		run(co,opts)
+		now+=3.1
+		run(co)
+		assert(coroutine.status(co)=="dead" and tracked.cooling(far))
+		take(src,far)
+		take(src,other)
+		now,human.target=before,prior
+		af.farmblooms,af.farmpetals=nil,nil
+	end
 	local function make(x,field,icon)
 		local item = folder("C")
 	item.IsA = function() return true end
