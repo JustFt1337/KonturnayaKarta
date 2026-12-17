@@ -72168,12 +72168,6 @@ Are you sure you want to enable it?]])
 							n:Destroy()
 						end
 
-						local n = workspace:FindFirstChild("ClassicMinigame")
-
-						if n then
-							n:Destroy()
-						end
-
 						local n = workspace:FindFirstChild("Cubs")
 
 						if n then
