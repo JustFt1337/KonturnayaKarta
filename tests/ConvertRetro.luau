@@ -27,7 +27,7 @@ local function tick()
 	assert(not (state.convertRun and state.retroOwner))
 end
 tick()
-state.passOwner=coroutine.running()
+state.passOwner,state.passEpoch=coroutine.running(),state.farmEpoch
 tick()
 assert(state.retroRequested and not state.retroOwner)
 state.passOwner=nil
@@ -57,7 +57,7 @@ for _,flag in {"fasttween","blenderMoving","serverHopActive"} do
 	assert(previous==state.lastConvert)
 	state[flag]=nil
 end
-state.passOwner=coroutine.running()
+state.passOwner,state.passEpoch=coroutine.running(),state.farmEpoch
 timeline(function(i,session)
 	tick()
 	assert(state.convertRun==session and not state.retroOwner)
