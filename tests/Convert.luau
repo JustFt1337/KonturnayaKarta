@@ -332,9 +332,34 @@ amount=200
 assert(not shouldConvert())
 now+=900 start=now-800
 timeline(function() amount=nil end)
+before=now
 convertHoney()
+assert(now-before<=18,"missing balloon held Convert")
 assert(state.lastConvert.finish=="stalled" and not state.convertRun and not state.maskOwner)
 
+-- Real balloon work may last much longer than the empty-bag grace period.
+state.farmEpoch+=1 amount=400 start=now-800
+timeline(function(i)
+	signal.Value="Making"
+	amount=400-20*i
+	if i>=20 then amount=0 signal.Value="Idle" end
+end)
+convertHoney() drained()
+
+-- Either signal can stay stale after the bag clears. Never toggle or count a success.
+c.convertHiveBalloon=false
+for _,stalePhase in {true,false} do
+	state.farmEpoch+=1 pollen.Value=100
+	signal.Value=stalePhase and "Making" or "Idle"
+	button.TextBox.Text=stalePhase and input:pressActivateButton() or "Stop Making Honey"
+	local completed,initial=state.conversions,presses
+	timeline(function(i) if i==2 then pollen.Value=0 end end)
+	before=now
+	convertHoney()
+	assert(now-before>=17 and now-before<=19 and not state.convertRun)
+	assert(state.lastConvert.finish=="stalled" and state.conversions==completed and presses==initial)
+end
+signal.Value="Idle"
 state.farmEpoch+=1 c.convertHiveBalloon=false pollen.Value=100
 count=presses
 local original=gameApi.Hives
