@@ -230,7 +230,7 @@ def archive_audit(path: Path, summary: dict) -> dict:
                 'parent_vm': parent,
                 'target_id': int(ident),
                 'target_kind': 'vm' if ident in graph else 'upstream_non_vm',
-                'slot_count': len(entry['triples']) // 3,
+                'descriptor_count': len(entry['triples']) // 3,
                 'evidence': 'upstream_capture_record',
             })
 

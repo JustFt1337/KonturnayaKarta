@@ -79,6 +79,7 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(audit['issue_kinds'], {'indirect': 1})
             self.assertEqual(audit['links'][0]['evidence'], 'upstream_capture_record')
             self.assertEqual(audit['links'][0]['target_kind'], 'upstream_non_vm')
+            self.assertEqual(audit['links'][0]['descriptor_count'], 1)
             summary['rows'][0]['positions'] = 2
             with self.assertRaisesRegex(ValueError, 'graph counts disagree'):
                 archive_audit(path, summary)
