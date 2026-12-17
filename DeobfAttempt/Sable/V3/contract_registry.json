@@ -316,6 +316,17 @@
       "first_report": "ITERATION_3.md"
     },
     {
+      "id": 4340,
+      "range": [
+        2889,
+        2911
+      ],
+      "evidence": "reviewed_static",
+      "upstream_runtime": "not_tested",
+      "independent_fixture": "not_attributed",
+      "first_report": "AUTONOMOUS_15.md"
+    },
+    {
       "id": 4845,
       "range": [
         3173,
@@ -501,6 +512,17 @@
       "upstream_runtime": "not_tested",
       "independent_fixture": "not_attributed",
       "first_report": "AUTONOMOUS_2.md"
+    },
+    {
+      "id": 8113,
+      "range": [
+        5180,
+        5192
+      ],
+      "evidence": "reviewed_static",
+      "upstream_runtime": "not_tested",
+      "independent_fixture": "not_attributed",
+      "first_report": "AUTONOMOUS_15.md"
     },
     {
       "id": 8219,
