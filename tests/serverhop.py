@@ -40,8 +40,13 @@ assert '["serverhop.mindelay"] = {0, 120}' in src
 assert '["serverhop.maxfailures"] = {1, 20}' in src
 assert '["serverhop.resethistory"] = {0, 500}' in src
 
-assert "local function v134()\n\t\t-- Server Hop is the exclusive owner" in src
-assert 'if state.serverHopActive then return end' in src
+# Both gates must precede every executable action, irrespective of comments.
+entry = between("local function v134()", "if cfg.beesmas.roboparty then")
+guards = [line.split("--", 1)[0].strip() for line in entry.splitlines()]
+assert [line for line in guards if line] == [
+    "if state.convertRun then return end",
+    "if state.serverHopActive then return end",
+]
 assert "if not state.stop and not state.fasttween and not state.serverHopActive then" in src
 assert "and not state.serverHopActive\n\t\t\tand not (cfg.rbc.enabled" in src
 assert "if settings and not gameGui.MinigameLayer.Visible and not state.serverHopActive then" in src

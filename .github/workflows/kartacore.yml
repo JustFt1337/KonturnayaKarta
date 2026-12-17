@@ -42,10 +42,11 @@ jobs:
         run: python3 tests/serverhop.py ./build/luau
       - name: Check profile data, views and built-in presets
         run: python3 tests/profiles.py ./build/luau
-      - name: Check settings transactions and local service bindings
+      - name: Check transactions, services, Farming, Convert, Face and Puff Forecast
         run: |
           ./build/luau KartaUI/tests/Transactions.luau
           python3 tests/services.py ./build/luau
+          python3 tests/services.py ./build/luau --soak
       - name: Check the isolated RBC model
         run: |
           python3 RBCResearch/bundle.py build/research
@@ -70,9 +71,17 @@ jobs:
         run: node tests/AtlasImport.mjs
       - name: Check live profile application
         run: node tests/LiveConfig.mjs
-      - name: Check runtime regression cases
+      - name: Check runtime regression cases and bundled Retro scenarios
         run: node tests/RuntimeFixes.mjs
       - name: Check RBC Auto Rejoin fallback and limits
         run: node tests/RBCRejoin.mjs
+      - name: Check RBC lifecycle and reproducible standalone bundles
+        run: |
+          python3 RBCResearch/bundle.py "$RUNNER_TEMP/rbc-a"
+          python3 RBCResearch/bundle.py "$RUNNER_TEMP/rbc-b"
+          cmp "$RUNNER_TEMP/rbc-a/Tests.luau" "$RUNNER_TEMP/rbc-b/Tests.luau"
+          cmp "$RUNNER_TEMP/rbc-a/RBC.client.luau" "$RUNNER_TEMP/rbc-b/RBC.client.luau"
+          node RBCResearch/test.mjs "$RUNNER_TEMP/rbc-a/Tests.luau" "$RUNNER_TEMP/rbc-a/RBC.client.luau"
+          node RBCResearch/lifecycle.mjs
       - name: Check embedded UI and extended release menu contracts
         run: node RBCResearch/release-check.mjs
