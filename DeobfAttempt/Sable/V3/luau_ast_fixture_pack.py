@@ -18,15 +18,15 @@ LUAU_SOURCE_PIN = 'd991dad59c209f02ffa3579c2451dd45cc0255bb'
 FIXTURES = (
     ('shadow', b'local x = ext\nlocal function f(x)\n return function() return x end\nend\nreturn x\n',
      0, 'accepted', (
-        ('declaration', 'x', (0, 6, 0, 7)),
-        ('global', 'ext', None),
-        ('declaration', 'f', (1, 15, 1, 16)),
-        ('declaration', 'x', (1, 17, 1, 18)),
-        ('local', 'x', (1, 17, 1, 18)),
-        ('local', 'x', (0, 6, 0, 7)),
+        ('declaration', 'x', (0, 6, 0, 7), None, False),
+        ('global', 'ext', (0, 10, 0, 13), None, False),
+        ('declaration', 'f', (1, 15, 1, 16), None, False),
+        ('declaration', 'x', (1, 17, 1, 18), None, False),
+        ('local', 'x', (2, 26, 2, 27), (1, 17, 1, 18), False),
+        ('local', 'x', (4, 7, 4, 8), (0, 6, 0, 7), False),
      )),
     ('not-executed', b'error("a parser must not execute this")\n',
-     0, 'accepted', (('global', 'error', None),)),
+     0, 'accepted', (('global', 'error', (0, 0, 0, 5), None, False),)),
     ('syntax-error', b'local =\n', 1, 'producer_failed', None),
     ('type-function-format', b'type function T() return types.number end\n',
      0, 'unsupported_statement', None),
@@ -59,9 +59,9 @@ def _observe(stdout, status):
 def _signature(rows):
     if rows is None:
         return None
-    return tuple((r['kind'], r['name'],
-                  tuple(r.get('declaration_span', r['span']))
-                  if r['kind'] != 'global' else None) for r in rows)
+    return tuple((r['kind'], r['name'], tuple(r['span']),
+                  tuple(r['declaration_span']) if r['kind'] == 'local' else None,
+                  r['in_type_syntax']) for r in rows)
 
 
 def run_pack(executable: Path, expected_digest: str) -> dict:
