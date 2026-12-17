@@ -737,6 +737,21 @@ function KartaUI.Account(host, onReady)
         end)
         local checks=0
         local attempt = 0
+        local function watch(session)
+            session.onDenied=function(reason)
+                if session~=device or closed or disconnected then return end
+                attempt+=1
+                generation+=1
+                disconnected,available,busy=true,false,false
+                account=nil
+                stopTelemetry()
+                for _,label in labels do label.Text="" end
+                labels.Device.Text=reason
+                f.Refresh()
+                session.forget()
+            end
+        end
+        watch(device)
         local function run(logout)
             if disconnected or closed or (busy and not logout) then return end
             busy = true
@@ -826,6 +841,7 @@ function KartaUI.Account(host, onReady)
             end
             generation+=1
             device,account=fresh,identity
+            watch(device)
             untilTime=deadlineFor(account)
             disconnected,available=false,true
             refresh()

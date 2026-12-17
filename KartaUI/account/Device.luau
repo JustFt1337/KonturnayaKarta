@@ -97,7 +97,11 @@ return function(host, http)
                     or status == 410 and "expired"
                     or status == 403 and "denied"
                     or "server")
-            if live and status>=400 and status<500 and status~=429 then code="rejected" end
+            if live and status>=400 and status<500 and status~=429 then
+                if status==404 then code="lab_off"
+                elseif status==409 then code="restart"
+                elseif status~=403 or not messages[code] then code="rejected" end
+            end
             return nil, explain(code, status), code, false
         end
         if type(body) == "table" then return body end
@@ -203,8 +207,13 @@ return function(host, http)
     function self.telemetry(op,body)
         local grant=bearer
         if not grant or not liveRoutes[op] then return nil,"unauthorized" end
-        local result,_,code=post(op,body,grant,true)
+        local result,_,code,denied=post(op,body,grant,true)
         if grant~=bearer then return nil,"disconnected" end
+        if denied or code=="account_suspended" or code=="license_expired" or code=="license_revoked"
+            or code=="no_license" or code=="profile" then
+            if self.onDenied then self.onDenied(messages[code] or messages.device) end
+            return nil,"unauthorized"
+        end
         return result,code
     end
     function self.accept(token, persist)

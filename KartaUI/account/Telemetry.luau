@@ -43,7 +43,9 @@ local function engine(read,guid)
         active=nil
         if not response then
             if problem~="network" and problem~="rate" and problem~="server" and problem~="busy" then
-                e.stop("Stopped · "..(problem or "invalid"))
+                local messages={lab_off="Telemetry lab unavailable",restart="Session changed · restart",
+                    rejected="Check consent and sign in again"}
+                e.stop(messages[problem] or "Stopped · "..(problem or "invalid"))
                 return
             end
             e.failures+=1
@@ -115,6 +117,7 @@ local function attach(tab,player,http,access)
     local diagnostics=false
     local report=f.AddLabel("Manual reports only")
     local inflight=0
+    local function hint(text) report.Text=text end
     local function show()
         status.Text=e.state.." · "..e.pending.." queued · sent "..(e.last and math.floor(os.clock()-e.last).."s ago" or "—")
         settings.Text="Statistics "..(e.enabled and "on" or "off").." · Dashboard "..(e.share and "on" or "off").." · History "..(e.history and "on" or "off")
@@ -158,6 +161,7 @@ local function attach(tab,player,http,access)
     end
     local function change(enabled,share,bag,history)
         local device=access()
+        hint("Manual reports only")
         local ending=e.close()
         if device and ending then send(device,"end",ending) end
         if enabled and device then e.configure(os.clock(),true,share,bag,history)
@@ -167,24 +171,26 @@ local function attach(tab,player,http,access)
     end
     f.AddButton("Start local statistics",function() change(true,false,false,false) end)
     f.AddButton("Toggle backpack and pollen",function()
-        if e.enabled then change(true,e.share,not e.bag,e.history) end
+        if e.enabled then change(true,e.share,not e.bag,e.history) else hint("Start local statistics first") end
     end)
     f.AddButton("Toggle Dashboard upload",function()
-        if e.enabled then change(true,not e.share,e.bag,false) end
+        if e.enabled then change(true,not e.share,e.bag,false) else hint("Start local statistics first") end
     end)
     f.AddButton("Toggle history for uploads",function()
-        if e.share then change(true,true,e.bag,not e.history) end
+        if e.share then change(true,true,e.bag,not e.history) else hint("Enable Dashboard upload first") end
     end)
     f.AddButton("Stop statistics and clear queue",function() change(false) end)
     -- Separate opt-in for a single manual, fixed-schema report. No log capture.
     f.AddButton("Toggle manual diagnostics",function()
         ticket+=1
-        diagnostics=not diagnostics and access("diagnostics")~=nil
+        local allowed=access("diagnostics")~=nil
+        diagnostics=not diagnostics and allowed
+        hint(allowed and "Manual reports only" or "Diagnostics unavailable")
         show()
     end)
     f.AddButton("Report a disconnect",function()
         local device=access("diagnostics")
-        if not device or not diagnostics then return end
+        if not device or not diagnostics then hint("Enable manual diagnostics first") return end
         report.Text="Checking permission…"
         ticket+=1
         local id=ticket
