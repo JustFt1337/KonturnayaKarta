@@ -81,7 +81,10 @@ local UDim2={fromScale=function(x,y) return x end}
 local V=(function() ${views} end)()
 for _,width in {320,680,760,1024} do
     local panels,labels,binds={},{},0
-    local w={assets={Bind=function() binds+=1 end}}
+    local w={assets={manifest={nectarRefreshing={tint="green"}},Bind=function(_,img,key,alt,tint)
+        if key=="nectarRefreshing" then assert(tint=="green") end
+        binds+=1
+    end}}
     function w:Scroll() return {} end
     function w:glass(_,x,y,a,h)
         assert(x+a<=width)

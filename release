@@ -10628,7 +10628,8 @@ local function planterTimers(api, w, v, cards)
 			return function(key)
 				if previous ~= key then
 					previous = key
-					w.assets:Bind(img, key, alt, nil, true)
+					local spec = w.assets.manifest[key]
+					w.assets:Bind(img, key, alt, spec and spec.tint, true)
 				end
 			end
 		end
@@ -12135,6 +12136,17 @@ register("nectar","Invigorating","rbxassetid://8137321630")
 register("nectar","Motivating","rbxassetid://8137317537")
 register("nectar","Refreshing","rbxassetid://8137318809")
 register("nectar","Satisfying","rbxassetid://8137320184")
+-- NectarTypes supplies white textures and a separate buff color.
+for name, tint in pairs({
+    Refreshing = Color3.fromRGB(172, 255, 167),
+    Invigorating = Color3.fromRGB(255, 128, 116),
+    Motivating = Color3.fromRGB(210, 178, 255),
+    Satisfying = Color3.fromRGB(255, 217, 238),
+    Comforting = Color3.fromRGB(180, 225, 255),
+}) do
+    local spec = manifest["nectar/"..name]
+    spec.mask, spec.tint = true, tint
+end
 -- Standalone images verified in Studio. Client metadata can override these defaults.
 -- ImageLabel uses the texture of decal 122093858860307.
 register("button","Restore","rbxassetid://125707477959809")

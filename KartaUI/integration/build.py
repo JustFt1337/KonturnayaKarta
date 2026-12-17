@@ -53,6 +53,17 @@ register("nectar","Invigorating","rbxassetid://8137321630")
 register("nectar","Motivating","rbxassetid://8137317537")
 register("nectar","Refreshing","rbxassetid://8137318809")
 register("nectar","Satisfying","rbxassetid://8137320184")
+-- NectarTypes supplies white textures and a separate buff color.
+for name, tint in pairs({
+    Refreshing = Color3.fromRGB(172, 255, 167),
+    Invigorating = Color3.fromRGB(255, 128, 116),
+    Motivating = Color3.fromRGB(210, 178, 255),
+    Satisfying = Color3.fromRGB(255, 217, 238),
+    Comforting = Color3.fromRGB(180, 225, 255),
+}) do
+    local spec = manifest["nectar/"..name]
+    spec.mask, spec.tint = true, tint
+end
 local models = ReplicatedStorage:FindFirstChild("BeeModels")
 if models then
     for _,model in models:GetChildren() do

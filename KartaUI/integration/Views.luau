@@ -236,7 +236,8 @@ local function planterTimers(api, w, v, cards)
 			return function(key)
 				if previous ~= key then
 					previous = key
-					w.assets:Bind(img, key, alt, nil, true)
+					local spec = w.assets.manifest[key]
+					w.assets:Bind(img, key, alt, spec and spec.tint, true)
 				end
 			end
 		end
