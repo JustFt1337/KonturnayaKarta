@@ -58407,7 +58407,7 @@ do
 		local function sample(run)
 			if run.phase=="Preparing" or run.phase=="Travelling" or run.phase=="Festive Gift"
 				or distanceTo(localPlayer.SpawnPos.Value.Position,true)>9 then
-				run.quiet=nil
+				run.quiet,run.emptySince=nil,nil
 				travel(run)
 			end
 			if not valid(run) then return "cancelled" end
@@ -58435,6 +58435,14 @@ do
 			run.pollen,run.previous=pollen,run.amount
 			if active then run.presses,run.nextPress,run.idleSince=0,nil,nil end
 
+			-- Bound ambiguous end signals separately from a working balloon.
+			if pollen>0 or run.balloon and run.amount and run.amount>0
+				and (active or run.quiet or run.progress==now) then
+				run.emptySince=nil
+			else
+				run.emptySince=run.emptySince or now
+			end
+
 			-- Require repeated idle observations at the hive, including throughout optional stand.
 			if pollen==0 and (not run.balloon or run.amount==0) and idle then
 				run.idleSince,run.nextPress=nil,nil
@@ -58454,6 +58462,10 @@ do
 				return
 			end
 			run.quiet=nil
+			if run.emptySince and now-run.emptySince>=15 then
+				event(run,"empty bag without stable hive confirmation")
+				return "stalled"
+			end
 			if now-run.progress>120 or now-run.started>3600 then return "stalled" end
 			phase(run,"Converting")
 			if pollen>0 or run.balloon and run.amount and run.amount>0 then
