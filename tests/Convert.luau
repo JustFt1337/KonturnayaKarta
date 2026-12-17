@@ -372,6 +372,7 @@ timeline(function(i)
 	if i==3 then assert(gifts==2 and trips==2) pollen.Value=0 signal.Value="Idle" end
 end)
 convertHoney() drained()
+table.clear(tracked.tokens)
 table.clear(buffs)
 pollen.Value=100
 timeline(function() state.serverHopActive=true end)
@@ -397,11 +398,12 @@ end)
 convertHoney() drained()
 -- Three spaced requests, then back off. A late server response must not be toggled off.
 c.convertHiveBalloon=false button.TextBox.Text="Make Honey" pollen.Value=100
+assert(shouldConvert() and signal.Value=="Idle" and not buffs.FestiveBlessing)
 local sent={}
 gameApi.Hives=function() table.insert(sent,now) end
 beat=nil
 convertHoney()
-assert(state.lastConvert.finish=="error" and #sent==3 and sent[2]-sent[1]>=8 and sent[3]-sent[2]>=8)
+assert(state.lastConvert.finish=="error" and #sent==3 and sent[2]-sent[1]>=8 and sent[3]-sent[2]>=8, state.lastConvert.finish.." sent="..#sent)
 gameApi.Hives=original
 now+=31
 local cleaned=0
