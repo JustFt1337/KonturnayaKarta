@@ -87,6 +87,7 @@ const toys = source.slice(outsideFrom, outsideTo) + "\n" + source.slice(stackFro
 const cog = source.slice(source.indexOf("local function cogStats("),source.indexOf("handleAmuletPopup = function(blockingGui)"));
 const upgradeNames = uiBlock.match(/AddModal\("Configure Upgrades", (\{[\s\S]*?\}), 135, "RBC Upgrades"\)/)?.[1];
 if (!upgradeNames || (upgradeNames.match(/"/g) || []).length < 120) throw new Error("Upgrade list incomplete");
+const retroItems = source.split("-- BEGIN RETRO ITEMS")[1].split("-- END RETRO ITEMS")[0];
 const stubs = "local Vector2={new=function(x,y) return {X=x,Y=y} end}\nlocal UDim2={fromOffset=function(x,y) return {x=x,y=y} end}\nlocal Color3={fromHex=function(x) return x end}\nlocal upgradeNames="+upgradeNames+"\n";
 const vm = await LuauState.createAsync();
 try {
@@ -96,7 +97,7 @@ try {
     const run = vm.loadstring(
         "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal position,vector,getHumanoid,TweenService,TweenInfo,Enum,CFrame\nlocal getRootPart, Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\nlocal connections, watchRbcMobs, currentField, setField, goToField, farmStep, convertHoney\n" + watcher + "\n" + toys + "\nrbc = {\n" +
         helpers + "\n" + handlers + "\n}\n" +
-        controller + "\n" + cog + "\n" + stubs + launchSpec + overlay + picker + groupPage + itemEditor + "\n" + fixtures,
+        controller + "\n" + cog + "\n" + stubs + launchSpec + overlay + picker + groupPage + itemEditor + "\n" + retroItems + "\n" + fixtures,
         "ReleaseMenuSynthetic", true);
     const [count] = await run();
     console.log(count + " release menu assertions passed");

@@ -1113,14 +1113,19 @@ function E.profiles(api,K,state,history)
 	refresh()
 end
 
-local function catalog(api,names,kind)
+local function catalog(api,names,kind,retro)
 	local w,cfg = api.window,api.env.config.rbc
 	local list = {}
 	local field = ({["RBC Drives"]="driverules",["RBC Dice"]="dicerules",["RBC Materials"]="materials"})[kind] or "upgrades"
-	local materials = field ~= "upgrades"
+	local materials = retro or field ~= "upgrades"
 	local title = field=="dicerules" and "Dice & Glitter" or kind:sub(5)
 	local noun = ({driverules="drive",dicerules="item",materials="material",upgrades="upgrade"})[field]
-	if materials then
+	if retro then
+		title,noun = "Boosts","boost"
+		for i,item in ipairs(names) do
+			list[i]={id=item.name,image=api.env.image("retro",item.name),item=item}
+		end
+	elseif materials then
 		for i,n in ipairs(names) do list[i]={id=n,image=api.env.image("item",n)} end
 		if field=="dicerules" then table.insert(list,{id="No Dice"}) end
 	else list = E.upgradeRows(api,names) end
@@ -1175,6 +1180,7 @@ local function catalog(api,names,kind)
 	local width = right-34
 	local selected
 	local function rule(row)
+		if retro then return {api.env.config.detected[row.item.key]} end
 		local entries = cfg[field]
 		if entries and entries[row.id] then return entries[row.id] end
 		if field=="driverules" then
@@ -1188,6 +1194,16 @@ local function catalog(api,names,kind)
 	end
 	local function update(row,index,value)
 		if row.managed then return end
+		if retro then
+			local settings,key = api.env.config.detected,row.item.key
+			local old = settings[key]
+			settings[key] = value
+			if not saveEdit(api) then
+				settings[key] = old
+				w:Notify("Could not save boost selection")
+			end
+			return
+		end
 		if index=="buy" then
 			local old = cfg.buydrives
 			cfg.buydrives = table.clone(old or {})
@@ -1243,6 +1259,27 @@ local function catalog(api,names,kind)
 		if row.grade then
 			local badge = w:label(detail,row.grade,width-44,y,44,36,"SectionTitle","Accent","Center")
 			badge.TextColor3 = row.color
+		end
+		if retro then
+			y += 42
+			local status = w:label(detail,"",0,y,width,28,"Body","Accent")
+			retro.status = function(active)
+				if status.Parent then
+					status.Text = row.item.cost.." Bricks   ·   "..(active[row.id] and "Active" or "Inactive")
+				end
+			end
+			retro.status(retro.active)
+			y += 34
+			w:label(detail,"Enabled",0,y,width-64,34,"Body")
+			row.sync = w:Toggle(detail,width-52,y+4,function() return rule(row)[1] end,function(value)
+				update(row,1,value)
+				row.render(rule(row)[1])
+			end)
+			y += 46
+			note("Retro Swarm Challenge boost. Lasts until you leave the challenge.")
+			note(row.item.effect,true)
+			detail.CanvasSize = UDim2.fromOffset(0,y+6)
+			return
 		end
 		if materials then return materialPanel(w,detail,width,row,rule,update,cfg,field) end
 		y += 40
@@ -1356,6 +1393,7 @@ local function catalog(api,names,kind)
 end
 
 function E.items(api, kind, names, info)
+	if kind=="Retro Swarm Boosts" then return catalog(api,names,kind,info) end
 	if kind=="RBC Upgrades" or kind=="RBC Materials" or kind=="RBC Drives" or kind=="RBC Dice" then return catalog(api,names,kind) end
 	local path = assert(namesByKind[kind], kind)
 	local base, key = api.env.config[path[1]], path[2]
