@@ -53527,32 +53527,54 @@ do
 				if best then return "Shower",best end
 			end
 
+			local petalReach = 2
+			local function petalAllowed(opts,item)
+				if item.Name==true and not opts.ignorefield and not opts.xflame then
+					return item.ZoneName==currentFieldName and (not opts.avoid or not isPathClear(item.Position,opts.avoid))
+				end
+				return eligible(opts,item.Position)
+			end
 			local function petals(opts)
-				local autofarm,bestTarget,petalDistance = cfg.autofarm
-				if not (not autofarm.farmblooms and not autofarm.farmpetals and not opts.petals) then
-					for k in pairs(tracked.particles("petals")) do
-						if tracked.cooling(k) then continue end
-						if not touchedMarks[k] and (not opts.xflame or eligible(opts,k.Position)) then
-							if (not opts.ignorefield or getFieldAt(k.Position)) and (k.Name ~= true or k.ZoneName ~= currentFieldName) then
-								if k.Name == true or not (not opts.ignorefield and getFieldAt(k.Position) == currentField) then
-									continue
-								end
-							end
-
-							if not opts.avoid or not isPathClear(k.Position, opts.avoid) then
-								petalDistance = distanceTo(k.Position, true)
-
-								if not bestTarget or petalDistance < bestTarget.d then
-									bestTarget = { d = petalDistance, v = k }
-								end
-							end
-						end
-					end
-
-					if bestTarget then
-						return "Petal", bestTarget.v
+				local af=cfg.autofarm
+				if not (af.farmblooms or af.farmpetals or opts.petals) then return end
+				local best,nearest
+				for item in pairs(tracked.particles("petals")) do
+					if tracked.cooling(item) or touchedMarks[item] then continue end
+					-- Parts can spawn together at the stem and only separate later.
+					local d=distanceTo(item.Position,true)
+					if d>petalReach and (not best or d<nearest) and petalAllowed(opts,item) then
+						best,nearest=item,d
 					end
 				end
+				if best then return "Petal",best end
+			end
+
+			function state.collectPetal(item,opts,interrupt)
+				local started=os.clock()
+				local target=item.Position
+				local nextUpdate=started+0.1
+				getHumanoid():MoveTo(target)
+				while RunService.Heartbeat:Wait() do
+					state.checkFarmPass()
+					if interrupt and ((interrupt~="prep" and state.rbc.TakeShower()) or state.rbc.Escape()) then return true end
+					if item.Name==true then
+						if not tracked.petals[item] then break end
+					elseif not item.Parent or item.Parent~=workspace:FindFirstChild("Particles") then break end
+					local pos=item.Position
+					if distanceTo(pos,true)<=petalReach then break end
+					local now=os.clock()
+					if now-started>=3 then
+						if state.farmTrace then state.farmCount("Collection timeout") end
+						tracked.deferTarget(item)
+						break
+					end
+					if now>=nextUpdate and pos~=target then
+						if not petalAllowed(opts,item) then break end
+						target,nextUpdate=pos,now+0.1
+						getHumanoid():MoveTo(target)
+					end
+				end
+				return true
 			end
 			local function puppy(opts)
 				local autofarm = cfg.autofarm
@@ -54400,7 +54422,7 @@ do
 			end
 
 			if targetKind == "Petal" then
-				return collectObject(targetObject, "petals", 6, nil, nil, nil, nil, nil, interrupt)
+				return state.collectPetal(targetObject,options,interrupt)
 			end
 
 			if targetKind == "Cloud" then
