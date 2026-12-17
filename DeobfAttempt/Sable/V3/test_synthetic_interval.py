@@ -91,3 +91,14 @@ class IntervalTests(unittest.TestCase):
         }
         res = solve(graph, 'entry')
         self.assertEqual(res.incoming['spurious'], {'x': (0, 4), 'y': (6, 11)})
+
+    def test_budget_limit_does_not_publish_a_queued_exit(self):
+        graph = {
+            'entry': Block((('set', 'x', 0),), ('test',)),
+            'test': Block(end=Branch('x', 'lt', 2, 'step', 'exit')),
+            'step': Block((('add', 'x', 1),), ('test',)), 'exit': Block(),
+        }
+        with self.assertRaises(BudgetExceeded):
+            solve(graph, 'entry', widening=False, budget=6)
+        result = solve(graph, 'entry', widening=False, budget=7)
+        self.assertEqual((result.incoming['exit']['x'], result.evaluations), ((2, 2), 7))

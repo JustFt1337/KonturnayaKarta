@@ -8,6 +8,7 @@ export PYTHONDONTWRITEBYTECODE=1
 out=$(mktemp -d)
 python V3/contract_registry.py
 python V3/shape_inventory.py --stats
+python V3/review_coverage.py
 python V3/sable_catalog.py > "$out/catalog.json"
 python V3/confidence_graph.py --reviewed-source Sable_combined_v2.luau \
   < "$out/catalog.json" > "$out/confidence.json"

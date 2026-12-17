@@ -7,6 +7,16 @@ from typing import Literal
 TieRule = Literal['positive', 'away', 'even']
 
 
+def is_finite_scalar(value: object) -> bool:
+    """Recognize plain ints and finite plain floats without numeric coercion."""
+    return type(value) is int or (type(value) is float and isfinite(value))
+
+
+def finite_or(value: object, fallback):
+    """Preserve a valid scalar or return the fallback unchanged."""
+    return value if is_finite_scalar(value) else fallback
+
+
 def round_integer(value: int | float, *, ties: TieRule) -> int:
     """Nearest integer under an explicit half-tie rule.
 

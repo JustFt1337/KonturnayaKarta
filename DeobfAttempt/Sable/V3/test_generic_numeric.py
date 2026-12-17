@@ -3,7 +3,7 @@ import math
 import random
 import unittest
 
-from generic_numeric import round_integer
+from generic_numeric import finite_or, is_finite_scalar, round_integer
 
 
 class NumericTests(unittest.TestCase):
@@ -48,3 +48,16 @@ class NumericTests(unittest.TestCase):
                 )
                 expected = min((n, n + 1), key=lambda m: (abs(q - m), tie_key(m)))
                 self.assertEqual(round_integer(x, ties=rule), expected)
+
+    def test_finite_scalar_policy_avoids_coercion_and_preserves_identity(self):
+        class IntSubclass(int):
+            pass
+        class FloatSubclass(float):
+            pass
+        fallback = object()
+        for value in (10 ** 400, -0.0, math.ulp(0.0), -1.5):
+            self.assertTrue(is_finite_scalar(value))
+            self.assertIs(finite_or(value, fallback), value)
+        for value in (True, '1', None, math.inf, math.nan, IntSubclass(1), FloatSubclass(1)):
+            self.assertFalse(is_finite_scalar(value))
+            self.assertIs(finite_or(value, fallback), fallback)
