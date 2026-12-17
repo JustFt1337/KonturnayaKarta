@@ -2,6 +2,8 @@
 
 Declaration spans and function owners are syntax evidence, not proof of
 runtime target, actual captured value, or original VM slot. No Luau execution.
+Join a direct local callee to a local use by owner and effective_callee_span
+if present, falling back to callee_span. The latter is always the surface span.
 """
 import json
 
@@ -94,7 +96,10 @@ def binding_inventory(raw: bytes, *, producer_status: int) -> dict:
             global_uses.append(dict(name=name(node, 'global'), span=span(node), owner=owner,
                                     in_type_syntax=in_type))
         elif tag == 'AstExprCall':
-            target = node.get('func')
+            surface = node.get('func')
+            target = surface
+            while kind(target) == 'AstExprGroup':
+                target = target.get('expr')
             target_kind = kind(target)
             if not isinstance(target_kind, str):
                 raise ValueError('missing or invalid call expression')
@@ -110,9 +115,12 @@ def binding_inventory(raw: bytes, *, producer_status: int) -> dict:
                 separator = ':' if target.get('op') == ':' else '.'
                 target_name = (name(base, 'global') + separator + field_name
                                if kind(base) == 'AstExprGlobal' else field_name)
-            calls.append(dict(form=form, syntax_name=target_name, span=span(node),
-                              callee_span=span(target), owner=owner, in_type_syntax=in_type,
-                              runtime_target_verified=False))
+            call = dict(form=form, syntax_name=target_name, span=span(node),
+                        callee_span=span(surface), owner=owner, in_type_syntax=in_type,
+                        runtime_target_verified=False)
+            if target is not surface:
+                call['effective_callee_span'] = span(target)
+            calls.append(call)
         elif tag in ('AstExprIndexName', 'AstExprIndexExpr'):
             selectors.append(dict(form='named' if tag == 'AstExprIndexName' else 'indexed',
                                   span=span(node), owner=owner, in_type_syntax=in_type))

@@ -41,6 +41,36 @@ class BindingInventoryTests(unittest.TestCase):
         self.assertEqual(out['calls'][0]['syntax_name'], 'table.find')
         self.assertFalse(out['calls'][0]['runtime_target_verified'])
 
+    def test_grouped_and_direct_calls_join_the_same_outer_binding(self):
+        # Projection of pinned parser output for:
+        # local cb=choose
+        # return function() return (cb)(),cb() end
+        binder = dict(type='AstLocal', location='0,6 - 0,8', name='cb')
+        grouped_use = dict(type='AstExprLocal', location='1,26 - 1,28', local=binder)
+        direct_use = dict(type='AstExprLocal', location='1,32 - 1,34', local=binder)
+        group = dict(type='AstExprGroup', location='1,25 - 1,29', expr=grouped_use)
+        result = ast('AstStatReturn', 2, list=[
+            ast('AstExprCall', 3, func=group, args=[]),
+            ast('AstExprCall', 4, func=direct_use, args=[]),
+        ])
+        closure = ast('AstExprFunction', 5, args=[], body=ast('AstStatBlock', 6, body=[result]))
+        out = binding_inventory(pack(ast('AstStatLocal', 0, vars=[binder], values=[]),
+                                     ast('AstStatReturn', 1, list=[closure])), producer_status=0)
+        grouped, direct = out['calls']
+        self.assertEqual(grouped['callee_span'], (1, 25, 1, 29))
+        self.assertEqual(grouped['effective_callee_span'], (1, 26, 1, 28))
+        self.assertEqual(direct['callee_span'], (1, 32, 1, 34))
+        self.assertNotIn('effective_callee_span', direct)
+        uses = {(row['owner'], row['span']): row for row in out['local_uses']}
+        origins = []
+        for call in (grouped, direct):
+            self.assertEqual((call['form'], call['syntax_name']), ('local_callee', 'cb'))
+            self.assertFalse(call['runtime_target_verified'])
+            key = (call['owner'], call.get('effective_callee_span', call['callee_span']))
+            self.assertEqual(uses[key]['relation'], 'outer_function_reference')
+            origins.append(uses[key]['declaration'])
+        self.assertEqual(origins, [0, 0])
+
     def test_reject_unsupported_shape_and_nonzero_status(self):
         with self.assertRaisesRegex(ValueError, 'unsupported statement'):
             binding_inventory(pack(ast('AstExprFunction', 1)), producer_status=0)
