@@ -1,6 +1,7 @@
 -- One observer per attached account. No disk, game remotes, or webhook state.
 local function decimal(value)
     if type(value)=="number" and value>=0 and value<9007199254740992 and value%1==0 then
+        if value==0 then return "0" end -- canonicalize numeric negative zero
         return string.format("%.0f",value)
     end
     if type(value)=="string" and #value<=30 and (value=="0" or value:match("^[1-9]%d*$")) then return value end
