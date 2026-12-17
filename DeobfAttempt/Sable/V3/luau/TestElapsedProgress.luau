@@ -31,6 +31,20 @@ expect(duration, 0.1, 3, 1, 3, 0)
 local before = assert(snapshot(0.3, 0.1, 3))
 assert(before.fraction < 1 and before.completed == 2 and before.remaining > 0)
 
+local ninth = 9 * 0.001
+assert(0.009 < ninth)
+assert(assert(snapshot(0.009, 0.001, 20)).completed == 8)
+assert(assert(snapshot(ninth, 0.001, 20)).completed == 9)
+local tiny = 2 ^ -1074
+assert(tiny > 0)
+assert(assert(snapshot(2 * tiny, tiny, 5)).completed == 2)
+local largest = 9007199254740991
+assert(assert(snapshot(largest - 1, 1, largest)).completed == largest - 1)
+
+local coincident = (largest - 2) * 0.1
+assert(coincident == (largest - 1) * 0.1 and coincident < largest * 0.1)
+assert(assert(snapshot(coincident, 0.1, largest)).completed == largest - 1)
+
 local fixtures = 0
 for units = 1, 9 do
     for seconds = 1, 8 do
@@ -47,4 +61,4 @@ for units = 1, 9 do
         end
     end
 end
-print("ElapsedProgress: 26 directed cases and " .. fixtures .. " exhaustive integer schedules")
+print("ElapsedProgress: 31 directed cases and " .. fixtures .. " exhaustive integer schedules")
