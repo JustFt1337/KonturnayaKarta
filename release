@@ -347,6 +347,12 @@ local cfg = {
 		killkingbeetle = false,
 	},
 	detected = {
+		autoRetro = false,
+		hideRetro = false,
+		retroBloxiade = true,
+		retroCola = true,
+		retroBurger = true,
+		retroPizza = true,
 		background = false,
 		fastshowertween = false,
 		fastcoconuttween = false,
@@ -3275,6 +3281,7 @@ local K = (function()
 		local before = clone(cfg)
 		local previousName = state.config
 		local previousSeason = K.season
+		if state.releaseRetro then state.releaseRetro() end
 		state.farmEpoch = (state.farmEpoch or 0) + 1
 		state.rotation, state.badge, state.combofield, state.combococonut = nil, nil, nil, nil
 		if state.cancelWalk then state.cancelWalk() end
@@ -9729,14 +9736,19 @@ function E.profiles(api,K,state,history)
 	refresh()
 end
 
-local function catalog(api,names,kind)
+local function catalog(api,names,kind,retro)
 	local w,cfg = api.window,api.env.config.rbc
 	local list = {}
 	local field = ({["RBC Drives"]="driverules",["RBC Dice"]="dicerules",["RBC Materials"]="materials"})[kind] or "upgrades"
-	local materials = field ~= "upgrades"
+	local materials = retro or field ~= "upgrades"
 	local title = field=="dicerules" and "Dice & Glitter" or kind:sub(5)
 	local noun = ({driverules="drive",dicerules="item",materials="material",upgrades="upgrade"})[field]
-	if materials then
+	if retro then
+		title,noun = "Boosts","boost"
+		for i,item in ipairs(names) do
+			list[i]={id=item.name,image=api.env.image("retro",item.name),item=item}
+		end
+	elseif materials then
 		for i,n in ipairs(names) do list[i]={id=n,image=api.env.image("item",n)} end
 		if field=="dicerules" then table.insert(list,{id="No Dice"}) end
 	else list = E.upgradeRows(api,names) end
@@ -9791,6 +9803,7 @@ local function catalog(api,names,kind)
 	local width = right-34
 	local selected
 	local function rule(row)
+		if retro then return {api.env.config.detected[row.item.key]} end
 		local entries = cfg[field]
 		if entries and entries[row.id] then return entries[row.id] end
 		if field=="driverules" then
@@ -9804,6 +9817,16 @@ local function catalog(api,names,kind)
 	end
 	local function update(row,index,value)
 		if row.managed then return end
+		if retro then
+			local settings,key = api.env.config.detected,row.item.key
+			local old = settings[key]
+			settings[key] = value
+			if not saveEdit(api) then
+				settings[key] = old
+				w:Notify("Could not save boost selection")
+			end
+			return
+		end
 		if index=="buy" then
 			local old = cfg.buydrives
 			cfg.buydrives = table.clone(old or {})
@@ -9859,6 +9882,27 @@ local function catalog(api,names,kind)
 		if row.grade then
 			local badge = w:label(detail,row.grade,width-44,y,44,36,"SectionTitle","Accent","Center")
 			badge.TextColor3 = row.color
+		end
+		if retro then
+			y += 42
+			local status = w:label(detail,"",0,y,width,28,"Body","Accent")
+			retro.status = function(active)
+				if status.Parent then
+					status.Text = row.item.cost.." Bricks   ·   "..(active[row.id] and "Active" or "Inactive")
+				end
+			end
+			retro.status(retro.active)
+			y += 34
+			w:label(detail,"Enabled",0,y,width-64,34,"Body")
+			row.sync = w:Toggle(detail,width-52,y+4,function() return rule(row)[1] end,function(value)
+				update(row,1,value)
+				row.render(rule(row)[1])
+			end)
+			y += 46
+			note("Retro Swarm Challenge boost. Lasts until you leave the challenge.")
+			note(row.item.effect,true)
+			detail.CanvasSize = UDim2.fromOffset(0,y+6)
+			return
 		end
 		if materials then return materialPanel(w,detail,width,row,rule,update,cfg,field) end
 		y += 40
@@ -9972,6 +10016,7 @@ local function catalog(api,names,kind)
 end
 
 function E.items(api, kind, names, info)
+	if kind=="Retro Swarm Boosts" then return catalog(api,names,kind,info) end
 	if kind=="RBC Upgrades" or kind=="RBC Materials" or kind=="RBC Drives" or kind=="RBC Dice" then return catalog(api,names,kind) end
 	local path = assert(namesByKind[kind], kind)
 	local base, key = api.env.config[path[1]], path[2]
@@ -11941,6 +11986,21 @@ local function register(kind, name, uri)
     local id = uri and (uri:match("^rbxassetid://(%d+)$") or uri:match("^https?://www%.roblox%.com/asset/%?id=(%d+)$"))
     if id then manifest[kind.."/"..name] = {id="rbxassetid://"..id} end
 end
+-- BEGIN RETRO ITEMS
+-- Button names and tile IDs from BYOANTBYTES. Effects: Bee Swarm Simulator Wiki,
+-- Buffs & Debuffs / Retro Swarm Challenge.
+state.retroItems = {
+	{name="Bloxiade", key="retroBloxiade", cost=100, icon="16290616611",
+		effect="+50,000 Capacity\n+25% Red, Blue and White Pollen\n+5% Critical Chance\n+1% Super-Crit Chance\n+1 Bee Attack"},
+	{name="Bloxy Cola", key="retroCola", cost=200, icon="578766873",
+		effect="+100,000 Capacity\n×1.05 Player Movespeed\n+5% Bee Movespeed\n+25% Bee Gather Pollen\n+25% Critical Power\n+1 Bee Attack"},
+	{name="Chez Burger", alias="Cheezburger", key="retroBurger", cost=300, icon="15760755440",
+		effect="+200,000 Capacity\n+250% Convert Rate\n+5% Critical Chance\n+50% White Pollen\n+10% Bee Attack"},
+	{name="Pizza", key="retroPizza", cost=500, icon="14928825735",
+		effect="+300,000 Capacity\n+50% Pollen\n+50% Red Pollen\n+25% Critical Power\n+20% Bee Attack"},
+}
+-- END RETRO ITEMS
+for _,item in ipairs(state.retroItems) do register("retro",item.name,"rbxassetid://"..item.icon) end
 -- BEGIN TOKEN CATALOG
 -- Michael Swarm Collectibles.Visuals, Buffs and EggTypes. Profile keys and
 -- recognition IDs stay stable even when the Studio texture differs.
@@ -13016,7 +13076,7 @@ end
 		end
 
 		function tracked.rareArrival(n,u)
-			if cfg.detected.fastraretween and not state.stop and not state.fasttween and not state.stopfasttween and (state.rares[string.match(u, "%d+")] or state.rares.Sticker and n:FindFirstChild("Spots")) then
+			if cfg.detected.fastraretween and not state.stop and not state.fasttween and not state.retroOwner and not state.stopfasttween and (state.rares[string.match(u, "%d+")] or state.rares.Sticker and n:FindFirstChild("Spots")) then
 				v69(n.Position)
 				return true
 			end
@@ -13029,6 +13089,7 @@ end
 			local root = workspace:FindFirstChild("Collectibles")
 			if root == source then return end
 			source, stamp = root, {}
+			tracked.tokenModels = {}
 			connections:Cancel("collectibles")
 			connections:Cancel("collectibles2")
 			for _, set in ipairs({tracked.tokens,tracked.tokenlink}) do
@@ -13038,7 +13099,10 @@ end
 			local owner = stamp
 			local function add(n, seed)
 				if not tracked or stamp ~= owner or n.Parent ~= root then return end
-				if not n:IsA("BasePart") then return end
+				if not n:IsA("BasePart") then
+					if n:IsA("Model") then tracked.tokenModels[n] = true end
+					return
+				end
 				local decal = n:FindFirstChild("FrontDecal")
 				local icon = decal and decal.Texture
 				if not seed and icon and tracked.rareArrival and tracked.rareArrival(n,icon) then return end
@@ -13051,6 +13115,7 @@ end
 			connections:Add("collectibles",root.ChildAdded:Connect(add))
 			connections:Add("collectibles2",root.ChildRemoved:Connect(function(n)
 				if not tracked or stamp ~= owner or n.Parent == root then return end
+				if tracked.tokenModels[n] then tracked.tokenModels[n] = nil return end
 				tracked.tokenlink[n],tracked.tokens[n] = nil,nil
 				local decal = n:FindFirstChild("FrontDecal")
 				local icon = decal and decal.Texture
@@ -13829,7 +13894,7 @@ end
 
 	watchFlowers = function(enable)
 		if not enable or connections:Get("flowers") then
-			if not enable and not cfg.autofarm.farmleaves and not cfg.autoquest.ants then
+			if not enable and not state.retroOwner and not cfg.autofarm.farmleaves and not cfg.autoquest.ants then
 				connections:Cancel("flowers")
 				connections:Cancel("flowers2")
 			end
@@ -49605,7 +49670,7 @@ do
 			end
 		end,
 		TokenSpawn = function(tokenData)
-			if not cfg.detected.fastraretween or not (not state.stop and not state.fasttween and not state.stopfasttween and not (not state.rares[string.match(tokenData.Icon, "%d+")] and (not state.rares.Sticker or not tokenData.Rainbow))) then
+			if not cfg.detected.fastraretween or not (not state.stop and not state.fasttween and not state.retroOwner and not state.stopfasttween and not (not state.rares[string.match(tokenData.Icon, "%d+")] and (not state.rares.Sticker or not tokenData.Rainbow))) then
 				if tokenData.Icon ~= "rbxassetid://1629547638" then
 					local tokenEntry = { Name = true, Position = tokenData.Pos, Rainbow = tokenData.Rainbow, Icon = tokenData.Icon }
 					threadCount += 1
@@ -54642,7 +54707,7 @@ do
 			end
 			local function update()
 				local root,hum = parts()
-				if state.stop or state.stopface or state.fasttween or state.convertRun or not cfg.autofarm.enabled
+				if state.stop or state.retroOwner or state.stopface or state.fasttween or state.convertRun or not cfg.autofarm.enabled
 					or not root or not threads:Get("Autofarm") then releaseFace() return end
 				if active and active.quest then
 					if root ~= active.root or active.epoch ~= state.farmEpoch then releaseFace() end
@@ -67748,6 +67813,7 @@ end
 				watchNpcBees(serverHopWantsNpcWatcher())
 			end,
 			suspendNormal = function()
+				if state.releaseRetro then state.releaseRetro() end
 				state.serverHopActive = true
 				state.serverHopAction = nil
 				serverHopAutofarmRunning = threads:Get("Autofarm") ~= nil
@@ -67832,6 +67898,7 @@ end
 					state.stopfasttween = nil
 				end
 
+				if state.retroRequested then continue end
 				state.passOwner, state.passEpoch = coroutine.running(), state.farmEpoch
 				local trace = state.farmTrace
 				local started = trace and os.clock()
@@ -67867,6 +67934,7 @@ end
 end
 
 ScreenGui.Destroying:Connect(function()
+	if state.closeRetro then state.closeRetro() end
 	if state.serverHop then state.serverHop:shutdown() end
 	state.serverHopTeleportFlow = nil
 		if tracked and tracked.closeWorld then tracked.closeWorld() end
@@ -67955,7 +68023,7 @@ threads:Add("antistuck", function()
 	local position2 = nil
 
 	while task.wait(60) do
-		if state.serverHopActive or not cfg.autofarm.enabled or not (not state.stop and not not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9) and not getFieldAt(getRootPart().Position) and (not cfg.combat.killcrab or not not (distanceTo(Vector3.new(-258, 106, 483)) > 30)) and (not cfg.combat.killcommando or not not (distanceTo(Vector3.new(530, 68, 160)) > 50)) and (not cfg.toys.windshrine and not cfg.combat.donatevials and not cfg.autoquest.windshrine or not not (distanceTo(workspace.NPCs["Wind Shrine"].Platform.Position) > 15)) and (not cfg.toys.enabled or not gameGui.MinigameLayer.Visible) and (not cfg.combat.commandohelp or not not (distanceTo(Vector3.new(470, 49, 165)) > 15))) then
+		if state.retroOwner or state.serverHopActive or not cfg.autofarm.enabled or not (not state.stop and not not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9) and not getFieldAt(getRootPart().Position) and (not cfg.combat.killcrab or not not (distanceTo(Vector3.new(-258, 106, 483)) > 30)) and (not cfg.combat.killcommando or not not (distanceTo(Vector3.new(530, 68, 160)) > 50)) and (not cfg.toys.windshrine and not cfg.combat.donatevials and not cfg.autoquest.windshrine or not not (distanceTo(workspace.NPCs["Wind Shrine"].Platform.Position) > 15)) and (not cfg.toys.enabled or not gameGui.MinigameLayer.Visible) and (not cfg.combat.commandohelp or not not (distanceTo(Vector3.new(470, 49, 165)) > 15))) then
 			position2 = nil
 		elseif not position2 or not (distanceTo(position2) < 8) then
 			position2 = getRootPart().Position
@@ -67984,6 +68052,7 @@ threads:Add("Auto Glitter", function()
 		local interval = math.max(15, tonumber(settings.interval) or 15) * 60
 
 		if settings.enabled
+			and not state.retroOwner
 			and cfg.autofarm.enabled
 			and not state.serverHopActive
 			and not (cfg.rbc.enabled and state.rbc and state.rbc.challenge.Visible and state.rbc.challenge.Position.X.Scale < 0.9)
@@ -68037,6 +68106,13 @@ do
 	end
 
 		threads:Add("Auto Blender", function()
+	local function runBlender(...)
+		if state.retroRequested then return true end
+		state.blenderMoving = true
+		local ok, err = pcall(useBlender,...)
+		state.blenderMoving = nil
+		return ok, err
+	end
 	local function getMaxCraftable(recipeInfo, playerCache)
 		if not recipeInfo or type(recipeInfo.Ingredients) ~= "table" or #recipeInfo.Ingredients == 0 then
 			return 0
@@ -68101,9 +68177,7 @@ do
 			-- A running order takes priority; optionally claim it once complete.
 			if activeOrder then
 				if settings.autoClaim then
-					local ok, err = pcall(function()
-						useBlender(nil, nil, false, "Auto Blender:", true)
-					end)
+					local ok, err = runBlender(nil, nil, false, "Auto Blender:", true)
 					if not ok and tostring(err) ~= "return" then
 						logger.warn("Auto Blender auto-claim failed:", err)
 					end
@@ -68111,9 +68185,7 @@ do
 			elseif settings.enabled and not state.stop then
 				local count = math.min(requested, available)
 				if count > 0 then
-					local ok, err = pcall(function()
-						useBlender(recipe, count, false, "Auto Blender:")
-					end)
+					local ok, err = runBlender(recipe, count, false, "Auto Blender:")
 					if not ok and tostring(err) ~= "return" then
 						logger.warn("Auto Blender failed:", err)
 					end
@@ -68269,6 +68341,7 @@ card.nectarName.Text = name
 		end
 
 		state.stop = stop or nil
+		if stop and state.releaseRetro then state.releaseRetro() end
 	end)
 
 	Home.Toggle(true)
@@ -68520,7 +68593,7 @@ do
 					if n and not threads:Get("autodig") then
 						threads:Add("autodig", function()
 							while RunService.Heartbeat:Wait() do
-								if not state.stop and not state.stopdig and not state.serverHopActive then
+								if not state.stop and not state.retroOwner and not state.stopdig and not state.serverHopActive then
 									secureCall(gameApi.LocalCollect)
 									task.wait(0.1)
 								end
@@ -71921,12 +71994,13 @@ Are you sure you want to enable it?]])
 					else
 						threads:Add("fasttween", function()
 							while RunService.Heartbeat:Wait() do
-								if not state.stop and not state.fasttween and not state.serverHopActive and not cfg.autofarm.enabled then
+								if not state.stop and not state.fasttween and not state.serverHopActive and not state.retroOwner and not cfg.autofarm.enabled then
 									if getHumanoid().Health == 0 then
 										localPlayer.CharacterAdded:Wait()
 										task.wait(1)
 									end
 
+									if state.retroOwner then continue end
 									local field = getFieldAt(getRootPart().Position)
 									local nearest = nil
 									local flying = nil
@@ -72075,6 +72149,401 @@ Are you sure you want to enable it?]])
 					end
 				end, "detected", "rares", { Multiple = true })
 
+				-- BEGIN RETRO SWARM
+				do
+					local function mountRetro(folder)
+						local items = state.retroItems
+						local center = Vector3.new(-47006,292,91)
+						local model = {active={}}
+						local run = {elapsed=0,gained=0,bricks=0,phase="Idle"}
+						local byIcon, hidden = {}, {}
+						for _,item in ipairs(items) do byIcon[item.icon] = item end
+
+						local function plan(settings,active,balance)
+							local total,needed,nextItem,owned = 0,0,nil,{}
+							for _,item in ipairs(items) do
+								if settings[item.key] then
+									total += item.cost
+									if active[item.name] then
+										table.insert(owned,item.name)
+									else
+										needed += item.cost
+										nextItem = nextItem or item
+									end
+								end
+							end
+							local remaining = math.max(0,needed-balance)
+							return {total=total,needed=needed,remaining=remaining,nextItem=nextItem,owned=owned,
+								fraction=total>0 and 1-remaining/total or 0}
+						end
+
+						-- Never change an Icon.Image, timer or buff record. Reuse one real tile's
+						-- layout slot and restore the original visibility when the slot changes.
+						local badge,summary,host
+						local function restore()
+							if badge then badge:Destroy() end
+							badge,summary,host = nil,nil,nil
+							for obj,visible in pairs(hidden) do
+								if obj.Parent then obj.Visible = visible end
+							end
+							table.clear(hidden)
+						end
+						local function display(tiles,names,hide)
+							local first = tiles[1]
+							local text = table.concat(names,", ")
+							if host ~= (first and first.tile) or summary ~= text or (badge ~= nil) ~= (first ~= nil and not hide)
+								or (badge and badge.Parent ~= host) then restore() end
+							local mask = {}
+							for i,entry in ipairs(tiles) do
+								mask[if i==1 and not hide then entry.icon else entry.tile] = true
+							end
+							for obj,visible in pairs(hidden) do
+								if not mask[obj] then
+									if obj.Parent then obj.Visible = visible end
+									hidden[obj] = nil
+								end
+							end
+							for obj in pairs(mask) do
+								if hidden[obj] == nil then hidden[obj] = obj.Visible end
+								obj.Visible = false
+							end
+							if not first then return end
+							host,summary = first.tile,text
+							if not hide and not badge then
+								badge = Instance.new("ImageButton")
+								badge.Name = "KK Bustit😎"
+								badge.BackgroundTransparency = 1
+								badge.Size = UDim2.fromScale(1,1)
+								badge.Image = "rbxassetid://125707477959809"
+								badge.ZIndex = first.icon.ZIndex+1
+								badge.Parent = host
+								ui.window:Tooltip(badge,badge.Name.." · "..text)
+								badge.Activated:Connect(function() ui.Notify("KK Bustit😎",text) end)
+							end
+						end
+						local function observe()
+							local gui = localPlayer:FindFirstChild("PlayerGui")
+							local screen = gui and gui:FindFirstChild("ScreenGui")
+							local active,tiles,names = {},{},{}
+							local ready = false
+							if screen then
+								for _,grid in ipairs(screen:GetChildren()) do
+									if grid.Name ~= "TileGrid" then continue end
+									ready = true
+									for _,tile in ipairs(grid:GetChildren()) do
+										if tile.Name ~= "IconTile" then continue end
+										local icon = tile:FindFirstChild("Icon",true)
+										local item = icon and byIcon[string.match(icon.Image,"%d+")]
+										if item then
+											active[item.name] = true
+											table.insert(tiles,{tile=tile,icon=icon})
+										end
+									end
+								end
+							end
+							for _,item in ipairs(items) do
+								if ready and cfg.detected.autoRetro and not active[item.name] and gameApi.BuffInfo then
+									local ok,start = pcall(secureCall,gameApi.BuffInfo,item.name)
+									if ok and start then active[item.name] = true end
+									if item.alias and not active[item.name] then
+										ok,start = pcall(secureCall,gameApi.BuffInfo,item.alias)
+										if ok and start then active[item.name] = true end
+									end
+								end
+								if active[item.name] then table.insert(names,item.name) end
+							end
+							model.active = active
+							display(tiles,names,cfg.detected.hideRetro)
+							if model.status then model.status(active) end
+							return ready
+						end
+
+						local function halt()
+							if run.tween then run.tween:Cancel() run.tween:Destroy() end
+							run.tween,run.target = nil,nil
+						end
+						local function place(root,cf)
+							halt()
+							root.AssemblyLinearVelocity = Vector3.zero
+							root.AssemblyAngularVelocity = Vector3.zero
+							root.CFrame = cf
+						end
+						local function release()
+							state.retroRequested,state.retroOwner = nil,nil
+							halt()
+							local root,home = run.root,run.home
+							run.root,run.home,run.last,run.buy,run.at,run.previous = nil,nil,nil,nil,nil,nil
+							if run.floor then run.floor:Destroy() run.floor = nil end
+							if root then
+								if not cfg.autofarm.farmleaves and not cfg.autoquest.ants then table.clear(tracked.leaves) end
+								watchFlowers(false)
+								if root.Parent and root.Parent == localPlayer.Character and home then place(root,home) end
+							end
+						end
+						state.releaseRetro = release
+						state.closeRetro = function()
+							threads:Cancel("Retro Swarm")
+							release()
+							restore()
+						end
+						local function blocked()
+							local challenge = state.rbc and state.rbc.challenge
+							return state.blenderMoving or state.stop or state.disconnect or state.rbcTransfer or state.serverHopTransfer
+								or state.serverHopActive or state.convertRun or state.fasttween or state.stopfasttween
+								or (challenge and challenge.Visible and challenge.Position.X.Scale < 0.9)
+								or (cfg.rbc.enabled and cfg.autofarm.enabled)
+								or threads:Get("Lawnmower") or threads:Get("windyfield") or threads:Get("stickbugfield")
+						end
+						local function acquire(root)
+							run.root,run.home = root,root.CFrame
+							state.retroOwner = true
+							stopMovement()
+							watchFlowers(true)
+							for _,flower in ipairs(workspace.Flowers:GetChildren()) do
+								if flower:FindFirstChild("LeafBurst") then tracked.leaves[flower] = true end
+							end
+							run.floor = Instance.new("Part")
+							run.floor.Name = "RetroSwarmFloor"
+							run.floor.Anchored = true
+							run.floor.Transparency = 1
+							run.floor.Size = Vector3.new(620,1,620)
+							run.floor.CFrame = CFrame.new(center-Vector3.new(0,3.5,0))
+							run.floor.Parent = workspace
+							place(root,CFrame.new(center+Vector3.new(0,5,0)))
+						end
+						local function brick(token)
+							if token.Name == true then return string.match(token.Icon or "","%d+") == "6869119000" end
+							for _,child in ipairs(token:GetDescendants()) do
+								local id = child:IsA("Decal") and child.Texture
+									or (child:IsA("ImageLabel") or child:IsA("ImageButton")) and child.Image
+								if id and string.match(id,"%d+") == "6869119000" then return true end
+							end
+							return false
+						end
+						local function target(root)
+							tracked.syncTokens()
+							local best,distance = nil,math.huge
+							local function consider(token,pos)
+								local d = (pos-root.Position).Magnitude
+								if d < distance and (pos-center).Magnitude <= 300 and brick(token) then
+									best,distance = pos,d
+								end
+							end
+							for token in pairs(tracked.tokens) do
+								if token.Name == true or token.Parent then consider(token,token.Position) end
+							end
+							for token in pairs(tracked.tokenModels or {}) do
+								if token.Parent then consider(token,token:GetPivot().Position) end
+							end
+							if best then return best end
+							for flower in pairs(tracked.leaves) do
+								if flower.Parent and flower:FindFirstChild("LeafBurst") then
+									local pos = flower:GetPivot().Position
+									local d = (pos-root.Position).Magnitude
+									if d < distance and (pos-center).Magnitude <= 300 then best,distance = pos,d end
+								end
+							end
+							return best
+						end
+						local function gather(root,human,now)
+							local delta = root.Position-center
+							if math.abs(delta.Y)>40 or Vector2.new(delta.X,delta.Z).Magnitude>300 then
+								place(root,CFrame.new(center+Vector3.new(0,5,0)))
+							end
+							local pos = target(root)
+							if not pos or (root.Position-pos).Magnitude < 0.5 then halt()
+							elseif pos ~= run.target or not run.tween or run.tween.PlaybackState ~= Enum.PlaybackState.Playing then
+								halt()
+								local duration = math.clamp((root.Position-pos).Magnitude/math.max(1,human.WalkSpeed*2.5),0.03,5)
+								run.target = pos
+								run.tween = TweenService:Create(root,TweenInfo.new(duration,Enum.EasingStyle.Linear),{CFrame=CFrame.new(pos)})
+								run.tween:Play()
+							end
+							if not state.stopdig and now >= (run.digAt or 0) then
+								run.digAt = now+0.1
+								secureCall(gameApi.LocalCollect)
+							end
+						end
+						local function purchase(item,root,now)
+							if not run.buy then
+								halt()
+								run.buy,run.at,run.balance,run.retry = item,now,run.bricks,now
+							end
+							if now-run.at >= 15 then error("Unconfirmed purchase: "..item.name,0) end
+							if now < run.retry or run.bricks < run.balance then return end
+							run.retry = now+0.5
+							local area = workspace:FindFirstChild("ClassicMinigame")
+							local buttons = area and area:FindFirstChild("TycoonButtons")
+							local station = buttons and (buttons:FindFirstChild("Buy "..item.name)
+								or (item.alias and buttons:FindFirstChild("Buy "..item.alias)))
+							local button = station and station:FindFirstChild("Button")
+							if button then place(root,button.CFrame+Vector3.new(0,3,0)) end
+						end
+						local function step(now,ready)
+							local settings = cfg.detected
+							local p = plan(settings,model.active,run.bricks)
+							if not settings.autoRetro or p.total == 0 then return "Idle" end
+							if run.paused then return "Paused" end
+							if run.failure then return "Error" end
+							if not ready then return "Paused" end
+							if not p.nextItem then return "Completed" end
+							if blocked() then return "Paused" end
+							local character = localPlayer.Character
+							local root = character and character:FindFirstChild("HumanoidRootPart")
+							local human = character and character:FindFirstChild("Humanoid")
+							if run.root and run.root ~= root then release() end
+							if not root or not human or human.Health <= 0 or not state.hive then return "Paused" end
+							if run.character ~= character then
+								run.character,run.spawnAt = character,now
+								return "Paused"
+							end
+							if now-run.spawnAt<1 then return "Paused" end
+							if state.passOwner then
+								state.retroRequested = true
+								return "Waiting"
+							end
+							if (state.walkOwned and state.walkOwned()) or root:FindFirstChildOfClass("AlignPosition") then
+								return "Paused"
+							end
+							state.retroRequested = true
+							if not run.root then
+								acquire(root)
+								run.scanAt,run.progressAt,run.previous,run.last = 0,now,run.bricks,now
+								return "Farming"
+							end
+							if run.last then run.elapsed += now-run.last end
+							run.last = now
+							if run.previous and run.bricks>run.previous then
+								run.gained += run.bricks-run.previous
+								run.progressAt = now
+							end
+							run.previous = run.bricks
+							if run.buy and (model.active[run.buy.name] or not settings[run.buy.key]) then
+								run.buy = nil
+								place(root,CFrame.new(center+Vector3.new(0,5,0)))
+								return "Farming"
+							end
+							if run.buy or run.bricks >= p.nextItem.cost then
+								purchase(run.buy or p.nextItem,root,now)
+								return "Purchasing"
+							end
+							local stats = localPlayer.CoreStats
+							if stats.Capacity.Value > 0 and stats.Pollen.Value >= stats.Capacity.Value then
+								if now-(run.resetAt or -math.huge)<10 then error("Backpack still full after respawn",0) end
+								run.resetAt = now
+								release()
+								human.Health = 0
+								return "Paused"
+							end
+							if now-run.progressAt>120 then error("No Bricks collected in 2 minutes",0) end
+							gather(root,human,now)
+							return "Farming"
+						end
+						local function update()
+							local now = os.clock()
+							if run.epoch ~= state.farmEpoch or run.enabled ~= cfg.detected.autoRetro then
+								release()
+								run.epoch,run.enabled = state.farmEpoch,cfg.detected.autoRetro
+								run.scanAt = 0
+								run.elapsed,run.gained,run.failure,run.resetAt = 0,0,nil,nil
+								if not run.enabled then run.paused = false end
+							end
+							if now >= (run.scanAt or 0) or run.buy or run.hide ~= cfg.detected.hideRetro then
+								run.ready = observe()
+								run.hide = cfg.detected.hideRetro
+								run.scanAt = now+(run.enabled and 0.3 or 1)
+							end
+							if not run.enabled and now < (run.balanceAt or 0) then
+								run.phase = "Idle"
+								return
+							end
+							run.balanceAt = now+1
+							local eggs = gameApi:Cache("Eggs")
+							if not eggs then run.ready = false run.scanAt = 0 end
+							run.bricks = eggs and eggs.Brick or 0
+							local phase = step(os.clock(),run.ready)
+							if phase == "Waiting" then
+								run.phase = "Paused"
+							else
+								run.phase = phase
+								if phase ~= "Farming" and phase ~= "Purchasing" then release() end
+							end
+						end
+						local function togglePause()
+							if not cfg.detected.autoRetro then return end
+							if run.failure or run.paused then
+								run.failure,run.paused,run.scanAt = nil,false,0
+							else
+								run.paused = true
+								release()
+							end
+						end
+						local function eta(amount)
+							if amount <= 0 then return "00:00:00" end
+							return run.gained>0 and formatTime(math.ceil(amount*run.elapsed/run.gained)) or "—"
+						end
+						local render
+						folder.Group("Retro Swarm Boosts")
+						folder.AddSwitch("Auto Retro Boosts",function(on)
+							if not on then release() run.paused,run.failure,run.enabled = false,nil,nil end
+							run.scanAt = 0
+						end,"detected","autoRetro",{Tooltip="A full backpack resets your character. Waits for active farming actions to finish."})
+						folder.AddSwitch("Hide Retro Buff",function() run.scanAt = 0 end,"detected","hideRetro")
+						folder.AddModal("Configure Boosts",items,135,"Retro Swarm Boosts",model)
+						folder.Inline(function(parent,y,width)
+							local w = ui.window
+							local panel = w:box(parent,0,y,width,256,14,"Panel",0.15)
+							local function line(t,h,style,color)
+								local label = w:label(panel,"",12,t,width-24,h,style or "Body",color or "Text")
+								label.TextWrapped = true
+								return label
+							end
+							local header = line(4,32,"SectionTitle","Accent")
+							local track = w:box(panel,12,39,width-24,6,3,"Surface",0)
+							local fill = w:box(track,0,0,0,6,3,"Accent",0)
+							local bricks,owned,nextLabel = line(50,27),line(77,44,"Caption","Muted"),line(122,28)
+							local timer,remaining = line(151,24,"Caption","Muted"),line(176,24,"Caption","Muted")
+							local button = w:Action(panel,"Stop Farm",12,208,width-24,togglePause,true,36)
+							render = function()
+								if not panel.Parent then return end
+								-- A balance debit may arrive before the tile. Hold the bar steady
+								-- while waiting, but do not grant ownership or advance the queue.
+								local credit = run.buy and math.max(0,math.min(run.buy.cost,run.balance-run.bricks)) or 0
+								local p = plan(cfg.detected,model.active,run.bricks+credit)
+								header.Text = string.format("%s   ·   %.1f%%",run.phase,p.fraction*100)
+								fill.Size = UDim2.fromScale(p.fraction,1)
+								bricks.Text = string.format("Bricks   %d / %d   ·   %d left",run.bricks,p.needed,p.remaining)
+								owned.Text = "Active   "..(#p.owned>0 and table.concat(p.owned,", ") or "—")
+								nextLabel.Text = "Next   "..(p.nextItem and p.nextItem.name or "—")
+								timer.Text = "Time   "..formatTime(run.elapsed).."    ·    Next ETA   "..(p.nextItem and eta(p.nextItem.cost-run.bricks-credit) or "—")
+								remaining.Text = run.failure or (p.total==0 and "Select at least one boost"
+									or run.phase=="Paused" and not run.paused and (cfg.rbc.enabled and cfg.autofarm.enabled
+										and "Waiting for RBC" or "Waiting for character or activity")
+									or "Finish ETA   "..eta(p.remaining))
+								button.Text = (run.paused or run.failure) and "Resume" or "Stop Farm"
+								button.Parent.Visible = cfg.detected.autoRetro and p.nextItem ~= nil
+							end
+							render()
+							return 264
+						end)
+						local function pulse()
+							local ok,why = pcall(function()
+								update()
+								if render then render() end
+							end)
+							if not ok then
+								release()
+								run.phase,run.failure = "Error",tostring(why):sub(1,70)
+								if render then pcall(render) end
+							end
+						end
+						threads:Add("Retro Swarm",function()
+							while task.wait(state.retroRequested and 0.08 or 0.25) do pulse() end
+						end)
+					end
+					mountRetro(detectedFolder)
+				end
+				-- END RETRO SWARM
 				detectedFolder.Toggle(true, true)
 				local Diagnostics = debug_.AddFolder("Diagnostics")
 				Diagnostics.AddButton("Toggle Farming Trace", function()

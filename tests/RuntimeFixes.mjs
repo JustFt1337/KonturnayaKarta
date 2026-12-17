@@ -331,3 +331,5 @@ print("Runtime regression checks passed")
 `,"RuntimeFixes",true);
     await test();
 } finally {vm.destroy()}
+
+await import("./RetroSwarm.mjs");

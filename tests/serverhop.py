@@ -45,8 +45,8 @@ assert 'if state.serverHopActive then return end' in src
 assert "if not state.stop and not state.fasttween and not state.serverHopActive then" in src
 assert "and not state.serverHopActive\n\t\t\tand not (cfg.rbc.enabled" in src
 assert "if settings and not gameGui.MinigameLayer.Visible and not state.serverHopActive then" in src
-assert "if not state.stop and not state.stopdig and not state.serverHopActive then" in src
-assert "if not state.stop and not state.fasttween and not state.serverHopActive and not cfg.autofarm.enabled then" in src
+assert "if not state.stop and not state.retroOwner and not state.stopdig and not state.serverHopActive then" in src
+assert "if not state.stop and not state.fasttween and not state.serverHopActive and not state.retroOwner and not cfg.autofarm.enabled then" in src
 assert "if state.serverHopActive then return end\n\t\t\t\t\tthreads:Add(\"face\"" in src
 assert "state.serverHopActive = true" in src and "state.serverHopActive = nil" in src
 assert "local only = state.serverHopAction" in src

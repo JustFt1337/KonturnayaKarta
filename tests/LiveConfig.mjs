@@ -255,6 +255,8 @@ local function profile(mutator)
 	return settings
 end
 K.create("Live A", profile(function(p)
+	p.detected.autoRetro,p.detected.hideRetro = true,true
+	p.detected.retroCola,p.detected.retroPizza = false,false
 	p.autofarm.enabled = true
 	p.autofarm.autodig = true
 	p.autofarm.autosprinkler = true
@@ -302,6 +304,7 @@ local C = {autofarm=false,autodig=false,sprinkler=false,walk=false,speed=30,move
 movementRefreshes, stopMovementCalls, collectCalls, autofarmTicks = 0,0,0,0
 assert(pcall(K.switch,"Live A"))
 check("A", A)
+assert(cfg.detected.autoRetro and cfg.detected.hideRetro and not cfg.detected.retroCola and not cfg.detected.retroPizza)
 assert(not visibility.cannon and not visibility.jump and visibility.tween) -- Tween hides cannon/jump
 humanoid.WalkSpeed = 16
 tick()
@@ -311,6 +314,8 @@ assert(collectCalls > 0 and autofarmTicks > 0, "started background work")
 local autofarmThread, walkspeedThread = threads:Get("Autofarm"), threads:Get("walkspeed")
 assert(pcall(K.switch,"Live B"))
 check("B", B)
+assert(not cfg.detected.autoRetro and not cfg.detected.hideRetro)
+assert(cfg.detected.retroBloxiade and cfg.detected.retroCola and cfg.detected.retroBurger and cfg.detected.retroPizza)
 assert(threads:Get("Autofarm") ~= autofarmThread, "movement change restarts autofarm")
 assert(threads:Get("walkspeed") == walkspeedThread, "unchanged walk speed thread is kept")
 humanoid.WalkSpeed = 16
