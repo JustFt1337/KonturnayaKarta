@@ -2,12 +2,27 @@
 
 Команды выполняются из `DeobfAttempt/Sable` в POSIX-совместимой оболочке. Python 3.10+; замените `python` на `python3`, если так называется установленная команда. Для стандартных тестов и отчётов сторонние зависимости не нужны.
 
+Если нужна сверка чистого снимка, выполните из корня репозитория после загрузки нужного коммита. `V3_REV` — полный SHA выбранного чекпойнта, не номер PR. `git archive` не изменяет текущую рабочую копию:
+
+```sh
+snapshot=$(mktemp -d)
+git archive --format=tar --output="$snapshot/input.tar" "$V3_REV" DeobfAttempt/Sable &&
+  tar -xf "$snapshot/input.tar" -C "$snapshot" &&
+  cd "$snapshot/DeobfAttempt/Sable"
+printf 'V3 checkout: %s\n' "$V3_REV"
+python --version
+```
+
+Сохраняйте SHA V3 и версию Python вместе с результатами. Поле `v2_reference_commit` из `smoke.py` называет версию исходных данных, а не инструментов V3.
+
 ```sh
 (
 set -eu
 export PYTHONDONTWRITEBYTECODE=1
 out=$(mktemp -d)
-python -B V3/smoke.py
+printf 'Отчёты: %s\n' "$out"
+python -B V3/smoke.py > "$out/smoke.json"
+cat "$out/smoke.json"
 python V3/contract_registry.py
 python V3/shape_inventory.py --stats
 python V3/review_coverage.py
@@ -36,15 +51,20 @@ printf 'Отчёты: %s\n' "$out"
 (
 set -eu
 out=$(mktemp -d)
+printf 'Отчёты парсера: %s\n' "$out"
+runner_rc=0
 python -B V3/luau_ast_fixture_pack.py /path/to/luau-ast \
-  --sha256 "$TRUSTED_LOCAL_BUILD_SHA256" > "$out/parser-fixtures.json"
+  --sha256 "$TRUSTED_LOCAL_BUILD_SHA256" \
+  > "$out/parser-fixtures.json" 2> "$out/parser-fixtures.stderr" || runner_rc=$?
+verify_rc=0
 python -B V3/verify_fixture_report.py --sha256 "$TRUSTED_LOCAL_BUILD_SHA256" \
-  < "$out/parser-fixtures.json"
-printf 'Отчёт парсера: %s\n' "$out/parser-fixtures.json"
+  < "$out/parser-fixtures.json" > "$out/parser-verification.json" || verify_rc=$?
+printf 'Runner: %s; verifier: %s\n' "$runner_rc" "$verify_rc"
+[ "$runner_rc" -eq 0 ] && [ "$verify_rc" -eq 0 ]
 )
 ```
 
-Runner передаёт только шесть встроенных синтетических входов. Верификатор отличает частичный отчёт от полного даже при успешных зарегистрированных случаях. Коды: 0 прошёл, 1 проверка провалилась, 2 отчёт невалиден, 3 отчёт неполон. Сам отчёт не подтверждает подлинность дайджестов stdout/stderr без независимого повторного прогона или сохранённых потоков. Не считайте хеш доказательством безопасности неизвестного бинарника. JSON AST использует нулевые байтовые столбцы и не содержит флаг upvalue.
+Runner передаёт только шесть встроенных синтетических входов. Верификатор отличает частичный отчёт от полного даже при успешных зарегистрированных случаях. Коды: 0 прошёл, 1 проверка провалилась, 2 отчёт невалиден, 3 отчёт неполон. Таймаут или ошибка запуска могут оставить пустой файл, не частичный отчёт. Сам отчёт не подтверждает подлинность дайджестов stdout/stderr без независимого повторного прогона или сохранённых потоков. Не считайте хеш доказательством безопасности неизвестного бинарника. JSON AST использует нулевые байтовые столбцы и не содержит флаг upvalue.
 
 `luau_ast_roles.py` предназначен только для одного фиксированного примера; `verify_fixture_report.py` — для фиксированного набора. Прочие короткие опубликованные примеры можно вручную сравнивать с ожидаемым AST того же закреплённого коммита, но не считать строками этого отчёта. Не используйте для этой проверки исходный Sable или `luau-analyze`.
 
