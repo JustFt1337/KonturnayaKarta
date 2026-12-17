@@ -54717,6 +54717,7 @@ do
 			local succeeded = false
 
 			for i = 1, 4 do
+				if current and not current() then error("return",0) end
 				succeeded = succeeded or pcall(function()
 					if label == "Bubble Mask" then
 						goTo(locations.BlueHQ, label)
@@ -57855,61 +57856,115 @@ do
 			return fill
 		end
 
-		-- The player cache is scoped to us. A streamed model by itself is not evidence of pollen.
-		local function getHiveBalloon()
-			local ok, data = pcall(gameApi.Cache,gameApi,"HiveBalloon")
-			local amount = ok and tonumber(type(data)=="table" and (data.Pollen or data.Amount) or data)
-			if amount then return amount > 0 and amount or nil, amount end
-			if ok and data == false then return nil,0 end
-			local folder = workspace:FindFirstChild("Balloons")
-			folder = folder and folder:FindFirstChild("HiveBalloons")
-			if not folder then return nil,nil end
-			for _, child in ipairs(folder:GetChildren()) do
-				local root = child:FindFirstChild("BalloonRoot")
-				local owner = child:FindFirstChild("PlayerName")
-				if root and (owner and owner.Value == localPlayer.Name or not owner
-					and math.abs(root.Position.X-localPlayer.SpawnPos.Value.Position.X)<0.1) then
-					local label = child
+		local scales = {k=1e3,m=1e6,b=1e9,t=1e12,qa=1e15,qd=1e15,qi=1e18,qn=1e18}
+		local function volume(value)
+			if type(value)=="number" then
+				if value>=0 and value<math.huge then return value end
+				return nil
+			end
+			if type(value)~="string" then return nil end
+			local digits,unit=value:lower():match("^%s*([%d,]+%.?%d*)%s*(%a*)%s*$")
+			local scale=unit=="" and 1 or scales[unit]
+			if not scale or not digits then return nil end
+			if digits:find(",") then
+				local groups=digits:match("^[0-9][0-9]?[0-9]?(,.*)")
+				if not groups or groups:gsub(",%d%d%d",""):match("^[.]?%d*$")==nil
+					or groups:match(",%d%d%d%d") then return nil end
+			end
+			local n=tonumber((digits:gsub(",","")))
+			if n and n*scale<math.huge then return n*scale end
+			return nil
+		end
+
+		local function modelVolume()
+			local folder=workspace:FindFirstChild("Balloons")
+			folder=folder and folder:FindFirstChild("HiveBalloons")
+			if not folder then return nil end
+			local found
+			for _,child in ipairs(folder:GetChildren()) do
+				local root=child:FindFirstChild("BalloonRoot")
+				local owner=child:FindFirstChild("PlayerName")
+				if owner and owner.Value==localPlayer.Name or not owner and root
+					and math.abs(root.Position.X-localPlayer.SpawnPos.Value.Position.X)<0.1 then
+					local label=child
 					for _,key in ipairs({"BalloonBody","GuiAttach","Gui","Bar","TextLabel"}) do
-						label = label and label:FindFirstChild(key)
+						label=label and label:FindFirstChild(key)
 					end
-					local n = label and tonumber((label.Text:gsub("[,%s]","")))
-					return n and n>0 and n or nil,n
+					local n=label and volume(label.Text)
+					if n and n>0 then return n end
+					if n==0 then found=0 end
 				end
 			end
-			if ok and data == nil then return nil,0 end
-			return nil,nil
+			return found
+		end
+
+		local function getHiveBalloon()
+			local ok,data=pcall(gameApi.Cache,gameApi,"HiveBalloon")
+			local cached
+			if ok then
+				if type(data)=="table" then data=data.Pollen or data.Amount end
+				cached=data==false and 0 or volume(data)
+			end
+			local shown=modelVolume()
+			-- A disagreement about emptiness can be a delayed replication update.
+			if cached and shown and (cached==0)~=(shown==0) then return nil,nil end
+			local n=cached or shown
+			return n and n>0 and n or nil,n
 		end
 
 		local function liveBar(bar)
 			return bar and bar.Parent and bar:IsDescendantOf(localPlayer.PlayerGui)
 		end
 
-		local expiry, absentSince
+		local observed={}
 		local function blessing()
-			local ok, start = pcall(secureCall,gameApi.BuffInfo,"Balloon Blessing")
-			local now = os.time()
-			if ok and type(start)=="number" and start>0 and start<=now+5 then
-				expiry, absentSince = start+3600,nil
-				return math.max(0,expiry-now)
+			local epoch,character=state.farmEpoch,localPlayer.Character
+			if observed.epoch~=epoch or observed.character~=character then
+				observed={epoch=epoch,character=character}
 			end
-			if not ok or start~=nil and start~=false then absentSince=nil return end
-			if expiry and expiry>now then return expiry-now end
-			local tile = buffs.Balloon and buffs.Balloon.Percent
-			local loaded, eggs = pcall(gameApi.Cache,gameApi,"Eggs")
-			if liveBar(tile) or not loaded or type(eggs)~="table" then absentSince=nil return end
-			-- Require repeated successful empty reads in a loaded session for first blessing.
-			absentSince = absentSince or os.clock()
-			if os.clock()-absentSince >= 15 then return 0 end
+			local record=observed
+			local ok,start=pcall(secureCall,gameApi.BuffInfo,"Balloon Blessing")
+			local now=os.time()
+			if record~=observed or epoch~=state.farmEpoch or character~=localPlayer.Character then return end
+			if not ok or start~=nil and start~=false then
+				record.absent=nil
+				if not ok or type(start)~="number" or not (start>0 and start<=now+5 and start+3600>now)
+					or record.latest and start<record.latest then return end
+				record.latest=start
+				if record.drained and start<=record.drained then return end
+				return start+3600-now
+			end
+			-- Nil alone cannot distinguish a first blessing from an unavailable buff service.
+			local tile=buffs.Balloon and buffs.Balloon.Percent
+			if liveBar(tile) or record.latest and now<record.latest+3600
+				or record.drained and now<record.drained+60 then record.absent=nil return end
+			local loaded,eggs=pcall(gameApi.Cache,gameApi,"Eggs")
+			if not loaded or type(eggs)~="table" then record.absent=nil return end
+			local healthy=false
+			for _,name in ipairs({"Bubble Bloat","Precision","Wealth Clock"}) do
+				local read,t=pcall(secureCall,gameApi.BuffInfo,name)
+				if not read then break end
+				if type(t)=="number" and t>0 and t<=now+5 then healthy=true break end
+			end
+			if not healthy or record~=observed or epoch~=state.farmEpoch or character~=localPlayer.Character then
+				record.absent=nil return
+			end
+			local clock=os.clock()
+			if not record.absent or clock-record.last>10 then record.absent,record.samples=clock,0 end
+			record.last,record.samples=clock,record.samples+1
+			if record.samples>=3 and clock-record.absent>=15 then return 0 end
 		end
 
 		local serial = 0
-		local function event(run, name)
+		local function logEvent(run, name)
 			local stats = localPlayer.CoreStats
 			logger.log("Convert",string.format("#%d %s %s %.1fs %s owner=%s pollen=%s/%s balloon=%s blessing=%ss threshold=%sm hive=%s button=%s",
 				run.id,run.reason,run.phase,os.clock()-run.since,name,tostring(run.owner),
 				tostring(stats.Pollen.Value),tostring(stats.Capacity.Value),tostring(run.amount),
 				tostring(run.remaining),tostring(run.settings.convertHiveBalloonAt),tostring(run.hive),tostring(run.button)))
+		end
+		local function event(run,name)
+			pcall(logEvent,run,name)
 		end
 		local function phase(run,nextPhase)
 			if run.phase==nextPhase then return end
@@ -57927,13 +57982,14 @@ do
 		end
 		local function claim(run)
 			if state.convertRun or state.fasttween or state.retroOwner or state.serverHopActive or state.convertBlenderBusy
+				or state.blenderMoving or state.retroRequested and run.reason~="rbc" and not state.passOwner
 				or state.passOwner and state.passOwner~=run.owner then return false end
 			serial+=1
 			run.id,run.phase,run.since,run.denied=serial,"Preparing",os.clock(),{}
 			if run.reason~="rbc" then run.amount,run.remaining=state.convertAmount,state.convertRemaining end
 			state.convertRun=run
-			if state.releaseFace then state.releaseFace() end
-			if state.cancelWalk then state.cancelWalk() end
+			if state.releaseFace then pcall(state.releaseFace) end
+			if state.cancelWalk then pcall(state.cancelWalk) end
 			if state.farmTrace then run.trace,run.traceStart=state.farmTrace,os.clock() end
 			return true
 		end
@@ -57966,9 +58022,11 @@ do
 		end
 
 		local function valid(run)
-			if state.convertRun ~= run or state.stop or state.serverHopActive or not cfg.autofarm.enabled or run.epoch ~= state.farmEpoch
+			if state.convertRun ~= run or run.finishing or state.stop or state.serverHopActive or not cfg.autofarm.enabled or run.epoch ~= state.farmEpoch
 				or run.character ~= localPlayer.Character or not alive(run.character) then return false end
 			if run.challenge and not gameGui.RBChallenge.Visible then return false end
+			if not run.challenge and cfg.rbc.enabled and gameGui.RBChallenge.Visible
+				and gameGui.RBChallenge.Position.X.Scale<=0.9 then return false end
 			if run.reason == "rbc" and (not cfg.rbc.enabled or not gameGui.RBChallenge.Visible) then return false end
 			for key,value in pairs(run.settings) do
 				if cfg.convert[key] ~= value then return false end
@@ -57977,12 +58035,12 @@ do
 		end
 
 		local function restoreOwned(run)
-			if not run.mask or localPlayer.Character ~= run.character or not alive(run.character)
+			if state.serverHopActive or state.stop or not run.mask or localPlayer.Character ~= run.character or not alive(run.character)
 				or not run.character:FindFirstChild("Honey Mask") then return end
 			if state.convertRun ~= run or state.maskOwner ~= run then return end
 			local target = run.epoch == state.farmEpoch and run.mask or cfg.convert.defaultMask
 			local ok, err = pcall(equipAccessory, target, true, function()
-				return localPlayer.Character == run.character and alive(run.character)
+				return not state.serverHopActive and not state.stop and localPlayer.Character == run.character and alive(run.character)
 					and run.character:FindFirstChild("Honey Mask") and state.convertRun == run and state.maskOwner == run
 			end)
 			if not ok then logger.warn("Convert restore",err) end
@@ -57995,6 +58053,19 @@ do
 
 		local function finish(run, reason, retired)
 			if state.convertRun ~= run then return end
+			if run.finishing then
+				if retired and run.release and not run.deferred then
+					run.deferred=true
+					task.defer(run.release)
+				end
+				return
+			end
+			run.finishing=true
+			if run.motion and localPlayer.Character==run.character then pcall(stopMovement) end
+			if reason=="drained" and run.balloon then
+				observed.drained=run.wall
+				observed.absent=nil
+			end
 			if reason ~= "unavailable" then
 				state.fullBag = nil
 				local failed = reason=="error" or reason=="stalled"
@@ -58006,14 +58077,15 @@ do
 					local prior=state.convertFailure
 					local count=prior and prior.epoch==run.epoch and prior.reason==run.reason and prior.count+1 or 1
 					state.convertFailure={epoch=run.epoch,reason=run.reason,count=count,
-						retry=os.clock()+30*count,character=run.character,settings=run.settings}
+						retry=os.clock()+(count>=3 and 300 or 30*count),character=run.character,settings=run.settings}
+					logger.warn("Convert",reason,"retry in",math.ceil(state.convertFailure.retry-os.clock()),"seconds")
 				elseif not cancelled then
 					state.convertFailure=nil
 				end
 			end
 			if run.trace and run.trace == state.farmTrace then
-				state.farmTiming(run.trace,"Convert",run.traceStart)
-				state.farmCount("Convert "..tostring(reason))
+				pcall(state.farmTiming,run.trace,"Convert",run.traceStart)
+				pcall(state.farmCount,"Convert "..tostring(reason))
 			end
 			local function release()
 				if state.convertRun~=run then return end
@@ -58027,7 +58099,8 @@ do
 				end
 				if state.convertRun==run then state.convertRun=nil end
 			end
-			if retired and run.mask then task.defer(release) else release() end
+			run.release=release
+			if retired and run.mask then run.deferred=true task.defer(release) else release() end
 		end
 
 		local function cooling(reason)
@@ -58038,7 +58111,7 @@ do
 				return false
 			end
 			return f and f.reason==reason and f.epoch==state.farmEpoch and f.character==localPlayer.Character
-				and (f.count>=3 or os.clock()<f.retry)
+				and os.clock()<f.retry
 		end
 
 		function state.retireConvert(worker)
@@ -58095,8 +58168,8 @@ do
 			local balloon,amount
 			if c.convertHiveBalloon then balloon,amount=getHiveBalloon() end
 			state.convertAmount,state.convertRemaining=amount,balloon and blessing()
+			if not balloon then observed.absent=nil end
 			if amount==0 then
-				absentSince=nil
 				local failed=state.convertFailure and state.convertFailure.reason
 				if failed and (string.find(failed,"^balloon") or failed=="blessing") then state.convertFailure=nil end
 			end
@@ -58139,7 +58212,7 @@ do
 				local deadline = os.clock()+15
 				repeat
 					RunService.Heartbeat:Wait()
-					if state.convertRun~=run or state.stop or not cfg.autofarm.enabled or run.epoch ~= state.farmEpoch then return false end
+					if state.convertRun~=run or run.finishing or state.stop or state.serverHopActive or not cfg.autofarm.enabled or run.epoch ~= state.farmEpoch then return false end
 					if os.clock()>=deadline then error("Convert respawn timeout",0) end
 				until localPlayer.Character ~= run.character and alive(localPlayer.Character)
 				run.character = localPlayer.Character
@@ -58156,6 +58229,7 @@ do
 		end
 
 		local function travel(run)
+			run.motion=true
 			phase(run,"Travelling")
 			local spawn = localPlayer.SpawnPos.Value.Position
 			if distanceTo(spawn,true)>9 then
@@ -58164,6 +58238,7 @@ do
 					getHumanoid():MoveTo(spawn + Vector3.new(0,0,8))
 					task.wait(0.5)
 				end
+				if not valid(run) then return end
 				if distanceTo(spawn,true)>9 then error("hive out of reach",0) end
 			end
 			phase(run,"Converting")
@@ -58174,15 +58249,17 @@ do
 			for token in pairs(tracked.tokens) do
 				local decal = token.Name~=true and token:FindFirstChild("FrontDecal")
 				local icon = token.Name==true and token.Icon or decal and decal.Texture
-				if icon=="rbxassetid://2652424740" and not run.gifts[token]
+				if icon=="rbxassetid://2652424740" and (token.Name==true or token.Parent) and not run.gifts[token]
 					and (localPlayer.SpawnPos.Value.Position-token.Position).magnitude<25 then
 					run.gifts[token]=true
 					phase(run,"Festive Gift")
-					farmFor({ignoreflower=true,ignorefield=true,ignoreprio=true,
+					run.idleSince=nil
+					local ok,err=pcall(farmFor,{ignoreflower=true,ignorefield=true,ignoreprio=true,
 						origin=localPlayer.SpawnPos.Value.Position,range=25,loot2=true,loot=true,
 						checkPuff=function()
 							if not valid(run) then error("return",0) end
 						end},12)
+					if not ok then logger.warn("Convert gift",err) end
 					if valid(run) then
 						if state.cancelWalk then state.cancelWalk() end
 						travel(run)
@@ -58190,6 +58267,16 @@ do
 					return true
 				end
 			end
+		end
+
+		local function readHive(run)
+			local signal=run.comb:FindFirstChild("Phase")
+			local screen=localPlayer.PlayerGui:FindFirstChild("ScreenGui")
+			local button=screen and screen:FindFirstChild("ActivateButton")
+			local box=button and button.Visible and button.Position.Y.Offset>=0 and button:FindFirstChild("TextBox")
+			run.hive=signal and signal.Value
+			run.button=box and box.Text or nil
+			return run.hive and run.hive~="Idle" or run.button=="Stop Making Honey"
 		end
 
 		local function hiveStep(run)
@@ -58217,15 +58304,22 @@ do
 
 			if not valid(run) then return "cancelled" end
 			reportStatus(2)
-			if run.hive and run.hive~="Idle" or run.button=="Stop Making Honey" then
+			-- Item calls may yield. Re-read both signals immediately before the toggle.
+			if not valid(run) or run.comb~=localPlayer.Honeycomb.Value then return "cancelled" end
+			if readHive(run) then
+				run.idleSince,run.nextPress,run.presses=nil,nil,0
 				gift(run)
-			elseif run.button~="To Make Honey, Collect Pollen From Flower Fields"
-				and os.clock() >= (run.nextPress or 0) and valid(run) then
-				if (run.presses or 0)>=3 then return "error" end
-				run.presses=(run.presses or 0)+1
-				run.nextPress=os.clock()+3
-				secureCall(gameApi.Hives,localPlayer,run.comb.Platform.Value)
+				return
 			end
+			local now=os.clock()
+			local fallback=not run.button and run.hive=="Idle" and not run.nextPress
+			if run.button~="Make Honey" and not fallback then run.idleSince=nil return end
+			run.idleSince=run.idleSince or now
+			if now-run.idleSince<(fallback and 3 or 1) or now<(run.nextPress or 0) then return end
+			if (run.presses or 0)>=3 then return "error" end
+			run.presses=(run.presses or 0)+1
+			run.nextPress,run.idleSince=now+8,nil
+			secureCall(gameApi.Hives,localPlayer,run.comb.Platform.Value)
 		end
 
 		local function sample(run)
@@ -58237,19 +58331,15 @@ do
 			if not valid(run) then return "cancelled" end
 			run.comb=localPlayer.Honeycomb.Value
 			if not run.comb then error("missing hive",0) end
-			local signal=run.comb:FindFirstChild("Phase")
-			local screen=localPlayer.PlayerGui:FindFirstChild("ScreenGui")
-			local button=screen and screen:FindFirstChild("ActivateButton")
-			run.hive=signal and signal.Value
-			run.button=button and button.Visible and button.Position.Y.Offset>=0 and button.TextBox.Text or nil
-			local idle=run.hive=="Idle" or not run.hive and
-				(run.button=="To Make Honey, Collect Pollen From Flower Fields" or run.button=="Make Honey")
-			local now,pollen=os.clock(),localPlayer.CoreStats.Pollen.Value
 			if run.balloon then
 				local _,amount=getHiveBalloon()
 				run.amount=amount
 				run.remaining=blessing()
 			end
+			local active=readHive(run)
+			local idle=not active and (run.hive=="Idle" or not run.hive and
+				(run.button=="To Make Honey, Collect Pollen From Flower Fields" or run.button=="Make Honey"))
+			local now,pollen=os.clock(),localPlayer.CoreStats.Pollen.Value
 			if run.pollen==0 and pollen>0 then event(run,"pollen returned") end
 			if not valid(run) then return "cancelled" end
 			if not run.snapshot or now-run.snapshot>=30 then
@@ -58261,11 +58351,11 @@ do
 				run.progress,run.presses=now,0
 			end
 			run.pollen,run.previous=pollen,run.amount
-			if run.hive and run.hive~="Idle" or run.button=="Stop Making Honey" then run.presses=0 end
-			if now-run.progress>120 or now-run.started>1800 then return "stalled" end
+			if active then run.presses,run.nextPress,run.idleSince=0,nil,nil end
 
 			-- Require repeated idle observations at the hive, including throughout optional stand.
-			if pollen==0 and (not run.balloon or run.amount==0) and idle and run.button~="Stop Making Honey" then
+			if pollen==0 and (not run.balloon or run.amount==0) and idle then
+				run.idleSince,run.nextPress=nil,nil
 				if not run.quiet then run.quiet,run.samples=now,0 end
 				run.samples+=1
 				if now-run.quiet<5 or run.samples<4 then
@@ -58279,6 +58369,7 @@ do
 				return
 			end
 			run.quiet=nil
+			if now-run.progress>120 then return "stalled" end
 			phase(run,"Converting")
 			if pollen>0 or run.balloon and run.amount and run.amount>0 then
 				return hiveStep(run)
@@ -58322,10 +58413,10 @@ do
 			local run = {reason=reason,balloon=reason ~= "honey" and balloon,settings=table.clone(cfg.convert),
 				owner=coroutine.running(),epoch=state.farmEpoch,character=localPlayer.Character,
 				challenge=gameGui.RBChallenge.Visible and gameGui.RBChallenge.Position.X.Scale <= 0.9}
-			run.started,run.gifts=os.clock(),{}
+			run.started,run.wall,run.gifts=os.clock(),os.time(),{}
 			if cooling(reason) or not claim(run) then return end
 			local ok,result=pcall(execute,run)
-			if state.convertRun~=run then return end
+			if state.convertRun~=run or run.finishing then return end
 			if ok and result=="drained" then state.conversions+=1 end
 			finish(run,ok and result or "error")
 			if not ok then error(result,0) end
@@ -68170,6 +68261,7 @@ threads:Add("Auto Glitter", function()
 
 	while task.wait(1) do
 		local settings = cfg.autoGlitter
+		if state.convertRun then continue end
 		local interval = math.max(15, tonumber(settings.interval) or 15) * 60
 
 		if settings.enabled

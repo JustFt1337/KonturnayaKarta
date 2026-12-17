@@ -41,12 +41,17 @@ local signal={Value="Idle"}
 local comb={Platform={Value=true},FindFirstChild=function() return signal end}
 localPlayer.Honeycomb={Value=comb}
 local button={Visible=true,Position={Y={Offset=0}},TextBox={Text=input:pressActivateButton()}}
+button.FindFirstChild=function(self,k) return self[k] end
 gameGui.ActivateButton=button
 localPlayer.PlayerGui={FindFirstChild=function() return {FindFirstChild=function() return button end} end}
-local amount,start=0,nil
+local amount,start,healthy=0,nil,true
 local gameApi={
 	Cache=function(_,key) if key=="Eggs" then return {} end return amount end,
-	BuffInfo=function() return start end,
+	BuffInfo=function(name)
+		if name~="Balloon Blessing" then return healthy and now-1 or nil end
+		if start=="error" then error("unavailable") end
+		return start
+	end,
 	Hives=function() presses+=1 signal.Value="Making" end,
 }
 local function secureCall(fn,...) return fn(...) end
@@ -100,13 +105,13 @@ now=10000 pollen.Value=0 c.convertHiveBalloonAt=47
 assert(not shouldConvert())
 amount=200
 assert(not shouldConvert())
-now+=16 assert(selectMode()=="blessing")
+now+=8 assert(not shouldConvert()) now+=8 assert(selectMode()=="blessing")
 amount=nil
 assert(not shouldConvert()) -- root alone is insufficient
 amount={Pollen=0}
 assert(not shouldConvert())
 amount={Pollen=100}
-assert(not shouldConvert()) now+=16
+assert(not shouldConvert()) now+=8 assert(not shouldConvert()) now+=8
 assert(selectMode()=="blessing")
 start=now-779
 buffs.Balloon={Percent={Parent=true,IsDescendantOf=function() return true end,Size={Y={Scale=0.1}}}}
@@ -139,7 +144,7 @@ local function drained()
 	assert(state.lastConvert.finish=="drained" and not state.convertRun and not state.maskOwner)
 end
 -- Empty bag, balloon disappears, hive still active even though text says empty.
-start=now-900 pollen.Value=0
+now+=901 start=now-900 pollen.Value=0
 timeline(function(i,run)
 	if i==1 then amount=0 signal.Value="Busy" end
 	if i==6 then assert(run.phase=="Converting") signal.Value="Idle" end
@@ -198,7 +203,7 @@ timeline(function(i)
 	if i==2 then
 		assert(buffs.FestiveBlessing and trips==1)
 		for _,key in {"Pop Star Aura","Tidal Surge","Gummy Star Aura","Scorching Star Aura"} do buffs[key]=true end
-	elseif i==3 then
+	elseif i==4 then
 		assert(presses==1)
 		signal.Value="Idle" pollen.Value=0
 	end
@@ -267,6 +272,116 @@ now+=31 assert(shouldConvert())
 convertHoney()
 now+=61 assert(shouldConvert())
 convertHoney()
-now+=500 assert(not shouldConvert())
+now+=299 assert(not shouldConvert())
+now+=1 assert(shouldConvert())
 state.farmEpoch+=1 assert(shouldConvert())
+-- Cache, ownership, streaming and numeric formats.
+local folder=workspace.Balloons.HiveBalloons
+local model={PlayerName={Value="other"},BalloonRoot=root}
+local label={Text="1.25M"}
+local function node(t) t.FindFirstChild=function(self,k) return self[k] end return t end
+model.BalloonBody=node({GuiAttach=node({Gui=node({Bar=node({TextLabel=label})})})})
+node(model)
+folder.GetChildren=function() return {model} end
+localPlayer.Name="ours"
+amount=nil
+assert(select(2,getHiveBalloon())==nil)
+model.PlayerName.Value="ours"
+assert(getHiveBalloon()==1250000)
+label.Text="2,500" assert(getHiveBalloon()==2500)
+label.Text="?" assert(select(2,getHiveBalloon())==nil)
+label.Text="0" assert(select(2,getHiveBalloon())==0)
+amount={Pollen=15} assert(select(2,getHiveBalloon())==nil)
+model.PlayerName=nil label.Text="2.5B" amount=0
+assert(select(2,getHiveBalloon())==nil)
+amount=nil assert(getHiveBalloon()==2500000000)
+folder.GetChildren=function() return {} end
+amount=false assert(select(2,getHiveBalloon())==0)
+amount=true assert(select(2,getHiveBalloon())==nil)
+amount=nil assert(select(2,getHiveBalloon())==nil)
+
+pollen.Value=0 c.convertHiveBalloon=true amount=300
+start=nil healthy=false
+for i=1,6 do now+=10 assert(not shouldConvert()) end
+healthy=true start="error"
+for i=1,4 do now+=10 assert(not shouldConvert()) end
+start=nil assert(not shouldConvert())
+now+=10 assert(not shouldConvert())
+state.farmEpoch+=1 now+=6 assert(not shouldConvert())
+start=now-779 assert(not shouldConvert())
+now+=1 assert(shouldConvert())
+local stale=start
+start=now assert(not shouldConvert())
+start=stale assert(not shouldConvert())
+start=nil
+for i=1,6 do now+=10 assert(not shouldConvert()) end
+now+=800 start=now-800
+signal.Value="Idle" button.TextBox.Text="Make Honey"
+local count=presses
+timeline(function(i,run)
+	if i==3 then assert(presses==count+1) amount=nil signal.Value="Idle" end
+	if i==10 then assert(not run.quiet) amount=0 end
+	if i==12 then amount=40 end
+	if i==13 then assert(not run.quiet) amount=0 end
+end)
+convertHoney() drained()
+assert(not state.maskOwner)
+amount=200
+assert(not shouldConvert())
+now+=900 start=now-800
+timeline(function() amount=nil end)
+convertHoney()
+assert(state.lastConvert.finish=="stalled" and not state.convertRun and not state.maskOwner)
+
+state.farmEpoch+=1 c.convertHiveBalloon=false pollen.Value=100
+count=presses
+local original=gameApi.Hives
+gameApi.Hives=function() presses+=1 end
+timeline(function(i)
+	if i==1 then button.TextBox.Text="Stop Making Honey" end
+	if i==3 then signal.Value="Busy" button.TextBox.Text="Make Honey" end
+	if i==5 then assert(presses==count) signal.Value="Idle" button.Visible=false end
+	if i==10 then assert(presses==count+1) button.Visible=true end
+	if i==11 then assert(presses==count+1) signal.Value="Making" end
+	if i==12 then signal.Value="Idle" pollen.Value=0 end
+	if i==14 then pollen.Value=25 end
+	if i==16 then assert(presses==count+2) pollen.Value=0 end
+end)
+convertHoney() drained()
+gameApi.Hives=original
+c.standAfterConverting=true c.standTime=60 pollen.Value=100
+timeline(function(i,run)
+	if i==1 then now+=1801 pollen.Value=0 end
+end)
+before=now convertHoney() drained() assert(now-before>=1866)
+c.standAfterConverting=false
+pollen.Value=100 signal.Value="Making"
+local gifts=0
+farmFor=function(opts)
+	gifts+=1
+	opts.checkPuff()
+	away=20
+	if gifts==1 then error("gone") end
+	buffs.FestiveBlessing=true
+end
+for i=1,2 do tracked.tokens[{Name=true,Icon="rbxassetid://2652424740",Position=root.Position}]=true end
+trips=0
+timeline(function(i)
+	if i==3 then assert(gifts==2 and trips==2) pollen.Value=0 signal.Value="Idle" end
+end)
+convertHoney() drained()
+table.clear(buffs)
+pollen.Value=100
+timeline(function() state.serverHopActive=true end)
+convertHoney()
+assert(state.lastConvert.finish=="cancelled" and not state.convertRun)
+state.serverHopActive=nil
+local pending
+task.defer=function(fn) pending=fn end
+c.convertHiveBalloon=true amount=400 c.alwaysConvertBalloon=true
+beat=function() state.retireConvert(coroutine.running()) state.retireConvert(coroutine.running()) end
+convertHoney()
+assert(pending and state.maskOwner==state.convertRun and state.convertRun.finishing)
+pending() pending()
+assert(not state.maskOwner and not state.convertRun and equipped=="Fire Mask")
 print("Convert integrated decisions and lifecycle passed")
