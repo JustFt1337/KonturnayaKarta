@@ -18,7 +18,8 @@ end
 
 -- Returns a candidate disk, not a segment-intersection certificate.
 -- Coordinates are relative to the origin and (ux, uz) is a unit vector.
--- All inputs are finite and radii/horizon nonnegative.
+-- Finite inputs with representable projections, nonnegative radius/horizon.
+-- Scale before squaring when comparing distance against radius.
 function M.firstForwardDisk(disks, ux, uz, horizon)
     local winner, projected, lateral
     for i, disk in ipairs(disks) do
@@ -26,7 +27,12 @@ function M.firstForwardDisk(disks, ux, uz, horizon)
         local along = ux * x + uz * z
         local cross = ux * z - uz * x
         local inStrip = 0 < along and along < horizon + r and math.abs(cross) < r
-        local startsOutside = r * r < x * x + z * z
+        local scale = math.max(math.abs(x), math.abs(z), r)
+        local startsOutside = false
+        if scale > 0 then
+            local sx, sz, sr = x / scale, z / scale, r / scale
+            startsOutside = sr * sr < sx * sx + sz * sz
+        end
         if inStrip and startsOutside and (not projected or along < projected) then
             winner, projected, lateral = i, along, cross
         end

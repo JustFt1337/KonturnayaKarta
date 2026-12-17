@@ -20,4 +20,8 @@ assert(G.firstForwardDisk({disk(11, 0, 1)}, 1, 0, 10) == nil) -- strict lookahea
 assert(G.firstForwardDisk({disk(10.9, 0.9, 1)}, 1, 0, 10) == 1)
 assert((10.9 - 10)^2 + (0.9)^2 > 1) -- accepted by strip, misses finite segment
 assert(G.firstForwardDisk({disk(-3, 0, 1)}, 1, 0, 10) == nil)
-print("8 neutral geometry cases passed")
+for _, s in ipairs({1e-200, 1, 1e200}) do
+    assert(G.firstForwardDisk({disk(2 * s, 0, s)}, 1, 0, 2 * s) == 1)
+    assert(G.firstForwardDisk({disk(s, 0, s)}, 1, 0, 2 * s) == nil)
+end
+print("14 neutral geometry cases passed")

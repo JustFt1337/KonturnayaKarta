@@ -22,4 +22,17 @@ expect(0.5, 4, 3, 2)
 expect(0.8, 4, 1, 2)
 expect(2, 4, 1, 2)
 expect(0.125, 3, 7.5, 1.5, 11)
-print("13 neutral numeric cases passed")
+local a = {x=-1.2e308,y=0,z=0}
+local b = {x=1.2e308,z=0}
+assert(M.twoPhasePoint(a, b, 0, .5, 0, 0, 0, 0) == a.x)
+local mid = M.twoPhasePoint(a, b, .25, .5, 0, 0, 0, 0)
+assert(math.abs(mid / 6e307 - 1) < 1e-15)
+local normalize = M.normalizeStackValue
+assert(normalize(.5, "multiply", 3, false, nil, nil, "unattempted") == -.5)
+assert(normalize(.5, "multiply", 3, false, nil, nil, "unchanged") == .5)
+assert(normalize(7, "add", 3, false, 0, 0, "unattempted") == 0)
+assert(normalize(7, "add", 1, false, 2, 10, "unattempted") == 10)
+assert(normalize(7, "add", 3, true, 2, 10, "unattempted") == 7)
+local invalid = normalize(7, "add", 3, false, 2, 10, "replace", 0/0)
+assert(invalid ~= invalid)
+print("21 neutral numeric cases passed")
