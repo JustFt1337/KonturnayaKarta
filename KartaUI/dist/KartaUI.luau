@@ -333,6 +333,7 @@ local Icons = (function()
 		RBC = "2 6 18 6 18 17 2 17 2 6;10 6 10 2;6 9 6 11;14 9 14 11;8 14 12 14",
 		Dashboard = "2 2 18 2 18 18 2 18 2 2;9 2 9 18;2 8 18 8",
 		Config = "1 5 19 5;1 10 19 10;1 15 19 15;5 3 8 3 8 7 5 7 5 3;12 8 15 8 15 12 12 12 12 8;6 13 9 13 9 17 6 17 6 13",
+		["KK Account"] = "6 6 7 3 10 2 13 3 14 6 13 9 10 10 7 9 6 6;2 18 3 15 6 13 14 13 17 15 18 18",
 		Debug = "5 7 7 4 13 4 15 7 15 15 12 18 8 18 5 15 5 7 15 7;10 9 10 18;1 6 5 9 1 11;19 6 15 9 19 11;1 16 5 14;19 16 15 14;7 4 6 1;13 4 14 1",
 		Search = "13 13 19 19;15 8 14 11 11 14 8 15 5 14 2 11 1 8 2 5 5 2 8 1 11 2 14 5 15 8",
 		Close = "2 2 18 18;18 2 2 18",
@@ -4179,5 +4180,9 @@ function KartaUI:CreateWindow(options)
 		w:Destroy()
 	end)
 	return w
+end
+-- Keep the optional sign-in view on the same component and theme instances.
+function KartaUI.InstallAccount(factory)
+    factory(KartaUI, Core, Themes, GlassMaterial, Typography, Icons, Motion)
 end
 return KartaUI
