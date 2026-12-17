@@ -67,13 +67,13 @@ return function(host, http)
         end
         return "Select link to copy", true
     end
-    local function post(path, data, token)
+    local function post(path, data, token, live)
         local preferences = path == "stats/preferences"
         if not host.request then return nil, messages.transport, "transport", false end
         local headers = {["Content-Type"]="application/json"}
         if token then headers.Authorization = "Bearer " .. token end
         local ok, response = pcall(host.request, {
-            Url=site .. (preferences and "/kk/" or "/kk/v1/") .. path, Method=preferences and "GET" or "POST", Headers=headers,
+            Url=site .. (live and "/kk/v2/" or preferences and "/kk/" or "/kk/v1/") .. path, Method=preferences and "GET" or "POST", Headers=headers,
             Body=not preferences and (data and http:JSONEncode(data) or "{}") or nil, Redirect=false,
         })
         if not ok or type(response) ~= "table" then
@@ -97,6 +97,7 @@ return function(host, http)
                     or status == 410 and "expired"
                     or status == 403 and "denied"
                     or "server")
+            if live and status>=400 and status<500 and status~=429 then code="rejected" end
             return nil, explain(code, status), code, false
         end
         if type(body) == "table" then return body end
@@ -196,6 +197,15 @@ return function(host, http)
             return prefs,problem
         end
         return nil,"unsupported"
+    end
+    local liveRoutes={permissions=true,sessions=true,batches=true,["end"]=true,
+        ["diagnostic-permissions"]=true,incidents=true}
+    function self.telemetry(op,body)
+        local grant=bearer
+        if not grant or not liveRoutes[op] then return nil,"unauthorized" end
+        local result,_,code=post(op,body,grant,true)
+        if grant~=bearer then return nil,"disconnected" end
+        return result,code
     end
     function self.accept(token, persist)
         assert(valid(token))

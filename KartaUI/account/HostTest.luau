@@ -146,6 +146,16 @@ local phaseLogin=0
 onWait=function(dt) if not dt then phaseLogin+=1 click(phaseLogin==1 and "SignIn" or "Continue") end end
 buttons["Sign in again"]()
 assert(request("Statistics","access"))
+signals.denial={error="license_revoked"}
+host.request=function() return {StatusCode=503,Body="denial"} end
+timers[120]()
+assert(labels[1].Text:find("paused"))
+host.request=transport
+buttons["Refresh connection"]()
+assert(request("Statistics","access"))
+host.request=function() return {StatusCode=403,Body="denial"} end
+timers[120]()
+assert(labels[1].Text=="" and not request("Statistics","access"))
 window:shutdown()
 assert(not request("Statistics","access"))
 waits=0

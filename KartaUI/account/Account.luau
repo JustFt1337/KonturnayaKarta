@@ -618,6 +618,7 @@ function KartaUI.Account(host, onReady)
     end
     local untilTime = deadlineFor(account)
     local generation = 0
+    local stopTelemetry
     local closed = false
     api.connection = table.freeze({
         request=function(module, operation)
@@ -644,6 +645,7 @@ function KartaUI.Account(host, onReady)
             function window:shutdown()
                 closed,available=true,false
                 generation+=1
+                if stopTelemetry then stopTelemetry() end
                 device.release()
                 if shutdown then shutdown(self) end
             end
@@ -726,6 +728,14 @@ function KartaUI.Account(host, onReady)
             labels["Last contact"].Text = "Last contact   ·   " .. date(account.seen)
         end
         refresh()
+        stopTelemetry=Telemetry.attach(tab,player,game:GetService("HttpService"),function(feature)
+            if closed or ui.window.dead then return nil,true end
+            if disconnected or not account or os.clock()>=untilTime then return nil end
+            if not available then return nil,false,true end
+            if table.find(account.license.features,feature or "stats") then return device end
+            return nil
+        end)
+        local checks=0
         local attempt = 0
         local function run(logout)
             if disconnected or closed or (busy and not logout) then return end
@@ -737,6 +747,7 @@ function KartaUI.Account(host, onReady)
                 generation += 1
                 available = false
                 disconnected = true
+                stopTelemetry()
             end
             labels.Device.Text = logout and "Disconnecting…" or "Checking permission…"
             local done = false
@@ -755,6 +766,7 @@ function KartaUI.Account(host, onReady)
                     generation += 1
                     disconnected = true
                     if cleared==nil then cleared=session.forget() end
+                    stopTelemetry()
                     account = nil
                     for _,label in labels do label.Text="" end
                     labels.Device.Text = not cleared and "Clear device storage manually"
@@ -772,13 +784,17 @@ function KartaUI.Account(host, onReady)
                 end
                 f.Refresh()
             end
+            if not logout and checks>=2 then finish(nil,"Network timeout · retry") return end
             task.delay(12, function() finish(nil,"Network timeout · retry") end)
             task.spawn(function()
                 if logout then
                     local result, reason, problem, cleared = session.logout()
                     finish(result,reason,problem,false,cleared)
                 else
-                    finish(session.check())
+                    checks+=1
+                    local reply=table.pack(pcall(session.check))
+                    checks-=1
+                    if reply[1] then finish(table.unpack(reply,2,reply.n)) else finish(nil,"Network error") end
                 end
             end)
         end

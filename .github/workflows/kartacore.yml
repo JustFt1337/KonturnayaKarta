@@ -67,6 +67,7 @@ jobs:
         run: npm install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund luau-web@1.5.1
       - name: Check native KK Account parity, session lifecycle and Device contracts
         run: node KartaUI/account/check.mjs
+      - run: node KartaUI/account/telemetry.mjs
       - name: Check KartaConfig and built-in profiles
         run: node KartaConfig/check.mjs
       - name: Check Atlas 1.2 R6 profile import compatibility

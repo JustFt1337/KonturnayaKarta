@@ -67,13 +67,14 @@ def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
         f'local site = "{origin}"',
     )
     device = replace(device, "https://t.me/KKarta_app", "https://t.me/" + bot)
+    telemetry = (HERE / "Telemetry.luau").read_text(encoding="utf-8")
     view = (HERE / "Account.luau").read_text(encoding="utf-8")
     if not preview:
         first = view.index("            if host.preview then\n                local demo=")
         last = view.index("            repeat\n", first)
         view = view[:first] + view[last:]
     ui += ("UI.InstallAccount(function(KartaUI, Core, Themes, GlassMaterial, Typography, Icons, Motion)\n"
-           + "local Device = (function()\n" + device + "\nend)()\n" + view + "\nend)\n")
+           + "local Device = (function()\n" + device + "\nend)()\n" + "local Telemetry = (function()\n" + telemetry + "\nend)()\n" + view + "\nend)\n")
     if preview:
         return (
             "-- Offline KartaUI preview. Use in a Studio LocalScript.\n"
