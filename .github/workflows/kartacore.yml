@@ -40,6 +40,8 @@ jobs:
         run: python3 KartaCore/check.py ./build/luau
       - name: Test Server Hop controller, history and integration
         run: python3 tests/serverhop.py ./build/luau
+      - name: Test Farming, Convert, Face and Puff Forecast
+        run: python3 tests/farming.py ./build/luau
       - name: Check profile data, views and built-in presets
         run: python3 tests/profiles.py ./build/luau
       - name: Check settings transactions and local service bindings
