@@ -1,0 +1,73 @@
+"""Validate provenance and non-duplicated static Factory contract entries."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+
+from sable_catalog import BASE, build_catalog
+
+
+PIN = {
+    'commit': '3473bf0103acc41424b07974d4787ed5f585600b',
+    'path': 'DeobfAttempt/Sable/Sable_combined_v2.luau',
+    'sha256': '8d402898096349600b5148c0a25ee1bdd22de664bdd0bccf4917c72628cd30da',
+    'range_convention': '1-based-inclusive',
+}
+TIERS = {'reviewed_static', 'opaque_negative_control'}
+
+
+def validate_registry(manifest: dict, raw: bytes) -> dict[str, int]:
+    if (type(manifest.get('schema_version')) is not int
+            or manifest['schema_version'] != 1 or manifest.get('source') != PIN):
+        raise ValueError('unsupported schema or source pin')
+    if hashlib.sha256(raw).hexdigest() != PIN['sha256']:
+        raise ValueError('source digest mismatch')
+    factories = {r['id']: (r['first_line'], r['last_line'])
+                 for r in build_catalog(raw.decode('utf-8-sig')) if r['alias'] is None}
+    counts = Counter()
+    seen = set()
+    for entry in manifest['entries']:
+        i, span = entry['id'], entry['range']
+        if type(i) is not int or i not in factories:
+            raise ValueError(f'not a Factory definition: {i!r}')
+        if i in seen:
+            raise ValueError(f'duplicate Factory ID: {i}')
+        seen.add(i)
+        if (type(span) is not list or len(span) != 2 or any(type(n) is not int for n in span)
+                or tuple(span) != factories[i]):
+            raise ValueError(f'range mismatch for Factory {i}')
+        evidence = entry['evidence']
+        if evidence not in TIERS:
+            raise ValueError(f'unsupported evidence for Factory {i}')
+        if entry['upstream_runtime'] != 'not_tested':
+            raise ValueError(f'upstream runtime not tested for Factory {i}')
+        if entry['independent_fixture'] not in ('not_attributed', 'passed'):
+            raise ValueError(f'unsupported fixture status for Factory {i}')
+        report = entry['first_report']
+        if not isinstance(report, str) or not report:
+            raise ValueError(f'missing report for Factory {i}')
+        counts[evidence] += 1
+    return dict(counts)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--registry', type=Path,
+                        default=Path(__file__).with_name('contract_registry.json'))
+    parser.add_argument('--source', type=Path, default=BASE / 'Sable_combined_v2.luau')
+    args = parser.parse_args()
+    manifest = json.loads(args.registry.read_text(encoding='utf-8'))
+    for entry in manifest['entries']:
+        report = entry['first_report']
+        if not isinstance(report, str) or Path(report).name != report or not report.endswith('.md'):
+            parser.error('expected a local Markdown report name')
+        if not args.registry.with_name(report).is_file():
+            parser.error(f'missing report {report}')
+    print(json.dumps(validate_registry(manifest, args.source.read_bytes()), indent=2))
+
+
+if __name__ == '__main__':
+    main()
