@@ -32,6 +32,8 @@ local function distanceTo() return away end
 local Vector3={new=function() return 0 end}
 setmetatable(root.Position,{__add=function(p) return p end,__sub=function() return {magnitude=3} end})
 local function goTo() assert(state.convertRun) trips+=1 away=0 end
+local stops=0
+local function stopMovement() stops+=1 end
 local function noop() end
 local logger={log=noop,warn=noop}
 local closePopups,reportStatus=noop,noop
@@ -384,4 +386,32 @@ convertHoney()
 assert(pending and state.maskOwner==state.convertRun and state.convertRun.finishing)
 pending() pending()
 assert(not state.maskOwner and not state.convertRun and equipped=="Fire Mask")
+-- Empty bag with a verified balloon and a stale empty prompt. Never toggle twice.
+state.farmEpoch+=1
+pollen.Value=0 amount=120 start=now-800
+button.TextBox.Text=input:pressActivateButton()
+count=presses
+timeline(function(i)
+	if i==5 then assert(presses==count+1) amount=0 signal.Value="Idle" end
+end)
+convertHoney() drained()
+-- Three spaced requests, then back off. A late server response must not be toggled off.
+c.convertHiveBalloon=false button.TextBox.Text="Make Honey" pollen.Value=100
+local sent={}
+gameApi.Hives=function() table.insert(sent,now) end
+beat=nil
+convertHoney()
+assert(state.lastConvert.finish=="error" and #sent==3 and sent[2]-sent[1]>=8 and sent[3]-sent[2]>=8)
+gameApi.Hives=original
+now+=31
+local cleaned=0
+before=stops
+timeline(function(i,session)
+	if i==2 then
+		session.cancelTween=function() cleaned+=1 end
+		state.retireConvert(coroutine.running())
+	end
+end)
+convertHoney()
+assert(not state.convertRun and cleaned==1 and stops==before+1)
 print("Convert integrated decisions and lifecycle passed")

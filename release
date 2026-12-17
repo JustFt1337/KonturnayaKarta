@@ -14818,6 +14818,15 @@ do
 		end)
 
 		local tweennoclip = state.tweennoclip
+		local session=state.convertRun
+		if session and session.owner==coroutine.running() then
+			session.cancelTween=function()
+				if state.tweennoclip==tweennoclip then state.tweennoclip=nil end
+				tweennoclip:Disconnect()
+				AlignPosition:Destroy()
+				AlignOrientation:Destroy()
+			end
+		end
 		local now = os.clock()
 
 		local nextCheck=0
@@ -14832,6 +14841,10 @@ do
 
 		if tweennoclip == state.tweennoclip then
 			stopMovement()
+		end
+		if session and session.cancelTween then
+			session.cancelTween()
+			session.cancelTween=nil
 		end
 	end
 
@@ -58126,7 +58139,8 @@ do
 				return
 			end
 			run.finishing=true
-			if run.motion and localPlayer.Character==run.character then pcall(stopMovement) end
+			if run.cancelTween then pcall(run.cancelTween) run.cancelTween=nil end
+			if (run.motion or run.mask) and localPlayer.Character==run.character then pcall(stopMovement) end
 			if reason=="drained" and run.balloon then
 				observed.drained=run.wall
 				observed.absent=nil
@@ -58371,13 +58385,16 @@ do
 			reportStatus(2)
 			-- Item calls may yield. Re-read both signals immediately before the toggle.
 			if not valid(run) or run.comb~=localPlayer.Honeycomb.Value then return "cancelled" end
+			if distanceTo(localPlayer.SpawnPos.Value.Position,true)>9 then run.idleSince=nil return end
 			if readHive(run) then
 				run.idleSince,run.nextPress,run.presses=nil,nil,0
 				gift(run)
 				return
 			end
 			local now=os.clock()
-			local fallback=not run.button and run.hive=="Idle" and not run.nextPress
+			local emptyPrompt=run.button=="To Make Honey, Collect Pollen From Flower Fields"
+			local fallback=run.hive=="Idle" and not run.nextPress and (not run.button
+				or emptyPrompt and run.balloon and run.amount and run.amount>0 and run.pollen==0)
 			if run.button~="Make Honey" and not fallback then run.idleSince=nil return end
 			run.idleSince=run.idleSince or now
 			if now-run.idleSince<(fallback and 3 or 1) or now<(run.nextPress or 0) then return end
@@ -58421,7 +58438,10 @@ do
 			-- Require repeated idle observations at the hive, including throughout optional stand.
 			if pollen==0 and (not run.balloon or run.amount==0) and idle then
 				run.idleSince,run.nextPress=nil,nil
-				if not run.quiet then run.quiet,run.samples=now,0 end
+				if not run.quiet then
+					if now-run.started>3600 then return "stalled" end
+					run.quiet,run.samples=now,0
+				end
 				run.samples+=1
 				if now-run.quiet<5 or run.samples<4 then
 					phase(run,"Settling")
@@ -58434,7 +58454,7 @@ do
 				return
 			end
 			run.quiet=nil
-			if now-run.progress>120 then return "stalled" end
+			if now-run.progress>120 or now-run.started>3600 then return "stalled" end
 			phase(run,"Converting")
 			if pollen>0 or run.balloon and run.amount and run.amount>0 then
 				return hiveStep(run)
