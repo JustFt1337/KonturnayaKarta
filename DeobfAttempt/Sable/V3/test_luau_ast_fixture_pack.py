@@ -1,7 +1,10 @@
+import errno
 import hashlib
+import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -44,3 +47,23 @@ class FixturePackTests(unittest.TestCase):
         run.side_effect = subprocess.TimeoutExpired(['fixture'], timeout=5)
         with self.assertRaises(subprocess.TimeoutExpired):
             run_pack(self.executable, self.sha)
+
+    @patch('luau_ast_fixture_pack.subprocess.run')
+    def test_directory_is_rejected_without_leaking_descriptor(self, run):
+        opened = []
+        real_open = os.open
+
+        def recording_open(*args, **kwargs):
+            result = real_open(*args, **kwargs)
+            opened.append(result)
+            return result
+
+        directory = Path(tempfile.gettempdir())
+        with patch('luau_ast_fixture_pack.os.open', side_effect=recording_open):
+            with self.assertRaisesRegex(ValueError, 'regular executable'):
+                run_pack(directory, '0' * 64)
+        run.assert_not_called()
+        self.assertEqual(len(opened), 1)
+        with self.assertRaises(OSError) as exc:
+            os.fstat(opened[0])
+        self.assertEqual(exc.exception.errno, errno.EBADF)

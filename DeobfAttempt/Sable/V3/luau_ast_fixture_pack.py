@@ -4,6 +4,7 @@ Only use separately verified native builds. Linux executes the opened file
 via /proc/self/fd; this is not a sandbox for malicious executables.
 """
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -69,11 +70,13 @@ def run_pack(executable: Path, expected_digest: str) -> dict:
     if not re.fullmatch(r'[0-9a-f]{64}', expected_digest):
         raise ValueError('expected a lowercase SHA-256 digest')
     path = executable.resolve(strict=True)
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, 'rb') as binary:
+    with ExitStack() as stack:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        stack.callback(os.close, fd)
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or not info.st_mode & 0o111:
             raise ValueError('expected a regular executable')
+        binary = stack.enter_context(os.fdopen(fd, 'rb', closefd=False))
         if binary.read(4) != b'\x7fELF':
             raise ValueError('expected a native ELF luau-ast executable')
         binary.seek(0)

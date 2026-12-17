@@ -107,6 +107,27 @@ class PrefixFilterTests(unittest.TestCase):
             stable_filter_into([1, 2], output, accept)
         self.assertEqual(output, [None, None])
 
+    def test_consumed_source_is_not_rolled_back_when_predicate_fails(self):
+        heap = MinHeap()
+        for value, priority in (('later', 3), ('first', 1), ('fail', 2)):
+            heap.push(value, priority)
+
+        def drain():
+            while heap:
+                yield heap.pop()
+
+        def select(item):
+            if item == 'fail':
+                raise ValueError('unsupported selection')
+            return True
+
+        output = ['old']
+        with self.assertRaisesRegex(ValueError, 'unsupported selection'):
+            stable_filter_into(drain(), output, select)
+        self.assertEqual(output, ['old'])
+        self.assertEqual(len(heap), 1)
+        self.assertEqual(heap.pop(), 'later')
+
 
 if __name__ == '__main__':
     unittest.main()

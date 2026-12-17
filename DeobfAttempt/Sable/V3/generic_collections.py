@@ -84,7 +84,8 @@ def stable_filter_into(
     Preserve the old suffix after that prefix, and extend the list if necessary.
     Selection completes before writing, so source and destination may be the
     same list. If iteration or the predicate raises, this function has not yet
-    written to destination. Callbacks should not modify the input or destination.
+    written to destination; it does not roll back items already consumed from
+    source or predicate side effects. Callbacks should not modify either list.
     """
     matches = [value for value in source if predicate(value)]
     destination[:len(matches)] = matches
