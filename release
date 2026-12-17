@@ -4554,15 +4554,25 @@ end
 local function engine(read,guid)
     local e={pending=0,state="Off",failures=0}
     local points,queue={},{}
-    local run,rev,sid,start,nextSample,flush,nextSend,seq,active
+    local run,rev,sid,start,nextSample,flush,nextSend,seq,active,observedAt
     function e.stop(reason)
         points,queue={},{}
         e.latest,e.last,e.pending,e.failures=nil,nil,0,0
         e.enabled,e.share,e.bag,e.history=false,false,false,false
-        run,rev,sid,active=nil,nil,nil,nil
+        run,rev,sid,active,observedAt=nil,nil,nil,nil,nil
         e.state=reason or "Off"
     end
     e.stop()
+    -- Present cached observations only; rendering must never call the source.
+    function e.readout(now)
+        local function field(key,allowed)
+            if not allowed then return "Off" end
+            if not e.latest then return "Not sampled" end
+            return e.latest[key] or "Unknown"
+        end
+        local age=observedAt and math.max(0,math.floor(now-observedAt))
+        return field("honey",e.enabled),field("pollen",e.bag),field("capacity",e.bag),age
+    end
     function e.configure(now,enabled,share,bag,history)
         e.stop()
         if not enabled then return end
@@ -4595,7 +4605,7 @@ local function engine(read,guid)
             sid=response.sid
             -- Capture the origin here. Waiting for the next tick loses t=0
             -- and makes session net unknowable for the entire run.
-            e.latest=observe(read,e.bag,0)
+            e.latest,observedAt=observe(read,e.bag,0),now
             table.insert(points,e.latest)
             start,nextSample,flush=now,now+5,now+55+math.random()*10
             e.state="Connected"
@@ -4613,7 +4623,7 @@ local function engine(read,guid)
         if active and now-active.sent>=12 then e.finish(now,active,nil,"network") end
         if now>=nextSample and (not e.share or sid) then
             local p=observe(read,e.bag,math.floor(now-start))
-            e.latest=p
+            e.latest,observedAt=p,now
             nextSample=now+(p.honey and 5 or 15)
             if e.share then
                 if #points>0 and p.t-points[1].t>120 then e.stop("Observation gap · restart") return end
@@ -4647,6 +4657,8 @@ local function attach(tab,player,http,access)
     local function guid() return (http:GenerateGUID(false):lower():gsub("-","")) end
     local e=engine(function(name) return player.CoreStats[name].Value end,guid)
     local status,settings,latest=f.AddLabel(""),f.AddLabel(""),f.AddLabel("")
+    local pollen,capacity,sampled=f.AddLabel(""),f.AddLabel(""),f.AddLabel("")
+    local diagnosticsStatus=f.AddLabel("")
     local diagnostics=false
     local report=f.AddLabel("Manual reports only")
     local inflight=0
@@ -4654,7 +4666,12 @@ local function attach(tab,player,http,access)
     local function show()
         status.Text=e.state.." · "..e.pending.." queued · sent "..(e.last and math.floor(os.clock()-e.last).."s ago" or "—")
         settings.Text="Statistics "..(e.enabled and "on" or "off").." · Dashboard "..(e.share and "on" or "off").." · History "..(e.history and "on" or "off")
-        latest.Text="Honey "..(e.latest and e.latest.honey or "—").." · Bag "..(e.bag and "on" or "off").." · Diagnostics "..(diagnostics and "on" or "off")
+        local h,p,c,age=e.readout(os.clock())
+        latest.Text="Honey: "..h
+        pollen.Text="Pollen: "..p
+        capacity.Text="Capacity: "..c
+        sampled.Text=age and "Last sample attempt: "..age.."s ago" or "No sample yet"
+        diagnosticsStatus.Text="Manual diagnostics: "..(diagnostics and "on" or "off")
     end
     local function send(device,op,body,callback)
         if inflight>=2 then return end

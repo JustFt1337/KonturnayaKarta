@@ -24,6 +24,39 @@ function send(url,body,authorization) {
 const state=await LuauState.createAsync({send,field:k=>response[k]??null});
 try {
   await state.loadstring(mod+`
+do
+    local reads=0
+    local view=T.new(function(name)
+        reads+=1
+        if name=="Honey" then return 0 end
+        if name=="Pollen" then return "123456789012345678901234567890" end
+        error("no permitted value")
+    end,function() return string.rep("a",32) end)
+    local function expect(now,h,p,c,age)
+        local old=reads
+        local gotH,gotP,gotC,gotAge=view.readout(now)
+        assert(h==gotH and p==gotP and c==gotC and age==gotAge)
+        assert(reads==old,"UI presentation must not read sources")
+    end
+    expect(0,"Off","Off","Off",nil)
+    view.configure(1,true,false,false,false)
+    expect(1,"Not sampled","Off","Off",nil)
+    view.tick(1)
+    expect(4.9,"0","Off","Off",3)
+    assert(reads==1)
+    view.configure(5,true,true,true,false)
+    expect(5,"Not sampled","Not sampled","Not sampled",nil)
+    local perm=view.tick(5)
+    assert(perm.op=="permissions" and reads==1)
+    view.finish(5,perm,{stats=true,bag=true,rev=1})
+    local session=view.tick(7)
+    view.finish(7,session,{sid=string.rep("f",32),rev=1})
+    expect(7,"0","123456789012345678901234567890","Unknown",0)
+    expect(11.9,"0","123456789012345678901234567890","Unknown",4)
+    assert(reads==4)
+    view.stop()
+    expect(12,"Off","Off","Off",nil)
+end
 local reads=0
 local function read(k)
     reads+=1
