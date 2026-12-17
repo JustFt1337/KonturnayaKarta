@@ -77,12 +77,14 @@ nectar.refreshingmin2=2
 assert(rank()[1].name=="satisfying")
 for _,n in names do buffs.Nectar[n].Size.Y.Scale=0 end
 assert(rank()[1].name=="comforting")
-local UDim2={fromScale=function(x,y) return x end}
+local UDim2={fromOffset=function() return {} end,fromScale=function(x,y) return x end}
 local V=(function() ${views} end)()
 for _,width in {320,680,760,1024} do
     local panels,labels,binds={},{},0
+    local bound={}
     local w={assets={manifest={nectarRefreshing={tint="green"}},Bind=function(_,img,key,alt,tint)
         if key=="nectarRefreshing" then assert(tint=="green") end
+        bound[img]=key
         binds+=1
     end}}
     function w:Scroll() return {} end
@@ -117,6 +119,36 @@ for _,width in {320,680,760,1024} do
     cards[1].track.Visible=false
     v.refreshLocal()
     assert(labels[7].Visible and labels[2].Text=="" and labels[5].Text=="")
+
+    table.clear(labels)
+    table.clear(bound)
+    w.mobile=width<700
+    function w:button(_,x,y,a,h,fn) self.open=fn end
+    function w:Show(tab,section) assert(tab==5 and section==2) end
+    local nectars={}
+    for _,n in names do nectars[n]={Text="—"} end
+    cards[1].track.Visible=true
+    V.page({env={image=function(k,n) return n~="" and k..n or nil end}},w,v,
+        {rows={{stats={}},{cards=cards,nectars=nectars}}})
+    v.resume()
+    w.open()
+    local function has(key)
+        for _,value in bound do if value==key then return true end end
+        return false
+    end
+    assert(has("stampCoconut Field") and has("nectarRefreshing"))
+    assert(labels[4].Text==(width==320 and "Coconut" or "Coconut Field"))
+    assert(labels[6].Text=="50%")
+    count=binds
+    v.refreshLocal()
+    assert(count==binds)
+    cards[1].detail.Text="Rose Field"
+    cards[1].nectarName.Text="Motivating"
+    v.refreshLocal()
+    assert(binds==count+2 and has("stampRose Field") and has("nectarMotivating"))
+    cards[1].track.Visible=false
+    v.refreshLocal()
+    assert(not has("stampRose Field") and not has("nectarMotivating") and labels[6].Text=="")
 end
 `,"planters",true);
     await test();

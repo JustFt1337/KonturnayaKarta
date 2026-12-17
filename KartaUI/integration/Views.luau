@@ -153,34 +153,64 @@ function V.attach(api)
 	app.appearance.Transparency = 0.12
 	app:refresh()
 end
+local function planterPicture(w, parent, x, y, side)
+	local img, alt = w:Thumbnail(parent, nil, x, y, side, "")
+	local previous
+	return function(key)
+		if previous == key then return end
+		previous = key
+		local spec = w.assets.manifest[key]
+		w.assets:Bind(img, key, alt, spec and spec.tint, true)
+	end
+end
+
+local function activePlanter(api, w, parent, y, width, card)
+	local row = w:box(parent, 12, y, width, 80)
+	local compact = width < 395
+	local left = compact and 52 or 73
+	local span = width - left - 6
+	local pot = planterPicture(w, row, 0, compact and 12 or 5, compact and 46 or 60)
+	local title = w:label(row, "", left, 0, span - (compact and 70 or 102), 30, compact and "Body" or "ControlLabel")
+	local time = w:label(row, "", left + span - 100, 0, 100, 30, "Description", "Text", "Right")
+	local stamp = planterPicture(w, row, left, 33, 23)
+	local fieldWidth = compact and span - 109 or math.floor((span - 100) * 0.59)
+	local field = w:label(row, "", left + 27, 31, fieldWidth, 27, "Description")
+	local drop = planterPicture(w, row, left + fieldWidth + 32, 33, 22)
+	local nectar = w:label(row, "", left + fieldWidth + 58, 31, math.max(0, span - fieldWidth - 104), 27, "Description")
+	local percent = w:label(row, "", left + span - 46, 31, 46, 27, "Body", "Accent", "Right")
+	local track = w:box(row, left, 65, span, 5, 3, "Inactive", 0.18)
+	local fill = w:box(track, 0, 0, 0, 5, 3, "White")
+	w:gradient(fill, "Accent", "Secondary")
+	w:button(row, 0, 0, width, 80, function() w:Show(5, 2) end)
+	return function()
+		local active = card.track.Visible == true
+		local kind = active and card.nectarName.Text or ""
+		title.Text = card.title.Text or "No active planter"
+		local fieldName = active and card.detail.Text or ""
+		field.Text = compact and fieldName:gsub(" Field$", "") or fieldName
+		nectar.Text = not compact and kind or ""
+		percent.Text = active and (card.percentText or card.growth.Text) or ""
+		local remaining = active and card.remaining or ""
+		time.Text = compact and remaining:gsub(" left$", "") or remaining
+		pot(api.env.image("planter", active and title.Text or "None"))
+		stamp(api.env.image("stamp", fieldName))
+		drop(api.env.image("nectar", kind))
+		track.Visible = active
+		fill.Size = active and card.fill.Size or UDim2.fromScale(0, 1)
+	end
+end
+
 local function overview(api, w, v, f, stats, data)
 	local p, a = content(w, v, w.mobile and 700 or 388)
 	local width = w.mobile and a or math.floor(a * 0.57)
 	local x = w.mobile and 0 or width + 21
 	local y = w.mobile and 315 or 0
 	local right = a - x
-	local b = panel(w, p, 1, 1, width - 2, 294)
+	local b = panel(w, p, 1, 1, width - 2, 287)
 	header(w, b, "Active planters", 17, 8, width - 38)
 	local tickers = {}
 	for i, c in data.cards do
-		local update = w:ProgressCard(b, { name = "" }, 12, 44 + (i - 1) * 82, width - 24, function()
-			w:Show(5, 2)
-		end)
-		table.insert(tickers, function()
-			local active = c.track.Visible == true
-			local name = c.title.Text or "—"
-			local detail = c.detail.Text or ""
-			if (c.nectarName.Text or "") ~= "" then
-				detail ..= "   ·   " .. c.nectarName.Text
-			end
-			update(
-				active and c.fill.Size and c.fill.Size.X.Scale or nil,
-				c.growth.Text,
-				name,
-				active and detail or "",
-				api.env.image("planter", name)
-			)
-		end)
+		table.insert(tickers, activePlanter(api, w, b, 44 + (i - 1) * 82, width - 24, c))
 	end
 	for i, s in stats.stats do
 		local cell = right / 2
@@ -230,20 +260,9 @@ local function planterTimers(api, w, v, cards)
 		local y = stacked and (i - 1) * (height + gap) or 0
 		local b = panel(w, p, x + 1, y + 1, size - 2, height)
 		local a = size - 2
-		local function picture(left, top, side)
-			local img, alt = w:Thumbnail(b, nil, left, top, side, "")
-			local previous
-			return function(key)
-				if previous ~= key then
-					previous = key
-					local spec = w.assets.manifest[key]
-					w.assets:Bind(img, key, alt, spec and spec.tint, true)
-				end
-			end
-		end
-		local pot = picture(math.floor((a - 62) / 2), 6, 62)
-		local stamp = picture(14, 101, 28)
-		local drop = picture(14, 134, 28)
+		local pot = planterPicture(w, b, math.floor((a - 62) / 2), 6, 62)
+		local stamp = planterPicture(w, b, 14, 101, 28)
+		local drop = planterPicture(w, b, 14, 134, 28)
 		local title = w:label(b, "", 5, 69, a - 10, 28, "SectionTitle", "Text", "Center")
 		local field = w:label(b, "", 50, 100, a - 55, 30, "Body")
 		local nectar = w:label(b, "", 50, 133, a - 55, 30, "Body")
