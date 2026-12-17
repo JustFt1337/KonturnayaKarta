@@ -11993,7 +11993,7 @@ end
 -- Buffs & Debuffs / Retro Swarm Challenge.
 state.retroItems = {
 	{name="Bloxiade", key="retroBloxiade", cost=100, icon="16290616611",
-		effect="+50,000 Capacity\n+25% Red, Blue and White Pollen\n+5% Critical Chance\n+1% Super-Crit Chance\n+1 Bee Attack"},
+		effect="+50,000 Capacity\n+25% Blue Pollen\n+25% Red Pollen\n+25% White Pollen\n+5% Critical Chance\n+1% Super-Crit Chance\n+1 Bee Attack"},
 	{name="Bloxy Cola", key="retroCola", cost=200, icon="578766873",
 		effect="+100,000 Capacity\n×1.05 Player Movespeed\n+5% Bee Movespeed\n+25% Bee Gather Pollen\n+25% Critical Power\n+1 Bee Attack"},
 	{name="Chez Burger", alias="Cheezburger", key="retroBurger", cost=300, icon="15760755440",
@@ -72502,68 +72502,221 @@ Are you sure you want to enable it?]])
 								fraction=total>0 and 1-remaining/total or 0}
 						end
 
-						-- Never change an Icon.Image, timer or buff record. Reuse one real tile's
-						-- layout slot and restore the original visibility when the slot changes.
-						local badge,summary,host
-						local function restore()
-							if badge then badge:Destroy() end
-							badge,summary,host = nil,nil,nil
-							for obj,visible in pairs(hidden) do
-								if obj.Parent then obj.Visible = visible end
+						-- One display row per stat and unit. Flat Bee Attack and % Bee Attack are distinct.
+						local title = "KK Bustit😎"
+						local function describe(active)
+							local totals,order = {},{}
+							for _,item in ipairs(items) do
+								if active[item.name] then
+									for line in item.effect:gmatch("[^\n]+") do
+										local prefix,value,unit,name = line:match("^(.-)([%d,.]+)(%%?) (.+)$")
+										local key = prefix..unit..name
+										local row = totals[key]
+										if not row then
+											row = {name=name,unit=unit,prefix=prefix,value=prefix=="×" and 1 or 0}
+											totals[key] = row
+											table.insert(order,row)
+										end
+										local n = tonumber((value:gsub(",","")))
+										row.value = prefix=="×" and row.value*n or row.value+n
+									end
+								end
 							end
-							table.clear(hidden)
+							local lines = {title}
+							for _,row in ipairs(order) do
+								local value = tostring(row.value)
+								if row.value>=1000 then
+									value = value:reverse():gsub("(%d%d%d)","%1,"):reverse():gsub("^,","")
+								end
+								table.insert(lines,row.prefix..value..row.unit.." "..row.name)
+							end
+							return table.concat(lines,"\n")
 						end
-						local function display(tiles,names,hide)
-							local first = tiles[1]
-							local text = table.concat(names,", ")
-							if host ~= (first and first.tile) or summary ~= text or (badge ~= nil) ~= (first ~= nil and not hide)
-								or (badge and badge.Parent ~= host) then restore() end
-							local mask = {}
-							for i,entry in ipairs(tiles) do
-								mask[if i==1 and not hide then entry.icon else entry.tile] = true
+
+						-- Keep the game's hover target. Only edit its own tooltip while it describes this tile.
+						local badge,host,summary,tip
+						local listeners = {}
+						local function clearTip()
+							if not tip then return end
+							local old = tip
+							tip = nil
+							old.connection:Disconnect()
+							local label = old.label
+							if label.Parent then
+								if label.Text==old.text then label.Text=old.original end
+								if label.Size==old.size then label.Size=old.originalSize end
 							end
+						end
+						local function matches(text,item)
+							local header = text:gsub("<.->",""):match("^%s*([^\r\n]+)")
+							if not header then return false end
+							header = header:gsub("%s*%([xX]%d+%)%s*$","")
+							return header==item.name or header==item.alias
+						end
+						local function refreshTip()
+							if not tip then return end
+							local label = tip.label
+							if not label.Parent then clearTip() return end
+							if label.Text~=tip.text then
+								if not matches(label.Text,host.item) then clearTip() return end
+								tip.original = label.Text
+							end
+							if label.Size~=tip.size then tip.originalSize=label.Size end
+							local font=label.Font
+							if font==Enum.Font.Unknown then font=Enum.Font.SourceSans end
+							local bounds = getService("TextService"):GetTextSize(summary,label.TextSize,font,Vector2.new(4096,4096))
+							tip.size = UDim2.fromOffset(math.ceil(bounds.X)+12,math.ceil(bounds.Y)+6)
+							tip.text = summary
+							if label.Text~=summary then label.Text=summary end
+							label.Size = tip.size
+						end
+						local function findTip(entry)
+							if host~=entry or not entry.hover or tip or not entry.tile.Parent then return end
+							for _,label in ipairs(entry.gui:GetDescendants()) do
+								if label:IsA("TextLabel") and label.Visible and matches(label.Text,entry.item) then
+									tip = {label=label,original=label.Text,originalSize=label.Size}
+									tip.connection = label:GetPropertyChangedSignal("Text"):Connect(refreshTip)
+									refreshTip()
+									return
+								end
+							end
+						end
+						local function detach()
+							for _,connection in ipairs(listeners) do connection:Disconnect() end
+							table.clear(listeners)
+							clearTip()
+							if host and host.icon.Parent and host.icon.ImageTransparency==1 then host.icon.ImageTransparency=host.transparency end
+							if badge then badge:Destroy() end
+							badge,host,summary = nil,nil,nil
+						end
+						local function attach(entry)
+							host = entry
+							entry.transparency=entry.icon.ImageTransparency
+							badge = Instance.new("ImageLabel")
+							badge.Name = title
+							badge.BackgroundTransparency = 1
+							badge.Size = UDim2.fromScale(1,1)
+							badge.Image = "rbxassetid://125707477959809"
+							badge.ZIndex = entry.icon.ZIndex+1
+							badge.Parent = entry.tile
+							local function enter()
+								entry.hover = true
+								task.defer(findTip,entry)
+								task.delay(0.1,findTip,entry)
+							end
+							local function leave()
+								entry.hover = false
+								clearTip()
+							end
+							table.insert(listeners,entry.tile.MouseEnter:Connect(enter))
+							table.insert(listeners,entry.tile.MouseLeave:Connect(leave))
+							table.insert(listeners,entry.tile.InputBegan:Connect(function(input)
+								if input.UserInputType==Enum.UserInputType.Touch then enter() end
+							end))
+							table.insert(listeners,entry.tile.InputEnded:Connect(function(input)
+								if input.UserInputType==Enum.UserInputType.Touch then leave() end
+							end))
+						end
+
+						-- Manual TileGrids retain holes when Visible changes. Reuse their original slots,
+						-- accepting new positions from the game whenever it reflows the row.
+						local moved = {}
+						local function apply(mask,targets)
 							for obj,visible in pairs(hidden) do
 								if not mask[obj] then
-									if obj.Parent then obj.Visible = visible end
-									hidden[obj] = nil
+									if obj.Parent then obj.Visible=visible end
+									hidden[obj]=nil
 								end
 							end
 							for obj in pairs(mask) do
-								if hidden[obj] == nil then hidden[obj] = obj.Visible end
-								obj.Visible = false
+								if hidden[obj]==nil then hidden[obj]=obj.Visible end
+								obj.Visible=false
 							end
-							if not first then return end
-							host,summary = first.tile,text
-							if not hide and not badge then
-								badge = Instance.new("ImageButton")
-								badge.Name = "KK Bustit😎"
-								badge.BackgroundTransparency = 1
-								badge.Size = UDim2.fromScale(1,1)
-								badge.Image = "rbxassetid://125707477959809"
-								badge.ZIndex = first.icon.ZIndex+1
-								badge.Parent = host
-								ui.window:Tooltip(badge,badge.Name.." · "..text)
-								badge.Activated:Connect(function() ui.Notify("KK Bustit😎",text) end)
+							for tile,old in pairs(moved) do
+								if not targets[tile] then
+									if tile.Parent and tile.Position==old.target then tile.Position=old.original end
+									moved[tile]=nil
+								end
+							end
+							for tile,slot in pairs(targets) do
+								moved[tile]=slot
+								if tile.Position~=slot.target then tile.Position=slot.target end
+							end
+						end
+						local function restore()
+							detach()
+							apply({},{})
+						end
+						local function display(grids,active,hide)
+							local first,mask,targets = nil,{},{}
+							for _,row in ipairs(grids) do
+								local size=row.grid.AbsoluteSize
+								local manual=not row.grid:FindFirstChildWhichIsA("UIGridStyleLayout")
+								for _,entry in ipairs(row) do
+									local tile=entry.tile
+									local old=moved[tile]
+									local pos=old and tile.Position==old.target and old.original or tile.Position
+									entry.pos=pos
+									entry.x=pos.X.Scale*size.X+pos.X.Offset
+									entry.y=pos.Y.Scale*size.Y+pos.Y.Offset
+								end
+								table.sort(row,function(a,b)
+									if not manual and a.tile.LayoutOrder~=b.tile.LayoutOrder then return a.tile.LayoutOrder<b.tile.LayoutOrder end
+									if a.y~=b.y then return a.y<b.y end
+									if a.x~=b.x then return a.x<b.x end
+									return a.index<b.index
+								end)
+								local nextSlot=1
+								for _,entry in ipairs(row) do
+									if entry.item then
+										if not hide and not first then
+											first=entry
+										else
+											mask[entry.tile]=true
+										end
+									end
+									if not mask[entry.tile] then
+										local target=row[nextSlot].pos
+										if manual and entry.pos~=target then
+											targets[entry.tile]={original=entry.pos,target=target}
+										end
+										nextSlot+=1
+									end
+								end
+							end
+							if host and (not first or host.tile~=first.tile or host.icon~=first.icon
+								or host.item~=first.item or badge.Parent~=host.tile) then detach() end
+							apply(mask,targets)
+							if first then
+								if not host then attach(first) end
+								host.icon.ImageTransparency=1
+								local text=describe(active)
+								if summary~=text then
+									summary=text
+									refreshTip()
+								end
+								if tip and not tip.label.Parent then clearTip() end
+								if host.hover and not tip then findTip(host) end
 							end
 						end
 						local function observe()
 							local gui = localPlayer:FindFirstChild("PlayerGui")
 							local screen = gui and gui:FindFirstChild("ScreenGui")
-							local active,tiles,names = {},{},{}
+							local active,grids = {},{}
 							local ready = false
 							if screen then
 								for _,grid in ipairs(screen:GetChildren()) do
 									if grid.Name ~= "TileGrid" then continue end
 									ready = true
+									local row={grid=grid}
 									for _,tile in ipairs(grid:GetChildren()) do
 										if tile.Name ~= "IconTile" then continue end
 										local icon = tile:FindFirstChild("Icon",true)
 										local item = icon and byIcon[string.match(icon.Image,"%d+")]
-										if item then
-											active[item.name] = true
-											table.insert(tiles,{tile=tile,icon=icon})
-										end
+										if item then active[item.name]=true row.retro=true end
+										table.insert(row,{tile=tile,icon=icon,item=item,gui=gui,index=#row+1})
 									end
+									if row.retro then table.insert(grids,row) end
 								end
 							end
 							for _,item in ipairs(items) do
@@ -72575,10 +72728,9 @@ Are you sure you want to enable it?]])
 										if ok and start then active[item.name] = true end
 									end
 								end
-								if active[item.name] then table.insert(names,item.name) end
 							end
 							model.active = active
-							display(tiles,names,cfg.detected.hideRetro)
+							display(grids,active,cfg.detected.hideRetro)
 							if model.status then model.status(active) end
 							return ready
 						end
