@@ -120,6 +120,110 @@ local function engine(read,guid)
     return e
 end
 
+-- A single owner-initiated observation, bound to this device in RAM. No event
+-- hooks, disk, host identifiers, logs, or automatic retries. Receipt means
+-- accepted by the diagnostics API, not confirmed Telegram delivery.
+local function manualReports(guid)
+    local m={enabled=false,state="Manual reports off"}
+    local binding,pending,active,confirmUntil
+    local notBefore=0
+    local function clear(text)
+        pending,active,confirmUntil=nil,nil,nil
+        m.state=text
+    end
+    function m.off(text)
+        m.enabled,binding,notBefore=false,nil,0
+        clear(text or "Manual reports off")
+    end
+    function m.on(device)
+        m.off()
+        if not device then m.state="Diagnostics unavailable" return end
+        m.enabled,binding,m.state=true,device,"Manual reports only"
+    end
+    function m.check(now,device,paused)
+        if not m.enabled then return end
+        if not paused and binding~=device then m.off("Diagnostic access changed") return end
+        if pending and now>=pending.expires then clear("Expired locally · receipt unknown") return end
+        if active and (paused or now>=active.deadline) then
+            active=nil
+            m.state=pending and "Receipt unknown · retry manually" or "Permission unconfirmed · report again"
+        end
+        if confirmUntil and now>confirmUntil then
+            confirmUntil=nil
+            m.state=active and "Report in progress" or pending and "Receipt unknown · retry manually" or m.state
+        end
+    end
+    function m.current(now,req,device,paused)
+        m.check(now,device,paused)
+        return req~=nil and req==active and device==binding and m.enabled and not paused
+    end
+    function m.discard(now)
+        if not pending and not active then m.state="No pending report" return end
+        if confirmUntil and now<=confirmUntil then
+            clear("Cleared locally · cannot unsend")
+        else
+            confirmUntil=now+5
+            m.state="Press Discard again within 5s"
+        end
+    end
+    -- A nil reason asks to retry the prior frozen body, not to create an event.
+    function m.begin(now,device,paused,reason)
+        m.check(now,device,paused)
+        if not m.enabled then m.state="Enable manual diagnostics first" return end
+        if paused or not device then m.state="Diagnostic access paused" return end
+        if active then m.state="Report already in progress" return end
+        confirmUntil=nil
+        if reason~=nil then
+            if reason~="disconnect" and reason~="kick" and reason~="unknown" then
+                m.state="Unsupported manual reason" return
+            end
+            if pending then m.state="Retry or discard the prior report" return end
+        elseif not pending then m.state="No pending report" return end
+        if pending and pending.tries>=3 then m.state="Retry limit · discard locally" return end
+        if now<notBefore then m.state="Wait before the next request" return end
+        notBefore=now+2
+        active={op="diagnostic-permissions",body={schema=1},reason=reason,deadline=now+12}
+        m.state="Checking diagnostic consent"
+        return active
+    end
+    function m.finish(now,req,device,paused,reply,problem)
+        if not m.current(now,req,device,paused) then return end
+        active=nil
+        if reply==nil then
+            if problem=="rate" then notBefore=now+60 end
+            if problem=="network" or problem=="rate" or problem=="server" or problem=="busy"
+                or problem=="invalid" or problem=="transport" then
+                m.state=pending and "Receipt unknown · retry manually" or "Permission unconfirmed · report again"
+            else
+                m.off("Diagnostic request stopped · check access")
+            end
+            return
+        end
+        if req.op=="incidents" then
+            if type(reply)=="table" and reply.ok==true then clear("Server accepted manual report")
+            else m.state="Receipt unknown · retry manually" end
+            return
+        end
+        if type(reply)~="table" or reply.diagnostics~=true or type(reply.rev)~="number"
+            or reply.rev%1~=0 or reply.rev<0 or reply.rev>2147483647 then
+            m.off("Diagnostic consent unavailable") return
+        end
+        if pending and pending.body.rev~=reply.rev then m.off("Consent changed · report cleared") return end
+        if not pending then
+            local ok,id=pcall(guid)
+            if not ok or type(id)~="string" or #id~=32 or not id:match("^[0-9a-f]+$") then
+                clear("Could not create report ID") return
+            end
+            pending={body={schema=1,rev=reply.rev,id=id,reason=req.reason},tries=0,expires=now+180}
+        end
+        pending.tries+=1
+        active={op="incidents",body=pending.body,deadline=now+12}
+        m.state="Sending owner-reported observation"
+        return active
+    end
+    return m
+end
+
 local function attach(tab,player,http,access)
     local f=tab.AddFolder("Telemetry")
     local function guid() return (http:GenerateGUID(false):lower():gsub("-","")) end
@@ -127,10 +231,10 @@ local function attach(tab,player,http,access)
     local status,settings,latest=f.AddLabel(""),f.AddLabel(""),f.AddLabel("")
     local pollen,capacity,sampled=f.AddLabel(""),f.AddLabel(""),f.AddLabel("")
     local diagnosticsStatus=f.AddLabel("")
-    local diagnostics=false
-    local report=f.AddLabel("Manual reports only")
+    local reports=manualReports(guid)
+    local report=f.AddLabel("")
     local inflight=0
-    local function hint(text) report.Text=text end
+    local function hint(text) status.Text=text end
     local function show()
         status.Text=e.state.." · "..e.pending.." queued · sent "..(e.last and math.floor(os.clock()-e.last).."s ago" or "—")
         settings.Text="Statistics "..(e.enabled and "on" or "off").." · Dashboard "..(e.share and "on" or "off").." · History "..(e.history and "on" or "off")
@@ -139,32 +243,33 @@ local function attach(tab,player,http,access)
         pollen.Text="Pollen: "..p
         capacity.Text="Capacity: "..c
         sampled.Text=age and "Last sample attempt: "..age.."s ago" or "No sample yet"
-        diagnosticsStatus.Text="Manual diagnostics: "..(diagnostics and "on" or "off")
+        diagnosticsStatus.Text="Manual diagnostics: "..(reports.enabled and "on · RAM only" or "off")
+        report.Text=reports.state
     end
-    local function send(device,op,body,callback)
-        if inflight>=2 then return end
+    local function send(device,op,body,callback,allowed)
+        if inflight>=2 then return false end
         inflight+=1
         task.spawn(function()
+            if allowed and not allowed() then inflight-=1 return end
             local ok,data,problem=pcall(device.telemetry,op,body)
             inflight-=1
             if callback then
                 if ok then callback(data,problem) else callback(nil,"network") end
             end
         end)
+        return true
     end
-    local ticket=0
     local function stop(reason)
-        ticket+=1
         e.stop(reason)
-        diagnostics=false
-        report.Text="Manual reports only"
+        reports.off()
         show()
     end
     local function cycle()
         local device,closed,paused=access()
         if closed then stop() return end
+        local diag,_,diagPaused=access("diagnostics")
+        reports.check(os.clock(),diag,diagPaused)
         if not device and not paused and e.enabled then e.stop("Access unavailable")
-        elseif not device and not paused and not access("diagnostics") and diagnostics then stop("Disconnected")
         elseif device and e.enabled then
             local req=e.tick(os.clock())
             if req then
@@ -179,7 +284,6 @@ local function attach(tab,player,http,access)
     end
     local function change(enabled,share,bag,history)
         local device=access()
-        hint("Manual reports only")
         local ending=e.close()
         if device and ending then send(device,"end",ending) end
         if enabled and device then e.configure(os.clock(),true,share,bag,history)
@@ -198,39 +302,37 @@ local function attach(tab,player,http,access)
         if e.share then change(true,true,e.bag,not e.history) else hint("Enable Dashboard upload first") end
     end)
     f.AddButton("Stop statistics and clear queue",function() change(false) end)
-    -- Separate opt-in for a single manual, fixed-schema report. No log capture.
+    -- Each button is a manual owner claim, never an inferred native cause.
+    local function dispatch(req)
+        if req then
+            local device=access("diagnostics")
+            local function current()
+                local nowDevice,_,paused=access("diagnostics")
+                return nowDevice==device and reports.current(os.clock(),req,nowDevice,paused)
+            end
+            local function receive(data,problem)
+                local nowDevice,_,paused=access("diagnostics")
+                dispatch(reports.finish(os.clock(),req,nowDevice,paused,data,problem))
+            end
+            if current() and not send(device,req.op,req.body,receive,current) then receive(nil,"busy") end
+        end
+        show()
+    end
+    local function submit(reason)
+        local device,_,paused=access("diagnostics")
+        dispatch(reports.begin(os.clock(),device,paused,reason))
+    end
     f.AddButton("Toggle manual diagnostics",function()
-        ticket+=1
-        local allowed=access("diagnostics")~=nil
-        diagnostics=not diagnostics and allowed
-        hint(allowed and "Manual reports only" or "Diagnostics unavailable")
+        if reports.enabled then reports.off() else reports.on(access("diagnostics")) end
         show()
     end)
-    f.AddButton("Report a disconnect",function()
-        local device=access("diagnostics")
-        if not device or not diagnostics then hint("Enable manual diagnostics first") return end
-        report.Text="Checking permission…"
-        ticket+=1
-        local id=ticket
-        task.delay(12,function()
-            if ticket==id and diagnostics then report.Text="Delivery unconfirmed" ticket+=1 end
-        end)
-        send(device,"diagnostic-permissions",{schema=1},function(p)
-            if diagnostics and ticket==id and access("diagnostics")==device and p and p.diagnostics then
-                send(device,"incidents",{schema=1,rev=p.rev,id=guid(),reason="disconnect"},function(result)
-                    if diagnostics and ticket==id then
-                        ticket+=1
-                        report.Text=result and result.ok and "Report sent" or "Delivery unconfirmed"
-                    end
-                end)
-            elseif diagnostics and ticket==id then
-                ticket+=1
-                report.Text="Check diagnostic consent"
-            end
-        end)
-    end)
+    f.AddButton("Report a disconnect",function() submit("disconnect") end)
+    f.AddButton("Report a kick (manual)",function() submit("kick") end)
+    f.AddButton("Report unknown cause",function() submit("unknown") end)
+    f.AddButton("Retry pending manual report",function() submit(nil) end)
+    f.AddButton("Discard pending locally",function() reports.discard(os.clock()) show() end)
     show()
     task.delay(1,cycle)
     return stop
 end
-return {attach=attach,new=engine,observe=observe}
+return {attach=attach,new=engine,observe=observe,manualReports=manualReports}

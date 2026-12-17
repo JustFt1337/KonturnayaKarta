@@ -93,6 +93,8 @@ assert(not e.enabled and e.pending==0 and not e.latest)
 e.stop()
 assert(not e.tick(9999))
 `,"telemetry",true)();
+  const manualFactory = "local function moduleFor(task,os)\n"+source("Telemetry")+"\nend\n";
+  await state.loadstring(manualFactory+source("ManualReportsTest"),"manual diagnostics",true)();
   if (origin) {
     const device=source("Device").replace("https://kk.michaelswarm.site",origin);
     await state.loadstring(mod+`
