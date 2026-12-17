@@ -35,9 +35,9 @@ printf 'Отчёты: %s\n' "$out"
 (
 set -eu
 out=$(mktemp -d)
-python V3/luau_ast_fixture_pack.py /path/to/luau-ast \
+python -B V3/luau_ast_fixture_pack.py /path/to/luau-ast \
   --sha256 "$TRUSTED_LOCAL_BUILD_SHA256" > "$out/parser-fixtures.json"
-python V3/verify_fixture_report.py --sha256 "$TRUSTED_LOCAL_BUILD_SHA256" \
+python -B V3/verify_fixture_report.py --sha256 "$TRUSTED_LOCAL_BUILD_SHA256" \
   < "$out/parser-fixtures.json"
 printf 'Отчёт парсера: %s\n' "$out/parser-fixtures.json"
 )
