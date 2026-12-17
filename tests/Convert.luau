@@ -322,6 +322,7 @@ signal.Value="Idle" button.TextBox.Text="Make Honey"
 local count=presses
 timeline(function(i,run)
 	if i==3 then assert(presses==count+1) amount=nil signal.Value="Idle" end
+	if i==5 then assert(run.quiet) amount=true end
 	if i==10 then assert(not run.quiet) amount=0 end
 	if i==12 then amount=40 end
 	if i==13 then assert(not run.quiet) amount=0 end
@@ -331,9 +332,34 @@ assert(not state.maskOwner)
 amount=200
 assert(not shouldConvert())
 now+=900 start=now-800
-timeline(function() amount=nil end)
+-- After a real conversion the cache key and model can disappear together.
+local finishedAt
+count=presses
+timeline(function(i,run)
+	if i==1 then signal.Value="Making" end
+	if i==2 then amount=nil end
+	if i==4 then assert(not run.quiet) signal.Value="Idle" finishedAt=now end
+end)
+convertHoney() drained()
+assert(now-finishedAt>=5 and now-finishedAt<8 and presses==count)
+-- Missing folder, cache errors and unreadable models are not proof of absence.
+local readCache=gameApi.Cache
+gameApi.Cache=function() error("cache unavailable") end
+assert(not select(3,getHiveBalloon()))
+gameApi.Cache=readCache
+amount={}
+assert(not select(3,getHiveBalloon()))
+amount=nil
+folder.GetChildren=function() return {model} end
+label.Text="?"
+assert(not select(3,getHiveBalloon()))
+folder.GetChildren=function() return {} end
+assert(select(3,getHiveBalloon()))
+state.farmEpoch+=1 amount=200 start=now-800
+timeline(function() amount=nil workspace.Balloons.HiveBalloons=nil end)
 before=now
 convertHoney()
+workspace.Balloons.HiveBalloons=folder
 assert(now-before<=18,"missing balloon held Convert")
 assert(state.lastConvert.finish=="stalled" and not state.convertRun and not state.maskOwner)
 
