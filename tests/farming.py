@@ -64,6 +64,8 @@ spec = spec.replace("-- INSERT EXPIRY", section("PRECISE EXPIRY"))
 spec = spec.replace("-- INSERT DUPED FILTER", between('farmFolder.AddDropdown("Allowed Duped Tokens", dupedTokenIconIds, true, ', ', "autofarm", "dupedtokens", { Multiple = true, ItemIcons = catalog })'))
 spec = spec.replace("-- INSERT PRIORITY", between('farmFolder.AddDropdown("Priority Tokens", combinedIconIds, true, ', ', "autofarm", "prioritytokens", { Multiple = true, ItemIcons = catalog })'))
 spec = spec.replace("-- INSERT PICK", between("\t\tpickTarget = function(opts)", "\t\tcollectObject = function("))
+spec = spec.replace("-- INSERT COLLECT", between("\t\tcollectObject = function(", "\t\tlocal function waitUntilNear("))
+spec = spec.replace("-- INSERT DISPATCH", between("\t\tlocal function dispatchTarget(", "\t\tcollectTarget = function("))
 # Frozen pickTarget body from feb6110d14a0d14bfa875652b1e010c31eb18a8b, LF.
 legacy = (root / "tests/fixtures/pickTarget-feb6110.txt").read_text(encoding="utf-8")
 entry = "for k in pairs(tracked.tokenlink) do"

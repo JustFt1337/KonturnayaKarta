@@ -52994,6 +52994,23 @@ do
 					state.clearAbilityWindows()
 				end
 			end
+			-- Optional landing hints from the existing event stream, independent of visual settings.
+			state.petalGoals = {}
+			local function observePetal(data)
+				if type(data)~="table" or type(data.ZoneName)~="string" or data.ZoneName~=currentFieldName then return end
+				local pos,duration=data.GoalPos,data.Duration
+				if typeof(pos)~="Vector3" or type(duration)~="number" or not (duration>0 and duration<math.huge) then return end
+				if not (math.abs(pos.X)<math.huge and math.abs(pos.Y)<math.huge and math.abs(pos.Z)<math.huge) then return end
+				local af=cfg.autofarm
+				if not (af.farmblooms or af.farmpetals or cfg.autoquest and cfg.autoquest.blooms) then return end
+				local goals=state.petalGoals
+				local goal={Name=true,Position=pos,ZoneName=data.ZoneName,expires=os.clock()+duration,
+					epoch=state.farmEpoch,character=localPlayer.Character}
+				goals[pos]=goal
+				task.delay(duration,function()
+					if goals[pos]==goal then goals[pos]=nil end
+				end)
+			end
 			function state.observeLocalFX(effectName, effectData)
 				if effectName == "__Batch" and type(effectData) == "table" then
 					for _, entry in ipairs(effectData) do
@@ -53003,6 +53020,7 @@ do
 					end
 					return
 				end
+				if effectName=="PluckedPetal" then observePetal(effectData) return end
 				if effectName == "X-Flame" then
 					state.applyAbilityPayload({["X-Flame"]=type(effectData)=="table" and effectData or {}})
 				elseif type(effectData) == "table" and type(effectData["X-Flame"]) == "table" then
@@ -53527,32 +53545,90 @@ do
 				if best then return "Shower",best end
 			end
 
+			local petalReach = 2
+			local function petalAllowed(opts,item)
+				if item.Name==true and not opts.ignorefield and not opts.xflame then
+					return item.ZoneName==currentFieldName and (not opts.avoid or not isPathClear(item.Position,opts.avoid))
+				end
+				return eligible(opts,item.Position)
+			end
+			local function liveGoal(goal)
+				return state.petalGoals[goal.Position]==goal and goal.ZoneName==currentFieldName
+					and goal.epoch==state.farmEpoch and goal.character==localPlayer.Character and os.clock()<goal.expires
+			end
 			local function petals(opts)
-				local autofarm,bestTarget,petalDistance = cfg.autofarm
-				if not (not autofarm.farmblooms and not autofarm.farmpetals and not opts.petals) then
-					for k in pairs(tracked.particles("petals")) do
-						if tracked.cooling(k) then continue end
-						if not touchedMarks[k] and (not opts.xflame or eligible(opts,k.Position)) then
-							if (not opts.ignorefield or getFieldAt(k.Position)) and (k.Name ~= true or k.ZoneName ~= currentFieldName) then
-								if k.Name == true or not (not opts.ignorefield and getFieldAt(k.Position) == currentField) then
-									continue
-								end
-							end
-
-							if not opts.avoid or not isPathClear(k.Position, opts.avoid) then
-								petalDistance = distanceTo(k.Position, true)
-
-								if not bestTarget or petalDistance < bestTarget.d then
-									bestTarget = { d = petalDistance, v = k }
-								end
+				local af=cfg.autofarm
+				if not (af.farmblooms or af.farmpetals or opts.petals) then return end
+				local best,nearest
+				-- Prefer final positions over parts that are still fanning out at the stem.
+				if not opts.ignorefield then
+					for pos,goal in pairs(state.petalGoals) do
+						if not liveGoal(goal) then
+							state.petalGoals[pos]=nil
+						elseif not tracked.cooling(goal) and not state.outsideLineup(opts,pos)
+							and (not opts.avoid or not isPathClear(pos,opts.avoid)) then
+							local d=distanceTo(pos,true)
+							if d<=petalReach then
+								state.petalGoals[pos]=nil
+							elseif not nearest or d<nearest then
+								best,nearest=goal,d
 							end
 						end
 					end
-
-					if bestTarget then
-						return "Petal", bestTarget.v
+					if best then return "Petal",best end
+				end
+				for item in pairs(tracked.particles("petals")) do
+					if tracked.cooling(item) or touchedMarks[item] then continue end
+					-- Parts can spawn together at the stem and only separate later.
+					local d=distanceTo(item.Position,true)
+					if d>petalReach and (not best or d<nearest) and petalAllowed(opts,item) then
+						best,nearest=item,d
 					end
 				end
+				if best then return "Petal",best end
+			end
+
+			function state.collectPetal(item,opts,interrupt)
+				local started=os.clock()
+				local target=item.Position
+				local nextUpdate=started+0.1
+				local anchor,checked=getRootPart().Position,started
+				getHumanoid():MoveTo(target)
+				while RunService.Heartbeat:Wait() do
+					state.checkFarmPass()
+					if interrupt and ((interrupt~="prep" and state.rbc.TakeShower()) or state.rbc.Escape()) then return true end
+					if item.Name==true then
+						if item.expires then
+							if not liveGoal(item) then break end
+						elseif not tracked.petals[item] then break end
+					elseif not item.Parent or item.Parent~=workspace:FindFirstChild("Particles") then break end
+					local pos=item.Position
+					if distanceTo(pos,true)<=petalReach then
+						if item.Name==true and item.expires then state.petalGoals[pos]=nil end
+						break
+					end
+					local now=os.clock()
+					if now-started>=3 then
+						if state.farmTrace then state.farmCount("Collection timeout") end
+						tracked.deferTarget(item)
+						break
+					end
+					-- Release a blocked route early even if the petal itself keeps moving.
+					if now-checked>=0.5 then
+						local here=getRootPart().Position
+						if (here.X-anchor.X)^2+(here.Z-anchor.Z)^2<0.1^2 then
+							tracked.deferTarget(item)
+							break
+						end
+						anchor,checked=here,now
+					end
+					if now>=nextUpdate and pos~=target then
+						if not petalAllowed(opts,item) then break end
+						target,nextUpdate=pos,now+0.1
+						getHumanoid():MoveTo(target)
+					end
+				end
+				return true
 			end
 			local function puppy(opts)
 				local autofarm = cfg.autofarm
@@ -54400,7 +54476,7 @@ do
 			end
 
 			if targetKind == "Petal" then
-				return collectObject(targetObject, "petals", 6, nil, nil, nil, nil, nil, interrupt)
+				return state.collectPetal(targetObject,options,interrupt)
 			end
 
 			if targetKind == "Cloud" then
