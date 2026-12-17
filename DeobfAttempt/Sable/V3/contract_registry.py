@@ -19,17 +19,33 @@ PIN = {
 TIERS = {'reviewed_static', 'opaque_negative_control'}
 
 
+def load_registry(raw: str) -> dict:
+    def strict_object(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError('duplicate registry JSON key')
+        return obj
+
+    def reject_constant(value):
+        raise ValueError(f'nonfinite registry JSON constant: {value}')
+
+    return json.loads(raw, object_pairs_hook=strict_object, parse_constant=reject_constant)
+
+
 def validate_registry(manifest: dict, raw: bytes) -> dict[str, int]:
-    if (type(manifest.get('schema_version')) is not int
+    if (not isinstance(manifest, dict) or type(manifest.get('schema_version')) is not int
             or manifest['schema_version'] != 1 or manifest.get('source') != PIN):
         raise ValueError('unsupported schema or source pin')
     if hashlib.sha256(raw).hexdigest() != PIN['sha256']:
         raise ValueError('source digest mismatch')
+    rows = manifest.get('entries')
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError('registry entries must be objects in a list')
     factories = {r['id']: (r['first_line'], r['last_line'])
                  for r in build_catalog(raw.decode('utf-8-sig')) if r['alias'] is None}
     counts = Counter()
     seen = set()
-    for entry in manifest['entries']:
+    for entry in rows:
         i, span = entry['id'], entry['range']
         if type(i) is not int or i not in factories:
             raise ValueError(f'not a Factory definition: {i!r}')
@@ -59,14 +75,15 @@ def main():
                         default=Path(__file__).with_name('contract_registry.json'))
     parser.add_argument('--source', type=Path, default=BASE / 'Sable_combined_v2.luau')
     args = parser.parse_args()
-    manifest = json.loads(args.registry.read_text(encoding='utf-8'))
+    manifest = load_registry(args.registry.read_text(encoding='utf-8'))
+    counts = validate_registry(manifest, args.source.read_bytes())
     for entry in manifest['entries']:
         report = entry['first_report']
         if not isinstance(report, str) or Path(report).name != report or not report.endswith('.md'):
             parser.error('expected a local Markdown report name')
         if not args.registry.with_name(report).is_file():
             parser.error(f'missing report {report}')
-    print(json.dumps(validate_registry(manifest, args.source.read_bytes()), indent=2))
+    print(json.dumps(counts, indent=2))
 
 
 if __name__ == '__main__':

@@ -63,6 +63,17 @@
       "first_report": "AUTONOMOUS_1.md"
     },
     {
+      "id": 33,
+      "range": [
+        449,
+        453
+      ],
+      "evidence": "reviewed_static",
+      "upstream_runtime": "not_tested",
+      "independent_fixture": "not_attributed",
+      "first_report": "AUTONOMOUS_3.md"
+    },
+    {
       "id": 48,
       "range": [
         456,
@@ -162,6 +173,17 @@
       "first_report": "ITERATION_3.md"
     },
     {
+      "id": 2932,
+      "range": [
+        1995,
+        2004
+      ],
+      "evidence": "reviewed_static",
+      "upstream_runtime": "not_tested",
+      "independent_fixture": "not_attributed",
+      "first_report": "AUTONOMOUS_3.md"
+    },
+    {
       "id": 3382,
       "range": [
         2233,
@@ -239,6 +261,17 @@
       "first_report": "PARALLEL_AUDIT.md"
     },
     {
+      "id": 6314,
+      "range": [
+        4175,
+        4179
+      ],
+      "evidence": "reviewed_static",
+      "upstream_runtime": "not_tested",
+      "independent_fixture": "not_attributed",
+      "first_report": "AUTONOMOUS_3.md"
+    },
+    {
       "id": 6327,
       "range": [
         4182,
@@ -259,6 +292,17 @@
       "upstream_runtime": "not_tested",
       "independent_fixture": "not_attributed",
       "first_report": "ITERATION_3.md"
+    },
+    {
+      "id": 6840,
+      "range": [
+        4636,
+        4660
+      ],
+      "evidence": "reviewed_static",
+      "upstream_runtime": "not_tested",
+      "independent_fixture": "not_attributed",
+      "first_report": "AUTONOMOUS_3.md"
     },
     {
       "id": 7453,
@@ -468,6 +512,28 @@
       "upstream_runtime": "not_tested",
       "independent_fixture": "not_attributed",
       "first_report": "AUTONOMOUS_2.md"
+    },
+    {
+      "id": 12940,
+      "range": [
+        8309,
+        8319
+      ],
+      "evidence": "reviewed_static",
+      "upstream_runtime": "not_tested",
+      "independent_fixture": "not_attributed",
+      "first_report": "AUTONOMOUS_3.md"
+    },
+    {
+      "id": 12948,
+      "range": [
+        8322,
+        8330
+      ],
+      "evidence": "reviewed_static",
+      "upstream_runtime": "not_tested",
+      "independent_fixture": "not_attributed",
+      "first_report": "AUTONOMOUS_3.md"
     },
     {
       "id": 13033,

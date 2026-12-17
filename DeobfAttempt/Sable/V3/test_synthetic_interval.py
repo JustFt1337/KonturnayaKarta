@@ -67,3 +67,27 @@ class IntervalTests(unittest.TestCase):
                       {'a': Block(end=Branch('x', 'unknown', 0, 'a', 'a'))}):
             with self.subTest(graph=graph), self.assertRaises(ValueError):
                 solve(graph, 'a')
+
+    def test_stride_bound_does_not_restore_congruence(self):
+        graph = {
+            'entry': Block((('set', 'x', -2),), ('test',)),
+            'test': Block(end=Branch('x', 'lt', 7, 'step', 'exit')),
+            'step': Block((('add', 'x', 4),), ('test',)),
+            'exit': Block(),
+        }
+        no_overshoot = solve(graph, 'entry', thresholds=(-2, 4, 6, 7))
+        overshoot = solve(graph, 'entry', thresholds=(-2, 4, 6, 7, 10))
+        self.assertEqual(no_overshoot.incoming['exit']['x'], (7, None))
+        self.assertEqual(overshoot.incoming['exit']['x'], (7, 10))
+
+    def test_convex_join_cannot_track_difference_between_two_variables(self):
+        graph = {
+            'entry': Block(end=('left', 'right')),
+            'left': Block((('set', 'x', 0), ('set', 'y', 1)), ('join',)),
+            'right': Block((('set', 'x', 10), ('set', 'y', 11)), ('join',)),
+            'join': Block(end=Branch('x', 'lt', 5, 'test', 'exit')),
+            'test': Block(end=Branch('y', 'lt', 6, 'exit', 'spurious')),
+            'spurious': Block(), 'exit': Block(),
+        }
+        res = solve(graph, 'entry')
+        self.assertEqual(res.incoming['spurious'], {'x': (0, 4), 'y': (6, 11)})
