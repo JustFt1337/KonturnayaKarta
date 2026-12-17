@@ -102,3 +102,22 @@ class IntervalTests(unittest.TestCase):
             solve(graph, 'entry', widening=False, budget=6)
         result = solve(graph, 'entry', widening=False, budget=7)
         self.assertEqual((result.incoming['exit']['x'], result.evaluations), ((2, 2), 7))
+
+    def test_widening_precision_can_depend_on_successor_order(self):
+        graph = {
+            'entry': Block(end=('left', 'right')),
+            'left': Block((('set', 'x', 0),), ('head',)),
+            'right': Block((('set', 'x', 2),), ('head',)),
+            'head': Block(end=Branch('x', 'lt', 0, 'negative', 'gate')),
+            'gate': Block(end=Branch('x', 'lt', 3, 'head', 'above')),
+            'negative': Block(), 'above': Block(),
+        }
+        for order, expected, extra in ((('left', 'right'), (0, None), 'above'),
+                                       (('right', 'left'), (None, 2), 'negative')):
+            graph['entry'] = Block(end=order)
+            widened = solve(graph, 'entry')
+            self.assertEqual(widened.incoming['head']['x'], expected)
+            self.assertIn(extra, widened.incoming)
+            thresholded = solve(graph, 'entry', thresholds=(0, 2))
+            self.assertEqual(thresholded.incoming['head']['x'], (0, 2))
+            self.assertTrue({'negative', 'above'}.isdisjoint(thresholded.incoming))

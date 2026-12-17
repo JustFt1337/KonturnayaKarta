@@ -4,7 +4,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Literal
 
-from generic_spatial import AxisAlignedBox
+if __package__:
+    from .generic_spatial import AxisAlignedBox
+else:
+    from generic_spatial import AxisAlignedBox
 
 IntersectionKind = Literal['empty', 'point', 'segment', 'area']
 CellBounds = tuple[int, int, int, int]

@@ -1,4 +1,7 @@
+from pathlib import Path
 from random import Random
+import subprocess
+import sys
 import unittest
 
 from generic_spatial import AxisAlignedBox
@@ -86,3 +89,11 @@ class IntegerIndexTests(unittest.TestCase):
                 self.assertEqual(candidates, tuple(sorted(set(candidates))))
                 self.assertTrue(set(expected) <= set(candidates))
                 self.assertEqual(index.query(query), expected)
+
+    def test_namespace_package_import_uses_same_box_type(self):
+        code = ('from V3.generic_spatial import AxisAlignedBox; '
+                'from V3.generic_spatial_index import IntegerBoxIndex; '
+                'box=AxisAlignedBox(0,0,1,1); '
+                'assert IntegerBoxIndex([box], cell_size=1).query(box)==(0,)')
+        subprocess.run([sys.executable, '-B', '-c', code],
+                       cwd=Path(__file__).resolve().parents[1], check=True)
