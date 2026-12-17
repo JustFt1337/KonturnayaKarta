@@ -73,6 +73,8 @@ def validate_registry(manifest: dict, raw: bytes) -> dict[str, int]:
 _ID_GROUP = re.compile(r'\d+(?:\s*/\s*\d+)*')
 _ID_ONLY = re.compile(r'\x60?Factory\[(\d+)\]\x60?')
 _SPANS = re.compile(r'\d+\s*[–-]\s*\d+(?:\s*/\s*\d+\s*[–-]\s*\d+)*')
+_FENCE = re.compile(r'^ {0,3}(\x60{3,}|~{3,})(.*)$')
+README_ID_ONLY = {0, 6327, 14679}
 _INLINE = re.compile(r'\*\*(\d+)\*\*,\s*(?:строки\s+)?(\d+)\s*[–-]\s*(\d+)\b')
 
 
@@ -85,8 +87,17 @@ def documented_rows(report: str) -> dict[int, tuple[int, int] | None]:
             raise ValueError(f'duplicate documented Factory {ident}')
         result[ident] = span
 
+    fence = None
     for line in report.splitlines():
-        if not line.startswith('|'):
+        mark = _FENCE.match(line)
+        if mark:
+            marker, tail = mark.groups()
+            if fence is None:
+                fence = marker
+            elif marker[0] == fence[0] and len(marker) >= len(fence) and not tail.strip():
+                fence = None
+            continue
+        if fence is not None or not line.startswith('|'):
             continue
         cells = [f.strip() for f in line.split('|')[1:]]
         if len(cells) < 2:
@@ -94,7 +105,9 @@ def documented_rows(report: str) -> dict[int, tuple[int, int] | None]:
         ids, spans = cells[:2]
         compact = _ID_ONLY.fullmatch(ids)
         if compact:
-            add(int(compact[1]), None)
+            span = (tuple(map(int, re.findall(r'\d+', spans)))
+                    if _SPANS.fullmatch(spans) and '/' not in spans else None)
+            add(int(compact[1]), span)
         elif _ID_GROUP.fullmatch(ids) and _SPANS.fullmatch(spans):
             numbers = list(map(int, re.findall(r'\d+', ids)))
             bounds = list(map(int, re.findall(r'\d+', spans)))
@@ -126,6 +139,8 @@ def verify_report_rows(manifest: dict, directory: Path) -> None:
             extra = sorted(observed.keys() - ids.keys())
             raise ValueError(f'{name}: report IDs disagree (missing {missing}, extra {extra})')
         for ident, span in observed.items():
+            if span is None and (name != 'README.md' or ident not in README_ID_ONLY):
+                raise ValueError(f'{name}: report range required for Factory {ident}')
             if span is not None and span != ids[ident]:
                 raise ValueError(f'{name}: report range disagrees for Factory {ident}')
 
