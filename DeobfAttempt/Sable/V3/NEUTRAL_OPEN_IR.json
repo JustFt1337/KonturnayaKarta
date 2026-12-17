@@ -1,0 +1,408 @@
+{
+  "schema_version": 1,
+  "scope": "neutral_open_structure_only",
+  "source": {
+    "sha256": "bd7e96675bb2d501d092e3cde254f58e7491ae2a39a5113951db4f218329c44e",
+    "bytes": 3504552,
+    "offset_convention": "absolute_zero_based_bytes",
+    "executed": false
+  },
+  "factories": [
+    {
+      "factory_id": 15784,
+      "key_offset": 3452085,
+      "nodes": [
+        {
+          "layer": "outer",
+          "offset": 3452093,
+          "arity": 4
+        },
+        {
+          "layer": "creator",
+          "offset": 3452117,
+          "arity": 4
+        },
+        {
+          "layer": "operation",
+          "offset": 3452206,
+          "arity": 0
+        }
+      ],
+      "edges": [
+        {
+          "from": "outer",
+          "to": "creator",
+          "type": "literal_return",
+          "site_offset": 3452110,
+          "evidence": "observed_static"
+        },
+        {
+          "from": "creator",
+          "to": "operation",
+          "type": "literal_return",
+          "site_offset": 3452199,
+          "evidence": "observed_static"
+        }
+      ],
+      "capture_vector": {
+        "layer": "creator",
+        "reads": [
+          {
+            "slot": 1,
+            "read_offset": 3452142,
+            "role": "registry_receiver",
+            "provider": null
+          },
+          {
+            "slot": 2,
+            "read_offset": 3452155,
+            "role": "clock",
+            "provider": null
+          },
+          {
+            "slot": 3,
+            "read_offset": 3452168,
+            "role": "cleanup",
+            "provider": null
+          },
+          {
+            "slot": 4,
+            "read_offset": 3452181,
+            "role": "notify",
+            "provider": null
+          },
+          {
+            "slot": 5,
+            "read_offset": 3452194,
+            "role": "rearm",
+            "provider": null
+          }
+        ],
+        "formal_positions": [
+          1
+        ],
+        "resolved_formal": 1
+      },
+      "receiver": {
+        "source": "creator_capture",
+        "index": 1,
+        "instance": null,
+        "field_accesses": [
+          {
+            "byte": 3452274,
+            "field": "_registries",
+            "access": "read"
+          }
+        ]
+      },
+      "operation": {
+        "label": "ttl_sweep",
+        "phase_order": [
+          "snapshot_clock",
+          "collect_expired",
+          "recheck_entry_and_current_expiry",
+          "remove_then_cleanup",
+          "decrement_then_notify",
+          "conditional_rearm"
+        ]
+      },
+      "prefix_end_exclusive": 3452216
+    },
+    {
+      "factory_id": 16103,
+      "key_offset": 17515,
+      "nodes": [
+        {
+          "layer": "outer",
+          "offset": 17523,
+          "arity": 4
+        },
+        {
+          "layer": "creator",
+          "offset": 17547,
+          "arity": 4
+        },
+        {
+          "layer": "operation",
+          "offset": 17636,
+          "arity": 2
+        }
+      ],
+      "edges": [
+        {
+          "from": "outer",
+          "to": "creator",
+          "type": "literal_return",
+          "site_offset": 17540,
+          "evidence": "observed_static"
+        },
+        {
+          "from": "creator",
+          "to": "operation",
+          "type": "literal_return",
+          "site_offset": 17629,
+          "evidence": "observed_static"
+        }
+      ],
+      "capture_vector": {
+        "layer": "creator",
+        "reads": [
+          {
+            "slot": 1,
+            "read_offset": 17572,
+            "role": "registry_receiver",
+            "provider": null
+          },
+          {
+            "slot": 2,
+            "read_offset": 17585,
+            "role": "clock",
+            "provider": null
+          },
+          {
+            "slot": 3,
+            "read_offset": 17598,
+            "role": "expiry_normalizer",
+            "provider": null
+          },
+          {
+            "slot": 4,
+            "read_offset": 17611,
+            "role": "notify",
+            "provider": null
+          },
+          {
+            "slot": 5,
+            "read_offset": 17624,
+            "role": "rearm",
+            "provider": null
+          }
+        ],
+        "formal_positions": [
+          1,
+          2,
+          3
+        ],
+        "resolved_formal": 3
+      },
+      "receiver": {
+        "source": "creator_capture",
+        "index": 1,
+        "instance": null,
+        "field_accesses": [
+          {
+            "byte": 17746,
+            "field": "_registries",
+            "access": "read"
+          }
+        ]
+      },
+      "operation": {
+        "label": "ttl_upsert",
+        "phase_order": [
+          "bound_expiry",
+          "select_section",
+          "store_same_record",
+          "increment_only_if_absent",
+          "notify_then_rearm"
+        ]
+      },
+      "prefix_end_exclusive": 17649
+    },
+    {
+      "factory_id": 16147,
+      "key_offset": 15500,
+      "nodes": [
+        {
+          "layer": "outer",
+          "offset": 15508,
+          "arity": 3
+        },
+        {
+          "layer": "creator",
+          "offset": 15530,
+          "arity": 0
+        },
+        {
+          "layer": "operation",
+          "offset": 15547,
+          "arity": 2
+        }
+      ],
+      "edges": [
+        {
+          "from": "outer",
+          "to": "creator",
+          "type": "literal_return",
+          "site_offset": 15523,
+          "evidence": "observed_static"
+        },
+        {
+          "from": "creator",
+          "to": "operation",
+          "type": "literal_return",
+          "site_offset": 15540,
+          "evidence": "observed_static"
+        }
+      ],
+      "capture_vector": null,
+      "receiver": {
+        "source": "operation_formal",
+        "index": 1,
+        "instance": null,
+        "field_accesses": [
+          {
+            "byte": 15598,
+            "field": "_contexts",
+            "access": "read"
+          },
+          {
+            "byte": 15613,
+            "field": "_contexts",
+            "access": "write"
+          }
+        ]
+      },
+      "operation": {
+        "label": "write_coroutine_context",
+        "phase_order": [
+          "read_previous_context",
+          "write_input_context",
+          "return_previous_context"
+        ]
+      },
+      "prefix_end_exclusive": 15560
+    },
+    {
+      "factory_id": 16260,
+      "key_offset": 3502963,
+      "nodes": [
+        {
+          "layer": "outer",
+          "offset": 3502971,
+          "arity": 5
+        },
+        {
+          "layer": "creator",
+          "offset": 3502997,
+          "arity": 4
+        },
+        {
+          "layer": "operation",
+          "offset": 3503073,
+          "arity": 6
+        }
+      ],
+      "edges": [
+        {
+          "from": "outer",
+          "to": "creator",
+          "type": "literal_return",
+          "site_offset": 3502990,
+          "evidence": "observed_static"
+        },
+        {
+          "from": "creator",
+          "to": "operation",
+          "type": "literal_return",
+          "site_offset": 3503066,
+          "evidence": "observed_static"
+        }
+      ],
+      "capture_vector": {
+        "layer": "creator",
+        "reads": [
+          {
+            "slot": 1,
+            "read_offset": 3503022,
+            "role": "kind_allowlist",
+            "provider": null
+          },
+          {
+            "slot": 2,
+            "read_offset": 3503035,
+            "role": "reason_allowlist",
+            "provider": null
+          },
+          {
+            "slot": 3,
+            "read_offset": 3503048,
+            "role": "extra_field_list",
+            "provider": null
+          },
+          {
+            "slot": 4,
+            "read_offset": 3503061,
+            "role": "extra_value_allowlist",
+            "provider": null
+          }
+        ],
+        "formal_positions": [
+          1
+        ],
+        "resolved_formal": 1
+      },
+      "receiver": {
+        "source": "operation_formal",
+        "index": 1,
+        "instance": null,
+        "field_accesses": [
+          {
+            "byte": 3503140,
+            "field": "_contexts",
+            "access": "read"
+          },
+          {
+            "byte": 3503777,
+            "field": "_records",
+            "access": "read"
+          },
+          {
+            "byte": 3503823,
+            "field": "_records",
+            "access": "write"
+          }
+        ]
+      },
+      "operation": {
+        "label": "emit_local_diagnostic",
+        "phase_order": [
+          "advance_sequence",
+          "read_context_and_clock",
+          "normalize",
+          "publish_ring_slot",
+          "attempt_observer_after_publish"
+        ]
+      },
+      "prefix_end_exclusive": 3503094
+    }
+  ],
+  "shared_instance_links": [],
+  "cross_factory_call_edges": [],
+  "unresolved": [
+    {
+      "subject": "ttl_shared_registry",
+      "status": "unknown",
+      "provider": null,
+      "needs": "caller and capture slot 1 values for both factories"
+    },
+    {
+      "subject": "context_writer_and_ring_shared_table",
+      "status": "unknown",
+      "provider": null,
+      "needs": "same receiver or table identity, same coroutine and call order"
+    },
+    {
+      "subject": "error_reporter_to_ring",
+      "status": "unknown",
+      "provider": null,
+      "needs": "explicit adapter and receiver binding"
+    },
+    {
+      "subject": "constructors_and_capture_providers",
+      "status": "unknown",
+      "provider": null,
+      "needs": "readable initialization or versioned static bindings"
+    }
+  ]
+}
