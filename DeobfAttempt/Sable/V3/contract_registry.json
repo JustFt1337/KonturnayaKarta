@@ -547,6 +547,28 @@
       "first_report": "AUTONOMOUS_13.md"
     },
     {
+      "id": 8440,
+      "range": [
+        5940,
+        5965
+      ],
+      "evidence": "reviewed_static",
+      "upstream_runtime": "not_tested",
+      "independent_fixture": "not_attributed",
+      "first_report": "AUTONOMOUS_16.md"
+    },
+    {
+      "id": 10027,
+      "range": [
+        6576,
+        6585
+      ],
+      "evidence": "reviewed_static",
+      "upstream_runtime": "not_tested",
+      "independent_fixture": "not_attributed",
+      "first_report": "AUTONOMOUS_16.md"
+    },
+    {
       "id": 10355,
       "range": [
         6735,
@@ -558,6 +580,17 @@
       "first_report": "ITERATION_3.md"
     },
     {
+      "id": 10374,
+      "range": [
+        6757,
+        6779
+      ],
+      "evidence": "reviewed_static",
+      "upstream_runtime": "not_tested",
+      "independent_fixture": "not_attributed",
+      "first_report": "AUTONOMOUS_16.md"
+    },
+    {
       "id": 10487,
       "range": [
         6835,
@@ -567,6 +600,17 @@
       "upstream_runtime": "not_tested",
       "independent_fixture": "not_attributed",
       "first_report": "ITERATION_3.md"
+    },
+    {
+      "id": 10522,
+      "range": [
+        6849,
+        6865
+      ],
+      "evidence": "reviewed_static",
+      "upstream_runtime": "not_tested",
+      "independent_fixture": "not_attributed",
+      "first_report": "AUTONOMOUS_16.md"
     },
     {
       "id": 10622,
@@ -589,6 +633,17 @@
       "upstream_runtime": "not_tested",
       "independent_fixture": "not_attributed",
       "first_report": "PARALLEL_AUDIT.md"
+    },
+    {
+      "id": 10743,
+      "range": [
+        6970,
+        6984
+      ],
+      "evidence": "reviewed_static",
+      "upstream_runtime": "not_tested",
+      "independent_fixture": "not_attributed",
+      "first_report": "AUTONOMOUS_16.md"
     },
     {
       "id": 11045,
@@ -688,6 +743,17 @@
       "upstream_runtime": "not_tested",
       "independent_fixture": "not_attributed",
       "first_report": "ITERATION_3.md"
+    },
+    {
+      "id": 12203,
+      "range": [
+        7999,
+        8016
+      ],
+      "evidence": "reviewed_static",
+      "upstream_runtime": "not_tested",
+      "independent_fixture": "not_attributed",
+      "first_report": "AUTONOMOUS_16.md"
     },
     {
       "id": 12223,
