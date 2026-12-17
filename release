@@ -57958,12 +57958,14 @@ do
 			local folder=workspace:FindFirstChild("Balloons")
 			folder=folder and folder:FindFirstChild("HiveBalloons")
 			if not folder then return nil end
-			local found
+			local found,absent=nil,true
 			for _,child in ipairs(folder:GetChildren()) do
 				local root=child:FindFirstChild("BalloonRoot")
 				local owner=child:FindFirstChild("PlayerName")
+				if (not owner and not root) or (owner and (not owner.Value or owner.Value=="")) then absent=false end
 				if owner and owner.Value==localPlayer.Name or not owner and root
 					and math.abs(root.Position.X-localPlayer.SpawnPos.Value.Position.X)<0.1 then
+					absent=false
 					local label=child
 					for _,key in ipairs({"BalloonBody","GuiAttach","Gui","Bar","TextLabel"}) do
 						label=label and label:FindFirstChild(key)
@@ -57973,21 +57975,22 @@ do
 					if n==0 then found=0 end
 				end
 			end
-			return found
+			return found,absent
 		end
 
 		local function getHiveBalloon()
 			local ok,data=pcall(gameApi.Cache,gameApi,"HiveBalloon")
+			local cacheEmpty=ok and data==nil
 			local cached
 			if ok then
 				if type(data)=="table" then data=data.Pollen or data.Amount end
 				cached=data==false and 0 or volume(data)
 			end
-			local shown=modelVolume()
+			local shown,absent=modelVolume()
 			-- A disagreement about emptiness can be a delayed replication update.
 			if cached and shown and (cached==0)~=(shown==0) then return nil,nil end
 			local n=cached or shown
-			return n and n>0 and n or nil,n
+			return n and n>0 and n or nil,n,cacheEmpty and absent
 		end
 
 		local function liveBar(bar)
@@ -58414,8 +58417,9 @@ do
 			run.comb=localPlayer.Honeycomb.Value
 			if not run.comb then error("missing hive",0) end
 			if run.balloon then
-				local _,amount=getHiveBalloon()
-				run.amount=amount
+				local _,amount,absent=getHiveBalloon()
+				-- A drained balloon can disappear without ever reporting numeric zero.
+				run.amount=absent and 0 or amount
 				run.remaining=blessing()
 			end
 			local active=readHive(run)
