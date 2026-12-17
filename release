@@ -72814,7 +72814,7 @@ Are you sure you want to enable it?]])
 							end
 							for obj in pairs(mask) do
 								if hidden[obj]==nil then hidden[obj]=obj.Visible end
-								obj.Visible=false
+								if obj.Visible then obj.Visible=false end
 							end
 							for tile,old in pairs(moved) do
 								if not targets[tile] then
@@ -72831,7 +72831,7 @@ Are you sure you want to enable it?]])
 							detach()
 							apply({},{})
 						end
-						local function display(grids,active,hide)
+						local function display(grids,active,hide,visualOnly)
 							local first,mask,targets = nil,{},{}
 							for _,row in ipairs(grids) do
 								local size=row.grid.AbsoluteSize
@@ -72880,29 +72880,102 @@ Are you sure you want to enable it?]])
 									refreshTip()
 								end
 								if tip and not tip.label.Parent then clearTip() end
-								if host.hover and not tip then findTip(host) end
+								if not visualOnly and host.hover and not tip then findTip(host) end
 							end
 						end
-						local function observe()
+						-- The game can rewrite every Position between two purchase/status polls.
+						-- Batch the whole burst into one visual pass, without querying BuffInfo on render.
+						local watches,frame,closed = {},nil,false
+						local redraw
+						local function invalidate()
+							if closed or frame then return end
+							frame=RunService.PreRender:Once(function()
+								frame=nil
+								if not closed then redraw() end
+							end)
+						end
+						local function watch(seen,obj,kind)
+							if not RunService.PreRender then return end
+							seen[obj]=true
+							if watches[obj] then return end
+							local links={}
+							watches[obj]=links
+							local function bind(signal,callback)
+								table.insert(links,signal:Connect(callback or invalidate))
+							end
+							if kind=="icon" then
+								bind(obj:GetPropertyChangedSignal("Image"))
+							elseif kind=="tile" then
+								bind(obj:GetPropertyChangedSignal("Position"),function()
+									local slot=moved[obj]
+									if not slot or obj.Position~=slot.target then invalidate() end
+								end)
+								bind(obj:GetPropertyChangedSignal("Visible"),function()
+									if hidden[obj]==nil or obj.Visible then invalidate() end
+								end)
+								bind(obj:GetPropertyChangedSignal("LayoutOrder"))
+							elseif kind=="grid" then
+								local function changed(child)
+									if child.Name=="IconTile" or child.Name=="Icon" or child:IsA("UIGridStyleLayout") then invalidate() end
+								end
+								bind(obj.DescendantAdded,changed)
+								bind(obj.DescendantRemoving,changed)
+								bind(obj:GetPropertyChangedSignal("AbsoluteSize"))
+							else
+								local function changed(child)
+									if child.Name=="TileGrid" then invalidate() end
+								end
+								bind(obj.ChildAdded,changed)
+								bind(obj.ChildRemoved,changed)
+							end
+						end
+						local function prune(seen)
+							for obj,links in pairs(watches) do
+								if not seen[obj] then
+									for _,link in ipairs(links) do link:Disconnect() end
+									watches[obj]=nil
+								end
+							end
+						end
+						local function scanTiles()
+							local seen={}
 							local gui = localPlayer:FindFirstChild("PlayerGui")
 							local screen = gui and gui:FindFirstChild("ScreenGui")
 							local active,grids = {},{}
 							local ready = false
 							if screen then
+								watch(seen,screen,"screen")
 								for _,grid in ipairs(screen:GetChildren()) do
 									if grid.Name ~= "TileGrid" then continue end
 									ready = true
+									watch(seen,grid,"grid")
 									local row={grid=grid}
 									for _,tile in ipairs(grid:GetChildren()) do
 										if tile.Name ~= "IconTile" then continue end
 										local icon = tile:FindFirstChild("Icon",true)
+										if icon then watch(seen,icon,"icon") end
 										local item = icon and byIcon[string.match(icon.Image,"%d+")]
 										if item then active[item.name]=true row.retro=true end
 										table.insert(row,{tile=tile,icon=icon,item=item,gui=gui,index=#row+1})
 									end
-									if row.retro then table.insert(grids,row) end
+									if row.retro then
+										for _,entry in ipairs(row) do watch(seen,entry.tile,"tile") end
+										table.insert(grids,row)
+									end
 								end
 							end
+							prune(seen)
+							return ready,active,grids
+						end
+						local hints={}
+						redraw = function()
+							local _,active,grids=scanTiles()
+							for name in pairs(hints) do active[name]=true end
+							display(grids,active,cfg.detected.hideRetro,true)
+						end
+						local function observe()
+							local ready,active,grids=scanTiles()
+							local fallback={}
 							for _,item in ipairs(items) do
 								if ready and cfg.detected.autoRetro and not active[item.name] and gameApi.BuffInfo then
 									local ok,start = pcall(secureCall,gameApi.BuffInfo,item.name)
@@ -72911,8 +72984,11 @@ Are you sure you want to enable it?]])
 										ok,start = pcall(secureCall,gameApi.BuffInfo,item.alias)
 										if ok and start then active[item.name] = true end
 									end
+									if active[item.name] then fallback[item.name]=true end
 								end
 							end
+							if closed then return false end
+							hints=fallback
 							model.active = active
 							display(grids,active,cfg.detected.hideRetro)
 							if model.status then model.status(active) end
@@ -72943,6 +73019,9 @@ Are you sure you want to enable it?]])
 						end
 						state.releaseRetro = release
 						state.closeRetro = function()
+							closed=true
+							if frame then frame:Disconnect() frame=nil end
+							prune({})
 							threads:Cancel("Retro Swarm")
 							release()
 							restore()
