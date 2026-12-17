@@ -21,7 +21,7 @@ AstStatBlock AstStatAssign AstStatBreak AstStatCompoundAssign AstStatExpr
 AstStatFor AstStatForIn AstStatIf AstStatLocal AstStatLocalFunction AstStatReturn
 AstStatWhile AstExprBinary AstExprCall AstExprConstantBool AstExprConstantNil
 AstExprConstantNumber AstExprConstantString AstExprFunction AstExprGlobal
-AstExprGroup AstExprUnary AstExprIndexExpr AstExprIndexName AstExprLocal AstLocal
+AstExprGroup AstExprTable AstExprUnary AstExprIndexExpr AstExprIndexName AstExprLocal AstLocal
 AstTypeList AstTypeReference AstTypeTypeof
 '''.split())
 CALL_FORM = {'AstExprLocal': 'local_callee', 'AstExprGlobal': 'global_callee',
@@ -62,6 +62,8 @@ def binding_inventory(raw: bytes, *, producer_status: int) -> dict:
         tag = kind(node)
         if not isinstance(tag, str) or tag not in SUPPORTED:
             raise ValueError(f'unsupported AST node: {tag!r}')
+        if tag == 'AstExprTable' and node.get('items') != []:
+            raise ValueError('only empty table constructors are supported')
         in_type = in_type or tag.startswith('AstType')
         if tag == 'AstStatBlock':
             body = node.get('body')

@@ -60,3 +60,10 @@ class BindingInventoryTests(unittest.TestCase):
                                      ast('AstStatReturn', 2, list=[length])), producer_status=0)
         self.assertEqual([(r['name'], r['relation']) for r in out['local_uses']],
                          [('list', 'same_function')])
+
+    def test_only_empty_table_constructor_is_supported(self):
+        empty = ast('AstStatReturn', 1, list=[ast('AstExprTable', 2, items=[])])
+        self.assertEqual(binding_inventory(pack(empty), producer_status=0)['local_uses'], [])
+        nonempty = ast('AstStatReturn', 1, list=[ast('AstExprTable', 2, items=[{}])])
+        with self.assertRaisesRegex(ValueError, 'only empty table'):
+            binding_inventory(pack(nonempty), producer_status=0)
