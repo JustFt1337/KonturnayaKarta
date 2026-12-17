@@ -42,7 +42,8 @@ def verify_pins(base=BASE):
 
 
 def python_json(args, *, standard_input=None):
-    command = [sys.executable, '-B', '-X', 'utf8', *args]
+    # Inherited PYTHONIOENCODING can override UTF-8 even with -X utf8.
+    command = [sys.executable, '-E', '-B', '-X', 'utf8', *args]
     proc = subprocess.run(command, cwd=BASE, input=standard_input, capture_output=True,
                           timeout=30, check=False)
     require(proc.returncode == 0, f'Python command failed ({proc.returncode}): {" ".join(args)}; '

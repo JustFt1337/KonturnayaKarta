@@ -1,9 +1,10 @@
 import io
+import os
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from smoke import verify_coverage, verify_pins
+from smoke import python_json, verify_coverage, verify_pins
 
 
 class SmokeTests(unittest.TestCase):
@@ -34,3 +35,8 @@ class SmokeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'SHA-256 mismatch'):
                 verify_pins(Path('/checkout'))
         reader.assert_called_once_with('rb')
+
+    def test_child_json_does_not_inherit_stdio_encoding(self):
+        code = 'import json; print(json.dumps({"value":"тест"}, ensure_ascii=False))'
+        with patch.dict(os.environ, {'PYTHONIOENCODING': 'ascii', 'PYTHONUTF8': '0'}):
+            self.assertEqual(python_json(['-c', code]), {'value': 'тест'})
