@@ -5234,6 +5234,29 @@ function KartaUI.Account(host, onReady, owner)
     local untilTime = deadlineFor(account)
     local generation = 0
     local closed = false
+    -- The diagnostic build uses only the signed-in owner's current profile.
+    function api.farmDirectory()
+        if closed or not available or not account or account.role~="owner"
+            or os.clock()>=untilTime or not account.profile_id:match("^[%w_-]+$") then return end
+        return "KK/farm-reports/"..tostring(account.kkid).."_"..account.profile_id
+    end
+    function api.farmPost(dir,op,body)
+        if not dir or dir~=api.farmDirectory() or (op~="incidents" and op~="diagnostic-permissions") then
+            return nil,"disconnected"
+        end
+        local revision=generation
+        local session=device
+        local reply
+        local worker=task.spawn(function()
+            reply=table.pack(pcall(session.telemetry,op,body))
+        end)
+        local deadline=os.clock()+25
+        while not reply and revision==generation and not closed and os.clock()<deadline do task.wait(0.1) end
+        if not reply then pcall(task.cancel,worker) end
+        if revision~=generation or dir~=api.farmDirectory() then return nil,"disconnected" end
+        if not reply or not reply[1] then return nil,"network" end
+        return reply[2],reply[3]
+    end
     api.connection = table.freeze({
         request=function(module, operation)
             if closed or not available or os.clock()>=untilTime then return nil,"disconnected" end
@@ -15558,6 +15581,9 @@ end
 	end
 
 	connections:Add("disconnect", getService("GuiService").ErrorMessageChanged:Connect(function(kickMessage)
+		if state.farmReports and state.farmReports.session and type(kickMessage)=="string" and kickMessage:find("%S") then
+			pcall(state.farmReports.stop,"disconnect",kickMessage)
+		end
 		if not state.disconnect and cfg.webhook.dashboard and cfg.webhook.key ~= "" then
 			local entries = {{log_level = "error", content = "Kick message: " .. kickMessage}}
 			threadCount += 1
@@ -54904,6 +54930,8 @@ do
 				r.reason = reason
 				r.complete = not r.partialStart and reason=="ended" and r.gaps==0 and r.seconds>0
 				table.insert(s.data.stars,r)
+				local rec=state.farmReports and state.farmReports.session
+				if rec then table.insert(rec.stars,r) end
 				if #s.data.stars > limit then table.remove(s.data.stars,1) end
 				s.open,s.previous,s.missing = nil,nil,nil
 			end
@@ -55167,6 +55195,332 @@ do
 			end
 		end
 		-- END SCORCH ANALYTICS
+		-- BEGIN FARM REPORTS
+		do
+			local R={status="idle"}
+			state.farmReports=R
+			local A=state.scorchAnalytics
+			local function bit(v) return v and 1 or 0 end
+			local function round(v) return math.round((tonumber(v) or -1)*100)/100 end
+			local function id() return (HttpService:GenerateGUID(false):lower():gsub("-","")) end
+			local function ring(rows,value,limit)
+				if #rows>=limit then table.remove(rows,1) end
+				table.insert(rows,value)
+			end
+			local function elapsed(s) return round(os.clock()-s.start) end
+			local function newSlice(s)
+				s.rows,s.events,s.stars,s.outcomes={},{},{},{}
+				s.since=os.clock()
+				s.precise,s.other,s.changes,s.peak,s.gap,s.frames,s.frame=0,0,0,0,0,0,0
+			end
+			function R.action(kind,measurement)
+				local s=R.session
+				if not s or type(kind)~="string" then return end
+				if not kind:find("Precise",1,true) then s.other+=1 return end
+				local action=kind:find("Purple") and 2 or kind:find("Convert") and 3 or kind:find("All") and 4 or 1
+				s.precise+=1
+				s.lastPrecise=os.clock()
+				if measurement then
+					measurement.farmEvent={elapsed(s),action,-1,0}
+					ring(s.outcomes,measurement.farmEvent,100)
+				end
+				ring(s.events,{elapsed(s),action,s.speed or -1,s.ping or -1},160)
+			end
+			function R.frame(dt)
+				local s=R.session
+				if s then
+					s.frames+=1
+					s.frame=math.max(dt,s.frame)
+				end
+			end
+			function R.sample(s)
+				local t=os.clock()
+				local character=localPlayer.Character
+				local hum=character and character:FindFirstChildOfClass("Humanoid")
+				local root=character and character:FindFirstChild("HumanoidRootPart")
+				local vel=root and root.AssemblyLinearVelocity
+				local speed=round(hum and hum.WalkSpeed)
+				local horizontal=vel and round(math.sqrt(vel.X^2+vel.Z^2)) or -1
+				if s.speed and speed~=s.speed then s.changes+=1 end
+				s.speed=speed
+				s.peak=math.max(s.peak,horizontal)
+				s.gap=math.max(s.gap,t-s.previous)
+				s.previous=t
+				if t-s.lastRow<1 then return end
+				local ok,ping=pcall(function() return localPlayer:GetNetworkPing() end)
+				s.ping=ok and round(ping*1000) or -1
+				local af,v=cfg.autofarm,cfg.vars
+				local snap=state.precisionSnapshot()
+				local live=A.saved and A.saved.live
+				ring(s.rows,{elapsed(s),bit(af.enabled),bit(af.farmprecise),bit(af.farmprecisemark),
+					bit(af.trackprecise),bit(v.walkspeedenabled),bit(v.walkdynamic),round(v.walkspeed),
+					round(v.walkspeed2),speed,horizontal,s.ping,round(s.gap*1000),snap and snap.stacks or -1,
+					live and live.score or -1,s.precise,s.other,s.changes,bit(hum and hum.MoveDirection.Magnitude>0),
+					bit(state.stop),bit(state.serverHopTransfer or state.rbcTransfer),hum and hum:GetState().Value or -1,
+					s.peak,s.lastPrecise and round((t-s.lastPrecise)*1000) or -1,round(s.frames/(t-s.lastRow)),
+					round(s.frame*1000)},300)
+				ring(s.tail,s.rows[#s.rows],60)
+				local stats=localPlayer.CoreStats
+				local extra={elapsed(s),snap and round(snap.remaining) or -1,round(af.precisemin),
+					bit(cfg.convert.standInPrecise),round(cfg.convert.standInPreciseAt),
+					stats.Capacity.Value>0 and round(100*stats.Pollen.Value/stats.Capacity.Value) or -1,
+					bit(state.precise),bit(state.convertRun),bit(state.rbcTransfer),bit(state.serverHopActive),
+					bit(af.autoxflame),bit(af.autoscorchingstar)}
+				ring(s.context,extra,90)
+				s.lastRow=t
+				s.precise,s.other,s.changes,s.peak,s.gap,s.frames,s.frame=0,0,0,0,0,0,0
+			end
+			local function encode(v)
+				-- Some hosts encode empty Luau arrays as {}.
+				local raw=HttpService:JSONEncode(v)
+				for _,key in ipairs({"stars","rows","events"}) do
+					raw=raw:gsub('"'..key..'"%s*:%s*{}','"'..key..'":[]')
+				end
+				return raw
+			end
+			local function packet(s,kind)
+				local d=A.saved or {}
+				local stars=table.clone(s.stars)
+				local current=A.session and A.session.open
+				if current then table.insert(stars,current) end
+				-- Bound display strings for the diagnostic wire format without mutating local history.
+				local function wire(value)
+					if type(value)=="string" then
+						return value:gsub("×","x"):gsub("[^%w%_ %.%,'%/%%%:%?%!%+%-]","?"):sub(1,64)
+					end
+					if type(value)~="table" then return value end
+					local result={}
+					for key,item in pairs(value) do result[key]=wire(item) end
+					return result
+				end
+				stars=wire(stars)
+				return encode({kind=kind,run=s.run,at=os.time(),rows=s.rows,events=s.events,stars=stars,
+					meta={from=round(s.since-s.start),to=elapsed(s),startClock=s.start,errors=d.errors or 0,
+					samples=d.samples or 0,maxSampleMs=d.maxSampleMs,totalSampleMs=d.totalSampleMs,
+					context=s.context,outcomes=s.outcomes,priorRows=kind=="disconnect" and s.tail or nil,
+					readErrors=s.errors,disconnectCode=s.code,category=s.category,errorType=s.errorType,
+					autoRejoin=cfg.misc and bit(cfg.misc.autorejoin2),lastPreciseAge=s.lastPrecise and round(os.clock()-s.lastPrecise),
+					memoryMb=s.memory,sessionHoneyDelta=localPlayer.CoreStats.Honey.Value-s.honey,
+					preciseSinceRow=s.precise,otherSinceRow=s.other,walkSpeed=s.speed,ping=s.ping,
+					activeStar=current and current.id,field=d.live and wire(d.live.field)}})
+			end
+			local function write(path,raw)
+				writefile(path,raw)
+				assert(readfile(path)==raw,"diagnostic file did not verify")
+			end
+			local function save(s,kind)
+				local raw=packet(s,kind)
+				local key=s.key
+				if kind=="disconnect" then R.urgent=key end
+				local ok=pcall(write,s.dir.."/"..key..".json",raw)
+				if not ok then
+					R.storage="write failed"
+					if #R.volatile>=16 then return false end
+					R.volatile[key]=raw
+					table.insert(R.volatile,key)
+				else
+					R.storage="saved"
+				end
+				s.key=id()
+				newSlice(s)
+				return true
+			end
+			local function checkpoint(s)
+				pcall(function() s.memory=round(getService("Stats"):GetTotalMemoryUsageMb()) end)
+				s.slot=1-s.slot
+				write(s.dir.."/"..s.key.."."..s.slot..".tmp",packet(s,"recovered"))
+			end
+			local function remove(path)
+				pcall(function() if isfile(path) then delfile(path) end end)
+			end
+			local function snapshots(dir,key)
+				return dir.."/"..key..".0.tmp",dir.."/"..key..".1.tmp"
+			end
+			local function clean(dir,key)
+				local a,b=snapshots(dir,key)
+				remove(a) remove(b)
+			end
+			local function flush(s,kind)
+				local key=s.key
+				if save(s,kind) and R.storage=="saved" then clean(s.dir,key) end
+			end
+			local function files(dir)
+				local out={}
+				local ok,list=pcall(listfiles,dir)
+				if ok then
+					for _,path in ipairs(list) do
+						local name=path:gsub("\\","/"):match("([^/]+)$")
+						if name then out[name]=true end
+					end
+				end
+				return out
+			end
+			local function recover(dir)
+				local pending={}
+				for name in pairs(files(dir)) do
+					local key=name:match("^([a-f0-9]+)%.[01]%.tmp$")
+					if key and #key==32 then
+						local ok,body=pcall(function() return HttpService:JSONDecode(readfile(dir.."/"..name)) end)
+						if ok and type(body)=="table" and body.kind=="recovered" and type(body.at)=="number"
+							and (not pending[key] or pending[key].at<body.at) then pending[key]=body end
+					end
+				end
+				for key,body in pairs(pending) do
+					if os.time()-body.at>60 and not isfile(dir.."/"..key..".json") then
+						write(dir.."/"..key..".json",encode(body))
+						clean(dir,key)
+					end
+				end
+			end
+			function R.parts(raw)
+				local parts={}
+				local i=1
+				while i<=#raw do
+					local j=math.min(i+8999,#raw)
+					while j<#raw and raw:byte(j+1)>=128 and raw:byte(j+1)<192 do j-=1 end
+					table.insert(parts,raw:sub(i,j))
+					i=j+1
+				end
+				return parts
+			end
+			local function deliver(dir,key,raw)
+				-- Only accept our own complete report envelopes from the profile outbox.
+				local valid,report=pcall(HttpService.JSONDecode,HttpService,raw)
+				if not valid or type(report)~="table" or type(report.run)~="string" or #report.run~=32
+					or type(report.meta)~="table" or type(report.rows)~="table" or type(report.stars)~="table"
+					or type(report.events)~="table" then return "invalid local report" end
+				local prefs,err=kk.farmPost(dir,"diagnostic-permissions",{schema=1})
+				if not prefs then return err or "offline" end
+				if not prefs.diagnostics then return "Enable profile diagnostics" end
+				local parts=R.parts(raw)
+				if #parts>48 then return "oversize" end
+				for i,part in ipairs(parts) do
+					local ack,why=kk.farmPost(dir,"incidents",{schema=2,rev=prefs.rev,id=key,index=i,count=#parts,farm=part})
+					if not ack or ack.id~=key then return why or "no receipt" end
+					if i==#parts then
+						if ack.delivered~=true then return "no receipt" end
+					else
+						task.wait(2.4)
+					end
+				end
+				return "delivered"
+			end
+			local function sendOne(dir)
+				local queue={}
+				for name in pairs(files(dir)) do
+					local key=name:match("^([a-f0-9]+)%.json$")
+					if key and #key==32 then table.insert(queue,key) end
+				end
+				for _,key in ipairs(R.volatile) do table.insert(queue,key) end
+				local urgent=R.urgent and table.find(queue,R.urgent)
+				if urgent then table.insert(queue,1,table.remove(queue,urgent)) end
+				R.pending=#queue
+				for _,key in ipairs(queue) do
+					if (R.retry[key] or 0)>os.clock() then continue end
+					local path=dir.."/"..key..".json"
+					local ok,raw=pcall(function() return R.volatile[key] or readfile(path) end)
+					local status=ok and deliver(dir,key,raw) or "read failed"
+					R.status=status
+					if status=="delivered" then
+						if R.sent==0 and ui and ui.Notify then
+							pcall(ui.Notify,"Farm diagnostics","First file delivered to Telegram")
+						end
+						R.sent+=1
+						R.pending-=1
+						R.retry[key]=nil
+						clean(dir,key)
+						remove(path)
+						if R.volatile[key] then
+							R.volatile[key]=nil
+							table.remove(R.volatile,table.find(R.volatile,key))
+						end
+					else
+						if ui and ui.Notify and R.notice~=status then
+							R.notice=status
+							pcall(ui.Notify,"Farm diagnostics","Queued · "..tostring(status))
+						end
+						R.retry[key]=os.clock()+60
+					end
+					return
+				end
+			end
+			function R.sendOne(dir)
+				if R.sending then return end
+				R.sending=true
+				local ok=pcall(sendOne,dir)
+				R.sending=false
+				if not ok then R.status="delivery error" end
+			end
+			function R.start()
+				if R.session then return end
+				local dir=kk.farmDirectory()
+				if not dir then return end
+				if not R.dir then
+					R.dir,R.sent,R.retry,R.volatile=dir,0,{},{}
+					local ok=pcall(function()
+						for _,folder in ipairs({"KK","KK/farm-reports",dir}) do
+							if not isfolder(folder) then makefolder(folder) end
+						end
+					end)
+					R.storage=ok and "ready" or "RAM only"
+					connections:Add("KK report frames",RunService.Heartbeat:Connect(R.frame))
+					threads:Add("KK report delivery",function()
+						local last=-math.huge
+						while true do
+							if os.clock()-last>70 then
+								pcall(recover,dir)
+								last=os.clock()
+							end
+							if not pcall(R.sendOne,dir) then R.status="delivery error" end
+							task.wait(6)
+						end
+					end)
+				end
+				if R.dir~=dir then return end
+				A.start()
+				local t=os.clock()
+				local s={start=t,previous=t,lastRow=t,run=id(),key=id(),slot=0,dir=dir,errors=0,tail={},context={},honey=localPlayer.CoreStats.Honey.Value}
+				R.session=s
+				newSlice(s)
+				flush(s,"start")
+				threads:Add("KK baseline",function()
+					local last=t
+					while R.session==s do
+						if not pcall(R.sample,s) then s.errors+=1 end
+						if os.clock()-s.since>=300 or #s.stars>=20 then
+							if not pcall(flush,s,"interval") then s.errors+=1 end
+						elseif os.clock()-last>=15 then
+							if not pcall(checkpoint,s) then R.storage="checkpoint unavailable" end
+							last=os.clock()
+						end
+						task.wait(0.2)
+					end
+				end)
+			end
+			function R.stop(kind,message)
+				local s=R.session
+				if not s then A.stop() return end
+				if kind=="disconnect" then
+					pcall(R.sample,s)
+					local msg=tostring(message or ""):lower()
+					pcall(function()
+						local code=getService("GuiService"):GetErrorType()
+						if code and code.Name:match("^[%w_]+$") then s.errorType=code.Name end
+					end)
+					s.category=msg:find("kick",1,true) and "kick mentioned" or msg:find("connection",1,true) and "connection" or "unknown"
+					s.code=tonumber(msg:match("error code%s*:?%s*(%d%d%d)") or msg:match("од ошибки%s*:?%s*(%d%d%d)")
+						or msg:match("%((%d%d%d)%)") or "")
+				end
+				threads:Cancel("KK baseline")
+				A.stop()
+				R.session=nil
+				flush(s,kind)
+				if kind=="disconnect" or kind=="stop" then
+					task.spawn(function() pcall(R.sendOne,s.dir) end)
+				end
+			end
+		end
+		-- END FARM REPORTS
 -- BEGIN FARM PRECISION
 		function state.canUsePreciseMark(opts, autofarm, precision)
 			if opts.precisionPrep or not autofarm.farmprecisemark or not precision or not precision.Text or not precision.Percent or precision.Text.Text ~= "x10" then
@@ -56994,6 +57348,7 @@ do
 			state.checkFarmPass()
 			if options.checkPuff then options.checkPuff() end
 			state.targetStage = targetKind or "Idle"
+			if state.farmReports and state.farmReports.session then state.farmReports.action(targetKind,measurement) end
 			if measurement then measurement.kind = state.targetStage end
 			if targetKind == "Token" then
 				return collectToken(targetObject,options)
@@ -57098,11 +57453,16 @@ do
 
 		collectTarget = function(options)
 			local trace = state.farmTrace
-			if not trace then return dispatchTarget(options) end
+			if not trace and not (state.farmReports and state.farmReports.session) then return dispatchTarget(options) end
 			local start = os.clock()
 			local measurement = {}
 			local ok,result = pcall(dispatchTarget,options,measurement)
-			if trace == state.farmTrace then
+			local event=measurement.farmEvent
+			if event then
+				event[3]=math.round((os.clock()-start)*1000)
+				event[4]=ok and 1 or (result=="return" and 2 or 3)
+			end
+			if trace and trace == state.farmTrace then
 				local kind = measurement.kind or "Selection"
 				state.farmTiming(trace,kind,start)
 				if not ok then state.farmCount(kind..(result=="return" and " cancelled" or " exception")) end
@@ -71004,6 +71364,7 @@ end
 end
 
 ScreenGui.Destroying:Connect(function()
+	if state.farmReports and state.farmReports.session then pcall(state.farmReports.stop,"unload") end
 	if state.closeRetro then state.closeRetro() end
 	if state.serverHop then state.serverHop:shutdown() end
 	state.serverHopTeleportFlow = nil
@@ -76167,14 +76528,18 @@ Are you sure you want to enable it?]])
 				Diagnostics.AddButton("Start Scorch Analytics",function()
 					local a=state.scorchAnalytics
 					if a.session then ui.Notify("Scorch","Already recording") return end
-					a.start()
-					ui.Notify("Scorch","Recording locally · last 100 stars")
+					if kk.farmDirectory() then state.farmReports.start() else a.start() end
+					ui.Notify("Scorch",state.farmReports.session and "Recording · Telegram owner" or "Recording locally")
 				end)
 				Diagnostics.AddButton("Scorch Report",function()
-					ui.ShowScheduler(state.scorchAnalytics.report(),"Scorch Report")
+					local rows=state.scorchAnalytics.report()
+					local r=state.farmReports
+					table.insert(rows,1,{"Owner reports · "..r.status,
+						"Sent "..(r.sent or 0).." · queued "..(r.pending or 0).." · "..(r.storage or "local only")})
+					ui.ShowScheduler(rows,"Scorch Report")
 				end)
 				Diagnostics.AddButton("Stop Scorch Analytics",function()
-					state.scorchAnalytics.stop()
+					state.farmReports.stop("stop")
 					ui.Notify("Scorch","Stopped · report retained until next start")
 				end)
 				Diagnostics.AddButton("Copy Scorch JSON",function()
@@ -76250,6 +76615,10 @@ kk.attach(ui)
 ui.Mount()
 K.appearance(ui)
 kk.reveal(ui.window)
+if state.farmReports and kk.farmDirectory() then
+	local ok=pcall(state.farmReports.start)
+	ui.Notify("Farm diagnostics",ok and "Recording · owner Telegram every 5 min" or "Start failed · see Diagnostics")
+end
 			end
 
 			return

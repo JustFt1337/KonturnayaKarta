@@ -630,6 +630,29 @@ function KartaUI.Account(host, onReady, owner)
     local untilTime = deadlineFor(account)
     local generation = 0
     local closed = false
+    -- The diagnostic build uses only the signed-in owner's current profile.
+    function api.farmDirectory()
+        if closed or not available or not account or account.role~="owner"
+            or os.clock()>=untilTime or not account.profile_id:match("^[%w_-]+$") then return end
+        return "KK/farm-reports/"..tostring(account.kkid).."_"..account.profile_id
+    end
+    function api.farmPost(dir,op,body)
+        if not dir or dir~=api.farmDirectory() or (op~="incidents" and op~="diagnostic-permissions") then
+            return nil,"disconnected"
+        end
+        local revision=generation
+        local session=device
+        local reply
+        local worker=task.spawn(function()
+            reply=table.pack(pcall(session.telemetry,op,body))
+        end)
+        local deadline=os.clock()+25
+        while not reply and revision==generation and not closed and os.clock()<deadline do task.wait(0.1) end
+        if not reply then pcall(task.cancel,worker) end
+        if revision~=generation or dir~=api.farmDirectory() then return nil,"disconnected" end
+        if not reply or not reply[1] then return nil,"network" end
+        return reply[2],reply[3]
+    end
     api.connection = table.freeze({
         request=function(module, operation)
             if closed or not available or os.clock()>=untilTime then return nil,"disconnected" end

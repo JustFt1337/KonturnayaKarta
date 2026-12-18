@@ -88,6 +88,11 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text(analytics.replace("-- INSERT ANALYTICS", section("SCORCH ANALYTICS")), encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=10)
 
+    reports = (root / "tests/FarmReports.luau").read_text(encoding="utf-8")
+    reports = reports.replace("-- INSERT ANALYTICS", section("SCORCH ANALYTICS"))
+    path.write_text(reports.replace("-- INSERT REPORTS", section("FARM REPORTS")), encoding="utf-8")
+    subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=15)
+
     for name in ("Convert", "Face"):
         spec = (root / "tests" / (name + ".luau")).read_text()
         spec = spec.replace("-- INSERT FOLLOW", section("FARM FIELD"))
