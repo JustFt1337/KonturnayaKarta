@@ -101,6 +101,10 @@ if not kk then _G.loading = false return end
             "request = nil, copy = nil,",
         )
     source = replace(source, "_G.loading = true\n", "_G.loading = true\n" + entry)
+    # Claim the mounted GUI before the existing loader releases its startup lock.
+    marker = 'ScreenGui:SetAttribute("KKAccountMounted",true)'
+    if marker not in source:
+        source = replace(source, "_G.atlas = ScreenGui", marker + "\n\t_G.atlas = ScreenGui")
     return source
 
 

@@ -173,7 +173,7 @@ return function(host, http)
         if (data.avatar_label~=nil and type(data.avatar_label)~="string")
             or (data.display~=nil and type(data.display)~="string")
             or data.username=="" or type(data.profile_id)~="string" or data.profile_id==""
-            or not unsigned(data.used) or not unsigned(lic.slots) or data.used>lic.slots
+            or not unsigned(data.used) or not unsigned(lic.slots) or lic.slots<1 or data.used<1 or data.used>lic.slots
             or not unsigned(data.seen) or not unsigned(data.expires) or data.expires<=data.seen
             or (lic.ends~=nil and (not unsigned(lic.ends) or lic.ends<=data.seen))
             or not strings(lic.features) or (data.badges~=nil and not strings(data.badges)) then
@@ -191,9 +191,15 @@ return function(host, http)
         if not feature then return nil,"unsupported" end
         local grant=bearer
         if not grant then return nil,"unauthorized" end
-        local data,_,code=self.check(grant)
+        local data,message,code,denied=self.check(grant)
         if grant~=bearer then return nil,"disconnected" end
-        if not data then return nil,code end
+        if not data then
+            if self.onDenied and (denied or code=="account_suspended" or code=="license_expired"
+                or code=="license_revoked" or code=="no_license" or code=="profile") then
+                self.onDenied(message)
+            end
+            return nil,code
+        end
         if not table.find(data.license.features,feature) then return nil,"feature" end
         if operation=="access" then return {profile_id=data.profile_id,expires=data.expires} end
         if module=="Statistics" and operation=="preferences" then

@@ -4483,7 +4483,7 @@ return function(host, http)
         if (data.avatar_label~=nil and type(data.avatar_label)~="string")
             or (data.display~=nil and type(data.display)~="string")
             or data.username=="" or type(data.profile_id)~="string" or data.profile_id==""
-            or not unsigned(data.used) or not unsigned(lic.slots) or data.used>lic.slots
+            or not unsigned(data.used) or not unsigned(lic.slots) or lic.slots<1 or data.used<1 or data.used>lic.slots
             or not unsigned(data.seen) or not unsigned(data.expires) or data.expires<=data.seen
             or (lic.ends~=nil and (not unsigned(lic.ends) or lic.ends<=data.seen))
             or not strings(lic.features) or (data.badges~=nil and not strings(data.badges)) then
@@ -4501,9 +4501,15 @@ return function(host, http)
         if not feature then return nil,"unsupported" end
         local grant=bearer
         if not grant then return nil,"unauthorized" end
-        local data,_,code=self.check(grant)
+        local data,message,code,denied=self.check(grant)
         if grant~=bearer then return nil,"disconnected" end
-        if not data then return nil,code end
+        if not data then
+            if self.onDenied and (denied or code=="account_suspended" or code=="license_expired"
+                or code=="license_revoked" or code=="no_license" or code=="profile") then
+                self.onDenied(message)
+            end
+            return nil,code
+        end
         if not table.find(data.license.features,feature) then return nil,"feature" end
         if operation=="access" then return {profile_id=data.profile_id,expires=data.expires} end
         if module=="Statistics" and operation=="preferences" then
@@ -4604,7 +4610,7 @@ end
 
 -- Built inside KartaUI. The splash uses the same Core and theme as CreateApp
 -- without mounting a second workspace, settings registry or service tree.
-function KartaUI.Account(host, onReady)
+function KartaUI.Account(host, onReady, owner)
     local player = game:GetService("Players").LocalPlayer
     local parent = player and player:WaitForChild("PlayerGui", 10)
     if not parent then return nil end
@@ -4843,11 +4849,15 @@ function KartaUI.Account(host, onReady)
     end
 
     local account, cancelled, remember, greetingEnds
+    local remembered=false
     remember = device.rememberDefault
     local serial = 0
     local function cancel()
         serial += 1
         cancelled = true
+    end
+    if owner and owner.gui then
+        w:listen(owner.gui.Destroying,cancel)
     end
     local function current(n)
         return not w.dead and not cancelled and serial == n and screen.Parent~=nil
@@ -4900,6 +4910,7 @@ function KartaUI.Account(host, onReady)
         if not current(n) then return end
         local stored = invoke(n, device.accept, token, remember and not saved)
         if not current(n) then return end
+        remembered=stored and (saved or remember) or false
         progress(260)
         local p=page("Welcome",true)
         local title=w:label(p,"Welcome, "..data.username,0,20,400,46,"Brand","White")
@@ -5049,7 +5060,10 @@ function KartaUI.Account(host, onReady)
                     end
                     turn()
                 end
-                center(p,"Match this code on the website   ·   "..pin,217,32,"SectionTitle","Text").TextSize=19
+                local match=center(p,"Match this code on the website   ·   "..pin,217,32,"SectionTitle","Text")
+                match.TextScaled=true
+                match.TextWrapped=false
+                Core.make("UITextSizeConstraint",match,{MinTextSize=12,MaxTextSize=19})
                 label,second=action(p,"Open","Open website",0,264,400,function() visit(false) end,true)
                 action(p,"Copy","Copy link",0,320,400,function() visit(true) end)
                 link(p,"Back","Back",100,368,200,back)
@@ -5061,7 +5075,10 @@ function KartaUI.Account(host, onReady)
                 box.BackgroundColor3=w.colors.Active
                 box.BackgroundTransparency=.12
                 if edge then edge.Color=w.colors.Accent edge.Thickness=1.5 edge.Transparency=.28 end
-                w:label(box,pin:sub(1,5).." "..pin:sub(6),6,0,388,108,"Brand","White","Center").TextSize=65
+                local pinLabel=w:label(box,pin:sub(1,5).." "..pin:sub(6),6,0,388,108,"Brand","White","Center")
+                pinLabel.TextScaled=true
+                pinLabel.TextWrapped=false
+                Core.make("UITextSizeConstraint",pinLabel,{MinTextSize=24,MaxTextSize=65})
                 local site=panel(p,0,241,400,43)
                 local url=w:label(site,address,48,0,336,43,"SectionTitle","White","Center")
                 url.TextSize=22
@@ -5208,7 +5225,7 @@ function KartaUI.Account(host, onReady)
         return nil
     end
 
-    if onReady then onReady(device,account) end
+    if onReady then onReady(device,account,remembered) end
     local api = {UI=KartaUI}
     local available = true
     local function deadlineFor(identity)
@@ -5238,7 +5255,6 @@ function KartaUI.Account(host, onReady)
         if w.dead then return end
         if window.dead then w:Destroy() return end
         if not onReady then
-            if window.gui then window.gui:SetAttribute("KKAccountMounted",true) end
             local shutdown=window.shutdown
             function window:shutdown()
                 closed,available=true,false
@@ -5424,9 +5440,15 @@ function KartaUI.Account(host, onReady)
             end
             busy=true
             local fresh, identity
-            local loginView=KartaUI.Account(host,function(d,a) fresh,identity=d,a end)
+            local workspaceFrame=ui.window.root.Parent
+            local visible=workspaceFrame.Visible
+            workspaceFrame.Visible=false
+            local loginView=KartaUI.Account(host,function(d,a,persisted) fresh,identity,remembered=d,a,persisted end,ui.window)
             busy=false
-            if not loginView then return end
+            if not loginView then
+                if not closed and not ui.window.dead then workspaceFrame.Visible=visible end
+                return
+            end
             if closed or ui.window.dead then
                 task.spawn(fresh.logout)
                 loginView.reveal(ui.window)
@@ -5439,17 +5461,17 @@ function KartaUI.Account(host, onReady)
             disconnected,available=false,true
             refresh()
             f.Refresh()
-                profile.Refresh()
+            profile.Refresh()
             loginView.reveal(ui.window)
         end
         f.AddButton("Sign in again",signIn)
         local function visit(title,route)
-                local view = ui.window
-                local width = math.min(view.W-18, 412)
-                local panel = view:Overlay(width, 152)
-                view:label(panel, title .. " · " .. device.visit(route), 18, 8, width-36, 36, "SectionTitle")
-                linkField(view, panel, 14, 49, width-28, device.link(route))
-                view:Action(panel, "Done", width-107, 99, 90, function() view:Close() end, true)
+            local view = ui.window
+            local width = math.min(view.W-18, 412)
+            local panel = view:Overlay(width, 152)
+            view:label(panel, title .. " · " .. device.visit(route), 18, 8, width-36, 36, "SectionTitle")
+            linkField(view, panel, 14, 49, width-28, device.link(route))
+            view:Action(panel, "Done", width-107, 99, 90, function() view:Close() end, true)
         end
         for _, item in {{"Manage account", "account"}, {"Profiles", "profiles"},
             {"License", "license"}, {"Devices", "devices"}, {"Statistics", "stats"},
@@ -5471,7 +5493,7 @@ function KartaUI.Account(host, onReady)
             a.role,a.badges=roleName(account.role),account.badges or {}
             renderProfile(view,v,a,function(route)
                 visit(route=="account" and "Open website" or "Open Telegram",route)
-            end,signOut,device.canRemember and remember and "Remembered" or "Session only",available and os.clock()<untilTime)
+            end,signOut,remembered and "Remembered" or "Session only",available and os.clock()<untilTime)
         end
     end
     return api
@@ -9305,6 +9327,7 @@ local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor, tokenFilter
 do
 	ScreenGui.ScreenInsets = Enum.ScreenInsets.None
 	ScreenGui.Parent = gethui and gethui() or getService("CoreGui")
+	ScreenGui:SetAttribute("KKAccountMounted",true)
 	_G.atlas = ScreenGui
 do
 local UI = kk.UI

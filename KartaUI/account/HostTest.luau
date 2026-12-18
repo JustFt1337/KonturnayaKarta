@@ -147,6 +147,15 @@ buttons["Sign out of this device"]()
 assert(not request("Statistics","access") and labels[1].Text=="")
 folder.build(view,{host={},width=780,height=300})
 assert(actions["Sign in again"])
+window.root.Parent.Visible=true
+onWait=function(dt)
+    if not dt then
+        assert(not window.root.Parent.Visible)
+        click("Cancel")
+    end
+end
+buttons["Sign in again"]()
+assert(window.root.Parent.Visible and not request("Statistics","access"))
 signals.device.profile_id="other"
 local phaseLogin=0
 onWait=function(dt) if not dt then phaseLogin+=1 click(phaseLogin==1 and "SignIn" or "Continue") end end
