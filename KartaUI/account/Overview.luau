@@ -1,7 +1,7 @@
 -- BEGIN W24 OBSERVER
 -- Called by Telemetry only at flush, after both opt-ins. No remotes or listeners.
-ui.readOverview = function()
-    local state, out = {}, {}
+ui.readOverview = function(includeGear)
+    local state, out, gear = {}, {}, {}
     local function label(s)
         if type(s)=="string" and #s<=64 and s:match("^[%w][%w .'()&%-]*$") then return s end
     end
@@ -54,6 +54,7 @@ ui.readOverview = function()
         end
         if n>0 then out.stock=items end
     end)
+    if includeGear then
     pcall(function()
         local values,n={},0
         for pool,value in pairs(cache.Totals.QuestPoolCounts or {}) do
@@ -64,7 +65,7 @@ ui.readOverview = function()
             end
         end
         if count(cache.Totals.DBQuests) then values["Dapper Bear"]=cache.Totals.DBQuests end
-        if next(values) then state.quests=values end
+        if next(values) then gear.quests=values end
     end)
     pcall(function()
         local medals={}
@@ -78,11 +79,12 @@ ui.readOverview = function()
                         if #mods<16 and #line<=100 and not line:find("%c") then table.insert(mods,line) end
                     end
                 end
-                if #mods>0 then medals[key]={name=a.Type,mods=mods} end
+                medals[key]={name=a.Type,mods=#mods>0 and mods or nil}
             end
         end
-        if next(medals) then state.amulets=medals end
+        if next(medals) then gear.amulets=medals end
     end)
+    end
     pcall(function()
         local b=cache.BlenderState
         if not b or not label(b.Recipe) or not count(b.Count) or b.Count<1 then return end
@@ -97,6 +99,7 @@ ui.readOverview = function()
             row.remaining=count(math.max(0,math.ceil(b.Count*seconds-elapsed)))
         end
     end)
+    if includeGear then
     pcall(function()
         local shop={}
         for _,s in pairs(secureCall(gameApi.CyclingShopTools.GetCache)) do
@@ -114,8 +117,10 @@ ui.readOverview = function()
             end
         end
         table.sort(shop,function(a,b) return a.name<b.name end)
-        if #shop>0 then state.shop=shop end
+        if #shop>0 then gear.shop=shop end
     end)
+    end
+    if next(gear) then out.gear=gear end
     if next(state) then out.overview=state end
     return out
 end

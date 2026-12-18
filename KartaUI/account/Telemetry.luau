@@ -108,14 +108,15 @@ local function engine(read,guid,collect,encode)
             seq+=1
             local packet={schema=1,rev=rev,sid=sid,seq=seq,points=points}
             if native then
-                local ok,result=pcall(collect)
+                local ok,result=pcall(collect,not last.gear or seq%3==0)
                 if not e.enabled or sid~=packet.sid then return end
                 if ok and type(result)=="table" then
                     local extra={}
-                    for _,kind in ipairs({"overview","stock"}) do
+                    for _,kind in ipairs({"overview","gear","stock"}) do
                         if result[kind] then
                             local valid,raw=pcall(encode,result[kind])
-                            if valid and #raw<=4800 and (last[kind]~=raw or now-(checked[kind] or 0)>=300) then
+                            local limit=kind=="overview" and 1600 or kind=="gear" and 4000 or 4200
+                            if valid and #raw<=limit and (last[kind]~=raw or now-(checked[kind] or 0)>=300) then
                                 extra[kind]=result[kind]
                                 last[kind],checked[kind]=raw,now
                             end

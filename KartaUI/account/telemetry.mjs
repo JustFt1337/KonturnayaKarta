@@ -122,8 +122,26 @@ local d=Device({request=function(r)
     return {StatusCode=send(r.Url,r.Body,r.Headers.Authorization),Body="result"}
 end},http)
 d.accept("kkd_"..string.rep("0",43),false)
+local ui={}
+local localPlayer={Character={FindFirstChild=function() return {Position=1} end}}
+local function getFieldAt() return {Name="Clover Field"} end
+local gameApi={Cache=function() return {Eggs={Ticket=0},Totals={DBQuests=12},
+    Amulets={Moon={Type="Moon Amulet"}},BlenderState={Recipe="Oil",Count=2,StartTime=15},
+    PlaytimeAtLoad=20,LoadTime=100} end,Amulets=function() return "+10% Pollen" end,
+    Blender=function() return {Time=5} end,
+    CyclingShopTools={GetCache=function() return {{DisplayName="Kazoo",Packs={{Quality=0.5}}}} end}}
+local workspace={GetServerTimeNow=function() return 100 end}
+local function secureCall(fn,...) return fn(...) end
+local tracked={planters={{name="Tacky",field="Clover Field",percent={Value=0.5}}}}
+local planterInfo={comforting={"Clover Field"}}
+local buffs={Nectar={Comforting={Size={Y={Scale=0}}}}}
+${source("Overview")}
+local check=ui.readOverview(true)
+assert(check.gear.shop[1].quality==5000 and check.overview.blender.estimate==1)
+assert(check.overview.planters[1].growth==50 and check.gear.amulets.Moon.mods[1]=="+10% Pollen")
+assert(not ui.readOverview(false).gear)
 local e=T.new(function(name) return name=="Honey" and 777 or 0 end,function() return string.rep("c",32) end,
-    function() return {overview={field="Clover Field",nectar={Comforting=0}},stock={Ticket=0}} end,encode)
+    ui.readOverview,encode)
 e.configure(0,true,true,true,true)
 e.optIn=true
 for i=0,70 do
