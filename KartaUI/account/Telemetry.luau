@@ -23,9 +23,9 @@ local function engine(read,guid,collect,encode)
     local e={pending=0,state="Off",failures=0}
     local points,queue={},{}
     local run,rev,sid,start,nextSample,flush,nextSend,seq,active,observedAt
-    local native,last,checked
+    local last,checked
     function e.stop(reason)
-        native,last,checked=false,{},{}
+        e.native,last,checked=false,{},{}
         e.optIn=false
         points,queue={},{}
         e.latest,e.last,e.pending,e.failures=nil,nil,0,0
@@ -70,7 +70,7 @@ local function engine(read,guid,collect,encode)
         if request.op=="permissions" then
             if response.stats~=true or type(response.rev)~="number" or (e.history and not response.history)
                 or (e.bag and not response.bag) then e.stop("Check website consent") return end
-            native=e.history and e.optIn and response.inventory==true and collect~=nil
+            e.native=e.history and e.optIn and response.inventory==true and collect~=nil
             rev=response.rev
         elseif request.op=="sessions" then
             if type(response.sid)~="string" or #response.sid~=32 or response.rev~=rev then e.stop("Invalid session") return end
@@ -107,7 +107,7 @@ local function engine(read,guid,collect,encode)
             if #queue>=120 then e.stop("Queue full · cleared") return end
             seq+=1
             local packet={schema=1,rev=rev,sid=sid,seq=seq,points=points}
-            if native then
+            if e.native then
                 local ok,result=pcall(collect,not last.gear or seq%3==0)
                 if not e.enabled or sid~=packet.sid then return end
                 if ok and type(result)=="table" then
@@ -260,7 +260,7 @@ local function attach(tab,player,http,access,collect)
     local function hint(text) status.Text=text end
     local function show()
         status.Text=e.state.." · "..e.pending.." queued · sent "..(e.last and math.floor(os.clock()-e.last).."s ago" or "—")
-        settings.Text="Statistics "..(e.enabled and "on" or "off").." · Dashboard "..(e.share and "on" or "off").." · History "..(e.history and "on" or "off")
+        settings.Text="Statistics "..(e.enabled and "on" or "off").." · Dashboard "..(e.share and "on" or "off").." · History "..(e.history and "on" or "off").." · Snapshots "..(e.native and "on" or e.optIn and "pending consent" or "off")
         local h,p,c,age=e.readout(os.clock())
         latest.Text="Honey: "..h
         pollen.Text="Pollen: "..p
