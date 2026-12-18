@@ -4533,8 +4533,9 @@ end)()
 local Telemetry = (function()
 -- One observer per attached account. No disk, game remotes, or webhook state.
 local function decimal(value)
-    if type(value)=="number" and value>=0 and value<9007199254740992 and value%1==0 then
+    if type(value)=="number" and value>=0 and value<1e30 and value%1==0 then
         if value==0 then return "0" end -- canonicalize numeric negative zero
+        -- Preserve the observed integer, including an already rounded binary64.
         return string.format("%.0f",value)
     end
     if type(value)=="string" and #value<=30 and (value=="0" or value:match("^[1-9]%d*$")) then return value end
@@ -4556,9 +4557,10 @@ local function engine(read,guid,collect,encode)
     local e={pending=0,state="Off",failures=0}
     local points,queue={},{}
     local run,rev,sid,start,nextSample,flush,nextSend,seq,active,observedAt
-    local last,checked
+    local last,checked,sizes,bytes
     function e.stop(reason)
         e.native,last,checked=false,{},{}
+        sizes,bytes,e.warning={},0,nil
         e.optIn=false
         points,queue={},{}
         e.latest,e.last,e.pending,e.failures=nil,nil,0,0
@@ -4617,6 +4619,7 @@ local function engine(read,guid,collect,encode)
         else
             if response.ack~=request.body.seq then e.stop("Invalid acknowledgement") return end
             table.remove(queue,1)
+            bytes-=table.remove(sizes,1)
             e.pending=#queue
             e.last=now
             e.state="Connected"
@@ -4640,16 +4643,22 @@ local function engine(read,guid,collect,encode)
             if #queue>=120 then e.stop("Queue full · cleared") return end
             seq+=1
             local packet={schema=1,rev=rev,sid=sid,seq=seq,points=points}
+            local size=4096 -- upper budget for points + envelope
             if e.native then
-                local ok,result=pcall(collect,not last.gear or seq%3==0)
+                local ok,result,warning=pcall(collect,not last.gear or seq%3==0,decimal)
+                e.warning=warning
+                if not ok then e.warning="Snapshot read failed" end
                 if not e.enabled or sid~=packet.sid then return end
                 if ok and type(result)=="table" then
                     local extra={}
                     for _,kind in ipairs({"overview","gear","stock"}) do
                         if result[kind] then
                             local valid,raw=pcall(encode,result[kind])
-                            local limit=kind=="overview" and 1600 or kind=="gear" and 4000 or 4200
-                            if valid and #raw<=limit and (last[kind]~=raw or now-(checked[kind] or 0)>=300) then
+                            local limit=kind=="overview" and 4096 or kind=="gear" and 65536 or 49152
+                            if not valid or #raw>limit then
+                                e.warning=kind.." encoding/size limit"
+                            elseif (last[kind]~=raw or now-(checked[kind] or 0)>=300) then
+                                size+=#raw
                                 extra[kind]=result[kind]
                                 last[kind],checked[kind]=raw,now
                             end
@@ -4658,6 +4667,9 @@ local function engine(read,guid,collect,encode)
                     if next(extra) then packet.native=extra end
                 end
             end
+            if bytes+size>2097152 then e.stop("Queue byte limit · cleared") return end
+            bytes+=size
+            table.insert(sizes,size)
             table.insert(queue,packet)
             points,flush={},now+55+math.random()*10
             e.pending=#queue
@@ -4792,7 +4804,7 @@ local function attach(tab,player,http,access,collect)
     local inflight=0
     local function hint(text) status.Text=text end
     local function show()
-        status.Text=e.state.." · "..e.pending.." queued · sent "..(e.last and math.floor(os.clock()-e.last).."s ago" or "—")
+        status.Text=e.state..(e.warning and " · "..e.warning or "").." · "..e.pending.." queued · sent "..(e.last and math.floor(os.clock()-e.last).."s ago" or "—")
         settings.Text="Statistics "..(e.enabled and "on" or "off").." · Dashboard "..(e.share and "on" or "off").." · History "..(e.history and "on" or "off").." · Snapshots "..(e.native and "on" or e.optIn and "pending consent" or "off")
         local h,p,c,age=e.readout(os.clock())
         latest.Text="Honey: "..h
@@ -4898,7 +4910,7 @@ local function attach(tab,player,http,access,collect)
     task.delay(1,cycle)
     return stop
 end
-return {attach=attach,new=engine,observe=observe,manualReports=manualReports}
+return {decimal=decimal,attach=attach,new=engine,observe=observe,manualReports=manualReports}
 
 end)()
 -- Built inside KartaUI. The splash uses the same Core and theme as CreateApp
@@ -74961,7 +74973,8 @@ K.text = {
 }
 -- BEGIN W24 OBSERVER
 -- Called by Telemetry only at flush, after both opt-ins. No remotes or listeners.
-ui.readOverview = function(includeGear)
+ui.readOverview = function(includeGear,decimal)
+    local warning
     local state, out, gear = {}, {}, {}
     local function label(s)
         if type(s)=="string" and #s<=64 and s:match("^[%w][%w .'()&%-]*$") then return s end
@@ -75007,10 +75020,13 @@ ui.readOverview = function(includeGear)
     pcall(function()
         local items,n={},0
         for key,value in pairs(cache.Eggs) do
-            if type(key)=="string" and #key<=48 and key:match("^[%w_%-]+$") and count(value) then
-                n+=1
-                if n>256 then return end
-                items[key]=value
+            if type(key)=="string" and #key<=48 and key:match("^[%w_%-]+$") then
+                local amount=decimal(value)
+                if amount then
+                    n+=1
+                    if n>512 then warning="Stock item limit" return end
+                    items[key]=amount
+                else warning="Stock quantity unavailable" end
             end
         end
         if n>0 then out.stock=items end
@@ -75021,7 +75037,7 @@ ui.readOverview = function(includeGear)
         for pool,value in pairs(cache.Totals.QuestPoolCounts or {}) do
             if label(pool) and count(value) then
                 n+=1
-                if n>47 then return end
+                if n>47 then warning="Quest pool limit" return end
                 values[pool]=value
             end
         end
@@ -75051,7 +75067,7 @@ ui.readOverview = function(includeGear)
                 local ok,description=pcall(secureCall,gameApi.Amulets,a)
                 if ok and type(description)=="string" then
                     for line in description:gmatch("[^\r\n]+") do
-                        if #mods<16 and #line<=100 and not line:find("%c") then table.insert(mods,line) end
+                        if #mods<16 and #line<=100 and not line:find("%c") then table.insert(mods,line) else warning="Amulet line limit" end
                     end
                 end
                 medals[key]={name=a.Type,mods=#mods>0 and mods or nil}
@@ -75078,7 +75094,7 @@ ui.readOverview = function(includeGear)
     pcall(function()
         local shop={}
         for _,s in pairs(secureCall(gameApi.CyclingShopTools.GetCache)) do
-            if #shop>=16 then return end
+            if #shop>=16 then warning="Shop offer limit" return end
             if label(s.DisplayName) then
                 local row={name=s.DisplayName}
                 if type(s.NextUpdate)=="number" then row.nextUpdate=count(math.floor(s.NextUpdate)) end
@@ -75124,7 +75140,7 @@ ui.readOverview = function(includeGear)
     end
     if next(gear) then out.gear=gear end
     if next(state) then out.overview=state end
-    return out
+    return out,warning
 end
 -- END W24 OBSERVER
 kk.attach(ui)

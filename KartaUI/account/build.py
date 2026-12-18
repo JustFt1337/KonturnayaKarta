@@ -14,7 +14,7 @@ def replace(source, anchor, value):
     return source.replace(anchor, value)
 
 
-def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
+def build(origin="https://review.invalid", bot="KK_review_bot", preview=False, lab=False):
     parsed = urlsplit(origin)
     if not (
         re.fullmatch(r"https://[a-z0-9.-]+(?::[0-9]{1,5})?", origin)
@@ -69,6 +69,21 @@ def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
     device = replace(device, "https://t.me/KKarta_app", "https://t.me/" + bot)
     telemetry = (HERE / "Telemetry.luau").read_text(encoding="utf-8")
     view = (HERE / "Account.luau").read_text(encoding="utf-8")
+    if lab:
+        if preview or parsed.hostname.rstrip(".") in ("kk.michaelswarm.site", "review.invalid"):
+            raise ValueError("Use a dedicated test origin")
+        view = replace(view, "        local checks=0", """        local rows,readyAt={},0
+        f.AddButton("Lab · inspect local field badges",function()
+            if os.clock()<readyAt or not ui.inspectFieldBadges then return end
+            readyAt=os.clock()+15
+            local ok,values=pcall(ui.inspectFieldBadges)
+            if not ok then values={"Badge read unavailable"} end
+            for i=1,math.max(#rows,#values) do
+                rows[i]=rows[i] or f.AddLabel("")
+                rows[i].Text=values[i] or ""
+            end
+        end)
+        local checks=0""")
     if not preview:
         first = view.index("            if host.preview then\n                local demo=")
         last = view.index("            repeat\n", first)
@@ -102,6 +117,8 @@ if not kk then _G.loading = false return end
         a = source.index("-- BEGIN W24 OBSERVER")
         b = source.index("-- END W24 OBSERVER\n", a) + len("-- END W24 OBSERVER\n")
         source = source[:a] + source[b:]
+    if lab:
+        observer += (HERE / "LabProbe.luau").read_text(encoding="utf-8")
     return replace(source, "kk.attach(ui)\n", observer + "kk.attach(ui)\n")
 
 
@@ -111,8 +128,9 @@ if __name__ == "__main__":
     parser.add_argument("--origin", default="https://review.invalid")
     parser.add_argument("--bot", default="KK_review_bot")
     parser.add_argument("--preview", action="store_true")
+    parser.add_argument("--lab", action="store_true")
     args = parser.parse_args()
-    content = build(args.origin, args.bot, args.preview)
+    content = build(args.origin, args.bot, args.preview, args.lab)
     if args.output.suffix in (".rbxmx", ".rbxlx"):
         if not args.preview:
             parser.error("Studio models support only the offline preview")

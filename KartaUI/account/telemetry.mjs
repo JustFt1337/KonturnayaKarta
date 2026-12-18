@@ -69,7 +69,11 @@ assert(not e.tick(1) and reads==0)
 e.configure(2,true,false,false,false)
 e.tick(2) e.tick(3)
 assert(reads==1 and e.latest.honey=="0" and not e.latest.pollen)
-assert(T.observe(read,true,0).capacity==nil and T.observe(read,true,0).pollen==nil)
+assert(T.observe(read,true,0).capacity==nil and T.observe(read,true,0).pollen=="9007199254740992")
+assert(T.decimal(9007199254740993)=="9007199254740992")
+assert(T.decimal("9007199254740993")=="9007199254740993")
+assert(T.decimal(32270000000)=="32270000000" and T.decimal(1e21)=="1000000000000000000000")
+assert(T.decimal(string.rep("9",30)) and not T.decimal("01") and not T.decimal(1e30))
 assert(T.observe(function() return -1/math.huge end,false,0).honey=="0")
 assert(T.observe(function() return -1 end,false,0).honey==nil)
 e.configure(5,true,true,true,true)
@@ -125,7 +129,7 @@ d.accept("kkd_"..string.rep("0",43),false)
 local ui={}
 local localPlayer={Character={FindFirstChild=function() return {Position=1} end}}
 local function getFieldAt() return {Name="Clover Field"} end
-local gameApi={Cache=function() return {Eggs={Ticket=0},Totals={DBQuests=12},
+local gameApi={Cache=function() return {Eggs={Ticket=0,Treat=32270000000,RoyalJelly="9007199254740993"},Totals={DBQuests=12},
     Amulets={Moon={Type="Moon Amulet"}},BlenderState={Recipe="Oil",Count=2,StartTime=15},
     PlaytimeAtLoad=20,LoadTime=100} end,Amulets=function() return "+10% Pollen" end,
     Blender=function() return {Time=5} end,
@@ -136,11 +140,11 @@ local tracked={planters={{name="Tacky",field="Clover Field",percent={Value=0.5}}
 local planterInfo={comforting={"Clover Field"}}
 local buffs={Nectar={Comforting={Size={Y={Scale=0}}}}}
 ${source("Overview")}
-local check=ui.readOverview(true)
+local check=ui.readOverview(true,T.decimal)
 assert(check.gear.shop[1].eligible and check.gear.shop[1].nextUpdate==1800000100)
 assert(check.gear.shop[1].quality==5000 and check.overview.blender.estimate==1)
 assert(check.overview.planters[1].growth==50 and check.gear.amulets.Moon.mods[1]=="+10% Pollen")
-assert(not ui.readOverview(false).gear)
+assert(not ui.readOverview(false,T.decimal).gear)
 local e=T.new(function(name) return name=="Honey" and 777 or 0 end,function() return string.rep("c",32) end,
     ui.readOverview,encode)
 e.configure(0,true,true,true,true)

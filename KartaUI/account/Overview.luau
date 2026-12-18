@@ -1,6 +1,7 @@
 -- BEGIN W24 OBSERVER
 -- Called by Telemetry only at flush, after both opt-ins. No remotes or listeners.
-ui.readOverview = function(includeGear)
+ui.readOverview = function(includeGear,decimal)
+    local warning
     local state, out, gear = {}, {}, {}
     local function label(s)
         if type(s)=="string" and #s<=64 and s:match("^[%w][%w .'()&%-]*$") then return s end
@@ -46,10 +47,13 @@ ui.readOverview = function(includeGear)
     pcall(function()
         local items,n={},0
         for key,value in pairs(cache.Eggs) do
-            if type(key)=="string" and #key<=48 and key:match("^[%w_%-]+$") and count(value) then
-                n+=1
-                if n>256 then return end
-                items[key]=value
+            if type(key)=="string" and #key<=48 and key:match("^[%w_%-]+$") then
+                local amount=decimal(value)
+                if amount then
+                    n+=1
+                    if n>512 then warning="Stock item limit" return end
+                    items[key]=amount
+                else warning="Stock quantity unavailable" end
             end
         end
         if n>0 then out.stock=items end
@@ -60,7 +64,7 @@ ui.readOverview = function(includeGear)
         for pool,value in pairs(cache.Totals.QuestPoolCounts or {}) do
             if label(pool) and count(value) then
                 n+=1
-                if n>47 then return end
+                if n>47 then warning="Quest pool limit" return end
                 values[pool]=value
             end
         end
@@ -90,7 +94,7 @@ ui.readOverview = function(includeGear)
                 local ok,description=pcall(secureCall,gameApi.Amulets,a)
                 if ok and type(description)=="string" then
                     for line in description:gmatch("[^\r\n]+") do
-                        if #mods<16 and #line<=100 and not line:find("%c") then table.insert(mods,line) end
+                        if #mods<16 and #line<=100 and not line:find("%c") then table.insert(mods,line) else warning="Amulet line limit" end
                     end
                 end
                 medals[key]={name=a.Type,mods=#mods>0 and mods or nil}
@@ -117,7 +121,7 @@ ui.readOverview = function(includeGear)
     pcall(function()
         local shop={}
         for _,s in pairs(secureCall(gameApi.CyclingShopTools.GetCache)) do
-            if #shop>=16 then return end
+            if #shop>=16 then warning="Shop offer limit" return end
             if label(s.DisplayName) then
                 local row={name=s.DisplayName}
                 if type(s.NextUpdate)=="number" then row.nextUpdate=count(math.floor(s.NextUpdate)) end
@@ -163,6 +167,6 @@ ui.readOverview = function(includeGear)
     end
     if next(gear) then out.gear=gear end
     if next(state) then out.overview=state end
-    return out
+    return out,warning
 end
 -- END W24 OBSERVER
