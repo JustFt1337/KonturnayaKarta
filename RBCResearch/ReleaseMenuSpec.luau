@@ -1229,7 +1229,7 @@ do
 		data[tier.." Cog Amulet"]={{Select=1,Pool={{Desc="+5% Pollen",Value={0.01,0.12},Resolution=0.01}}}}
 	end
 	local actions,toggles={},{}
-	local w={box=function() return {} end,RowHover=function() end,label=function() return {} end,
+	local w={setTextSize=function(_,label,size) label.TextSize=size end,box=function() return {} end,RowHover=function() end,label=function() return {} end,
 		button=function(_,_,_,_,_,_,fn) table.insert(actions,fn) end,
 		Toggle=function(_,_,_,_,get,set) table.insert(toggles,set) end}
 	local api={window=w,env={config={rbc={preset="Blue"},amulet=amulet},save=function() end,amulets=function() return data end}}
@@ -1762,7 +1762,7 @@ do
 	local drags,toggles={},{}
 	local labels={}
 	local fail=false
-	local w={scale={Scale=0.8},label=function(_,_,text) table.insert(labels,text) return {} end,box=function(_,parent) return {Parent=parent} end,
+	local w={setTextSize=function(_,label,size) label.TextSize=size end,scale={Scale=0.8},label=function(_,_,text) table.insert(labels,text) return {} end,box=function(_,parent) return {Parent=parent} end,
 		Tooltip=function() end,Notify=function() end,RowHover=function() end,
 		dragOn=function(_,_,fn) table.insert(drags,fn) end,
 		Toggle=function(_,_,_,_,_,set) table.insert(toggles,set) end}

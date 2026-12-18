@@ -21,6 +21,12 @@ try {
     assert.doesNotMatch(block.split("local Device = (function()")[1],/writefile|readfile|makefolder|WebSocket|_G\.(?!loading)|getgenv|print\(|warn\(|return bearer|vault\s*=\s*\{/);
     assert.ok(!live.includes("Approve demo") && !live.includes("local demo = {preview=true"));
     state.loadstring(live,"native",true);
+    const lab = join(directory,"lab");
+    execFileSync(python,["KartaUI/account/build.py",lab,"--origin","https://localhost:8443","--lab"]);
+    const probe=readFileSync(lab,"utf8");
+    assert.ok(!live.includes("inspectFieldBadges") && probe.includes("ui.inspectFieldBadges = function()"));
+    assert.ok(probe.includes('local site = "https://localhost:8443"'));
+    state.loadstring(probe,"lab",true);
     state.loadstring(src, "phase-a", true);
     assert.ok(src.indexOf("return UI.Account(") < src.indexOf("while not game:IsLoaded()"));
     assert.match(src, /kk\.attach\(ui\)\nui\.Mount\(\)\nK\.appearance\(ui\)\nkk\.reveal/);

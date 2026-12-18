@@ -1,7 +1,8 @@
 -- One observer per attached account. No disk, game remotes, or webhook state.
 local function decimal(value)
-    if type(value)=="number" and value>=0 and value<9007199254740992 and value%1==0 then
+    if type(value)=="number" and value>=0 and value<1e30 and value%1==0 then
         if value==0 then return "0" end -- canonicalize numeric negative zero
+        -- Preserve the observed integer, including an already rounded binary64.
         return string.format("%.0f",value)
     end
     if type(value)=="string" and #value<=30 and (value=="0" or value:match("^[1-9]%d*$")) then return value end
@@ -19,11 +20,60 @@ local function observe(read,bag,t)
     return p
 end
 
-local function engine(read,guid)
+-- Only the queue head may depend on the last acknowledged state.
+local function checksum(items)
+    local names={}
+    for key in pairs(items) do table.insert(names,key) end
+    table.sort(names)
+    local a,b=1,0
+    for _,key in ipairs(names) do
+        local line=key..":"..items[key].."\n"
+        for i=1,#line do
+            a=(a+string.byte(line,i))%65521
+            b=(b+a)%65521
+        end
+    end
+    return b*65536+a
+end
+
+local function frame(values,bases,encode)
+    local sync={}
+    for kind,current in pairs(values) do
+        local items=current.items
+        local full={put=next(items) and items or nil}
+        if kind=="stock" then full.checksum=checksum(items) end
+        local old=bases[kind]
+        sync[kind]=full
+        if old and not current.full then
+            local put,drop={},{}
+            for key,v in pairs(items) do
+                local prev=old.items[key]
+                if prev~=v and (type(v)~="table" or prev==nil or encode(prev)~=encode(v)) then
+                    put[key]=v
+                end
+            end
+            for key in pairs(old.items) do
+                if items[key]==nil then table.insert(drop,key) end
+            end
+            local patch={base=old.t,put=next(put) and put or nil,
+                drop=next(drop) and drop or nil,checksum=full.checksum}
+            if (kind=="stock" and #drop<=1) or #encode(patch)<#encode(full) then sync[kind]=patch end
+        end
+    end
+    return sync
+end
+
+local function engine(read,guid,collect,encode)
     local e={pending=0,state="Off",failures=0}
     local points,queue={},{}
     local run,rev,sid,start,nextSample,flush,nextSend,seq,active,observedAt
+    local bases
+    local last,checked,sizes,bytes
     function e.stop(reason)
+        bases={}
+        e.native,last,checked=false,{},{}
+        sizes,bytes,e.warning={},0,nil
+        e.optIn=false
         points,queue={},{}
         e.latest,e.last,e.pending,e.failures=nil,nil,0,0
         e.enabled,e.share,e.bag,e.history=false,false,false,false
@@ -52,6 +102,15 @@ local function engine(read,guid)
     function e.finish(now,request,response,problem)
         if active~=request then return end
         active=nil
+        if not response and problem=="resync" and request.op=="batches" and not queue[1].retried then
+            local head=queue[1]
+            head.retried=true
+            head.body=table.clone(head.body)
+            head.body.sync=frame(head.values,{},encode)
+            nextSend=now+2
+            e.state="Refreshing baseline"
+            return
+        end
         if not response then
             if problem~="network" and problem~="rate" and problem~="server" and problem~="busy" then
                 local messages={lab_off="Telemetry lab unavailable",restart="Session changed · restart",
@@ -67,6 +126,7 @@ local function engine(read,guid)
         if request.op=="permissions" then
             if response.stats~=true or type(response.rev)~="number" or (e.history and not response.history)
                 or (e.bag and not response.bag) then e.stop("Check website consent") return end
+            e.native=e.history and e.optIn and response.inventory==true and collect~=nil
             rev=response.rev
         elseif request.op=="sessions" then
             if type(response.sid)~="string" or #response.sid~=32 or response.rev~=rev then e.stop("Invalid session") return end
@@ -79,7 +139,9 @@ local function engine(read,guid)
             e.state="Connected"
         else
             if response.ack~=request.body.seq then e.stop("Invalid acknowledgement") return end
-            table.remove(queue,1)
+            local head=table.remove(queue,1)
+            for kind,value in pairs(head.values) do bases[kind]=value end
+            bytes-=table.remove(sizes,1)
             e.pending=#queue
             e.last=now
             e.state="Connected"
@@ -102,14 +164,50 @@ local function engine(read,guid)
         if #points>0 and (now>=flush or #points>=24) then
             if #queue>=120 then e.stop("Queue full · cleared") return end
             seq+=1
-            table.insert(queue,{schema=1,rev=rev,sid=sid,seq=seq,points=points})
+            local packet={schema=1,rev=rev,sid=sid,seq=seq,points=points}
+            local size=4096 -- upper budget for points + envelope
+            local extra={}
+            if e.native then
+                local ok,result,warning=pcall(collect,not last.gear or seq%3==0,decimal)
+                e.warning=warning
+                if not ok then e.warning="Snapshot read failed" end
+                if not e.enabled or sid~=packet.sid then return end
+                if ok and type(result)=="table" then
+                    for _,kind in ipairs({"overview","gear","stock"}) do
+                        if result[kind] then
+                            local valid,raw=pcall(encode,result[kind])
+                            local limit=kind=="overview" and 4096 or kind=="gear" and 65536 or 49152
+                            if not valid or #raw>limit then
+                                e.warning=kind.." encoding/size limit"
+                            elseif (last[kind]~=raw or now-(checked[kind] or 0)>=300) then
+                                size+=#raw
+                                local full=not checked[kind] or now-checked[kind]>=300
+                                extra[kind]={items=result[kind],t=points[#points].t,full=full}
+                                last[kind]=raw
+                                if full then checked[kind]=now end
+                            end
+                        end
+                    end
+                end
+            end
+            if bytes+size>2097152 then e.stop("Queue byte limit · cleared") return end
+            bytes+=size
+            table.insert(sizes,size)
+            table.insert(queue,{body=packet,values=extra})
             points,flush={},now+55+math.random()*10
             e.pending=#queue
         end
         if active or now<nextSend then return end
         if not rev then active={op="permissions",body={schema=1}}
         elseif not sid then active={op="sessions",body={schema=1,rev=rev,run=run,bag=e.bag,history=e.history}}
-        elseif queue[1] then active={op="batches",body=queue[1]}
+        elseif queue[1] then
+            local head=queue[1]
+            if next(head.values) and not head.body.sync then
+                local ok,sync=pcall(frame,head.values,bases,encode)
+                if not ok then e.stop("Snapshot encoding failed") return end
+                head.body.sync=sync
+            end
+            active={op="batches",body=head.body}
         else return end
         active.sent=now
         return active
@@ -224,10 +322,10 @@ local function manualReports(guid)
     return m
 end
 
-local function attach(tab,player,http,access)
+local function attach(tab,player,http,access,collect)
     local f=tab.AddFolder("Telemetry")
     local function guid() return (http:GenerateGUID(false):lower():gsub("-","")) end
-    local e=engine(function(name) return player.CoreStats[name].Value end,guid)
+    local e=engine(function(name) return player.CoreStats[name].Value end,guid,collect,function(x) return http:JSONEncode(x) end)
     local status,settings,latest=f.AddLabel(""),f.AddLabel(""),f.AddLabel("")
     local pollen,capacity,sampled=f.AddLabel(""),f.AddLabel(""),f.AddLabel("")
     local diagnosticsStatus=f.AddLabel("")
@@ -236,8 +334,8 @@ local function attach(tab,player,http,access)
     local inflight=0
     local function hint(text) status.Text=text end
     local function show()
-        status.Text=e.state.." · "..e.pending.." queued · sent "..(e.last and math.floor(os.clock()-e.last).."s ago" or "—")
-        settings.Text="Statistics "..(e.enabled and "on" or "off").." · Dashboard "..(e.share and "on" or "off").." · History "..(e.history and "on" or "off")
+        status.Text=e.state..(e.warning and " · "..e.warning or "").." · "..e.pending.." queued · sent "..(e.last and math.floor(os.clock()-e.last).."s ago" or "—")
+        settings.Text="Statistics "..(e.enabled and "on" or "off").." · Dashboard "..(e.share and "on" or "off").." · History "..(e.history and "on" or "off").." · Snapshots "..(e.native and "on" or e.optIn and "pending consent" or "off")
         local h,p,c,age=e.readout(os.clock())
         latest.Text="Honey: "..h
         pollen.Text="Pollen: "..p
@@ -301,6 +399,13 @@ local function attach(tab,player,http,access)
     f.AddButton("Toggle history for uploads",function()
         if e.share then change(true,true,e.bag,not e.history) else hint("Enable Dashboard upload first") end
     end)
+    f.AddButton("Toggle profile snapshots (gear, field, shop, quests, inventory)",function()
+        if not e.history then hint("Enable Dashboard history and website snapshot consent first") return end
+        local enabled=not e.optIn
+        change(true,true,e.bag,true)
+        e.optIn=enabled
+        hint(enabled and "Snapshots requested" or "Snapshots off")
+    end)
     f.AddButton("Stop statistics and clear queue",function() change(false) end)
     -- Each button is a manual owner claim, never an inferred native cause.
     local function dispatch(req)
@@ -335,4 +440,4 @@ local function attach(tab,player,http,access)
     task.delay(1,cycle)
     return stop
 end
-return {attach=attach,new=engine,observe=observe,manualReports=manualReports}
+return {decimal=decimal,attach=attach,new=engine,observe=observe,manualReports=manualReports}

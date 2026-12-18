@@ -230,6 +230,7 @@ cfg.rbc.trackmobs = false
 assert(syncLocalFXTracking() and not isfunctionhooked(clientRun) and tokenFilter.list[clientRun] == nil and state.precise == nil)
 
 local applyAutoSprinkler = ${autoSprinkler}
+local Farming
 local applyAutofarm = ${autofarm}
 local applyAutoDig = ${autoDig}
 local applyMovement = ${movement}
@@ -239,6 +240,7 @@ ${bridge}
 local ui = Bridge({SettingsRegistry=S.Registry,AssetProvider={new=function() return {} end}},
 	{config=cfg,store=K,save=function() end},{},{})
 local farm = ui.AddTab("Live").AddFolder("Farm")
+Farming=farm
 local move = ui.AddTab("Movement").AddFolder("Movement")
 local hSprinkler = farm.AddSwitch("Auto Sprinkler", applyAutoSprinkler, "autofarm", "autosprinkler")
 local hAutofarm = farm.AddSwitch("Autofarm", applyAutofarm, "autofarm", "enabled")
@@ -416,9 +418,11 @@ do
 	${section("watchDupedTokens = function(enable)", "watchStations = function(enable)")}
 	local smile=farm.AddSwitch("Farm Smiley Tokens",watchDupedTokens,"autofarm","farmsmiley")
 	local dupes=farm.AddSwitch("Farm Duped Tokens",watchDupedTokens,"autofarm","farmdupedtokens")
-	local buffIconIds,treatIconIds,dupedTokenIconIds={Focus="1629649299"},{},{Focus="1629649299"}
-	local priority=farm.AddDropdown("Priority Tokens",{Focus=true,Link=true},true,
-		${callback('farmFolder.AddDropdown("Priority Tokens",')}, "autofarm","prioritytokens",{Multiple=true})
+	local dupedTokenIconIds={Focus="1629649299"}
+	state.tokenInfo={["1629649299"]={name="Focus",duped=true},["1629547638"]={name="Link",duped=true}}
+	${section("local applyAbilities=",'farmFolder.AddDropdown("Allowed Duped Tokens"')}
+	table.insert(K.refresh,projectRanks)
+	local priority={Set=function(value) cfg.autofarm.prioritytokens=value projectRanks() end}
 	local allowed=farm.AddDropdown("Allowed Duped Tokens",dupedTokenIconIds,true,
 		${callback('farmFolder.AddDropdown("Allowed Duped Tokens",')}, "autofarm","dupedtokens",{Multiple=true})
 	local function checkProjected()
@@ -446,6 +450,215 @@ do
 	assert(not tokenPriority.autofarm["1629547638"] and not tokenPriority.duped["1629649299"])
 	K.switch("R6 switches")
 	checkProjected()
+end
+do
+	local cfg=K.default()
+	cfg.misc.farmmultiplefields=true
+	cfg.autofarm.field2="Pepper Patch"
+	cfg.autofarm.field3="None"
+	cfg.autofarm.enabled=false
+	local state={}
+	local ui=Bridge({SettingsRegistry=S.Registry,AssetProvider={new=function() return {} end}},
+		{config=cfg,save=function() end},{},{})
+	local availableFields={["Dandelion Field"]=true,["Pepper Patch"]=true,["Rose Field"]=true}
+	local saves=0
+	local function saveConfig() saves+=1 end
+	local function formatNumber(v) return tostring(v) end
+	local threads={Get=function()return nil end}
+	local UDim2={fromOffset=function(x,y)return {X=x,Y=y} end}
+	local E={}
+	${section("function E.fieldCards(", "function E.rankList(")}
+	ui.editors=E
+	ui.env.image=function(_,name)return name end
+	local controls={farming=ui.AddTab("Farming"),toys=ui.AddTab("Toys")}
+	local patternFolder,faceFolder,Puffshrooms,followFolder,Badges,ServerHop
+	${section("local farming = controls.farming",'Farming.Group("Tools")')}
+	assert(controls["Field Interval"].IsVisible())
+	local w,buttons,labels={},{},{}
+	local parent,slots={},{}
+	function w:box(p,x,y,a,h)
+		if p==parent then
+			assert(a==h)
+			table.insert(slots,{top=y,height=h})
+		end
+		return {}
+	end
+	w.glass=w.box
+	function w:rim() end
+	function w:gradient() end
+	function w:Thumbnail() end
+	function w:setTextSize(label,size) label.TextSize=size end
+	function w:label(_,text) local l={Text=text} table.insert(labels,l) return l end
+	function w:button(_,_,_,_,_,fn) table.insert(buttons,fn) end
+	function w:Choose(list,fn) self.items=list self.pick=fn end
+	local function draw(width)
+		buttons,labels={},{}
+		ui.window=w
+		local view={}
+		slots={}
+		local h=Farming.rows[1].inline(parent,0,width,view)
+		assert(#slots==(width>=560 and 3 or math.min(3,#farmFields()+1)))
+		for _,slot in ipairs(slots) do
+			assert(slot.height==slots[1].height and slot.top+slot.height<=h)
+			if width>=560 then assert(slot.top==slots[1].top and h==math.min(216,math.floor((width-24)/3))+6) end
+		end
+		view.refreshLocal()
+		return view
+	end
+	local view=draw(740)
+	assert(#buttons==5 and labels[1].Text=="Dandelion Field")
+	state.fieldFarmStats={["Dandelion Field"]={Pollen=42}}
+	view.resume()
+	assert(labels[2].Text=="First field")
+	cfg.autofarm.enabled=true
+	state.rotation={start=os.clock()-70,period=60}
+	view.refreshLocal()
+	assert(labels[2].Text=="Up next" and labels[5].Text:find("left"))
+	cfg.autofarm.enabled=false
+	buttons[5]()
+	assert(#w.items==1 and w.items[1].name=="Rose Field")
+	ui.window=nil
+	w.pick(w.items[1])
+	assert(#farmFields()==3 and cfg.autofarm.field3=="Rose Field")
+	draw(740)
+	ui.window=nil
+	buttons[4]()
+	assert(cfg.autofarm.field2=="Rose Field" and cfg.autofarm.field3=="None")
+	editField(2)
+	assert(not cfg.misc.farmmultiplefields and not controls["Field Interval"].IsVisible())
+	draw(740)
+	assert(#buttons==3)
+	buttons[2]()
+	ui.window=nil
+	for _,item in ipairs(w.items) do if item.name=="Pepper Patch" then w.pick(item) end end
+	assert(cfg.autofarm.field1=="Pepper Patch" and saves==4)
+	draw(380)
+	assert(#buttons==2)
+	ui.window=nil
+	editField(2,"Rose Field")
+	assert(cfg.misc.farmmultiplefields and controls["Field Interval"].IsVisible())
+	editField(3,"Rose Field")
+	assert(#farmFields()==2)
+	cfg.misc.farmmultiplefields=false
+	K.refresh[#K.refresh]()
+	assert(#farmFields()==1 and not controls["Field Interval"].IsVisible())
+	table.remove(K.refresh)
+	local description=""
+	local gameApi={Cache=function() return {Amulets={Star={Type="Supreme Star Amulet"}}} end,Amulets=function() return description end}
+	${section("local function starInfo()","local lastStars")}
+	for _,pair in ipairs({{"Pop Star","Gummy Star"},{"Pop Star","Scorching Star"},{"Scorching Star","Gummy Star"},{"Star Shower","Guiding Star"}}) do
+		description="Passive: "..pair[2].." / Passive: "..pair[1]
+		local title,stars=starInfo()
+		assert(title=="Supreme Star Amulet" and stars[1]==pair[1] and stars[2]==pair[2])
+	end
+	${section("local lastStars", 'passive("Pop Star")')}
+	${section('passive("Pop Star")','passive("Scorching Star")')}
+	${section('passive("Guiding Star")','passive("Star Saw")')}
+	${section('pos.Group("Guiding Star",true)','events.Group("Sprouts", true)')}
+	assert(state.hasGuidingStar and not groups["Guiding Star"].hidden and generalHeader.hidden and ownOnly.IsVisible())
+	local function visible(folder)
+		local n=0
+		for _,row in ipairs(folder.rows) do
+			if row.d and not row.hidden and row.d.name=="Follow Guiding Star" then n+=1 end
+		end
+		return n
+	end
+	assert(visible(pass)==1 and visible(pos)==0)
+	description="Passive: Pop Star"
+	refreshStars()
+	assert(not state.hasGuidingStar and groups["Guiding Star"].hidden and not generalHeader.hidden and not ownOnly.IsVisible())
+	assert(visible(pass)==0 and visible(pos)==1)
+	assert(not groups["Pop Star"].hidden and not pass.hidden)
+	groups["Pop Star"].collapsed=true
+	state.refreshStars()
+	assert(groups["Pop Star"].collapsed)
+	description=""
+	state.refreshStars()
+	assert(pass.hidden and groups["Pop Star"].hidden)
+	for _,row in ipairs(pass.rows) do assert(row.hidden and (not row.d or row.d.hidden)) end
+	description="Passive: Guiding Star"
+	state.refreshStars()
+	assert(not pass.hidden and groups["Pop Star"].hidden and visible(pass)==1 and visible(pos)==0)
+	print("Farming cards, field slots and automatic passive visibility OK")
+end
+do
+	local E,handles,saves,buttons={},{},0,{}
+	local task={spawn=function()end}
+	local Instance={new=function()return {}end}
+	local actions,folders={},{}
+
+	local UDim2={fromOffset=function(x,y) return {X=x,Y=y} end}
+	local Vector2={new=function(x,y) return {X=x,Y=y} end}
+	local w={scale={Scale=1}}
+	function w:setTextSize(label,size) label.TextSize=size end
+	function w:label() return {} end
+	function w:box() return {Parent=true,Destroy=function()end} end
+	function w:dragOn(_,fn) table.insert(handles,fn) end
+	function w:button(_,_,_,_,_,fn) table.insert(buttons,fn) end
+	function w:Notify() end
+	function w:Tooltip()end
+	function w:animate(node,props) for k,v in pairs(props)do node[k]=v end end
+	function w:Overlay() return {} end
+	function w:Close()end
+	function w:Scroll()return {}end
+	function w:Action(_,title,_,_,_,fn) actions[title]=fn end
+	w.W,w.H=720,560
+	function w:label(_,text,x,y,a,h,role,c,align,edit)
+		local l={Text=text}
+		if edit then self.input=l end
+		return l
+	end
+	local sc={Parent=true,ScrollingEnabled=true,CanvasPosition={Y=0},AbsolutePosition={Y=0},AbsoluteSize={Y=300},AbsoluteCanvasSize={Y=800}}
+	local parent={Parent=true,AbsolutePosition={X=0,Y=0},IsA=function()return false end,
+		FindFirstAncestorWhichIsA=function(_,kind) assert(kind=="ScrollingFrame") return sc end}
+	${section("local function saveEdit(api)","local function model(api, rows)")}
+	${section("function E.rankList(","local namesByKind =")}
+	local ranks,refreshes,enabled={},0,{}
+	local function render()
+		handles,buttons={},{}
+		E.rankList({window=w,env={save=function() saves+=1 if saves==2 then error("disk") end end}},parent,0,500,
+			{"A","B","C"},ranks,{},function() refreshes+=1 end,{selected=enabled,groupable=true,folders=folders})
+	end
+	render()
+	handles[3]({X=20,Y=180})({X=20,Y=76})
+	w.afterDrag()
+	assert(ranks.C==1 and ranks.A==2 and ranks.B==3 and sc.ScrollingEnabled and not enabled.C)
+	render()
+	handles[1]({X=20,Y=76})({X=20,Y=180})
+	w.afterDrag()
+	assert(refreshes==2 and saves==2 and ranks.C==1 and ranks.A==2 and ranks.B==3)
+	render()
+	handles[2]({X=20,Y=128})({X=82,Y=76})
+	w.afterDrag()
+	assert(ranks.A==ranks.C and not enabled.A)
+	render()
+	assert(#handles==2)
+	buttons[1]()
+	w.input.Text="Boosts"
+	actions.Save()
+	assert(folders.A=="Boosts" and folders.C=="Boosts")
+	render()
+	buttons[3]()
+	assert(enabled.A and enabled.C)
+	buttons[1]()
+	actions.Ungroup()
+	assert(ranks.A~=ranks.C and not folders.A)
+	render()
+	buttons[5]()
+	assert(ranks.B==1 and not enabled.B)
+	render()
+	handles[1]({X=20,Y=76})({X=82,Y=180})
+	w.afterDrag()
+	assert(ranks.B==ranks.C and enabled.B)
+	render()
+	buttons[3]()
+	actions.Ungroup()
+	render()
+	w.scale.Scale=0.5
+	handles[1]({X=20,Y=100})({X=20,Y=126})
+	w.afterDrag()
+	assert(ranks.A==2 and sc.ScrollingEnabled)
+	print("Drag priority and failed save rollback OK")
 end
 print("Live configuration: Movement, Walk Speed, Auto Dig, Autofarm, rollback and 50 profile switches OK")
 `,"LiveConfig",true);

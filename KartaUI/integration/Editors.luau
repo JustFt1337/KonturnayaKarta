@@ -514,6 +514,359 @@ function E.beeList(api, sc, y, a, names, ranks)
 	return 56 + #order*52
 end
 
+-- The card model is the saved rotation. Event destinations never own this view.
+function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
+	local w=api.window
+	local count=#fields
+	local narrow=width<560
+	local gap=10
+	local O=UDim2.fromOffset
+	local updates={}
+	local function text(b,t,x,top,a,h,role,color,align,size)
+		local l=w:label(b,t,x,top,a,h,role,color,align)
+		w:setTextSize(l,size,role=="Caption")
+		return l
+	end
+	local function show(b,x,top)
+		if view.fieldsMounted then
+			b.Position=O(x,top+9)
+			w:animate(b,{Position=O(x,top)},"Spring")
+		end
+	end
+	local colors={
+		["Pepper Patch"]="ff615c", ["Rose Field"]="ff6994", ["Strawberry Field"]="ff646f",
+		["Pine Tree Forest"]="5bbaff", ["Blue Flower Field"]="659aff", ["Stump Field"]="839aff",
+		["Clover Field"]="57dc8c", ["Bamboo Field"]="74d6bd", ["Cactus Field"]="8fd86a",
+		["Mushroom Field"]="fd8965", ["Pumpkin Patch"]="ff983e", ["Sunflower Field"]="ffcd47",
+		["Pineapple Patch"]="facc67", ["Dandelion Field"]="ffecad", ["Coconut Field"]="edbc91",
+		["Spider Field"]="c3c4ea", ["Mountain Top Field"]="b6dafe",
+	}
+	local function add(x,top,a,h)
+		local b=w:box(parent,x,top,a,h,13,"White",0.975)
+		-- Keep the actual bounds of every dash inside the slot, even under clipping.
+		local function dash(dx,dy,width,height)
+			return w:box(b,dx,dy,width,height,1,"Muted",0.58)
+		end
+		local n=math.max(1,math.round((a-32)/14))
+		local step=(a-32)/n
+		for i=1,n do
+			local t=math.round(16+(i-0.5)*step)-4
+			dash(t,3,8,2) dash(t,h-5,8,2)
+			dash(3,t,2,8) dash(a-5,t,2,8)
+		end
+		dash(5,7,7,2).Rotation=-45
+		dash(a-12,7,7,2).Rotation=45
+		dash(5,h-9,7,2).Rotation=45
+		dash(a-12,h-9,7,2).Rotation=-45
+		local cx=math.floor(a/2)
+		local cy=math.floor(h/2)-17
+		w:box(b,cx-22,cy-22,44,44,22,"Accent",0.88)
+		w:box(b,cx-10,cy-1,20,2,1,"Accent")
+		w:box(b,cx-1,cy-10,2,20,1,"Accent")
+		text(b,"Add field",0,cy+29,a,26,"ControlLabel","Text","Center",19)
+		w:button(b,0,0,a,h,function()choose(count+1)end,13)
+		show(b,x,top)
+	end
+	local function card(i,x,top,a,h)
+		local name=fields[i]
+		local b=w:glass(parent,x,top,a,h,13,"Panel","Panel",0.1)
+		w:box(b,1,1,a-2,h-2,12,function() return Color3.fromHex(colors[name] or "bf9dfa") end,0.895)
+		local size=math.floor(h*0.43)
+		local topIcon=math.floor((h-size-68)/2)
+		local titleY=topIcon+size+12
+		w:Thumbnail(b,api.env.image("field",name),math.floor((a-size)/2),topIcon,size,"?")
+		text(b,name,6,titleY,a-12,28,"SectionTitle","Text","Center",a<210 and 18 or 21)
+		local status=text(b,"",8,titleY+30,a-16,23,"Caption","Accent","Center",17)
+		local track=w:box(b,16,h-16,a-32,3,2,"Inactive",0.2)
+		local fill=w:box(track,0,0,0,3,2,"White")
+		w:gradient(fill,"Accent","Secondary")
+		w:button(b,0,0,a,h,function() choose(i) end,17)
+		if count>1 then
+			text(b,tostring(i),5,5,32,32,"SectionTitle","Muted","Center",16)
+			w:box(b,a-29,20,14,2,1,"Text")
+			w:button(b,a-43,0,43,43,function()remove(i)end,18)
+		else
+			text(b,"›",a-36,2,28,38,"SectionTitle","Muted","Center",24)
+		end
+		updates[i]=function()
+			local caption,progress=read(i)
+			if status.Text~=caption then status.Text=caption end
+			track.Visible=progress~=nil
+			if progress then fill.Size=O(math.floor((a-32)*progress),3) end
+		end
+		show(b,x,top)
+	end
+	local side=math.min(216,narrow and width-4 or math.floor((width-2*gap-4)/3))
+	if not narrow then gap=math.floor((width-3*side)/4) end
+	local slots=narrow and math.min(3,count+1) or 3
+	local left=math.floor((width-(narrow and side or 3*side+2*gap))/2)
+	for slot=1,slots do
+		local i=slot
+		if not narrow and count==1 then i=if slot==2 then 1 else 2 end
+		local shift=(slot-1)*(side+gap)
+		local x=left+(narrow and 0 or shift)
+		local top=y+3+(narrow and shift or 0)
+		if fields[i] then card(i,x,top,side,side) else add(x,top,side,side) end
+	end
+	local total=side+6+(narrow and (slots-1)*(side+gap) or 0)
+	view.fieldsMounted=true
+	view.refreshName,view.refreshPeriod="FarmFields",1
+	view.refreshLocal=function() for _,update in ipairs(updates) do update() end end
+	view.resume=view.refreshLocal
+	view.refreshLocal()
+	return total
+end
+
+function E.rankList(api,parent,y,a,names,ranks,icons,onSaved,options)
+	local w,O=api.window,UDim2.fromOffset
+	local sc=parent:IsA("ScrollingFrame") and parent or parent:FindFirstAncestorWhichIsA("ScrollingFrame")
+	local opts=options or {}
+	local selected,folders=opts.selected,opts.folders
+	local rows,index,byRank={},{},{}
+	for i,name in ipairs(names) do
+		local rank=ranks[name] or 256+i
+		if not byRank[rank] then
+			byRank[rank]={}
+			table.insert(rows,byRank[rank])
+			index[byRank[rank]]=rank
+		end
+		table.insert(byRank[rank],name)
+	end
+	table.sort(rows,function(l,r)return index[l]<index[r]end)
+	local cards,numbers,badges={},{},{}
+	local startY=y+(opts.title and 40 or 4)
+	local function layout(skip)
+		for i,row in ipairs(rows) do
+			local goal=O(0,startY+(i-1)*52)
+			if not skip then cards[row].Position=goal
+			elseif row~=skip and numbers[row].Text~=tostring(i) then
+				w:animate(cards[row],{Position=goal},"Fast")
+			end
+			numbers[row].Text=tostring(i)
+		end
+	end
+	local function commit(change,rebuild)
+		local old,flags,titles=table.clone(ranks),selected and table.clone(selected),folders and table.clone(folders)
+		change()
+		for i,row in ipairs(rows) do
+			for _,name in ipairs(row) do
+				ranks[name]=i
+				if folders and #row==1 then folders[name]=nil end
+			end
+		end
+		local ok=(api.env.sessionOnly and api.env.sessionOnly()) or saveEdit(api)
+		if not ok then
+			for _,name in ipairs(names) do
+				ranks[name]=old[name]
+				if selected then selected[name]=flags[name] end
+				if folders then folders[name]=titles[name] end
+			end
+			w:Notify("Could not save priorities")
+		end
+		onSaved(rebuild or not ok)
+		return ok
+	end
+	local function iconAt(p,name,x,top,size)
+		local spec=icons[name]
+		if not spec then return end
+		if spec.background then
+			local tile=w:box(p,x,top,size,size,math.floor(size/6))
+			tile.BackgroundTransparency=0
+			tile.BackgroundColor3=spec.background
+		end
+		if spec.image then
+			local bear=name=="Bear Morph"
+			local inset=bear and 0 or 1
+			local image=w:Thumbnail(p,spec.image,x+inset,top+inset,size-2*inset,name:sub(1,1),spec.tint)
+			if bear then
+				image.ScaleType=Enum.ScaleType.Crop
+				local corner=Instance.new("UICorner")
+				corner.CornerRadius=UDim.new(0,math.floor(size/6))
+				corner.Parent=image
+			end
+		end
+	end
+	local function title(row)
+		return folders and folders[row[1]] or table.concat(row,", ")
+	end
+	local function edit(row)
+		local width=math.min(w.W-42,410)
+		local h=math.min(w.H-64,176+#row*46)
+		local modal=w:Overlay(width,h)
+		w:label(modal,"Equal priority  ·  "..#row,18,8,width-36,34,"SectionTitle","Accent")
+		local rail=w:box(modal,16,48,width-114,40,11,"Surface",0.15)
+		local input=w:label(rail,folders[row[1]] or "",10,0,width-134,40,"ControlLabel","Text","Left",true)
+		input.PlaceholderText="Folder name"
+		w:Action(modal,"Save",width-90,49,74,function()
+			local name=input.Text:match("^%s*(.-)%s*$")
+			if #name>96 or name:find("%c") then w:Notify("Use a shorter, single-line name") return end
+			w:Close()
+			commit(function() for _,n in ipairs(row) do folders[n]=name~="" and name or nil end end,true)
+		end,true)
+		local list=w:Scroll(modal,14,97,width-28,h-159,#row*46)
+		for i,name in ipairs(row) do
+			local top=(i-1)*46
+			iconAt(list,name,4,6+top,34)
+			w:label(list,name,48,top,width-158,46,"Body")
+			w:Action(list,"Move out",width-110,top+6,76,function()
+				w:Close()
+				commit(function()
+					table.remove(row,i)
+					table.insert(rows,table.find(rows,row)+1,{name})
+				end,true)
+			end,false,34)
+		end
+		w:Action(modal,"Ungroup",16,h-53,110,function()
+			w:Close()
+			commit(function()
+				local at=table.find(rows,row)
+				table.remove(rows,at)
+				for i,name in ipairs(row) do table.insert(rows,at+i-1,{name}) end
+			end,true)
+		end,false)
+		w:Action(modal,"Done",width-98,h-53,82,function() w:Close() end,true)
+	end
+	if opts.title then w:label(parent,opts.title,5,y,a-10,38,"SectionTitle","Accent") end
+	for _,row in ipairs(rows) do
+		local card=w:box(parent,0,0,a,47,11,"Surface",0.48)
+		cards[row]=card
+		numbers[row]=w:label(card,"",2,0,30,47,"Body","Accent","Center")
+		w:label(card,"≡",32,0,28,47,"SectionTitle","Muted","Center")
+		local badge=w:box(card,62,3,41,41,9,"Accent",#row>1 and 0.79 or 1)
+		badges[row]=badge
+		local right=opts.switches and 76 or selected and 48 or 4
+		local span=a-111-right-40
+		if #row>1 then
+			for i=1,math.min(4,#row) do iconAt(badge,row[i],3+(i-1)%2*18,3+math.floor((i-1)/2)*18,17) end
+			w:label(card,title(row),111,1,span,24,"SectionTitle")
+			w:label(card,#row.." equal  ·  Tap to edit",111,23,span,21,"Description","Muted")
+			w:button(card,62,0,span+49,47,function()edit(row)end)
+		else
+			iconAt(badge,row[1],2,2,37)
+			w:label(card,row[1],111,0,span,47,"Body")
+		end
+		local top=w:button(card,a-right-40,2,40,43,function()
+			local from=table.find(rows,row)
+			if from==1 then return end
+			if commit(function()table.insert(rows,1,table.remove(rows,from))end) then
+				layout(true)
+				local delta=parent.AbsolutePosition.Y-sc.AbsolutePosition.Y+startY*w.scale.Scale
+				sc.CanvasPosition=Vector2.new(0,math.max(0,sc.CanvasPosition.Y+delta-8))
+			end
+		end)
+		w:label(card,"↑",a-right-40,0,40,47,"SectionTitle","Muted","Center")
+		w:Tooltip(top,"Move to first place")
+		if opts.switches then
+			local sw=opts.switches[row[1]]
+			w:Toggle(card,a-63,10,sw.Get,sw.Set)
+		elseif selected then
+			local empty=w:label(card,"☆",a-46,0,42,47,"SectionTitle","Muted","Center")
+			local filled=w:label(card,"★",a-46,0,42,47,"SectionTitle","Accent","Center")
+			w:setTextSize(empty,23) w:setTextSize(filled,23)
+			local function paint(active,instant)
+				w:animate(filled,{TextTransparency=active and 0 or 1},instant and 0 or "Fast")
+				w:animate(empty,{TextTransparency=active and 1 or 0},instant and 0 or "Fast")
+			end
+			paint(selected[row[1]],true)
+			w:button(card,a-48,0,48,47,function()
+				local enable=not selected[row[1]]
+				if commit(function() for _,name in ipairs(row) do selected[name]=enable end end) then paint(enable) end
+			end)
+		end
+		local handle=w:box(card,0,0,62,47)
+		w:dragOn(handle,function(start)
+			local original=table.find(rows,row)
+			local initial,scrolling=sc.CanvasPosition.Y,sc.ScrollingEnabled
+			sc.ScrollingEnabled=false
+			card.ZIndex,card.BackgroundTransparency=5,0.12
+			local dest,merge=original,nil
+			local function preview(to)
+				local from=table.find(rows,row)
+				if from~=to then table.insert(rows,to,table.remove(rows,from)) layout(row) end
+			end
+			local previewTile
+			local function highlight(nextRow)
+				if merge==nextRow then return end
+				if previewTile then previewTile:Destroy() previewTile=nil end
+				card.Visible=not nextRow
+				if merge then
+					w:animate(badges[merge],{BackgroundTransparency=#merge>1 and 0.79 or 1},"Fast")
+					w:animate(cards[merge],{BackgroundTransparency=0.48},"Fast")
+				end
+				merge=nextRow
+				if merge then
+					-- Include both sides even when one side already contains four tokens.
+					previewTile=w:box(cards[merge],62,3,41,41,9,"Active",0)
+					local members={merge[1],row[1],merge[2] or row[2],merge[2] and row[2] or merge[3] or row[3]}
+					for i,name in ipairs(members) do iconAt(previewTile,name,3+(i-1)%2*18,3+math.floor((i-1)/2)*18,17) end
+					local scale=Instance.new("UIScale")
+					scale.Scale=0.8
+					scale.Parent=previewTile
+					w:animate(scale,{Scale=1},"Spring")
+					w:animate(badges[merge],{BackgroundTransparency=0.27},"Fast")
+					w:animate(cards[merge],{BackgroundTransparency=0.06},"Fast")
+				end
+			end
+			local cursor,edge,active=start,0,true
+			local function update(pos)
+				cursor=pos
+				local scale=w.scale.Scale
+				local offset=pos.Y-sc.AbsolutePosition.Y
+				edge=offset<28 and -1 or offset>sc.AbsoluteSize.Y-28 and 1 or 0
+				local dy=(pos.Y-start.Y+sc.CanvasPosition.Y-initial)/scale
+				local slot=original+dy/52
+				dest=math.clamp(math.round(slot),1,#rows)
+				local x=(pos.X-parent.AbsolutePosition.X)/scale
+				-- Only the icon is a drop zone. Overshooting either end always sorts.
+				if opts.groupable and dest~=original and x>=62 and x<=105 and math.abs(slot-dest)<0.39 then
+					preview(original)
+					highlight(rows[dest])
+				else
+					highlight(nil)
+					preview(dest)
+				end
+				card.Position=O(merge and 52 or 0,startY+math.clamp((original-1)*52+dy,0,(#rows-1)*52))
+				card.BackgroundTransparency=merge and 0.68 or 0.12
+			end
+			task.spawn(function()
+				while active and card.Parent and sc.Parent do
+					local dt=task.wait()
+					if active and edge~=0 and sc.Parent and card.Parent then
+						sc.CanvasPosition=Vector2.new(0,math.clamp(sc.CanvasPosition.Y+edge*math.min(dt,0.05)*550,0,math.max(0,sc.AbsoluteCanvasSize.Y-sc.AbsoluteSize.Y)))
+						update(cursor)
+					end
+				end
+			end)
+			w.afterDrag=function()
+				active=false
+				if sc.Parent then sc.ScrollingEnabled=scrolling end
+				if not card.Parent then return end
+				card.ZIndex,card.BackgroundTransparency=1,0.48
+				if merge then
+					local other=merge
+					highlight(nil)
+					commit(function()
+						table.remove(rows,original)
+						local label=folders[other[1]] or folders[row[1]]
+						for _,name in ipairs(other) do folders[name]=label end
+						for _,name in ipairs(row) do
+							table.insert(other,name)
+							folders[name]=label
+							if selected then selected[name]=selected[other[1]]==true end
+						end
+					end,true)
+				else
+					if original~=dest then commit(function()end) end
+					w:animate(card,{Position=O(0,startY+(dest-1)*52)},"Spring")
+				end
+			end
+			return update
+		end)
+	end
+	layout()
+	return startY-y+#rows*52
+end
+
 local namesByKind = {
 	["BQs To Buy"] = { "misc", "bqbuyconf" },
 	["BQs To Delete"] = { "misc", "bqdelconf" },
@@ -1504,7 +1857,7 @@ function E.cogHeader(api,bar,width,tier,i)
 	else
 		local icon = w:label(bar,"⚙",4,0,40,42,"SectionTitle","Accent","Center")
 		icon.TextColor3 = Color3.fromHex(colors[i])
-		icon.TextSize = 26
+		w:setTextSize(icon,26)
 	end
 	w:label(bar,tier,48,0,width-160,42,"SectionTitle")
 	w:Toggle(bar,width-58,8,function() return (cfg.cogtiers or {})[tier] == true end,function(value)
@@ -1619,7 +1972,7 @@ function E.cogStats(api,sc,y,a,tier)
 			local caption = key=="+% Bee Attack" and "Bee Attack (%)" or choice.title
 			local title = w:label(card,caption,left,0,titleWidth-left,choice.rank and 30 or 48,"Body")
 			title.TextWrapped = not choice.rank
-			if choice.rank and titleWidth-left < 180 then title.TextSize = 14 end
+			if choice.rank and titleWidth-left < 180 then w:setTextSize(title, 15) end
 			if choice.rank then
 				local hint = preset=="Red" and redGuide[choice.rank] or preset.." · Recommended"
 				w:label(card,hint,left,26,titleWidth-left,21,"Caption","Accent")

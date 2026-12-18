@@ -179,7 +179,13 @@ return function(w, make, S)
 					if sticker then
 						w:icon(sc, d.icon or d.name, 14, y + 11, 24)
 					elseif d.image or d.slot then
-						if d.background then
+						if d.crop then
+							local image = w:Thumbnail(sc, d.image, 12, y + 8, 30, tostring(d.value or d.name):sub(1,1), d.tint)
+							image.ScaleType = Enum.ScaleType.Crop
+							local corner = Instance.new("UICorner")
+							corner.CornerRadius = UDim.new(0, 5)
+							corner.Parent = image
+						elseif d.background then
 							local tile = w:box(sc, 12, y + 8, 30, 30, 5)
 							tile.BackgroundColor3 = d.background
 							tile.BackgroundTransparency = 0

@@ -99,6 +99,7 @@ return function(host, http)
                     or "server")
             if live and status>=400 and status<500 and status~=429 then
                 if status==404 then code="lab_off"
+                elseif status==412 and body and body.error=="resync" then code="resync"
                 elseif status==409 then code="restart"
                 elseif status~=403 or not messages[code] then code="rejected" end
             end

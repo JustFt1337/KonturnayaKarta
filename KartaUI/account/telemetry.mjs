@@ -69,7 +69,11 @@ assert(not e.tick(1) and reads==0)
 e.configure(2,true,false,false,false)
 e.tick(2) e.tick(3)
 assert(reads==1 and e.latest.honey=="0" and not e.latest.pollen)
-assert(T.observe(read,true,0).capacity==nil and T.observe(read,true,0).pollen==nil)
+assert(T.observe(read,true,0).capacity==nil and T.observe(read,true,0).pollen=="9007199254740992")
+assert(T.decimal(9007199254740993)=="9007199254740992")
+assert(T.decimal("9007199254740993")=="9007199254740993")
+assert(T.decimal(32270000000)=="32270000000" and T.decimal(1e21)=="1000000000000000000000")
+assert(T.decimal(string.rep("9",30)) and not T.decimal("01") and not T.decimal(1e30))
 assert(T.observe(function() return -1/math.huge end,false,0).honey=="0")
 assert(T.observe(function() return -1 end,false,0).honey==nil)
 e.configure(5,true,true,true,true)
@@ -92,6 +96,59 @@ for i=99,9000 do e.tick(i) end
 assert(not e.enabled and e.pending==0 and not e.latest)
 e.stop()
 assert(not e.tick(9999))
+-- Simulate loss, replay, forced refresh, periodic baseline and session reset.
+local iteration=0
+local function collect()
+    iteration+=1
+    local stock={}
+    for i=1,512 do stock["I"..i]=string.rep("9",30) end
+    stock.I1=tostring(iteration)
+    if iteration>=2 then stock.I2=nil end
+    return {stock=stock}
+end
+local function size(x)
+    if type(x)~="table" then return tostring(x) end
+    local parts={}
+    for k,v in pairs(x) do table.insert(parts,tostring(k)..size(v)) end
+    return table.concat(parts)
+end
+local stream=T.new(read,function() return string.rep("a",32) end,collect,size)
+local function connect(at,id)
+    stream.configure(at,true,true,false,true)
+    stream.optIn=true
+    stream.finish(at,stream.tick(at),{rev=1,stats=true,history=true,inventory=true})
+    stream.finish(at+2,stream.tick(at+2),{rev=1,sid=string.rep(id,32)})
+end
+connect(0,"b")
+local retries,periodic=0,false
+for now=3,500 do
+    local r=stream.tick(now)
+    if r then
+        local n=r.body.seq
+        local x=r.body.sync.stock
+        if n==1 then assert(not x.base and x.put.I512 and x.checksum)
+        elseif n==2 and retries==0 then
+            assert(x.base and x.put.I1=="2" and not x.put.I512 and x.drop[1]=="I2")
+            retries+=1
+            stream.finish(now,r,nil,"network")
+            continue
+        elseif n==2 and retries==1 then
+            assert(x.base and x.drop[1]=="I2")
+            retries+=1
+            stream.finish(now,r,nil,"resync")
+            continue
+        elseif n==2 then assert(not x.base and x.put.I512 and not x.put.I2)
+        elseif not x.base then periodic=true end
+        stream.finish(now,r,{ack=n})
+    end
+end
+assert(periodic and retries==2)
+connect(510,"c")
+for now=513,580 do
+    local r=stream.tick(now)
+    if r then assert(not r.body.sync.stock.base) break end
+end
+
 `,"telemetry",true)();
   const manualFactory = "local function moduleFor(task,os)\n"+source("Telemetry")+"\nend\n";
   await state.loadstring(manualFactory+source("ManualReportsTest"),"manual diagnostics",true)();
@@ -114,7 +171,7 @@ local function encode(x)
 end
 local http={JSONEncode=function(_,x) return encode(x) end,JSONDecode=function()
     local t={}
-    for _,k in {"rev","sid","stats","bag","history","ack","duplicate","error","diagnostics","ok"} do t[k]=field(k) end
+    for _,k in {"rev","sid","stats","bag","history","inventory","ack","duplicate","error","diagnostics","ok"} do t[k]=field(k) end
     return t
 end}
 local d=Device({request=function(r)
@@ -122,8 +179,29 @@ local d=Device({request=function(r)
     return {StatusCode=send(r.Url,r.Body,r.Headers.Authorization),Body="result"}
 end},http)
 d.accept("kkd_"..string.rep("0",43),false)
-local e=T.new(function(name) return name=="Honey" and 777 or 0 end,function() return string.rep("c",32) end)
+local ui={}
+local localPlayer={Character={FindFirstChild=function() return {Position=1} end}}
+local function getFieldAt() return {Name="Clover Field"} end
+local gameApi={Cache=function() return {Eggs={Ticket=0,Treat=32270000000,RoyalJelly="9007199254740993"},Totals={DBQuests=12},
+    Amulets={Moon={Type="Moon Amulet"}},BlenderState={Recipe="Oil",Count=2,StartTime=15},
+    PlaytimeAtLoad=20,LoadTime=100} end,Amulets=function() return "+10% Pollen" end,
+    Blender=function() return {Time=5} end,
+    CyclingShopTools={GetCache=function() return {{DisplayName="Kazoo",CycleCount=0,CycleLimit=1,Cost={},NextUpdate=1800000100.5,Packs={{Quality=0.5}}}} end}}
+local workspace={GetServerTimeNow=function() return 100 end}
+local function secureCall(fn,...) return fn(...) end
+local tracked={planters={{name="Tacky",field="Clover Field",percent={Value=0.5}}}}
+local planterInfo={comforting={"Clover Field"}}
+local buffs={Nectar={Comforting={Size={Y={Scale=0}}}}}
+${source("Overview")}
+local check=ui.readOverview(true,T.decimal)
+assert(check.gear.shop[1].eligible and check.gear.shop[1].nextUpdate==1800000100)
+assert(check.gear.shop[1].quality==5000 and check.overview.blender.estimate==1)
+assert(check.overview.planters[1].growth==50 and check.gear.amulets.Moon.mods[1]=="+10% Pollen")
+assert(not ui.readOverview(false,T.decimal).gear)
+local e=T.new(function(name) return name=="Honey" and 777 or 0 end,function() return string.rep("c",32) end,
+    ui.readOverview,encode)
 e.configure(0,true,true,true,true)
+e.optIn=true
 for i=0,70 do
     local req=e.tick(i)
     if req then

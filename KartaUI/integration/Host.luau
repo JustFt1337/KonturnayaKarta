@@ -94,6 +94,7 @@ return function(api, logger)
 		if message == lastStatus then return end
 		lastStatus = message
 		if activity then activity.Text = message end
+		if phase==2 and message:match("^Leaving hive in %d+s$") then return end
 		api.PushLog("["..os.date("%X").."] "..message,nil,"Activity")
 	end
 	local function clear()

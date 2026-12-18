@@ -83,11 +83,28 @@ local Core = (function()
 			end
 			return obj
 		end
+		-- Remember design sizes so shrinking and restoring a window is reversible.
+		local sizes=setmetatable({}, {__mode="k"})
+		local scale=1
+		local function applySize(label,base,secondary)
+			label.TextSize=math.max(base,math.ceil((secondary and 12 or 13)/scale))
+		end
+		function w:setTextSize(label,base,secondary)
+			sizes[label]=secondary and -base or base
+			applySize(label,base,secondary)
+		end
+		function w:setTextScale(target)
+			if scale==target then return end
+			scale=target
+			for label,base in pairs(sizes) do
+				if label.Parent then applySize(label,math.abs(base),base<0) else sizes[label]=nil end
+			end
+		end
 		function w:text(parent, label, x, y, width, height, size, color, bold, align, edit)
 			local obj = self:box(parent, x, y, width, height, nil, nil, nil, edit and "TextBox" or "TextLabel")
 			obj.Text = label or ""
 			obj.Font = bold and Enum.Font.BuilderSansBold or Enum.Font.BuilderSans
-			obj.TextSize = math.round(size * (size >= 24 and 1.18 or 1.14))
+			self:setTextSize(obj, math.max(15, math.round(size * (size >= 24 and 1.18 or 1.14))))
 			obj.TextTruncate = Enum.TextTruncate.AtEnd
 			obj.TextXAlignment = align or Enum.TextXAlignment.Left
 			self:color(obj, "TextColor3", color or "Text")
@@ -1967,10 +1984,10 @@ local Typography = (function()
 		Brand = { 32, "ExtraBold", 1, "Text" },
 		PageTitle = { 32, "Bold", 1.08, "Text" },
 		SectionTitle = { 19, "Bold", 1.1, "Text" },
-		ControlLabel = { 18, "", 1.12, "Text" },
-		Body = { 17, "", 1.14, "Text" },
+		ControlLabel = { 19, "", 1.12, "Text" },
+		Body = { 18, "", 1.14, "Text" },
 		Description = { 16, "", 1.18, "Muted" },
-		NavigationLabel = { 15, "", 1, "Text" },
+		NavigationLabel = { 16, "", 1, "Text" },
 		NumericValue = { 26, "Bold", 1, "Text" },
 		Caption = { 15, "", 1.08, "Muted" },
 	}
@@ -1980,7 +1997,7 @@ local Typography = (function()
 			local v = roles[role or "Body"]
 			local l = self:text(p, s, x, y, a, h, 14, c or v[4], false, align and Enum.TextXAlignment[align], edit)
 			l.Font = Enum.Font["BuilderSans" .. v[2]] or Enum.Font.BuilderSans
-			l.TextSize = v[1] - (self.compact and v[1] >= 16 and 1 or 0)
+			self:setTextSize(l, v[1] - (self.compact and v[1] >= 16 and 1 or 0), role == "Caption" or role == "Description")
 			l.LineHeight = v[3]
 			return l
 		end
@@ -2286,7 +2303,7 @@ local Workspace = (function()
 						continue
 					end
 					local tw = game:GetService("TextService")
-						:GetTextSize(s.name, 17, Enum.Font.BuilderSans, Vector2.new(2000, 44)).X
+						:GetTextSize(s.name, 18, Enum.Font.BuilderSans, Vector2.new(2000, 44)).X
 					local width = math.max(w.mobile and 86 or 106, tw + 32)
 					lengths[i] = width
 					total += width + 7
@@ -2618,6 +2635,7 @@ local Workspace = (function()
 			local base = math.min(1, fit * (mobile and 0.93 or 0.92))
 			local target = math.max(0.15, math.min(fit, base * w.appearance.Scale))
 			targetScale = target
+			self:setTextScale(target)
 			if self.drag then
 				self.drag = nil
 			end
@@ -2915,7 +2933,13 @@ local Widgets = (function()
 						if sticker then
 							w:icon(sc, d.icon or d.name, 14, y + 11, 24)
 						elseif d.image or d.slot then
-							if d.background then
+							if d.crop then
+								local image = w:Thumbnail(sc, d.image, 12, y + 8, 30, tostring(d.value or d.name):sub(1,1), d.tint)
+								image.ScaleType = Enum.ScaleType.Crop
+								local corner = Instance.new("UICorner")
+								corner.CornerRadius = UDim.new(0, 5)
+								corner.Parent = image
+							elseif d.background then
 								local tile = w:box(sc, 12, y + 8, 30, 30, 5)
 								tile.BackgroundColor3 = d.background
 								tile.BackgroundTransparency = 0
@@ -4117,6 +4141,7 @@ function KartaUI:CreateWindow(options)
 			)
 		)
 		self.scale.Scale = scale
+		self:setTextScale(scale)
 		local x = math.max(0, (size.X - 720 * scale) / 2)
 		local y = math.max(0, (size.Y - 510 * scale) / 2)
 		delta = Vector2.new(math.clamp(delta.X, -x, x), math.clamp(delta.Y, -y, y))

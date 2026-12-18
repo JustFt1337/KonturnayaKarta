@@ -35,6 +35,17 @@ local function signal()
 	end
 	return s
 end
+local frames=0
+local renderSignal=signal()
+function renderSignal:Once(fn)
+	assert(not self.fn,"multiple reflows queued")
+	frames+=1
+	return self:Connect(function()
+		self.fn=nil
+		fn()
+	end)
+end
+local RunService={PreRender=renderSignal}
 local task={defer=function(fn,x) fn(x) end,delay=noop}
 local function getService(name)
 	assert(name=="TextService")
@@ -57,7 +68,18 @@ local now,balance=0,0
 local os={clock=function() return now end}
 local gameApi={Cache=function() return {Brick=balance} end,LocalCollect=noop}
 local function secureCall(fn,...) return fn(...) end
+local function properties(obj)
+	local events={}
+	function obj:GetPropertyChangedSignal(key)
+		events[key]=events[key] or signal()
+		return events[key]
+	end
+	return obj
+end
 local function object(fields)
+	properties(fields)
+	fields.ChildAdded,fields.ChildRemoved=signal(),signal()
+	fields.DescendantAdded,fields.DescendantRemoving=signal(),signal()
 	fields.FindFirstChild=function(self,k) return self[k] end
 	fields.GetChildren=function(self) return self.children or {} end
 	return fields
@@ -108,7 +130,7 @@ end
 local function tile(id)
 	return object({Name="IconTile",Parent=grid,Visible=true,Position=slot(#grid.children*50),
 		MouseEnter=signal(),MouseLeave=signal(),InputBegan=signal(),InputEnded=signal(),
-		Icon={ImageTransparency=0,Image="rbxassetid://"..id,Visible=true,Parent=true,ZIndex=3}})
+		Icon=properties({ImageTransparency=0,Image="rbxassetid://"..id,Visible=true,Parent=true,ZIndex=3})})
 end
 local other=tile("987")
 grid.children={other}
@@ -134,6 +156,52 @@ local native={Text=original,Size=slot(120,50),Visible=true,Parent=true,
 	IsA=function(_,name) return name=="TextLabel" end,GetPropertyChangedSignal=function() return changed end}
 localPlayer.PlayerGui.GetDescendants=function() return {native} end
 for i=1,3 do observe() assert(tail.Position.X.Offset==100) end
+-- Game restores positions, shows suppressed tiles and inserts a burst between polls.
+do
+	local added={}
+	local function reset()
+		tail.Position=initial
+		tail:GetPropertyChangedSignal("Position").fn()
+		grid.children[3].Visible=true
+		grid.children[3]:GetPropertyChangedSignal("Visible").fn()
+	end
+	reset()
+	for i=1,32 do
+		added[i]=tile(tostring(9000+i))
+		table.insert(grid.children,added[i])
+		grid.DescendantAdded.fn(added[i])
+	end
+	assert(frames==1 and renderSignal.fn)
+	renderSignal.fn()
+	assert(tail.Position.X.Offset==100 and not grid.children[3].Visible)
+	for i,obj in ipairs(added) do assert(obj.Position.X.Offset==100+i*50) end
+	tail:GetPropertyChangedSignal("Position").fn()
+	grid.children[3]:GetPropertyChangedSignal("Visible").fn()
+	assert(not renderSignal.fn,"self-induced display loop")
+	local icon=added[1].Icon
+	local savedImage=icon.Image
+	icon.Image="rbxassetid://"..items[1].icon
+	icon:GetPropertyChangedSignal("Image").fn()
+	renderSignal.fn()
+	assert(not added[1].Visible and added[2].Position.X.Offset==150)
+	icon.Image=savedImage
+	icon:GetPropertyChangedSignal("Image").fn()
+	renderSignal.fn()
+	assert(added[1].Visible and added[2].Position.X.Offset==200)
+	for i=1,4 do
+		reset()
+		renderSignal.fn()
+		assert(tail.Position.X.Offset==100 and not grid.children[3].Visible)
+	end
+	for i=32,1,-1 do
+		grid.DescendantRemoving.fn(added[i])
+		table.remove(grid.children)
+		added[i].Parent=nil
+	end
+	renderSignal.fn()
+	assert(not added[1]:GetPropertyChangedSignal("Position").fn)
+	assert(not renderSignal.fn and tail.Position.X.Offset==100)
+end
 assert(first.Icon.Visible and first.Icon.ImageTransparency==1)
 first.MouseEnter.fn()
 assert(native.Size.Y.Offset>=280)
@@ -236,9 +304,12 @@ assert(tick(102)=="Paused" and tick(104)=="Farming" and run.root.Parent==localPl
 state.farmEpoch=1
 settings.autoRetro=false
 assert(tick(105)=="Idle" and not run.root and run.elapsed==0)
+grid.DescendantAdded.fn(grid.children[1])
+assert(renderSignal.fn)
 state.closeRetro()
+assert(not renderSignal.fn and not grid.DescendantAdded.fn and not next(watches))
 assert(not badge and grid.children[1].Icon.Visible)
-print("Retro Swarm: 1,280 plans, merged stats, native tooltip, slot reflow, ownership, pause, timeout, completion, respawn and live settings OK")
+print("Retro Swarm: 1,280 plans, merged stats, native tooltip, burst reflow, slot cleanup, ownership, pause, timeout, completion, respawn and live settings OK")
 end
 mountRetro(detectedFolder)
 end

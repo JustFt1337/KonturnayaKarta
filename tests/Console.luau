@@ -68,6 +68,12 @@ assert(describe(false,true,true,seen+46)=="Autofarm enabled")
 api.ObserveActivity(2)
 api.UpdateConsole(false,true,true)
 assert(activity.Text=="Converting honey")
+local oldCount=#logs
+for i=5,1,-1 do
+	api.ObserveActivity(2,nil,"Leaving hive in "..i.."s")
+	api.UpdateConsole(false,true,true)
+	assert(#logs==oldCount and activity.Text=="Leaving hive in "..i.."s")
+end
 api.UpdateConsole(true,true,true)
 assert(activity.Text=="Paused")
 api.UpdateConsole(false,true,false)
