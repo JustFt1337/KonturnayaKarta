@@ -4,7 +4,9 @@ The tracked release uses https://kk.michaelswarm.site and @KKarta_app. It needs 
 
 ## Session lifetime
 
-The release supplies no persistent vault. Respawn retains the existing ScreenGui and controller. A new execution environment after teleport, server hop or auto rejoin requires approval again. No grant is put into queued code, teleport data or KartaConfig. A failed transfer in the same environment keeps the session. A second launch while the mounted workspace exists returns early.
+The native adapter offers **Remember for rejoin · 12h** for the current Roblox process and the same universe and player. A supported host supplies cryptographically random bytes, private local file operations and working client teleport settings. The adapter splits the device grant with fresh random bytes. The local file holds the random pad, the transient client setting holds the masked value. Neither share alone permits sign-in. Both stores together are sensitive. This assumes a trusted host and scripts. It does not protect against a compromised runtime. No password, full grant or share is added to a config, report, queued script or teleport payload. Closing Roblox loses the transient share. Orphan pad files from a closed process are unusable alone.
+
+The client still requires the release to launch on the destination. It rechecks the approved KK device with the issuing HTTPS origin before mounting. Temporary failures retry with bounded backoff. Logout, invalid credentials and local expiry clear the binding. The 12-hour window limits rejoin restoration, not the server lifetime. Session only means manual approval is needed after a transfer. In particular, a host with no secure randomness or no storage must not fall back to writing a bearer to disk. A manually closed or disconnected client may need the first sign-in again.
 
 Connection refreshes every 120 seconds. Entitlement operations check the session deadline and current grant. A transient failure pauses access until a successful check. Sign out clears local access first. Check Devices on the website if server revocation could not be confirmed. Existing gameplay has its own lifecycle.
 
@@ -24,6 +26,6 @@ The output path must be unused. Compare release with the candidate using LF norm
 
 ## W2.4.2
 
-The frozen accountConnection adapter retains named access checks and statistics preferences. The internal Device module retains the permission-checked transport interface for future integration. The release does not install collectors, uploads, lab tools or overview observers. Test those separately in #54 with the corresponding server and consent. The matching server HTTPS harness is in KKartaBot WebsiteW1/device.mjs. Use a disposable database.
+The frozen accountConnection adapter retains named access checks and statistics preferences. The internal Device module retains the permission-checked transport interface for future integration. Owner diagnostics use the profile-scoped adapter documented in KartaCore/FarmingFoundation/AutomaticFarmReports.md. Other accounts do not start automatic owner reports. The matching server HTTPS harness is in KKartaBot WebsiteW1/device.mjs. Use a disposable database.
 
 Native font metrics, clipboard integration, transfer behavior and rendering require a game host.

@@ -240,6 +240,7 @@ function KartaUI.Account(host, onReady, owner)
 
     local account, cancelled, remember, greetingEnds
     local remembered=false
+    local temporary=host.vault and host.vault.temporary
     remember = device.rememberDefault
     local serial = 0
     local function cancel()
@@ -290,6 +291,22 @@ function KartaUI.Account(host, onReady, owner)
             if not saved then task.spawn(device.revoke,token) end
             return
         end
+        -- Brief network outages after a transfer must not turn into a manual
+        -- pairing prompt. Always stop on an explicit denial or expired grant.
+        if saved and temporary then
+            for _,seconds in ipairs({2,4,8,15,30,60,60,60}) do
+                if data or denied or not (code=="network" or code=="server" or code=="rate"
+                    or code==nil and reason=="Connection timed out") then break end
+                step.Text="Reconnecting · retry in "..seconds.."s"
+                task.wait(seconds)
+                if not current(n) then return end
+                local pending=invoke(n,device.saved)
+                if not current(n) then return end
+                if pending~=token then return login("Sign in again") end
+                data, reason, code, denied = invoke(n, device.check, token)
+                if not current(n) then return end
+            end
+        end
         if not data then
             if not saved then task.spawn(device.revoke,token) end
             if denied and saved then invoke(n, device.forget) end
@@ -326,7 +343,7 @@ function KartaUI.Account(host, onReady, owner)
         readyBar=w:box(track,0,0,0,10,5,"Accent")
         w:animate(readyBar,{Size=offset(174,10)},"Normal")
         local _,go=action(p,"Continue","Continue",0,380,400,function() proceed=true end,true)
-        center(p,stored and (saved or remember) and "This device is remembered." or "This session is not saved on this device.",437,30,"Caption","Muted")
+        center(p,stored and (saved or remember) and (temporary and "Rejoin enabled for this Roblox session." or "This device is remembered.") or "This session is not saved on this device.",437,30,"Caption","Muted")
         greetingEnds=os.clock()+w:duration("Exit")+w:duration("Entrance")
         account=data
     end
@@ -574,7 +591,7 @@ function KartaUI.Account(host, onReady, owner)
         protectedField("Password",154)
         local rail=w:box(p,352,204,48,25,13,"White",.85)
         local dot=w:box(rail,3,3,19,19,10,"Accent")
-        w:label(p,"Remember this device",0,198,336,30,"Body","White")
+        w:label(p,temporary and "Remember for rejoin · 12h" or "Remember this device",0,198,336,30,"Body","White")
         status=w:label(p,device.canRemember and "Sign in securely on the website." or "Session only · Sign in on the website.",0,224,400,22,"Caption","Text")
         local function update()
             w:animate(dot,{Position=offset(remember and 26 or 3,3),BackgroundTransparency=remember and 0 or .38},"Fast")
@@ -912,7 +929,7 @@ function KartaUI.Account(host, onReady, owner)
             a.role,a.badges=roleName(account.role),account.badges or {}
             renderProfile(view,v,a,function(route)
                 visit(route=="account" and "Open website" or "Open Telegram",route)
-            end,signOut,remembered and "Remembered" or "Session only",available and os.clock()<untilTime)
+            end,signOut,remembered and (temporary and "Rejoin enabled" or "Remembered") or "Session only",available and os.clock()<untilTime)
         end
     end
     return api

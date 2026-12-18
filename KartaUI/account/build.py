@@ -87,6 +87,10 @@ def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
             + "\n"
             + (HERE / "Preview.luau").read_text(encoding="utf-8")
         )
+    vault = (HERE / "Rejoin.luau").read_text(encoding="utf-8")
+    host = (HERE / "RejoinHost.luau").read_text(encoding="utf-8")
+    ui = ('local accountOrigin = "' + origin + '"\nlocal makeRejoinVault = (function()\n'
+          + vault + '\nend)()\n' + host + '\n' + ui)
     entry = begin + """if typeof(_G.atlas) == "Instance" and _G.atlas.Parent and _G.atlas:GetAttribute("KKAccountMounted") then
     _G.loading = false
     return
@@ -94,12 +98,14 @@ end
 local kk = (function()
 %s
     return UI.Account({
+        vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })
 end)()
 if not kk then _G.loading = false return end
 """ % ui + finish
     if origin == "https://review.invalid":
+        entry = replace(entry, "vault = clientVault(),", "vault = nil,")
         entry = replace(
             entry,
             "request = http_request or request, copy = setclipboard,",

@@ -35,6 +35,14 @@ local function listfiles()
 	for path in pairs(fs) do table.insert(list,path) end
 	return list
 end
+local K={}
+local function verified(file,raw)
+	writefile(file,raw)
+	assert(readfile(file)==raw)
+end
+-- INSERT FILES
+assert(not pcall(K.writeFarmReport,"KK/settings.json","bad"))
+assert(not pcall(K.removeFarmReport,"KK/farm-reports/sample/../settings.json"))
 local RunService={Heartbeat={Connect=function() return true end}}
 local connections={Add=function() end}
 local threads={}

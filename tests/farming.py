@@ -89,6 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=10)
 
     reports = (root / "tests/FarmReports.luau").read_text(encoding="utf-8")
+    reports = reports.replace("-- INSERT FILES", section("FARM FILES"))
     reports = reports.replace("-- INSERT ANALYTICS", section("SCORCH ANALYTICS"))
     path.write_text(reports.replace("-- INSERT REPORTS", section("FARM REPORTS")), encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=15)

@@ -91,6 +91,69 @@ onWait=function(dt)
     if phase==1 then click("SignIn") else click(phase==2 and "Back" or "Cancel") end
 end
 assert(not UI.Account(host) and not saved and cancels==1)
+-- Reconstruct the client twice; keep only the host's teleport and file state.
+do
+    local site="https://review.invalid"
+    local settings,files={},{}
+    local clock,serial=100,0
+    local io={
+        read=function(k) return files[k] end,
+        write=function(k,v) files[k]=v end,
+        delete=function(k) files[k]=nil end,
+        set=function(k,v) settings[k]=v end,
+        get=function(k) return settings[k] end,
+        time=function() return clock end,
+        guid=function() serial+=1 return string.format("%032x",serial) end,
+        random=function(n)
+            local bytes={}
+            for i=1,n do bytes[i]=string.char((i*37+serial)%256) end
+            return table.concat(bytes)
+        end,
+    }
+    local function fresh() return makeRejoinVault(io,site,"11_22") end
+    local original=host.request
+    local savedVault=host.vault
+    local before=starts
+    host.vault=fresh()
+    waits=0
+    onWait=function(dt) if not dt then click("SignIn") end end
+    assert(UI.Account(host) and starts==before+1)
+    assert(fresh().read(site)==site.."|"..key)
+    for _,v in pairs(files) do assert(not v:find(key,1,true)) end
+    for _,v in pairs(settings) do assert(not v:find(key,1,true)) end
+    assert(not makeRejoinVault(io,site,"11_23").read(site))
+    local attempts=0
+    host.vault=fresh()
+    host.request=function(req)
+        assert(req.Url:match("/device$"))
+        attempts+=1
+        if attempts==1 then error("temporary network outage") end
+        return original(req)
+    end
+    waits=0
+    onWait=function(dt) assert(dt==2,"rejoin requested a manual click") end
+    assert(UI.Account(host) and attempts==2 and starts==before+1)
+    host.request=function(req)
+        assert(req.Url:match("/device$"))
+        return {StatusCode=401,Body="revoked"}
+    end
+    waits=0
+    onWait=function(dt) assert(not dt) click("Cancel") end
+    assert(not UI.Account(host) and not fresh().read(site) and not next(files))
+    assert(fresh().save(site.."|"..key,site))
+    clock+=43200
+    assert(not fresh().read(site) and not next(files))
+    assert(fresh().save(site.."|"..key,site))
+    assert(fresh().clear(site) and not fresh().read(site))
+    assert(fresh().save(site.."|"..key,site))
+    table.clear(settings)
+    assert(not fresh().read(site))
+    io.write=function() error("disk unavailable") end
+    assert(not fresh().save(site.."|"..key,site))
+    io.random=nil
+    assert(not fresh())
+    host.request,host.vault,starts,waits=original,savedVault,before,0
+end
 -- Exercise the mounted controller in Session Only mode. No game code runs.
 waits=0
 host.vault=nil
