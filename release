@@ -9270,92 +9270,166 @@ function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
 end
 
 
-function E.rankList(api, sc, y, a, names, ranks, icons, onSaved)
-	local w = api.window
-	local function ordered()
-		local order = table.clone(names)
-		local index = {}
-		for i,name in ipairs(names) do index[name]=i end
-		table.sort(order,function(x,z)
-			local rx,rz=ranks[x] or 999,ranks[z] or 999
-			if rx==rz then return index[x]<index[z] end
-			return rx<rz
-		end)
-		return order
-	end
-	local order=ordered()
-	w:label(sc,"Drag ≡ to reorder. Top rows come first.",6,y,a-12,56,"Description")
-	local O = UDim2.fromOffset
-	local cards, numbers = {}, {}
-	local function layout()
-		for i,name in ipairs(order) do
-			cards[name].Position = O(0, y+56+(i-1)*52)
-			numbers[name].Text = tostring(i)
-		end
-	end
-	local function place(from, to)
-		if from == to then return end
-		table.insert(order, to, table.remove(order, from))
-		layout()
-	end
-	local function save()
-		local old = table.clone(ranks)
-		for i,name in ipairs(order) do ranks[name] = i end
-		if not saveEdit(api) then
-			for _,name in ipairs(names) do ranks[name] = old[name] end
-			order = ordered()
-			layout()
-			w:Notify("Could not save priorities")
-		elseif onSaved then
-			onSaved()
-		end
-	end
-	for _,name in ipairs(table.clone(order)) do
-		local card = w:box(sc, 0, 0, a, 47, 11, "Surface", 0.48)
-		cards[name] = card
-		w:RowHover(card)
-		numbers[name] = w:label(card,"", 3,0,31,47,"Body","Accent","Center")
-		w:label(card,"≡",34,0,26,47,"SectionTitle","Muted","Center")
-		local icon=icons[name]
-		if icon then
-			if icon.background then
-				local tile=w:box(card,63,5,37,37,10)
-				tile.BackgroundTransparency=0
-				tile.BackgroundColor3=icon.background
+function E.rankList(api, parent, y, a, names, ranks, icons, onSaved, options)
+	local w,O=api.window,UDim2.fromOffset
+	-- Inline controls may be inside a clipped group and one or more nested rows.
+	local sc=parent:FindFirstAncestorWhichIsA("ScrollingFrame")
+	if parent:IsA("ScrollingFrame") then sc=parent end
+	local opts=options or {}
+	local selected=opts.selected
+	local function groups()
+		local rows,index,byRank={},{},{}
+		for i,name in ipairs(names) do
+			local rank=ranks[name] or 256+i
+			if not byRank[rank] then
+				byRank[rank]={}
+				table.insert(rows,byRank[rank])
+				index[byRank[rank]]=rank
 			end
-			if icon.image then w:Thumbnail(card,icon.image,65,7,33,name:sub(1,1),icon.tint) end
+			table.insert(byRank[rank],name)
 		end
-		w:label(card,name,110,0,a-120,47,"Body")
-		local handle = w:box(card,0,0,62,47)
-		w:dragOn(handle, function(start)
-			local original = table.find(order, name)
-			local initialScroll = sc.CanvasPosition.Y
-			sc.ScrollingEnabled = false
-			card.ZIndex = 5
-			card.BackgroundTransparency = 0.05
-			w.afterDrag = function()
-				if not card.Parent then return end
-				sc.ScrollingEnabled = true
-				card.ZIndex = 1
-				card.BackgroundTransparency = 0.48
+		table.sort(rows,function(l,r) return index[l]<index[r] end)
+		return rows
+	end
+	local rows,cards,numbers=groups(),{},{}
+	local function layout()
+		for i,row in ipairs(rows) do
+			cards[row].Position=O(0,y+56+(i-1)*52)
+			numbers[row].Text=tostring(i)
+		end
+	end
+	local function commit(change)
+		local old,flags=table.clone(ranks),selected and table.clone(selected)
+		change()
+		for i,row in ipairs(rows) do
+			for _,name in ipairs(row) do ranks[name]=i end
+		end
+		if not (api.env.sessionOnly and api.env.sessionOnly()) and not saveEdit(api) then
+			for _,name in ipairs(names) do
+				ranks[name]=old[name]
+				if selected then selected[name]=flags[name] end
+			end
+			w:Notify("Could not save priorities")
+		end
+		onSaved()
+	end
+	local function iconAt(p,name,x,top,size)
+		local spec=icons[name]
+		if not spec then return end
+		if spec.background then
+			local tile=w:box(p,x,top,size,size,math.floor(size/6))
+			tile.BackgroundTransparency=0
+			tile.BackgroundColor3=spec.background
+		end
+		if spec.image then w:Thumbnail(p,spec.image,x+1,top+1,size-2,name:sub(1,1),spec.tint) end
+	end
+	local function separate(row)
+		local items={{name="Ungroup all"}}
+		for _,name in ipairs(row) do
+			local item=table.clone(icons[name] or {})
+			item.name,item.value="Move out · "..name,name
+			table.insert(items,item)
+		end
+		w:Choose(items,function(item)
+			if not parent.Parent then return end
+			commit(function()
+				local at=table.find(rows,row)
+				if item.value then
+					table.remove(row,table.find(row,item.value))
+					table.insert(rows,at+1,{item.value})
+				else
+					table.remove(rows,at)
+					for i,name in ipairs(row) do table.insert(rows,at+i-1,{name}) end
+				end
+			end)
+		end,"Equal priority")
+	end
+	local function combine(row,other)
+		w:Choose({"Group with "..other[1],"Cancel"},function(_,choice)
+			if choice~=1 or not parent.Parent then return end
+			commit(function()
+				table.remove(rows,table.find(rows,row))
+				for _,name in ipairs(row) do table.insert(other,name) end
+				if selected then for _,name in ipairs(other) do selected[name]=true end end
+			end)
+		end,"Equal priority?")
+	end
+	local hint=w:label(parent,opts.title or "Priority",5,y,a-10,52,"SectionTitle","Accent")
+	for _,row in ipairs(rows) do
+		local card=w:box(parent,0,0,a,47,11,"Surface",0.48)
+		cards[row]=card
+		numbers[row]=w:label(card,"",2,0,31,47,"Body","Accent","Center")
+		w:label(card,"≡",33,0,28,47,"SectionTitle","Muted","Center")
+		local grouped=#row>1
+		if grouped then
+			local folder=w:box(card,62,3,41,41,9,"Inactive",0.2)
+			for i=1,math.min(4,#row) do iconAt(folder,row[i],3+(i-1)%2*18,3+math.floor((i-1)/2)*18,17) end
+		else
+			iconAt(card,row[1],64,5,37)
+		end
+		local title=grouped and (#row.." equal · "..table.concat(row,", ")) or row[1]
+		w:label(card,title,111,0,a-(selected and 163 or 120),47,"Body")
+		if grouped then w:button(card,62,0,a-(selected and 112 or 62),47,function() separate(row) end) end
+		if selected then
+			local active=selected[row[1]]==true
+			w:label(card,active and "✓" or "—",a-48,0,48,47,"SectionTitle",active and "Accent" or "Muted","Center")
+			w:button(card,a-48,0,48,47,function()
+				commit(function() for _,name in ipairs(row) do selected[name]=not active end end)
+			end)
+		end
+		local handle=w:box(card,0,0,62,47)
+		w:dragOn(handle,function(start)
+			local original=table.find(rows,row)
+			local initial,scrolling=sc.CanvasPosition.Y,sc.ScrollingEnabled
+			sc.ScrollingEnabled=false
+			card.ZIndex,card.BackgroundTransparency=5,0.05
+			local dest,merge=original,nil
+			local function preview(to)
+				local from=table.find(rows,row)
+				if from~=to then table.insert(rows,to,table.remove(rows,from)) end
 				layout()
-				if original ~= table.find(order,name) then save() end
+			end
+			w.afterDrag=function()
+				if sc.Parent then sc.ScrollingEnabled=scrolling end
+				if not card.Parent then return end
+				card.ZIndex,card.BackgroundTransparency=1,0.48
+				hint.Text=opts.title or "Priority"
+				preview(original)
+				if merge then
+					cards[merge].BackgroundTransparency=0.48
+					combine(row,merge)
+				elseif original~=dest then
+					commit(function()
+						preview(dest)
+						if selected then for _,name in ipairs(row) do selected[name]=true end end
+					end)
+				end
 			end
 			return function(pos)
-				local offset = pos.Y - sc.AbsolutePosition.Y
-				if offset < 26 or offset > sc.AbsoluteSize.Y - 26 then
-					sc.CanvasPosition = Vector2.new(0, math.clamp(sc.CanvasPosition.Y + (offset < 26 and -16 or 16),
-						0, math.max(0, sc.AbsoluteCanvasSize.Y-sc.AbsoluteSize.Y)))
+				local scale=w.scale.Scale
+				local offset=pos.Y-sc.AbsolutePosition.Y
+				if offset<26 or offset>sc.AbsoluteSize.Y-26 then
+					sc.CanvasPosition=Vector2.new(0,math.clamp(sc.CanvasPosition.Y+(offset<26 and -16 or 16),
+						0,math.max(0,sc.AbsoluteCanvasSize.Y-sc.AbsoluteSize.Y)))
 				end
-				local dy = (pos.Y - start.Y + sc.CanvasPosition.Y - initialScroll) / w.scale.Scale
-				local nextIndex = math.clamp(original+math.round(dy/52),1,#order)
-				place(table.find(order,name), nextIndex)
-				card.Position = O(0,y+56+math.clamp((original-1)*52+dy,0,(#order-1)*52))
+				local dy=(pos.Y-start.Y+sc.CanvasPosition.Y-initial)/scale
+				dest=math.clamp(original+math.round(dy/52),1,#rows)
+				if merge then cards[merge].BackgroundTransparency=0.48 merge=nil end
+				if opts.groupable and dest~=original and (pos.X-parent.AbsolutePosition.X)/scale>=62 then
+					preview(original)
+					merge=rows[dest]
+					cards[merge].BackgroundTransparency=0.08
+					hint.Text="Group with "..merge[1]
+				else
+					preview(dest)
+					hint.Text=opts.title or "Priority"
+				end
+				card.Position=O(0,y+56+math.clamp((original-1)*52+dy,0,(#rows-1)*52))
 			end
 		end)
 	end
 	layout()
-	return 56 + #order*52
+	return 56+#rows*52
 end
 
 local namesByKind = {
@@ -11083,7 +11157,8 @@ function V.page(api, w, v, f)
 			move(g.arrow,{Rotation=folded and 0 or 90})
 			top += 46
 			move(g.clip,{Position=O(0,top), Size=O(a,size)})
-			move(g.body,{Position=O(0,size-g.height)})
+			-- Nested rows are already compacted above. Only folded groups slide up.
+			move(g.body,{Position=O(0,folded and -g.height or 0)})
 			g.clip.Interactable = not folded
 			g.top = top
 			top += size
@@ -12333,8 +12408,8 @@ token("Inferno", "4519549299", "ability", "b72a18", "ffdb0c")
 token("Flame Fuel", "4528208186", "ability", "b72a18", "141414")
 token("Summon Frog", "4528414666", "ability", "4fd9a8", "3d6e3f")
 token("Triangulate", "4519523935", "ability", "b7bcc8")
-token("Pollen Mark", "2499540966", "ability", "fafafa")
-token("Honey Mark", "2499514197", "ability", "fafafa")
+token("Pollen Mark", "2499540966", "ability", "3d713b")
+token("Honey Mark", "2499514197", "ability", "3d713b")
 token("Mark Surge", "4528379338", "ability", "91959f")
 token("Festive Gift", "1874564120", "ability", "640301", nil, "2652424740")
 token("Tornado", "3582519526", "ability", "9fb1c5")
@@ -12354,19 +12429,19 @@ token("Soft Wax", "8277778300", "resource", "6ef4f0")
 token("Atomic Treat", "4520736128", "resource", "6ef4f0")
 token("Smooth Dice", "8054996680", "resource", "6ef4f0")
 token("Moon Charm", "2306224708", "resource", "6ef4f0")
-token("Festive Nymph Blessing", "6299503651", "resource", "6ef4f0", "6de56d")
+token("Festive Nymph Blessing", "6299503651", "resource", "47ac53")
 token("Impale", "2319083910", "ability", "020205", "98d3ff")
-token("Inspire", "2000457501", "ability", "5f4c62", "fcfd0a")
+token("Inspire", "2000457501", "ability", "f4ef14")
 token("Scratch", "1104415222", "ability", "000000", "f99d27")
-token("Festive Mark", "6077288982", "ability", "f0f0f0")
-token("Beesmas Cheer", "2652364563", "ability", "f0f0f0")
-token("Brown Bear Morph", "1472425802", "ability", "965c34", "f8f6ff")
-token("Panda Bear Morph", "1472580249", "ability", "f0f0f0")
-token("Polar Bear Morph", "1472532912", "ability", "f0f0f0")
-token("Mother Bear Morph", "2032949183", "ability", "f0f0f0")
-token("Black Bear Morph", "1472491940", "ability", "f0f0f0")
-token("Science Bear Morph", "1489734171", "ability", "f0f0f0")
-token("Gummy Bear Morph", "1837410537", "ability", "f0f0f0")
+token("Festive Mark", "6077288982", "ability", "3d713b")
+token("Beesmas Cheer", "2652364563", "ability", "17b52d")
+token("Brown Bear Morph", "1472425802", "ability", "f8f6ff")
+token("Panda Bear Morph", "1472580249", "ability", "f8f6ff")
+token("Polar Bear Morph", "1472532912", "ability", "f8f6ff")
+token("Mother Bear Morph", "2032949183", "ability", "f8f6ff")
+token("Black Bear Morph", "1472491940", "ability", "f8f6ff")
+token("Science Bear Morph", "1489734171", "ability", "f8f6ff")
+token("Gummy Bear Morph", "1837410537", "ability", "f281ff")
 token("Ticket", "1674871631", "resource", "6ef4f0")
 token("Hard Wax", "8277780065", "resource", "6ef4f0")
 token("Silver Egg", "1471848094", "resource", "6ef4f0")
@@ -12378,26 +12453,30 @@ token("Gifted Gold Egg", "1987255318", "resource", "6ef4f0")
 token("Gifted Diamond Egg", "1987257040", "resource", "6ef4f0")
 token("Gifted Mythic Egg", "6134473023", "resource", "6ef4f0")
 token("Star Egg", "2007771339", "resource", "6ef4f0")
-token("Tropical Drink", "3835877932", "resource", "6ef4f0")
-token("Marshmallow Bee", "3027672238", "resource", "6ef4f0")
-token("Super Smoothie", "5144657109", "resource", "6ef4f0")
-token("Purple Potion", "4935580111", "resource", "6ef4f0")
+token("Tropical Drink", "3835877932", "resource", "fec650")
+token("Marshmallow Bee", "3027672238", "resource", "fec650")
+token("Super Smoothie", "5144657109", "resource", "fec650")
+token("Purple Potion", "4935580111", "resource", "fec650")
 token("Loaded Dice", "8055428094", "resource", "6ef4f0")
 token("Caustic Wax", "8277781666", "resource", "6ef4f0")
 token("Swirled Wax", "8277783113", "resource", "6ef4f0")
 token("Turpentine", "8310376128", "resource", "6ef4f0")
 token("Cloud Vial", "3030569073", "resource", "6ef4f0")
-token("Blue Extract", "2495936060", "resource", "6ef4f0")
-token("Red Extract", "2495935291", "resource", "6ef4f0")
+token("Blue Extract", "2495936060", "resource", "fec650")
+token("Red Extract", "2495935291", "resource", "fec650")
 token("Star Treat", "2028603146", "resource", "6ef4f0")
 token("Star Jelly", "2319943273", "resource", "6ef4f0")
 token("Magic Bean", "2529092020", "resource", "6ef4f0")
-token("Enzymes", "2584584968", "resource", "6ef4f0")
+token("Enzymes", "2584584968", "resource", "fec650")
 token("Glitter", "2542899798", "resource", "6ef4f0")
-token("Glue", "2504978518", "resource", "6ef4f0")
-token("Oil", "2545746569", "resource", "6ef4f0")
+token("Glue", "2504978518", "resource", "fec650")
+token("Oil", "2545746569", "resource", "fec650")
 token("Smiley", "5877939956", "activation", "ffffff", "000000")
 -- END TOKEN CATALOG
+register("serverhop","sprout","rbxassetid://15482490363")
+register("petal","bloom","rbxassetid://79506050397237")
+manifest["petal/bloom"].mask=true
+state.petalBackgrounds={Blue="90a1fc",Cyan="8ee2ef",Scarlet="d58989",Grey="bfbfbf",Pink="ffc1e4",Periwinkle="cbcef6",Violet="af93d8",Black="858585",Green="91f482",Merigold="edd48e",Yellow="f7e6a7",White="fcfcfc",Red="fc9191"}
 do
     state.lobNames={"Inspire","Focus","Rage","White Boost","Red Boost","Honey Gift","Colorless Pulse",
         "Inferno","Glob","Buzz Bomb","Buzz Bomb+","Blue Bomb","Blue Bomb+","Red Bomb","Red Bomb+","Snowflake"}
@@ -12413,13 +12492,40 @@ do
     end
     icon("Colorless Pulse","1874564120","5a5a5a","f5f5f5")
     icon("Glob","177997841","21ffab","f281ff")
-    icon("Rage","1442700745","ffffff","ba302d")
-    icon("White Boost","3877732821","ffffff","538c69")
+    icon("Rage","1442700745","ffffff","fd9b10")
+    icon("White Boost","3877732821","ffffff","90ff8e")
     for color,tint in pairs({Red="f84928",Blue="467efb",Buzz="fafafa"}) do
         icon(color.." Bomb","1442725244",tint,"000000")
         icon(color.." Bomb+","1442764904",tint,"000000")
     end
 end
+-- BuffTile uses Color for its background and IconColor for its foreground.
+-- Override display assets only. Recognition still uses the collectible IDs.
+pcall(function()
+    local gameFolder=ReplicatedStorage:FindFirstChild("Game")
+    local progression=gameFolder and gameFolder:FindFirstChild("Progression")
+    local module=ReplicatedStorage:FindFirstChild("Buffs") or (progression and progression:FindFirstChild("Buffs"))
+    if not module then return end
+    local buffs=require(module)
+    local get=buffs.GetType or buffs.Get
+    if type(get)~="function" then return end
+    local function match(name,entry)
+        local ok,data=pcall(get,name)
+        if not ok or type(data)~="table" then return end
+        local id=tostring(data.Icon):match("%d+$")
+        if not id then return end
+        local key="buff/"..name
+        register("buff",name,"rbxassetid://"..id)
+        local tint=typeof(data.IconColor)=="Color3" and data.IconColor or nil
+        manifest[key].mask=tint~=nil
+        entry.image,entry.tint=key,tint
+        entry.background=typeof(data.Color)=="Color3" and data.Color or Color3.new(1,1,0)
+    end
+    for name,entry in pairs(tokenCatalog) do match(name,entry) end
+    for name,entry in pairs(state.lobIcons) do
+        if not tokenCatalog[name] and name~="Honey Gift" then match(name,entry) end
+    end
+end)
 for n,id in fieldImages do register("field",n,id) end
 for n,id in planterImages do register("planter",n,id) end
 register("nectar","Comforting","rbxassetid://8137322789")
@@ -12675,7 +12781,7 @@ end
 local function prepareAmulets()
     if not state.amulets and not fetchingAmulets then task.defer(amulets) end
 end
-ui=Bridge(UI,{store=K,profiles=Profiles,screen=ScreenGui,config=cfg,save=saveConfig,image=image,hive=hive,stats=stats,beeColor=function(name) return faceColors[name] end,
+ui=Bridge(UI,{store=K,profiles=Profiles,sessionOnly=function() return not state.config end,screen=ScreenGui,config=cfg,save=saveConfig,image=image,hive=hive,stats=stats,beeColor=function(name) return faceColors[name] end,
     upgradeText={},upgradeScreen=function() return state.rbc.frame.MainFrame.Box.UpgradeSelectScreen end,
     incomeUpgrades=function() return state.rbc.cogupgrades end,
     tokenCatalog=tokenCatalog,manifest=manifest,tabStickers=tabStickers,format=formatNumber,amulets=amulets,prepareAmulets=prepareAmulets,players=players,guard=guard,log=function(s) logger.log(s) end},Editors,Views)
@@ -53170,58 +53276,8 @@ do
 		nextMoveTime = nil
 		local touchedMarks = {}
 
-		tokenPriority = {
-			autofarm = {
-				["2319083910"] = true,
-				["1674871631"] = true,
-				["5877939956"] = true,
-				["2000457501"] = true,
-				["1104415222"] = true,
-				["1472425802"] = true,
-				["1472580249"] = true,
-				["1472532912"] = true,
-				["2032949183"] = true,
-				["1472491940"] = true,
-				["1489734171"] = true,
-				["1837410537"] = true,
-				["2652364563"] = true,
-				["2652424740"] = true,
-				["6077288982"] = true,
-				["1629547638"] = true,
-			},
-			duped = { ["2000457501"] = true, ["1104415222"] = true, ["6077288982"] = true },
-			sprout = {
-				["1471848094"] = true,
-				["1471849394"] = true,
-				["1471850677"] = true,
-				["4520739302"] = true,
-				["1987253833"] = true,
-				["1987257040"] = true,
-				["1987255318"] = true,
-				["6134473023"] = true,
-				["8277780065"] = true,
-				["8277781666"] = true,
-				["8277783113"] = true,
-				["8310376128"] = true,
-				["2319943273"] = true,
-				["2495935291"] = true,
-				["2495936060"] = true,
-				["4483267595"] = true,
-				["4483236276"] = true,
-				["3030569073"] = true,
-				["2028603146"] = true,
-				["2545746569"] = true,
-				["2529092020"] = true,
-				["2504978518"] = true,
-				["2584584968"] = true,
-				["2542899798"] = true,
-				["8054996680"] = true,
-				["3027672238"] = true,
-				["6299503651"] = true,
-				["2306224708"] = true,
-				["1674871631"] = true,
-			},
-		}
+		-- User lists populate both farm and event rules. Smiley is a separate activation.
+		tokenPriority = {autofarm={["5877939956"]=true},duped={},sprout={}}
 
 		patterns = {
 			CornerXSnake = { 20, 20, 0, 0, "4E", "1S", "4W", "1S", "4E", "1S", "4W", "1S", "4E" },
@@ -69681,17 +69737,13 @@ do
 			end
 			updateAvailableFields()
 			local patternFolder, faceFolder, Puffshrooms, followFolder, Badges, ServerHop
-			local function sproutOrder(folder,other)
-				folder.Group("Sprout priority · shared",true)
-				folder.AddLabel("Used by both World Events and Server Hop. Excluded rarities stay excluded.")
+			local function sproutOrder(folder)
+				folder.AddLabel("Drag to rank sprouts for World Events and Server Hop.")
 				folder.Inline(function(parent,y,width)
+					local names={"Supreme","Legendary","Epic","Gummy","Moon","Rare","Basic"}
 					local icons={}
-					for name,color in pairs({Supreme="Lime green",Legendary="Toothpaste",Epic="Deep orange",
-						Gummy="Pink",Moon="Pastel blue-green",Rare="Light grey metallic",Basic="Medium stone grey"}) do
-						icons[name]={background=BrickColor.new(color).Color}
-					end
-					return ui.editors.rankList(ui,parent,y,width,{"Supreme","Legendary","Epic","Gummy","Moon","Rare","Basic"},
-						cfg.sprouts.sproutRanks,icons,other.Refresh)
+					for _,name in ipairs(names) do icons[name]={image="serverhop/sprout"} end
+					return ui.editors.rankList(ui,parent,y,width,names,cfg.sprouts.sproutRanks,icons,folder.Refresh,{title="Rarity order"})
 				end)
 			end
 
@@ -70036,8 +70088,8 @@ which bees and get all 3 targets if
 					questTasks:task(n)
 				end, "autofarm", "farmballoons2")
 
-				farmFolder.Group("Token priorities")
-				farmFolder.AddLabel("Select priority drops here, then drag to rank them below. Ties go to the nearest drop.")
+				farmFolder.Group("Token Priorities")
+				farmFolder.AddLabel("✓ gives priority. Drag ≡ vertically to reorder, or onto another icon to group. Tap a folder to separate. Nearest wins ties.")
 				farmFolder.AddSwitch("Ignore Honey Tokens", nil, "autofarm", "ignorehoneytokens")
 				pos.AddSwitch("Farm Near Position", nil, "autofarm", "farmposenabled")
 				pos.AddDropdown("Field Position", { "Left", "Right", "Center" }, nil, nil, "autofarm", "farmposition")
@@ -70055,33 +70107,33 @@ which bees and get all 3 targets if
 
 				table.sort(abilityNames)
 				table.sort(lootNames)
-				local treatIconIds, combinedIconIds, dupedTokenIconIds = {}, {}, {}
-				for name, entry in pairs(catalog) do
-					if entry.priority and entry.category~="resource" then combinedIconIds[name] = entry.id end
-					if entry.duped then dupedTokenIconIds[name] = entry.id end
-					if entry.category == "resource" then treatIconIds[name] = entry.id end
+				local dupedTokenIconIds={}
+				for name,entry in pairs(catalog) do
+					if entry.duped then dupedTokenIconIds[name]=entry.id end
 				end
-
-				farmFolder.AddDropdown("Priority Tokens", combinedIconIds, true, function(n)
-					n=n or {}
+				local applyAbilities=function(n)
 					for id,entry in pairs(state.tokenInfo) do
 						if entry.category~="resource" then
-							tokenPriority.autofarm[id]=n[entry.name] and true or nil
+							tokenPriority.autofarm[id]=n and n[entry.name] and true or nil
 							tokenPriority.sprout[id]=tokenPriority.autofarm[id]
 						end
 					end
-				end, "autofarm", "prioritytokens", { Multiple = true, ItemIcons = catalog })
-				farmFolder.AddDropdown("Priority Loot", treatIconIds, true, function(n)
-					n=n or {}
+				end
+				local applyLoot=function(n)
 					for id,entry in pairs(state.tokenInfo) do
 						if entry.category=="resource" then
-							tokenPriority.autofarm[id]=n[entry.name] and true or nil
+							tokenPriority.autofarm[id]=n and n[entry.name] and true or nil
 							tokenPriority.sprout[id]=tokenPriority.autofarm[id]
 						end
 					end
-				end, "autofarm", "lootTokens", { Multiple = true, ItemIcons = catalog })
-
-
+				end
+				local function projectRanks()
+					local af=cfg.autofarm
+					af.prioritytokens=af.prioritytokens or {}
+					af.lootTokens=af.lootTokens or {}
+					applyAbilities(af.prioritytokens)
+					applyLoot(af.lootTokens)
+				end
 				farmFolder.AddDropdown("Allowed Duped Tokens", dupedTokenIconIds, true, function(n)
 					n=n or {}
 					for id,entry in pairs(state.tokenInfo) do
@@ -70089,79 +70141,117 @@ which bees and get all 3 targets if
 					end
 				end, "autofarm", "dupedtokens", { Multiple = true, ItemIcons = catalog })
 
-				local function rankGroup(folder,title,names,key,equal,icons)
-					folder.Group(title,true)
-					folder.AddSwitch("Equal priority · nearest first",nil,"autofarm",equal,{Tooltip="Ignore saved order in this group. Turn off to use drag order again."})
-					folder.Inline(function(parent,y,width)
-						return ui.editors.rankList(ui,parent,y,width,names,cfg.autofarm[key],icons)
-					end)
+				local petals,icons={},{}
+				for name,hex in pairs(state.petalColors) do
+					table.insert(petals,name)
+					icons[name]={image="petal/bloom",background=Color3.fromHex(state.petalBackgrounds[name]),tint=Color3.fromHex(hex)}
 				end
-				rankGroup(farmFolder,"Ability order",abilityNames,"abilityRanks","equalAbilities",catalog)
-				rankGroup(farmFolder,"Loot order",lootNames,"lootRanks","equalLoot",catalog)
+				table.sort(petals)
+				local function prepareRanks()
+					local af=cfg.autofarm
+					local function initialize(names,key,equal,flags)
+						local order=af[key]
+						local count=0
+						for _,name in ipairs(names) do count=math.max(count,order[name] or 0) end
+						for _,name in ipairs(names) do
+							if af[equal] then order[name]=(not flags or flags[name]) and 1 or 2
+							elseif not order[name] then count+=1 order[name]=math.min(256,count) end
+						end
+						af[equal]=false
+					end
+					initialize(abilityNames,"abilityRanks","equalAbilities",af.prioritytokens)
+					initialize(lootNames,"lootRanks","equalLoot",af.lootTokens)
+					initialize(petals,"petalRanks","equalPetals")
+					projectRanks()
+					farmFolder.Refresh()
+					events.Refresh()
+				end
+				prepareRanks()
+				table.insert(K.refresh,prepareRanks)
+				local lootPage=false
+				farmFolder.Inline(function(parent,y,width)
+					local w=ui.window
+					local half=math.floor((width-8)/2)
+					w:Action(parent,"Abilities",0,y+6,half,function() lootPage=false farmFolder.Refresh() end,not lootPage)
+					w:Action(parent,"Loot",half+8,y+6,half,function() lootPage=true farmFolder.Refresh() end,lootPage)
+					local af=cfg.autofarm
+					local function saved() projectRanks() farmFolder.Refresh() end
+					return 50+ui.editors.rankList(ui,parent,y+50,width,lootPage and lootNames or abilityNames,
+						lootPage and af.lootRanks or af.abilityRanks,catalog,saved,{
+							title=lootPage and "Loot" or "Abilities",groupable=true,
+							selected=lootPage and af.lootTokens or af.prioritytokens})
+				end)
+				events.Group("Petal priority",true)
+				events.AddLabel("Drag ≡ to reorder or drop on a petal to group. Tap a folder to separate.")
+				events.Inline(function(parent,y,width)
+					return ui.editors.rankList(ui,parent,y,width,petals,cfg.autofarm.petalRanks,icons,events.Refresh,{title="Petals",groupable=true})
+				end)
 				farmFolder.Group("Lobs")
 				farmFolder.AddSwitch("Farm Lobs",function(on) state.syncFlightFeed(on) end,"autofarm","farmlobs",
 					{Tooltip="Intercept descending lobs on the current field. Priority abilities come first."})
 				farmFolder.Group("Lob priority",true)
-				farmFolder.AddLabel("Priority Tokens and Ability order take precedence. Drag to rank the remaining lobs.")
+				farmFolder.AddLabel("Enabled abilities take precedence. Drag ≡ to rank the remaining lobs.")
 				farmFolder.Inline(function(parent,y,width)
-					return ui.editors.rankList(ui,parent,y,width,state.lobNames,cfg.autofarm.lobRanks,state.lobIcons)
+					return ui.editors.rankList(ui,parent,y,width,state.lobNames,cfg.autofarm.lobRanks,state.lobIcons,farmFolder.Refresh,{title="Lob order"})
 				end)
-				local petals,icons={},{}
-				for name,hex in pairs(state.petalColors) do
-					table.insert(petals,name)
-					icons[name]={background=Color3.fromHex(hex)}
+				local function registerConvert()
+					convertFolder.Group("Backpack")
+					local bag=convertFolder.AddSwitch("Convert Honey", nil, "convert", "convertHoney")
+					convertFolder.AddSlider("Bag Threshold (%)", nil, 1, 100, "convert", "convertHoneyAt",{ParentSwitch=bag})
+					convertFolder.AddSwitch("Trigger From Target Field Only",nil,"convert","convertField",{Tooltip="Applies to bag triggers. Balloon Blessing can still start a trip from another field."})
+					convertFolder.Group("Hive balloon")
+					convertFolder.AddSwitch("Convert Hive Balloon", nil, "convert", "convertHiveBalloon")
+					convertFolder.AddSlider("Convert Balloon At (blessing minutes)", nil, 5, 55, "convert", "convertHiveBalloonAt")
+					convertFolder.AddSwitch("Convert Balloon At Bag Threshold (Any Bloat)", nil, "convert", "alwaysConvertBalloon")
+					convertFolder.AddSwitch("Convert Balloon At Bag Threshold With Bloat > 80%", nil, "convert", "convert6xBubbleBloat")
+					convertFolder.Group("Timing")
+					local waitBefore=convertFolder.AddSwitch("Wait Before Converting", nil, "convert", "waitBeforeConverting")
+					convertFolder.AddSlider("Time To Wait (seconds)", nil, 1, 60, "convert", "timeToWait",{ParentSwitch=waitBefore})
+					local stand=convertFolder.AddSwitch("Custom Wait After Convert (default 5 s)",nil,"convert","standAfterConverting",
+						{Tooltip="Replace the default 5 seconds. The countdown restarts if pollen returns."})
+					convertFolder.AddSlider("Total Wait (seconds)",nil,1,60,"convert","standTime",{ParentSwitch=stand})
+
+					convertFolder.Group("Field conversion",true)
+					local precise=convertFolder.AddSwitch("Stand In Precise Crosshair", function(n)
+						watchStations(n)
+					end, "convert", "standInPrecise")
+
+					convertFolder.AddSlider("Crosshair threshold (%)", nil, 1, 100, "convert", "standInPreciseAt",{ParentSwitch=precise})
+					controls["Coconut Convert"] = convertFolder.AddSwitch("Use Coconut To Convert", nil, "convert", "coconut")
+					convertFolder.AddSlider("Use Coconut At Percentage", nil, 1, 100, "convert", "coconutAt",{ParentSwitch=controls["Coconut Convert"]})
+
+					if state.beesmas then
+						convertFolder.AddSwitch("Use Snowflake To Convert", nil, "beesmas", "snowflake")
+						convertFolder.AddSlider("Use Snowflake At Percentage", nil, 1, 100, "beesmas", "snowflakeAt")
+					end
+
+					convertFolder.Group("Instant conversion",true)
+					local instant=convertFolder.AddSwitch("Instant Convert", nil, "convert", "instantToggle")
+					local instantConvertTypes = { "Honey Wreath", "Micro Converter", "Ticket Converters", "Whirligig" }
+
+					if not state.beesmas then
+						table.remove(instantConvertTypes, 1)
+					end
+
+					controls["Instant Convert Type"] = convertFolder.AddDropdown("Instant Convert Type", instantConvertTypes, nil, nil, "convert", "instantType", { Multiple = true, Width = 250, ParentSwitch=instant })
+					convertFolder.Group("Masks & bonuses",true)
+					controls["Auto Honey Mask"] = convertFolder.AddSwitch("Auto Honey Mask For Balloon", nil, "convert", "autoHoneyMask")
+					convertFolder.AddDropdown("Default Mask", { "Demon Mask", "Diamond Mask", "Gummy Mask", "Bubble Mask", "Fire Mask" }, nil, nil, "convert", "defaultMask", { Width = 250 })
+
+					if state.beesmas then
+						convertFolder.AddSwitch("Auto Honey Mask For Honey Wreath", nil, "beesmas", "honeymaskforwreath")
+					end
+
+					convertFolder.AddSwitch("Collect Festive Blessing", nil, "convert", "festivegift")
+					if state.beesmas then
+						convertFolder.AddSwitch("Maintain Cool Breeze When Converting", nil, "beesmas", "coolbreeze")
+					end
+
+					convertFolder.AddSwitch("Use Enzymes For Converting Balloon", nil, "convert", "useEnzymesBalloon")
+					convertFolder.Group("Return to hive",true)
+					convertFolder.AddSwitch("Reset When Converting", nil, "convert", "resetWhenConverting")
 				end
-				table.sort(petals)
-				rankGroup(events,"Petal order",petals,"petalRanks","equalPetals",icons)
-				convertFolder.AddSwitch("Convert Honey", nil, "convert", "convertHoney")
-				convertFolder.AddSlider("Bag Threshold (%)", nil, 1, 100, "convert", "convertHoneyAt")
-				convertFolder.AddSwitch("Convert Hive Balloon", nil, "convert", "convertHiveBalloon")
-				convertFolder.AddSlider("Convert Balloon At (blessing minutes)", nil, 5, 55, "convert", "convertHiveBalloonAt")
-				convertFolder.AddSwitch("Wait Before Converting", nil, "convert", "waitBeforeConverting")
-				convertFolder.AddSlider("Time To Wait (seconds)", nil, 1, 60, "convert", "timeToWait")
-				local stand=convertFolder.AddSwitch("Custom Wait After Convert (default 5 s)",nil,"convert","standAfterConverting",
-					{Tooltip="Replace the default 5 seconds. The countdown restarts if pollen returns."})
-				convertFolder.AddSlider("Total Wait (seconds)",nil,1,60,"convert","standTime",{ParentSwitch=stand})
-
-				convertFolder.AddSwitch("Stand In Precise Crosshair", function(n)
-					watchStations(n)
-				end, "convert", "standInPrecise")
-
-				convertFolder.AddSlider("Stand In Precise Crosshair At", nil, 1, 100, "convert", "standInPreciseAt")
-				controls["Coconut Convert"] = convertFolder.AddSwitch("Use Coconut To Convert", nil, "convert", "coconut")
-				convertFolder.AddSlider("Use Coconut At Percentage", nil, 1, 100, "convert", "coconutAt")
-
-				if state.beesmas then
-					convertFolder.AddSwitch("Use Snowflake To Convert", nil, "beesmas", "snowflake")
-					convertFolder.AddSlider("Use Snowflake At Percentage", nil, 1, 100, "beesmas", "snowflakeAt")
-				end
-
-				convertFolder.AddSwitch("Instant Convert", nil, "convert", "instantToggle")
-				local instantConvertTypes = { "Honey Wreath", "Micro Converter", "Ticket Converters", "Whirligig" }
-
-				if not state.beesmas then
-					table.remove(instantConvertTypes, 1)
-				end
-
-				controls["Instant Convert Type"] = convertFolder.AddDropdown("Instant Convert Type", instantConvertTypes, nil, nil, "convert", "instantType", { Multiple = true, Width = 250 })
-				controls["Auto Honey Mask"] = convertFolder.AddSwitch("Auto Honey Mask For Balloon", nil, "convert", "autoHoneyMask")
-				convertFolder.AddDropdown("Default Mask", { "Demon Mask", "Diamond Mask", "Gummy Mask", "Bubble Mask", "Fire Mask" }, nil, nil, "convert", "defaultMask", { Width = 250 })
-
-				if state.beesmas then
-					convertFolder.AddSwitch("Auto Honey Mask For Honey Wreath", nil, "beesmas", "honeymaskforwreath")
-				end
-
-				convertFolder.AddSwitch("Collect Festive Blessing", nil, "convert", "festivegift")
-				convertFolder.AddSwitch("Trigger From Target Field Only",nil,"convert","convertField",{Tooltip="Applies to bag triggers. Balloon Blessing can still start a trip from another field."})
-				convertFolder.AddSwitch("Convert Balloon At Bag Threshold (Any Bloat)", nil, "convert", "alwaysConvertBalloon")
-				convertFolder.AddSwitch("Convert Balloon At Bag Threshold With Bloat > 80%", nil, "convert", "convert6xBubbleBloat")
-
-				if state.beesmas then
-					convertFolder.AddSwitch("Maintain Cool Breeze When Converting", nil, "beesmas", "coolbreeze")
-				end
-
-				convertFolder.AddSwitch("Use Enzymes For Converting Balloon", nil, "convert", "useEnzymesBalloon")
-				convertFolder.AddSwitch("Reset When Converting", nil, "convert", "resetWhenConverting")
+				registerConvert()
 				pos.Group("Guiding Star",true)
 				generalHeader=pos.rows[#pos.rows]
 				showGeneral=guidingControls(pos)
@@ -70213,7 +70303,7 @@ which bees and get all 3 targets if
 
 				controls["Sprouts Left"] = sproutFolder.AddLabel(cfg.sprouts.amount and "Amount Left: "..tostring(cfg.sprouts.left or cfg.sprouts.amount) or "")
 				controls["Sprouts Left"].hidden=not cfg.sprouts.amount
-				sproutOrder(sproutFolder,ServerHop)
+				sproutOrder(sproutFolder)
 				sproutFolder.Toggle(true, true)
 			end
 
@@ -70403,24 +70493,45 @@ which bees and get all 3 targets if
 				controls["Enable Server Hop"] = enableServerHop
 				state.serverHopControl = enableServerHop
 				ServerHop.Group("Session")
-local summary=ServerHop.AddLabel("")
-local gains=ServerHop.AddLabel("")
-gains.Size=UDim2.new(1,0,0,62)
+				local session={values={},status="Idle",loot=""}
 				state.hopSummary=function(hop)
 					local stats=hop and hop.session or {}
-	local items={}
-	for name,count in pairs(stats.loot or {}) do table.insert(items,{name=name,count=count}) end
-	table.sort(items,function(x,y)
-		if x.count==y.count then return x.name<y.name end
-		return x.count>y.count
-	end)
-	local top={}
-	for i=1,math.min(4,#items) do table.insert(top,items[i].name.." +"..items[i].count) end
-	gains.Text=#items==0 and "No inventory gains recorded yet" or "Inventory gains  ·  "..table.concat(top,"  ·  ")..(#items>4 and "  +"..(#items-4).." more" or "")
-					summary.Text=string.format("%s   ·   %d hops   ·   %d events found   ·   %d failures",
-						hop and (hop.names[hop.currentEvent] or hop.state) or "Idle",stats.hops or 0,stats.eventsFound or 0,stats.failures or 0)
+					session.values={stats.hops or 0,stats.eventsFound or 0,stats.failures or 0}
+					session.status=hop and (hop.names[hop.currentEvent] or hop.state) or "Idle"
+					local items={}
+					for name,count in pairs(stats.loot or {}) do table.insert(items,{name=name,count=count}) end
+					table.sort(items,function(x,y)
+						if x.count==y.count then return x.name<y.name end
+						return x.count>y.count
+					end)
+					local top={}
+					for i=1,math.min(4,#items) do table.insert(top,items[i].name.." +"..items[i].count) end
+					session.loot=#items==0 and "No items collected yet" or table.concat(top,"   ·   ")..(#items>4 and "  +"..(#items-4).." more" or "")
 				end
 				state.hopSummary(state.serverHop)
+				ServerHop.Inline(function(parent,y,width,view)
+					local w=ui.window
+					local values={}
+					local status=w:label(parent,"",5,y,width-10,36,"SectionTitle","Accent")
+					local span=math.floor((width-20)/3)
+					for i,title in ipairs({"Hops","Found","Failures"}) do
+						local card=w:glass(parent,(i-1)*(span+10),y+38,span,78,13,"Panel","Panel",0.14)
+						values[i]=w:label(card,"",0,4,span,38,"SectionTitle","Accent","Center")
+						values[i].TextSize=22
+						w:label(card,title,0,41,span,28,"Body","Text","Center")
+					end
+					local loot=w:label(parent,"",5,y+121,width-10,62,"Body")
+					loot.TextWrapped=true
+					view.refreshName,view.refreshPeriod="HopSummary",1
+					view.refreshLocal=function()
+						status.Text=session.status
+						for i,label in ipairs(values) do label.Text=tostring(session.values[i]) end
+						loot.Text=session.loot
+					end
+					view.resume=view.refreshLocal
+					view.refreshLocal()
+					return 186
+				end)
 				ServerHop.Group("Travel & history",true)
 				ServerHop.AddSwitch("Wait For World Load", nil, "serverhop", "waitforworld")
 				ServerHop.AddSlider("Minimum Delay Between Hops (seconds)", nil, 0, 10, "serverhop", "mindelay", { Left = true })
@@ -70436,9 +70547,9 @@ gains.Size=UDim2.new(1,0,0,62)
 				ServerHop.Inline(function(parent,y,width)
 					local icons={}
 					for id,name in pairs(state.serverHop.names) do icons[name]={image=ui.env.image("serverhop",id)} end
-					return ui.editors.rankList(ui,parent,y,width,{"Vicious Bee","Windy Bee","Sprout","Fireflies"},cfg.serverhop.hopRanks,icons)
+					return ui.editors.rankList(ui,parent,y,width,{"Vicious Bee","Windy Bee","Sprout","Fireflies"},cfg.serverhop.hopRanks,icons,ServerHop.Refresh,{title="Drag to rank events"})
 				end)
-				ServerHop.Group("Event filters")
+				ServerHop.Group("Sprout Hop settings")
 
 				local sproutHop = ServerHop.AddSwitch("Sprout Hop", function()
 					refreshHopWatchers()
@@ -70454,7 +70565,7 @@ gains.Size=UDim2.new(1,0,0,62)
 				})
 				ServerHop.AddSwitch("Collect Sprout Loot", nil, "sprouts", "collect", { ParentSwitch = sproutHop })
 
-				sproutOrder(ServerHop,Puffshrooms)
+				ServerHop.AddLabel("Rarity order is shared with World Events › Sprouts.")
 				ServerHop.Group("Combat & Fireflies")
 				local viciousHop = ServerHop.AddSwitch("Vicious Hop", nil, cfg.serverhop.vicious, "enabled", {
 					Image = "serverhop/vicious",

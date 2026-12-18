@@ -420,8 +420,9 @@ do
 	local dupes=farm.AddSwitch("Farm Duped Tokens",watchDupedTokens,"autofarm","farmdupedtokens")
 	local dupedTokenIconIds={Focus="1629649299"}
 	state.tokenInfo={["1629649299"]={name="Focus",duped=true},["1629547638"]={name="Link",duped=true}}
-	local priority=farm.AddDropdown("Priority Tokens",{Focus=true,Link=true},true,
-		${callback('farmFolder.AddDropdown("Priority Tokens",')}, "autofarm","prioritytokens",{Multiple=true})
+	${section("local applyAbilities=",'farmFolder.AddDropdown("Allowed Duped Tokens"')}
+	table.insert(K.refresh,projectRanks)
+	local priority={Set=function(value) cfg.autofarm.prioritytokens=value projectRanks() end}
 	local allowed=farm.AddDropdown("Allowed Duped Tokens",dupedTokenIconIds,true,
 		${callback('farmFolder.AddDropdown("Allowed Duped Tokens",')}, "autofarm","dupedtokens",{Multiple=true})
 	local function checkProjected()
@@ -567,25 +568,57 @@ do
 	print("Farming cards, field slots and automatic passive visibility OK")
 end
 do
-	local E,handles,saves={},{},0
+	local E,handles,saves,buttons={},{},0,{}
 	local UDim2={fromOffset=function(x,y) return {X=x,Y=y} end}
+	local Vector2={new=function(x,y) return {X=x,Y=y} end}
 	local w={scale={Scale=1}}
 	function w:label() return {} end
 	function w:box() return {Parent=true} end
-	function w:RowHover() end
 	function w:dragOn(_,fn) table.insert(handles,fn) end
+	function w:button(_,_,_,_,_,fn) table.insert(buttons,fn) end
 	function w:Notify() end
-	local sc={CanvasPosition={Y=0},AbsolutePosition={Y=0},AbsoluteSize={Y=300}}
+	function w:Choose(items,fn) self.pick=fn self.items=items end
+	local sc={Parent=true,ScrollingEnabled=true,CanvasPosition={Y=0},AbsolutePosition={Y=0},AbsoluteSize={Y=300},AbsoluteCanvasSize={Y=800}}
+	local parent={Parent=true,AbsolutePosition={X=0},IsA=function()return false end,
+		FindFirstAncestorWhichIsA=function(_,kind) assert(kind=="ScrollingFrame") return sc end}
 	${section("local function saveEdit(api)","local function model(api, rows)")}
 	${section("function E.rankList(","local namesByKind =")}
-	local ranks,refreshes={},0
-	E.rankList({window=w,env={save=function() saves+=1 if saves>1 then error("disk") end end}},sc,0,500,{"A","B","C"},ranks,{},function() refreshes+=1 end)
-	handles[3]({Y=180})({Y=76})
+	local ranks,refreshes,enabled={},0,{}
+	local function render()
+		handles,buttons={},{}
+		E.rankList({window=w,env={save=function() saves+=1 if saves==2 then error("disk") end end}},parent,0,500,
+			{"A","B","C"},ranks,{},function() refreshes+=1 end,{selected=enabled,groupable=true})
+	end
+	render()
+	handles[3]({X=20,Y=180})({X=20,Y=76})
 	w.afterDrag()
-	assert(ranks.C==1 and ranks.A==2 and ranks.B==3 and sc.ScrollingEnabled)
-	handles[3]({Y=76})({Y=180})
+	assert(ranks.C==1 and ranks.A==2 and ranks.B==3 and sc.ScrollingEnabled and enabled.C)
+	render()
+	handles[1]({X=20,Y=76})({X=20,Y=180})
 	w.afterDrag()
-	assert(refreshes==1 and saves==2 and ranks.C==1 and ranks.A==2 and ranks.B==3)
+	assert(refreshes==2 and saves==2 and ranks.C==1 and ranks.A==2 and ranks.B==3)
+	render()
+	handles[2]({X=20,Y=128})({X=82,Y=76})
+	w.afterDrag()
+	assert(ranks.A~=ranks.C)
+	w.pick(w.items[2],2)
+	assert(ranks.A~=ranks.C)
+	handles[2]({X=20,Y=128})({X=82,Y=76})
+	w.afterDrag()
+	w.pick(w.items[1],1)
+	assert(ranks.A==ranks.C and enabled.A and enabled.C)
+	render()
+	assert(#handles==2)
+	buttons[1]()
+	w.pick(w.items[1],1)
+	assert(ranks.A~=ranks.C)
+	render()
+	buttons[1]()
+	assert(not enabled.A)
+	w.scale.Scale=0.5
+	handles[1]({X=20,Y=100})({X=20,Y=126})
+	w.afterDrag()
+	assert(ranks.A==2 and sc.ScrollingEnabled)
 	print("Drag priority and failed save rollback OK")
 end
 print("Live configuration: Movement, Walk Speed, Auto Dig, Autofarm, rollback and 50 profile switches OK")

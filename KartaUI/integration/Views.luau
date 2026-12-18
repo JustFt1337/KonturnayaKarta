@@ -472,7 +472,8 @@ function V.page(api, w, v, f)
 			move(g.arrow,{Rotation=folded and 0 or 90})
 			top += 46
 			move(g.clip,{Position=O(0,top), Size=O(a,size)})
-			move(g.body,{Position=O(0,size-g.height)})
+			-- Nested rows are already compacted above. Only folded groups slide up.
+			move(g.body,{Position=O(0,folded and -g.height or 0)})
 			g.clip.Interactable = not folded
 			g.top = top
 			top += size

@@ -604,92 +604,166 @@ function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
 end
 
 
-function E.rankList(api, sc, y, a, names, ranks, icons, onSaved)
-	local w = api.window
-	local function ordered()
-		local order = table.clone(names)
-		local index = {}
-		for i,name in ipairs(names) do index[name]=i end
-		table.sort(order,function(x,z)
-			local rx,rz=ranks[x] or 999,ranks[z] or 999
-			if rx==rz then return index[x]<index[z] end
-			return rx<rz
-		end)
-		return order
-	end
-	local order=ordered()
-	w:label(sc,"Drag ≡ to reorder. Top rows come first.",6,y,a-12,56,"Description")
-	local O = UDim2.fromOffset
-	local cards, numbers = {}, {}
-	local function layout()
-		for i,name in ipairs(order) do
-			cards[name].Position = O(0, y+56+(i-1)*52)
-			numbers[name].Text = tostring(i)
-		end
-	end
-	local function place(from, to)
-		if from == to then return end
-		table.insert(order, to, table.remove(order, from))
-		layout()
-	end
-	local function save()
-		local old = table.clone(ranks)
-		for i,name in ipairs(order) do ranks[name] = i end
-		if not saveEdit(api) then
-			for _,name in ipairs(names) do ranks[name] = old[name] end
-			order = ordered()
-			layout()
-			w:Notify("Could not save priorities")
-		elseif onSaved then
-			onSaved()
-		end
-	end
-	for _,name in ipairs(table.clone(order)) do
-		local card = w:box(sc, 0, 0, a, 47, 11, "Surface", 0.48)
-		cards[name] = card
-		w:RowHover(card)
-		numbers[name] = w:label(card,"", 3,0,31,47,"Body","Accent","Center")
-		w:label(card,"≡",34,0,26,47,"SectionTitle","Muted","Center")
-		local icon=icons[name]
-		if icon then
-			if icon.background then
-				local tile=w:box(card,63,5,37,37,10)
-				tile.BackgroundTransparency=0
-				tile.BackgroundColor3=icon.background
+function E.rankList(api, parent, y, a, names, ranks, icons, onSaved, options)
+	local w,O=api.window,UDim2.fromOffset
+	-- Inline controls may be inside a clipped group and one or more nested rows.
+	local sc=parent:FindFirstAncestorWhichIsA("ScrollingFrame")
+	if parent:IsA("ScrollingFrame") then sc=parent end
+	local opts=options or {}
+	local selected=opts.selected
+	local function groups()
+		local rows,index,byRank={},{},{}
+		for i,name in ipairs(names) do
+			local rank=ranks[name] or 256+i
+			if not byRank[rank] then
+				byRank[rank]={}
+				table.insert(rows,byRank[rank])
+				index[byRank[rank]]=rank
 			end
-			if icon.image then w:Thumbnail(card,icon.image,65,7,33,name:sub(1,1),icon.tint) end
+			table.insert(byRank[rank],name)
 		end
-		w:label(card,name,110,0,a-120,47,"Body")
-		local handle = w:box(card,0,0,62,47)
-		w:dragOn(handle, function(start)
-			local original = table.find(order, name)
-			local initialScroll = sc.CanvasPosition.Y
-			sc.ScrollingEnabled = false
-			card.ZIndex = 5
-			card.BackgroundTransparency = 0.05
-			w.afterDrag = function()
-				if not card.Parent then return end
-				sc.ScrollingEnabled = true
-				card.ZIndex = 1
-				card.BackgroundTransparency = 0.48
+		table.sort(rows,function(l,r) return index[l]<index[r] end)
+		return rows
+	end
+	local rows,cards,numbers=groups(),{},{}
+	local function layout()
+		for i,row in ipairs(rows) do
+			cards[row].Position=O(0,y+56+(i-1)*52)
+			numbers[row].Text=tostring(i)
+		end
+	end
+	local function commit(change)
+		local old,flags=table.clone(ranks),selected and table.clone(selected)
+		change()
+		for i,row in ipairs(rows) do
+			for _,name in ipairs(row) do ranks[name]=i end
+		end
+		if not (api.env.sessionOnly and api.env.sessionOnly()) and not saveEdit(api) then
+			for _,name in ipairs(names) do
+				ranks[name]=old[name]
+				if selected then selected[name]=flags[name] end
+			end
+			w:Notify("Could not save priorities")
+		end
+		onSaved()
+	end
+	local function iconAt(p,name,x,top,size)
+		local spec=icons[name]
+		if not spec then return end
+		if spec.background then
+			local tile=w:box(p,x,top,size,size,math.floor(size/6))
+			tile.BackgroundTransparency=0
+			tile.BackgroundColor3=spec.background
+		end
+		if spec.image then w:Thumbnail(p,spec.image,x+1,top+1,size-2,name:sub(1,1),spec.tint) end
+	end
+	local function separate(row)
+		local items={{name="Ungroup all"}}
+		for _,name in ipairs(row) do
+			local item=table.clone(icons[name] or {})
+			item.name,item.value="Move out · "..name,name
+			table.insert(items,item)
+		end
+		w:Choose(items,function(item)
+			if not parent.Parent then return end
+			commit(function()
+				local at=table.find(rows,row)
+				if item.value then
+					table.remove(row,table.find(row,item.value))
+					table.insert(rows,at+1,{item.value})
+				else
+					table.remove(rows,at)
+					for i,name in ipairs(row) do table.insert(rows,at+i-1,{name}) end
+				end
+			end)
+		end,"Equal priority")
+	end
+	local function combine(row,other)
+		w:Choose({"Group with "..other[1],"Cancel"},function(_,choice)
+			if choice~=1 or not parent.Parent then return end
+			commit(function()
+				table.remove(rows,table.find(rows,row))
+				for _,name in ipairs(row) do table.insert(other,name) end
+				if selected then for _,name in ipairs(other) do selected[name]=true end end
+			end)
+		end,"Equal priority?")
+	end
+	local hint=w:label(parent,opts.title or "Priority",5,y,a-10,52,"SectionTitle","Accent")
+	for _,row in ipairs(rows) do
+		local card=w:box(parent,0,0,a,47,11,"Surface",0.48)
+		cards[row]=card
+		numbers[row]=w:label(card,"",2,0,31,47,"Body","Accent","Center")
+		w:label(card,"≡",33,0,28,47,"SectionTitle","Muted","Center")
+		local grouped=#row>1
+		if grouped then
+			local folder=w:box(card,62,3,41,41,9,"Inactive",0.2)
+			for i=1,math.min(4,#row) do iconAt(folder,row[i],3+(i-1)%2*18,3+math.floor((i-1)/2)*18,17) end
+		else
+			iconAt(card,row[1],64,5,37)
+		end
+		local title=grouped and (#row.." equal · "..table.concat(row,", ")) or row[1]
+		w:label(card,title,111,0,a-(selected and 163 or 120),47,"Body")
+		if grouped then w:button(card,62,0,a-(selected and 112 or 62),47,function() separate(row) end) end
+		if selected then
+			local active=selected[row[1]]==true
+			w:label(card,active and "✓" or "—",a-48,0,48,47,"SectionTitle",active and "Accent" or "Muted","Center")
+			w:button(card,a-48,0,48,47,function()
+				commit(function() for _,name in ipairs(row) do selected[name]=not active end end)
+			end)
+		end
+		local handle=w:box(card,0,0,62,47)
+		w:dragOn(handle,function(start)
+			local original=table.find(rows,row)
+			local initial,scrolling=sc.CanvasPosition.Y,sc.ScrollingEnabled
+			sc.ScrollingEnabled=false
+			card.ZIndex,card.BackgroundTransparency=5,0.05
+			local dest,merge=original,nil
+			local function preview(to)
+				local from=table.find(rows,row)
+				if from~=to then table.insert(rows,to,table.remove(rows,from)) end
 				layout()
-				if original ~= table.find(order,name) then save() end
+			end
+			w.afterDrag=function()
+				if sc.Parent then sc.ScrollingEnabled=scrolling end
+				if not card.Parent then return end
+				card.ZIndex,card.BackgroundTransparency=1,0.48
+				hint.Text=opts.title or "Priority"
+				preview(original)
+				if merge then
+					cards[merge].BackgroundTransparency=0.48
+					combine(row,merge)
+				elseif original~=dest then
+					commit(function()
+						preview(dest)
+						if selected then for _,name in ipairs(row) do selected[name]=true end end
+					end)
+				end
 			end
 			return function(pos)
-				local offset = pos.Y - sc.AbsolutePosition.Y
-				if offset < 26 or offset > sc.AbsoluteSize.Y - 26 then
-					sc.CanvasPosition = Vector2.new(0, math.clamp(sc.CanvasPosition.Y + (offset < 26 and -16 or 16),
-						0, math.max(0, sc.AbsoluteCanvasSize.Y-sc.AbsoluteSize.Y)))
+				local scale=w.scale.Scale
+				local offset=pos.Y-sc.AbsolutePosition.Y
+				if offset<26 or offset>sc.AbsoluteSize.Y-26 then
+					sc.CanvasPosition=Vector2.new(0,math.clamp(sc.CanvasPosition.Y+(offset<26 and -16 or 16),
+						0,math.max(0,sc.AbsoluteCanvasSize.Y-sc.AbsoluteSize.Y)))
 				end
-				local dy = (pos.Y - start.Y + sc.CanvasPosition.Y - initialScroll) / w.scale.Scale
-				local nextIndex = math.clamp(original+math.round(dy/52),1,#order)
-				place(table.find(order,name), nextIndex)
-				card.Position = O(0,y+56+math.clamp((original-1)*52+dy,0,(#order-1)*52))
+				local dy=(pos.Y-start.Y+sc.CanvasPosition.Y-initial)/scale
+				dest=math.clamp(original+math.round(dy/52),1,#rows)
+				if merge then cards[merge].BackgroundTransparency=0.48 merge=nil end
+				if opts.groupable and dest~=original and (pos.X-parent.AbsolutePosition.X)/scale>=62 then
+					preview(original)
+					merge=rows[dest]
+					cards[merge].BackgroundTransparency=0.08
+					hint.Text="Group with "..merge[1]
+				else
+					preview(dest)
+					hint.Text=opts.title or "Priority"
+				end
+				card.Position=O(0,y+56+math.clamp((original-1)*52+dy,0,(#rows-1)*52))
 			end
 		end)
 	end
 	layout()
-	return 56 + #order*52
+	return 56+#rows*52
 end
 
 local namesByKind = {

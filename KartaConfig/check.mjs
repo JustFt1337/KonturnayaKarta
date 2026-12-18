@@ -144,6 +144,12 @@ local migrated=k.snapshot({sprouts={rarity3={["Epic+"]=true}},serverhop={resethi
 assert(migrated.sprouts.rarity3.Legendary and migrated.sprouts.rarity3.Epic and migrated.sprouts.rarity3.Supreme)
 assert(migrated.serverhop.resethistory==1 and migrated.serverhop.hopRanks.Sprout==1)
 assert(migrated.autofarm.abilityRanks.Link==2 and migrated.autofarm.petalRanks.Red==1)
+local grouped=k.snapshot({autofarm={priorityVersion=1,prioritytokens={Focus=true,Inspire=true},
+	abilityRanks={Focus=2,Inspire=2,Link=1},lootRanks={Ticket=1,Treat=1},petalRanks={Red=3,Blue=3}}})
+local restored=k.snapshot(grouped).autofarm
+assert(restored.abilityRanks.Focus==2 and restored.abilityRanks.Inspire==2 and restored.abilityRanks.Link==1)
+assert(restored.prioritytokens.Focus and restored.prioritytokens.Inspire)
+assert(restored.lootRanks.Ticket==1 and restored.lootRanks.Treat==1 and restored.petalRanks.Blue==3 and restored.petalRanks.Red==3)
 local choice=k.snapshot({sprouts={sproutRanks={Rare=1,Supreme=7}},autofarm={guidingOwnOnly=true}})
 assert(choice.sprouts.sproutRanks.Rare==1 and choice.sprouts.sproutRanks.Supreme==7 and choice.autofarm.guidingOwnOnly)
 local lob=k.snapshot({autofarm={farmlobs=true,lobRanks={Inspire=1,Focus=2}},detected={fastlobtween=true,fastloballowed={Focus=true}}})
