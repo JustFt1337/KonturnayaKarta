@@ -40,7 +40,7 @@ return function(tracked, state, clock, subscribe)
 		end
 		return true
 	end
-	local function observe(a,b)
+	local function observe(a,b,confirmed)
 		if not refresh() then return end
 		local d = length(a-b)
 		if not (d >= 0 and d < math.huge) then return end
@@ -48,28 +48,34 @@ return function(tracked, state, clock, subscribe)
 		for model in pairs(members) do
 			if model.Parent == session.root and model:IsA("Model")
 				and length(model:GetPivot().Position + Vector3.new(0,5,0)-a) < 0.01 then
-				if source then return end
+				if source then break end
 				source = model
 			end
 		end
-		if not source then return end
+		-- A replicated launch may arrive after removal of its parent model.
+		if not source and not confirmed then return end
 		for _,p in ipairs(pending) do
-			if p.source == source and sameXZ(p.point,b) then return end
+			if sameXZ(p.start,a) and sameXZ(p.point,b) then return end
 		end
-		local eta = d^0.7/6+0.2
+		-- Client animation ends 0.3s earlier than the actual spawn.
+		local eta = math.max(0.75,d^0.7/6+0.5)
 		if eta > 30 then return end -- local retention policy, not a game constant
 		local due = clock()+eta
 		if #pending >= 128 then table.remove(pending,1) end
-		table.insert(pending,{point=b,due=due,expires=due+0.75,source=source,serial=session.serial})
+		table.insert(pending,{start=a,point=b,due=due,expires=due+1.25,serial=session.serial})
 	end
 	connection = subscribe(observe)
-	local function choose(position,actual)
+	local function choose(position,actual,priority)
 		if not refresh() then return end
 		if actual and members[actual] and actual.Parent == session.root then return actual end
-		local best,distance
+		local best,distance,rank
 		for _,p in ipairs(pending) do
 			local d = (p.point.X-position.X)^2+(p.point.Z-position.Z)^2
-			if not distance or d < distance then best,distance = p,d end
+			local tier = 1
+			if priority then tier=priority(p.point) end
+			if tier and (not best or tier<rank or tier==rank and d<distance) then
+				best,distance,rank=p,d,tier
+			end
 		end
 		if best then return nil,best.point,best.due,best.expires end
 	end

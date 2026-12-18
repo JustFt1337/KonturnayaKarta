@@ -262,7 +262,7 @@ do
 	})
 	take(root,source)
 	local _,near,due,expires=predict()
-	assert(near.X==3 and math.abs(due-(now+3^0.7/6+0.2))<1e-5 and math.abs(expires-due-0.75)<1e-5)
+	assert(near.X==3 and math.abs(due-(now+3^0.7/6+0.5))<1e-5 and math.abs(expires-due-1.25)<1e-5)
 	take(root,existing)
 	assert(select(2,predict()).X==3)
 	local actual=spawn(3)
@@ -270,7 +270,7 @@ do
 	take(root,actual)
 	local _,far,last=predict()
 	assert(far.X==100)
-	now=last+0.75
+	now=last+1.25
 	assert(select(2,predict())==nil)
 	local retry=spawn(0)
 	state.observeLocalFX("PuffshroomSporeThrow",{Start=V(0,7,0),End=V(3,7,0)})
@@ -810,9 +810,19 @@ do
 		opts.predict = true
 		state.farmEpoch = state.farmEpoch or 0
 		state.blockedFarmEvent = function() return false end
-		state.observeLocalFX("PuffshroomSporeThrow",
-			{Start=vectorCreate(0,7,0),End=vectorCreate(3,7,0)})
+		-- The server can remove the model before the launch reaches the client.
 		take(predictionRoot,source)
+		state.sporeField=function(p) return p.X<2 and B or A end
+		opts.blacklistedfields={B=true}
+		state.observeLocalFX("__Batch",{
+			{"PuffshroomSporeThrow",{Start=vectorCreate(0,7,0),End=vectorCreate(1,7,0)}},
+			{"PuffshroomSporeThrow",{Start=vectorCreate(0,7,0),End=vectorCreate(3,7,0)}}})
+		assert(pendingSpore().X==3)
+		opts.blacklistedfields=nil
+		opts.priorityfields={A=true}
+		assert(pendingSpore().X==3)
+		opts.priorityfields=nil
+		opts.blacklistedfields={B=true}
 		local co = coroutine.create(farmPuffshroom)
 		run(co)
 		assert(coroutine.status(co)=="suspended")
@@ -820,6 +830,8 @@ do
 		run(co)
 		assert(coroutine.status(co)=="dead")
 		state.closePuffForecast()
+		state.sporeField=nil
+		opts.blacklistedfields=nil
 		opts.predict = false
 	end
 do

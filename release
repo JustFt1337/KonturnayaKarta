@@ -89,6 +89,7 @@ local cfg = {
 		lootTokens = false,
 		priorityVersion = 0,
 		meteorfields = false, fireflyfields = false,
+		farmlobs = false, lobRanks = {},
 		abilityRanks = {}, lootRanks = {}, petalRanks = {},
 		equalAbilities = false, equalLoot = false, equalPetals = false,
 		fieldinterval = 10,
@@ -363,6 +364,7 @@ local cfg = {
 		retroPizza = true,
 		background = false,
 		fastshowertween = false,
+		fastlobtween = false, fastloballowed = false,
 		fastcoconuttween = false,
 		fastraretween = false,
 		rares = false,
@@ -1214,7 +1216,7 @@ end
 -- False is also the empty selection for legacy dropdowns and editors.
 local selections = {}
 for key in string.gmatch([[
-	meteorfields fireflyfields patternblacklist guidingfieldblacklist prioritytokens lootTokens dupedtokens badgebl claim2 allowedplanters
+	fastloballowed meteorfields fireflyfields patternblacklist guidingfieldblacklist prioritytokens lootTokens dupedtokens badgebl claim2 allowedplanters
 	rjbl gummybeacon3 partymobsbl2 allowed allowedBlue allowedRed allowedWhite fieldsblacklist required
 	instantType dmwhitelist wlstingers wlstarsaw rares mutas3 beetypes rjbeetypes rjrarity blacklist
 	custompatterns followfieldblacklist bqbuyconf bqdelconf blacklistedfields swirledwaxp causticwaxp
@@ -2487,7 +2489,7 @@ local K = (function()
 	end
 	local sets, optional, collections = {}, {}, {}
 	for key in string.gmatch([[
-		meteorfields fireflyfields patternblacklist guidingfieldblacklist prioritytokens lootTokens dupedtokens badgebl claim2 allowedplanters rjbl
+		fastloballowed meteorfields fireflyfields patternblacklist guidingfieldblacklist prioritytokens lootTokens dupedtokens badgebl claim2 allowedplanters rjbl
 		partymobsbl2 gummybeacon3 allowed allowedBlue allowedRed allowedWhite fieldsblacklist fieldsblacklistBlue
 		fieldsblacklistRed fieldsblacklistWhite instantType dmwhitelist wlstingers wlstarsaw beetypes rjbeetypes
 		rjrarity blacklist followfieldblacklist blacklistedfields swirledwaxp causticwaxp priorityfields fieldboosters buydrives
@@ -2495,7 +2497,7 @@ local K = (function()
 		nectars rares cogtiers hiddenparticles
 	]], "%S+") do sets[key] = true end
 	for key in string.gmatch("farmposition bestbluefield bestredfield bestwhitefield follow bee ant3 kb3 moon3 rbc3 sb3 snail3 star3", "%S+") do optional[key] = true end
-	for key in string.gmatch("abilityRanks lootRanks petalRanks hopRanks sproutRanks beepriorities beepriorityrounds upgrades driverules dicerules materials materials2 bqbuyconf bqdelconf mutas3 custompatterns route cogpools ant4 kb4 moon4 rbc4 sb4 snail4 star4", "%S+") do collections[key] = true end
+	for key in string.gmatch("abilityRanks lootRanks petalRanks hopRanks lobRanks sproutRanks beepriorities beepriorityrounds upgrades driverules dicerules materials materials2 bqbuyconf bqdelconf mutas3 custompatterns route cogpools ant4 kb4 moon4 rbc4 sb4 snail4 star4", "%S+") do collections[key] = true end
 	local function selection(t)
 		local out = {}
 		for k,v in pairs(t) do
@@ -2527,7 +2529,7 @@ local K = (function()
 		local out = {}
 		for name,v in pairs(t) do
 			if type(name) ~= "string" then continue end
-			if key=="abilityRanks" or key=="lootRanks" or key=="petalRanks" or key=="hopRanks" or key=="sproutRanks" then
+			if key=="lobRanks" or key=="abilityRanks" or key=="lootRanks" or key=="petalRanks" or key=="hopRanks" or key=="sproutRanks" then
 				if finite(v) and #name<=64 then out[name]=math.clamp(math.floor(v),1,256) end
 			elseif key == "beepriorityrounds" or key == "beepriorities" then
 				if finite(v) and table.find(bees,name) then
@@ -3325,6 +3327,7 @@ local K = (function()
 		state.rotation, state.badge, state.combofield, state.combococonut = nil, nil, nil, nil
 		if state.cancelWalk then state.cancelWalk() end
 		if state.clearAbilityWindows then state.clearAbilityWindows() end
+		if state.clearLobs then state.clearLobs() end
 		if state.closePuffForecast then state.closePuffForecast() end
 		state.fullBag = nil
 		if state.releaseFace then state.releaseFace() end
@@ -12304,6 +12307,28 @@ token("Glue", "2504978518", "resource", "6ef4f0")
 token("Oil", "2545746569", "resource", "6ef4f0")
 token("Smiley", "5877939956", "activation", "ffffff", "000000")
 -- END TOKEN CATALOG
+do
+    state.lobNames={"Inspire","Focus","Rage","White Boost","Red Boost","Honey Gift","Colorless Pulse",
+        "Inferno","Glob","Buzz Bomb","Buzz Bomb+","Blue Bomb","Blue Bomb+","Red Bomb","Red Bomb+","Snowflake"}
+    local icons={}
+    state.lobIcons=icons
+    for _,name in ipairs(state.lobNames) do icons[name]=tokenCatalog[name] end
+    icons["Honey Gift"]=tokenCatalog.Honey
+    local function icon(name,id,tint,bg)
+        local key="lob/"..name
+        register("lob",name,"rbxassetid://"..id)
+        manifest[key].mask=true
+        icons[name]={image=key,id=id,background=Color3.fromHex(bg),tint=Color3.fromHex(tint)}
+    end
+    icon("Colorless Pulse","1874564120","5a5a5a","f5f5f5")
+    icon("Glob","177997841","21ffab","f281ff")
+    icon("Rage","1442700745","ffffff","ba302d")
+    icon("White Boost","3877732821","ffffff","538c69")
+    for color,tint in pairs({Red="f84928",Blue="467efb",Buzz="fafafa"}) do
+        icon(color.." Bomb","1442725244",tint,"000000")
+        icon(color.." Bomb+","1442764904",tint,"000000")
+    end
+end
 for n,id in fieldImages do register("field",n,id) end
 for n,id in planterImages do register("planter",n,id) end
 register("nectar","Comforting","rbxassetid://8137322789")
@@ -12494,7 +12519,7 @@ local function syncLocalFXTracking()
     return pcall(function()
         local target = require(ReplicatedStorage.LocalFX).ClientRun
         local tracking = cfg.autofarm.trackprecise or cfg.rbc.trackmobs
-        local wire = tracking or cfg.autofarm.autoxflame or (cfg.puffshrooms and cfg.puffshrooms.predict)
+        local wire = tracking or cfg.autofarm.autoxflame
         if wire then
             if not isfunctionhooked(target) then
                 local original
@@ -52866,6 +52891,7 @@ do
 		local function bindCharacter(character)
 			farmState.field = nil
 			if state.clearAbilityWindows then state.clearAbilityWindows() end
+			if state.clearLobs then state.clearLobs() end
 			if state.closePuffForecast then state.closePuffForecast() end
 			connections:Cancel("died")
 			local humanoid = character:WaitForChild("Humanoid", 5)
@@ -53248,6 +53274,172 @@ do
 			return x >= 22 and 30 or 40
 		end
 		-- END FARM LINEUP
+		do
+			local newLobs=(function()
+				-- Event-driven trajectory and priority selection. The caller owns movement.
+				return function(path,names)
+					local defaults={}
+					for i,name in ipairs(names or {}) do defaults[name]=i end
+					local icons={
+						["2000457501"]="Inspire", ["1442859163"]="Red Boost", ["3877732821"]="White Boost",
+						["1442700745"]="Rage", ["1629649299"]="Focus", ["4519549299"]="Inferno",
+						["177997841"]="Glob", ["1472135114"]="Honey Gift", ["6087969886"]="Snowflake",
+					}
+					local function identify(data)
+						local id=tostring(data.Icon):match("%d+")
+						if id=="1442725244" or id=="1442764904" then
+							local tint=data.IconColor
+							if typeof(tint)~="Color3" then return end
+							local kind=tint.R>tint.B+0.25 and "Red" or tint.B>tint.R+0.25 and "Blue" or "Buzz"
+							return kind.." Bomb"..(id=="1442764904" and "+" or "")
+						end
+						if id=="1874564120" and typeof(data.IconColor)=="Color3" then
+							local c=data.IconColor
+							if math.abs(c.R-90/255)<0.02 and math.abs(c.G-c.R)<0.02 and math.abs(c.B-c.R)<0.02 then return "Colorless Pulse" end
+						end
+						return icons[id]
+					end
+					local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
+					local function vector(v) return typeof(v)=="Vector3" and finite(v.X) and finite(v.Y) and finite(v.Z) end
+					local live={}
+					local function observe(data,now)
+						if type(data)~="table" then return end
+						local id=data.Caught or data.Bounce or data.ID
+						if not finite(id) and type(id)~="string" then return end
+						if data.Caught then live[id]=nil return end
+						local start=data.StartTime or now
+						if not finite(start) or start>now+2 then return end
+						local previous=live[id]
+						if previous and start<=previous.start then return end
+						local name,flight
+						if data.Bounce then
+							if not previous or not vector(data.Pos) or not vector(data.Velocity) or not finite(data.Gravity) or data.Gravity<=0 then return end
+							name=previous.name
+							flight=path.MakeFrom(data.Pos,data.Velocity,data.Gravity,previous.flight.FloorY,previous.flight.TopY)
+						else
+							name=identify(data)
+							if not name or not vector(data.Start) or not vector(data.Goal) then return end
+							for _,key in ipairs({"TopY","FloorY","PeakHeight","FlightTime"}) do
+								if data[key]~=nil and not finite(data[key]) then return end
+							end
+							if data.FlightTime and data.FlightTime<=0 then return end
+							flight=path.Make(data.Start,data.Goal,data.FloorY or data.Start.Y-3,data.TopY,data.PeakHeight,data.FlightTime)
+						end
+						if not finite(flight.TimeFloor) or flight.TimeFloor<=flight.TimeUp or flight.TimeFloor>15 or start+flight.TimeFloor<=now then return end
+						local item={id=id,name=name,start=start,flight=flight,deadline=start+flight.TimeFloor}
+						live[id]=item
+						return item
+					end
+					local function fast(name,detected)
+						return detected.fastlobtween and detected.fastloballowed and detected.fastloballowed[name]==true
+					end
+					local function selectLob(now,root,speed,af,detected,allowed)
+						local best,bestBoost,bestOrder,bestTime
+						local reach=math.max(0,path.Reach()-1)
+						for id,item in pairs(live) do
+							if now>=item.deadline then live[id]=nil continue end
+							local name=item.name
+							if name=="Honey Gift" and af.ignorehoneytokens then continue end
+							local boosted=af.prioritytokens and af.prioritytokens[name]
+							local boost=boosted and (not af.equalAbilities and af.abilityRanks and af.abilityRanks[name] or 256) or 512
+							local rank=(af.lobRanks and af.lobRanks[name]) or (256+(defaults[name] or 999))
+							local flight=item.flight
+							local elapsed=now-item.start
+							local useFast=fast(name,detected)
+							local velocity=useFast and 400 or speed
+							if velocity<=0 then continue end
+							-- Find the first reachable spot during descent, allowing for replication.
+							local first=math.max(flight.TimeUp,elapsed+0.05)
+							local last=flight.TimeFloor-0.045
+							if first>last then continue end
+							for step=0,12 do
+								local t=first+(last-first)*step/12
+								local point=path.CatchSpotAt(flight,t)
+								local delta=(root-point).Magnitude
+								if delta>reach+velocity*(t-elapsed-0.04) then continue end
+								if not path.CanCatchAt(flight,t) or not allowed(point) then continue end
+								local at=item.start+t
+								if not best or boost<bestBoost or boost==bestBoost and (rank<bestOrder or rank==bestOrder and at<bestTime) then
+									best,bestBoost,bestOrder,bestTime=item,boost,rank,at
+									item.Position,item.fast=point,useFast
+								end
+								break
+							end
+						end
+						return best
+					end
+					return {observe=observe,select=selectLob,fast=fast,live=live,clear=function() table.clear(live) end}
+				end
+
+
+			end)()
+			local function emit(name,data)
+				if name=="__Batch" and type(data)=="table" then
+					for _,pair in ipairs(data) do
+						if type(pair)=="table" then emit(pair[1],pair[2]) end
+					end
+				elseif name=="Lob" then
+					state.observeLob(data)
+				elseif name=="PuffshroomSporeThrow" and state.puffSporeEffect then
+					state.puffSporeEffect(data)
+				end
+			end
+			function state.observeLob(data)
+				if not cfg.autofarm.farmlobs or not state.lobs or not cfg.autofarm.enabled or state.stop then return end
+				local now=workspace:GetServerTimeNow()
+				local item=state.lobs.observe(data,now)
+				if item then
+					local live=state.lobs.live
+					task.delay(math.max(0,item.deadline-now)+0.25,function()
+						if live[item.id]==item then live[item.id]=nil end
+					end)
+				end
+			end
+			function state.clearLobs()
+				if state.lobMove then state.lobMove:Cancel() state.lobMove=nil end
+				if state.lobs then state.lobs.clear() end
+			end
+			function state.syncFlightFeed(notify)
+				if cfg.autofarm.farmlobs and not state.lobs then
+					local module=ReplicatedStorage:FindFirstChild("LobPath")
+					local ok,path=pcall(require,module)
+					if ok and type(path)=="table" and path.Make and path.CatchSpotAt and path.CanCatchAt and path.Reach then
+						state.lobs=newLobs(path,state.lobNames)
+					elseif notify then ui.Notify("Lobs","LobPath unavailable. Collection paused.") end
+				elseif not cfg.autofarm.farmlobs then state.clearLobs() end
+				if not cfg.autofarm.farmlobs and not cfg.puffshrooms.predict then
+					connections:Cancel("flightFX")
+					state.flightFeed=nil
+					return
+				end
+				if connections:Get("flightFX") then return end
+				local shared=ReplicatedStorage:FindFirstChild("Shared")
+				local network=shared and shared:FindFirstChild("Network")
+				local events=network and network:FindFirstChild("Events") or ReplicatedStorage:FindFirstChild("Events")
+				local fx=events and events:FindFirstChild("LocalFX")
+				if not fx or not fx:IsA("RemoteEvent") then
+					if notify then ui.Notify("Flight tracking","LocalFX event unavailable. Only existing effect observations can be used.") end
+					return
+				end
+				local codec=network and network:FindFirstChild("RemotePayloadCodec")
+				local loaded,decoder=pcall(require,codec)
+				local function receive(...)
+					local name,data=...
+					if not state or not cfg then return end
+					if name=="__Batch" or name=="Lob" or name=="PuffshroomSporeThrow" then
+						emit(name,data)
+					elseif loaded then
+						local args=decoder.UnpackArgs(...)
+						emit(args[1],args[2])
+					end
+				end
+				connections:Add("flightFX",fx.OnClientEvent:Connect(function(...)
+					local ok,err=pcall(receive,...)
+					if not ok and state then state.flightError=tostring(err) end
+				end))
+				state.flightFeed=true
+			end
+		end
 		-- BEGIN FARM ABILITY WINDOWS
 		do
 			local function precisionSnapshot()
@@ -53337,7 +53529,10 @@ do
 				elseif type(effectData) == "table" and type(effectData["X-Flame"]) == "table" then
 					state.applyAbilityPayload(effectData)
 				end
-				if effectName == "PuffshroomSporeThrow" and state.puffSporeEffect then
+				if effectName=="Lob" and state.observeLob and not state.flightFeed then
+					state.observeLob(effectData)
+				end
+				if effectName == "PuffshroomSporeThrow" and state.puffSporeEffect and not state.flightFeed then
 					state.puffSporeEffect(effectData)
 				end
 			end
@@ -53975,6 +54170,53 @@ do
 				end
 				return true
 			end
+			local function lobTarget(opts)
+				if not cfg.autofarm.farmlobs or not state.lobs or opts.rbc or opts.rbcPrep or opts.precisionPrep
+					or opts.loot or opts.ignorefield or opts.nowait or state.serverHopActive or state.convertRun then return end
+				local item=state.lobs.select(workspace:GetServerTimeNow(),getRootPart().Position,getHumanoid().WalkSpeed,
+					cfg.autofarm,cfg.detected,function(point)
+						if opts.origin and opts.range and (point-opts.origin).Magnitude>opts.range then return false end
+						return eligible(opts,point)
+					end)
+				if item then return "Lob",item end
+			end
+			function state.collectLob(item,opts)
+				local lobs,root,humanoid=state.lobs,getRootPart(),getHumanoid()
+				local epoch,field=state.farmEpoch,currentField
+				local function valid()
+					return state and cfg and state.lobs==lobs and lobs.live[item.id]==item and epoch==state.farmEpoch
+						and cfg.autofarm.enabled and cfg.autofarm.farmlobs and not state.stop and not state.serverHopActive
+						and not state.convertRun and currentField==field and root.Parent and humanoid.Health>0
+						and workspace:GetServerTimeNow()<item.deadline
+				end
+				if not valid() then return end
+				local point=item.Position
+				local tween
+				local function move()
+					if item.fast and lobs.fast(item.name,cfg.detected) then
+						local duration=(point-root.Position).Magnitude/400
+						tween=TweenService:Create(root,TweenInfo.new(duration,Enum.EasingStyle.Linear),{CFrame=CFrame.new(point)*root.CFrame.Rotation})
+						state.lobMove=tween
+						tween:Play()
+					else
+						humanoid:MoveTo(point)
+					end
+					while RunService.Heartbeat:Wait() and valid() do
+						state.checkFarmPass()
+						if tween and not lobs.fast(item.name,cfg.detected) then break end
+						if opts.checkPuff then opts.checkPuff() end
+					end
+				end
+				local ok,err=pcall(move)
+				if tween then
+					tween:Cancel()
+					if state and state.lobMove==tween then state.lobMove=nil end
+				elseif root.Parent and humanoid.Parent and state and state.farmEpoch==epoch and currentField==field then
+					humanoid:MoveTo(root.Position)
+				end
+				if not ok then error(err,0) end
+				return true
+			end
 			local function puppy(opts)
 				local autofarm = cfg.autofarm
 				if not (not autofarm.farmpuppyball or not (not buffs.ReindeerFetch or buffs.ReindeerFetch.Text.Text ~= "x10" or buffs.ReindeerFetch.Percent.Size.Y.Scale < 0.5)) then
@@ -54045,6 +54287,10 @@ do
 					local dupes = cfg.autofarm.farmdupedtokens or opts.dupedtokensquest
 					if dupes or cfg.autofarm.farmsmiley then
 						kind,item = state.dupeTarget(opts,false)
+						if kind then return kind,item end
+					end
+					if cfg.autofarm.farmlobs then
+						kind,item=decide("Lob",lobTarget,opts)
 						if kind then return kind,item end
 					end
 					kind,item = decide("Petal",petals,opts)
@@ -54819,6 +55065,8 @@ do
 			if targetKind == "Duped" then
 				return walkOnto(targetObject, "dupedtokens")
 			end
+
+			if targetKind=="Lob" then return state.collectLob(targetObject,options) end
 
 			if targetKind == "Petal" then
 				return state.collectPetal(targetObject,options,interrupt)
@@ -59052,6 +59300,26 @@ do
 	end
 end
 
+	function state.sporeField(point)
+		local hit=getFieldAt(point)
+		if hit and availableFields[hit.Name] then return hit end
+		-- Edge flowers can overhang the zone. Resolve in each rotated field's own axes.
+		local best,score
+		for name in pairs(availableFields) do
+			local zone=workspace.FlowerZones:FindFirstChild(name)
+			if zone and zone:IsA("BasePart") then
+				local p=zone.CFrame:PointToObjectSpace(point)
+				local x=math.max(0,math.abs(p.X)-zone.Size.X/2)
+				local z=math.max(0,math.abs(p.Z)-zone.Size.Z/2)
+				local d=x*x+z*z
+				local cost=d+0.01*p.Y*p.Y
+				if d<=16 and math.abs(p.Y)<=24 and (not score or cost<score) then
+					best,score=zone,cost
+				end
+			end
+		end
+		return best
+	end
 	-- BEGIN FARM PUFF FORECAST
 	do
 		local PuffForecast = (function()
@@ -59097,7 +59365,7 @@ end
 					end
 					return true
 				end
-				local function observe(a,b)
+				local function observe(a,b,confirmed)
 					if not refresh() then return end
 					local d = length(a-b)
 					if not (d >= 0 and d < math.huge) then return end
@@ -59105,28 +59373,34 @@ end
 					for model in pairs(members) do
 						if model.Parent == session.root and model:IsA("Model")
 							and length(model:GetPivot().Position + Vector3.new(0,5,0)-a) < 0.01 then
-							if source then return end
+							if source then break end
 							source = model
 						end
 					end
-					if not source then return end
+					-- A replicated launch may arrive after removal of its parent model.
+					if not source and not confirmed then return end
 					for _,p in ipairs(pending) do
-						if p.source == source and sameXZ(p.point,b) then return end
+						if sameXZ(p.start,a) and sameXZ(p.point,b) then return end
 					end
-					local eta = d^0.7/6+0.2
+					-- Client animation ends 0.3s earlier than the actual spawn.
+					local eta = math.max(0.75,d^0.7/6+0.5)
 					if eta > 30 then return end -- local retention policy, not a game constant
 					local due = clock()+eta
 					if #pending >= 128 then table.remove(pending,1) end
-					table.insert(pending,{point=b,due=due,expires=due+0.75,source=source,serial=session.serial})
+					table.insert(pending,{start=a,point=b,due=due,expires=due+1.25,serial=session.serial})
 				end
 				connection = subscribe(observe)
-				local function choose(position,actual)
+				local function choose(position,actual,priority)
 					if not refresh() then return end
 					if actual and members[actual] and actual.Parent == session.root then return actual end
-					local best,distance
+					local best,distance,rank
 					for _,p in ipairs(pending) do
 						local d = (p.point.X-position.X)^2+(p.point.Z-position.Z)^2
-						if not distance or d < distance then best,distance = p,d end
+						local tier = 1
+						if priority then tier=priority(p.point) end
+						if tier and (not best or tier<rank or tier==rank and d<distance) then
+							best,distance,rank=p,d,tier
+						end
 					end
 					if best then return nil,best.point,best.due,best.expires end
 				end
@@ -59164,13 +59438,16 @@ end
 			if typeof(a) ~= "Vector3" or typeof(b) ~= "Vector3" then return end
 			state.syncPuffForecast()
 			local observe = state.puffForecastObserver
-			if observe then observe(a,b) end
+			if observe then
+				local confirmed=state.sporeField and state.sporeField(b)~=nil
+				observe(a,b,confirmed)
+			end
 		end
-		function state.puffForecastChoose(position,actual)
+		function state.puffForecastChoose(position,actual,priority)
 			if not active() then close() return end
 			state.syncPuffForecast()
 			local forecast = state.puffForecast
-			if forecast then return forecast.choose(position,actual) end
+			if forecast then return forecast.choose(position,actual,priority) end
 		end
 	end
 	-- END FARM PUFF FORECAST
@@ -59246,17 +59523,29 @@ end
 	-- END PUFF DECISION
 
 	-- BEGIN PUFF RUN
+	local function pendingSpore(quest)
+		if not cfg.puffshrooms.predict then return end
+		local resolve=state.sporeField or getFieldAt
+		local function priority(point)
+			local f=resolve(point)
+			local opts=cfg.puffshrooms
+			if not f or not availableFields[f.Name] or (opts.blacklistedfields and opts.blacklistedfields[f.Name])
+				or state.blockedFarmEvent(f.Name) then return end
+			if quest==f.Name or opts.priorityfields and opts.priorityfields[f.Name] then return 1 end
+			return 2
+		end
+		local _,point,_,expires=state.puffForecastChoose(getRootPart().Position,nil,priority)
+		return point,expires
+	end
 	local function followPuffPrediction(quest)
 		if not cfg.puffshrooms.predict or not tracked.puffEnabled(quest) then return end
 		local blessing = buffs.PuffBlessing
 		if not quest and cfg.puffshrooms.maintain and blessing and blessing.Text.Text == "x100"
 			and blessing.Percent.Size.Y.Scale > 0.3 then return end
-		local _, point, due, expires = state.puffForecastChoose(getRootPart().Position)
-		if not point or not expires then return end
-		local field = getFieldAt(point)
-		if not field or not availableFields[field.Name]
-			or (cfg.puffshrooms.blacklistedfields and cfg.puffshrooms.blacklistedfields[field.Name])
-			or state.blockedFarmEvent(field.Name) then return end
+		local point,expires=pendingSpore(quest)
+		if not point then return end
+		local field=(state.sporeField or getFieldAt)(point)
+		if not field then return end
 		local epoch, character = state.farmEpoch, localPlayer.Character
 		local function check()
 			if not tracked or not state or not cfg or cfg.autofarm.enabled == false or epoch ~= state.farmEpoch
@@ -59271,7 +59560,8 @@ end
 		end
 		logger.log("Puffshroom forecast in", field.Name)
 		setField(field.Name, "Puffshrooms prediction")
-		if getFieldAt(getRootPart().Position) ~= field then goToField() end
+		reportStatus(3, field.Name, "Following spore")
+		if getFieldAt(getRootPart().Position) ~= field then goTo(point,field.Name) end
 		check()
 		local target = Vector3.new(point.X, getRootPart().Position.Y, point.Z)
 		if distanceTo(target, true) > 5 then
@@ -59292,18 +59582,21 @@ end
 				goToField()
 				check()
 			end
-			if findPuffshroom(quest) then return end
-			reportStatus(3, nil, "Puffshroom forecast")
+			if findPuffshroom(quest) then return true end
+			if cfg.puffshrooms.blacklistedfields and cfg.puffshrooms.blacklistedfields[field.Name] then return end
+			reportStatus(3, field.Name, "Waiting for Puffshroom")
 		end
 	end
 
 	local function farmPuffshroom(quest)
 		local epoch = state.farmEpoch
 		local puffshroom, puffRarity, puffLevel, data, session = findPuffshroom(quest)
-		if not puffshroom then
-			if cfg.puffshrooms.predict then followPuffPrediction(quest) end
-			return
+		if not puffshroom and cfg.puffshrooms.predict then
+			followPuffPrediction(quest)
+			-- Never fall through to the base field between forecast and spawn.
+			puffshroom,puffRarity,puffLevel,data,session=findPuffshroom(quest)
 		end
+		if not puffshroom then return end
 		local position2, field = data.position, data.field
 		local function check()
 			if not tracked or not state or not cfg or cfg.autofarm.enabled == false or epoch ~= state.farmEpoch or not tracked.puffEnabled(quest)
@@ -59349,6 +59642,14 @@ end
 			RunService.Heartbeat:Wait()
 			if not valid() then
 				local rare = data.rank > 2
+				if cfg.puffshrooms.predict then
+					-- Late FX can interrupt post-pop looting on the very next farm step.
+					options.checkPuff=function()
+						check()
+						if pendingSpore(quest) then error("return",0) end
+					end
+					options.checkPuff()
+				end
 				farmFor(options, rare and 14 or 8, rare and 6 or 2)
 				break
 			end
@@ -67690,6 +67991,9 @@ end
 				end
 			end
 
+			if cfg.puffshrooms.enabled and cfg.puffshrooms.predict and pendingSpore() then
+				farmPuffshroom()
+			end
 			local options = state.chooseFarmField()
 
 			if options.sprinklerVisit then
@@ -68708,6 +69012,7 @@ ScreenGui.Destroying:Connect(function()
 		if tracked and tracked.closeWorld then tracked.closeWorld() end
 	if tracked and tracked.closeSprouts then tracked.closeSprouts() end
 	if state.clearAbilityWindows then state.clearAbilityWindows() end
+	if state.clearLobs then state.clearLobs() end
 	if state.closePuffForecast then state.closePuffForecast() end
 	if ui and ui.services then ui.services.destroy() end
 	stopMovement()
@@ -69537,6 +69842,14 @@ do
 				end, "autofarm", "farmblooms")
 
 				events.AddSwitch("Farm Petals", nil, "autofarm", "farmpetals")
+				farmFolder.Group("Lobs")
+				farmFolder.AddSwitch("Farm Lobs",function(on) state.syncFlightFeed(on) end,"autofarm","farmlobs",
+					{Tooltip="Intercept descending lobs on the current field. Priority abilities come first."})
+				farmFolder.Group("Lob priority",true)
+				farmFolder.AddLabel("Priority Tokens and Ability order take precedence. Drag to rank the remaining lobs.")
+				farmFolder.Inline(function(parent,y,width)
+					return ui.editors.rankList(ui,parent,y,width,state.lobNames,cfg.autofarm.lobRanks,state.lobIcons)
+				end)
 				farmFolder.Group("Bubbles")
 				farmFolder.AddSwitch("Farm Bubbles", nil, "autofarm", "farmbubbles")
 				pos.Group("Coco Combo", true)
@@ -69961,15 +70274,10 @@ which bees and get all 3 targets if
 		tracked.world("puffs", on or (cfg.autoquest.enabled and cfg.autoquest.puffshrooms) or false)
 		if state.syncPuffForecast then state.syncPuffForecast() end
 	end, "puffshrooms", "enabled")
-			Puffshrooms.AddSwitch("Predict Puffshroom Spawns (Experimental)", function(on, _, applying)
-				if on then
-					local ok, result = state.syncLocalFXTracking()
-					if not ok and not applying then
-						ui.Notify("Puffshroom prediction", "LocalFX source unavailable:\n" .. tostring(result))
-					end
-				end
-				if state.syncPuffForecast then state.syncPuffForecast() end
-			end, "puffshrooms", "predict", { Hook = true, Tooltip = "Experimental. Uses LocalFX PuffshroomSporeThrow data and stays inert when no confirmed source is available." })
+			Puffshrooms.AddSwitch("Predict Puffshroom Spawns (Experimental)", function(on)
+				state.syncFlightFeed(on)
+				state.syncPuffForecast()
+			end, "puffshrooms", "predict", {Tooltip="Follow in-flight spores directly to their landing fields. Priority and allowed fields apply."})
 
 			Puffshrooms.AddSwitch("High Level Priority", nil, "puffshrooms", "highlvlpriority")
 			Puffshrooms.AddSwitch("Maintain 100x Blessing", nil, "puffshrooms", "maintain")
@@ -73045,6 +73353,18 @@ Are you sure you want to enable it?]])
 					end
 				end, "detected", "background")
 
+				local fastLob,confirmLob
+				fastLob=detectedFolder.AddSwitch("Fast Lob Tween",function(on)
+					if not on or not fastLob then return end
+					if not confirmLob or os.clock()-confirmLob>4 then
+						confirmLob=os.clock()
+						fastLob.Set(false)
+						ui.Notify("Fast Lob Tween","Fast movement can get you reset. Enable again within 4 seconds to confirm.")
+					else confirmLob=nil end
+				end,"detected","fastlobtween",
+					{Apply=false,Tooltip="Requires Farm Lobs. Only selected types use fast movement. Other types use normal walking."})
+				detectedFolder.AddDropdown("Allowed Fast Lobs",state.lobNames,false,nil,"detected","fastloballowed",
+					{Multiple=true,ItemIcons=state.lobIcons,ParentSwitch=fastLob})
 				local fastShowerSwitch = nil
 
 				fastShowerSwitch = detectedFolder.AddSwitch("Fast Shower Tween", function(n)
