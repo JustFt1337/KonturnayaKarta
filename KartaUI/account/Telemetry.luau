@@ -20,12 +20,57 @@ local function observe(read,bag,t)
     return p
 end
 
+-- Only the queue head may depend on the last acknowledged state.
+local function checksum(items)
+    local names={}
+    for key in pairs(items) do table.insert(names,key) end
+    table.sort(names)
+    local a,b=1,0
+    for _,key in ipairs(names) do
+        local line=key..":"..items[key].."\n"
+        for i=1,#line do
+            a=(a+string.byte(line,i))%65521
+            b=(b+a)%65521
+        end
+    end
+    return b*65536+a
+end
+
+local function frame(values,bases,encode)
+    local sync={}
+    for kind,current in pairs(values) do
+        local items=current.items
+        local full={put=next(items) and items or nil}
+        if kind=="stock" then full.checksum=checksum(items) end
+        local old=bases[kind]
+        sync[kind]=full
+        if old and not current.full then
+            local put,drop={},{}
+            for key,v in pairs(items) do
+                local prev=old.items[key]
+                if prev~=v and (type(v)~="table" or prev==nil or encode(prev)~=encode(v)) then
+                    put[key]=v
+                end
+            end
+            for key in pairs(old.items) do
+                if items[key]==nil then table.insert(drop,key) end
+            end
+            local patch={base=old.t,put=next(put) and put or nil,
+                drop=next(drop) and drop or nil,checksum=full.checksum}
+            if (kind=="stock" and #drop<=1) or #encode(patch)<#encode(full) then sync[kind]=patch end
+        end
+    end
+    return sync
+end
+
 local function engine(read,guid,collect,encode)
     local e={pending=0,state="Off",failures=0}
     local points,queue={},{}
     local run,rev,sid,start,nextSample,flush,nextSend,seq,active,observedAt
+    local bases
     local last,checked,sizes,bytes
     function e.stop(reason)
+        bases={}
         e.native,last,checked=false,{},{}
         sizes,bytes,e.warning={},0,nil
         e.optIn=false
@@ -57,6 +102,15 @@ local function engine(read,guid,collect,encode)
     function e.finish(now,request,response,problem)
         if active~=request then return end
         active=nil
+        if not response and problem=="resync" and request.op=="batches" and not queue[1].retried then
+            local head=queue[1]
+            head.retried=true
+            head.body=table.clone(head.body)
+            head.body.sync=frame(head.values,{},encode)
+            nextSend=now+2
+            e.state="Refreshing baseline"
+            return
+        end
         if not response then
             if problem~="network" and problem~="rate" and problem~="server" and problem~="busy" then
                 local messages={lab_off="Telemetry lab unavailable",restart="Session changed · restart",
@@ -85,7 +139,8 @@ local function engine(read,guid,collect,encode)
             e.state="Connected"
         else
             if response.ack~=request.body.seq then e.stop("Invalid acknowledgement") return end
-            table.remove(queue,1)
+            local head=table.remove(queue,1)
+            for kind,value in pairs(head.values) do bases[kind]=value end
             bytes-=table.remove(sizes,1)
             e.pending=#queue
             e.last=now
@@ -111,13 +166,13 @@ local function engine(read,guid,collect,encode)
             seq+=1
             local packet={schema=1,rev=rev,sid=sid,seq=seq,points=points}
             local size=4096 -- upper budget for points + envelope
+            local extra={}
             if e.native then
                 local ok,result,warning=pcall(collect,not last.gear or seq%3==0,decimal)
                 e.warning=warning
                 if not ok then e.warning="Snapshot read failed" end
                 if not e.enabled or sid~=packet.sid then return end
                 if ok and type(result)=="table" then
-                    local extra={}
                     for _,kind in ipairs({"overview","gear","stock"}) do
                         if result[kind] then
                             local valid,raw=pcall(encode,result[kind])
@@ -126,25 +181,33 @@ local function engine(read,guid,collect,encode)
                                 e.warning=kind.." encoding/size limit"
                             elseif (last[kind]~=raw or now-(checked[kind] or 0)>=300) then
                                 size+=#raw
-                                extra[kind]=result[kind]
-                                last[kind],checked[kind]=raw,now
+                                local full=not checked[kind] or now-checked[kind]>=300
+                                extra[kind]={items=result[kind],t=points[#points].t,full=full}
+                                last[kind]=raw
+                                if full then checked[kind]=now end
                             end
                         end
                     end
-                    if next(extra) then packet.native=extra end
                 end
             end
             if bytes+size>2097152 then e.stop("Queue byte limit · cleared") return end
             bytes+=size
             table.insert(sizes,size)
-            table.insert(queue,packet)
+            table.insert(queue,{body=packet,values=extra})
             points,flush={},now+55+math.random()*10
             e.pending=#queue
         end
         if active or now<nextSend then return end
         if not rev then active={op="permissions",body={schema=1}}
         elseif not sid then active={op="sessions",body={schema=1,rev=rev,run=run,bag=e.bag,history=e.history}}
-        elseif queue[1] then active={op="batches",body=queue[1]}
+        elseif queue[1] then
+            local head=queue[1]
+            if next(head.values) and not head.body.sync then
+                local ok,sync=pcall(frame,head.values,bases,encode)
+                if not ok then e.stop("Snapshot encoding failed") return end
+                head.body.sync=sync
+            end
+            active={op="batches",body=head.body}
         else return end
         active.sent=now
         return active

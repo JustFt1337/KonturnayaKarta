@@ -81,11 +81,28 @@ function Core.new(themes, options, motion)
 		end
 		return obj
 	end
+	-- Remember design sizes so shrinking and restoring a window is reversible.
+	local sizes=setmetatable({}, {__mode="k"})
+	local scale=1
+	local function applySize(label,base,secondary)
+		label.TextSize=math.max(base,math.ceil((secondary and 12 or 13)/scale))
+	end
+	function w:setTextSize(label,base,secondary)
+		sizes[label]=secondary and -base or base
+		applySize(label,base,secondary)
+	end
+	function w:setTextScale(target)
+		if scale==target then return end
+		scale=target
+		for label,base in pairs(sizes) do
+			if label.Parent then applySize(label,math.abs(base),base<0) else sizes[label]=nil end
+		end
+	end
 	function w:text(parent, label, x, y, width, height, size, color, bold, align, edit)
 		local obj = self:box(parent, x, y, width, height, nil, nil, nil, edit and "TextBox" or "TextLabel")
 		obj.Text = label or ""
 		obj.Font = bold and Enum.Font.BuilderSansBold or Enum.Font.BuilderSans
-		obj.TextSize = math.round(size * (size >= 24 and 1.18 or 1.14))
+		self:setTextSize(obj, math.max(15, math.round(size * (size >= 24 and 1.18 or 1.14))))
 		obj.TextTruncate = Enum.TextTruncate.AtEnd
 		obj.TextXAlignment = align or Enum.TextXAlignment.Left
 		self:color(obj, "TextColor3", color or "Text")

@@ -56,7 +56,7 @@ ui.readOverview = function(includeGear,decimal)
                 else warning="Stock quantity unavailable" end
             end
         end
-        if n>0 then out.stock=items end
+        if n>0 or next(cache.Eggs)==nil then out.stock=items end
     end)
     if includeGear then
     pcall(function()

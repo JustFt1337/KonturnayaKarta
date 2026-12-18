@@ -96,6 +96,59 @@ for i=99,9000 do e.tick(i) end
 assert(not e.enabled and e.pending==0 and not e.latest)
 e.stop()
 assert(not e.tick(9999))
+-- Simulate loss, replay, forced refresh, periodic baseline and session reset.
+local iteration=0
+local function collect()
+    iteration+=1
+    local stock={}
+    for i=1,512 do stock["I"..i]=string.rep("9",30) end
+    stock.I1=tostring(iteration)
+    if iteration>=2 then stock.I2=nil end
+    return {stock=stock}
+end
+local function size(x)
+    if type(x)~="table" then return tostring(x) end
+    local parts={}
+    for k,v in pairs(x) do table.insert(parts,tostring(k)..size(v)) end
+    return table.concat(parts)
+end
+local stream=T.new(read,function() return string.rep("a",32) end,collect,size)
+local function connect(at,id)
+    stream.configure(at,true,true,false,true)
+    stream.optIn=true
+    stream.finish(at,stream.tick(at),{rev=1,stats=true,history=true,inventory=true})
+    stream.finish(at+2,stream.tick(at+2),{rev=1,sid=string.rep(id,32)})
+end
+connect(0,"b")
+local retries,periodic=0,false
+for now=3,500 do
+    local r=stream.tick(now)
+    if r then
+        local n=r.body.seq
+        local x=r.body.sync.stock
+        if n==1 then assert(not x.base and x.put.I512 and x.checksum)
+        elseif n==2 and retries==0 then
+            assert(x.base and x.put.I1=="2" and not x.put.I512 and x.drop[1]=="I2")
+            retries+=1
+            stream.finish(now,r,nil,"network")
+            continue
+        elseif n==2 and retries==1 then
+            assert(x.base and x.drop[1]=="I2")
+            retries+=1
+            stream.finish(now,r,nil,"resync")
+            continue
+        elseif n==2 then assert(not x.base and x.put.I512 and not x.put.I2)
+        elseif not x.base then periodic=true end
+        stream.finish(now,r,{ack=n})
+    end
+end
+assert(periodic and retries==2)
+connect(510,"c")
+for now=513,580 do
+    local r=stream.tick(now)
+    if r then assert(not r.body.sync.stock.base) break end
+end
+
 `,"telemetry",true)();
   const manualFactory = "local function moduleFor(task,os)\n"+source("Telemetry")+"\nend\n";
   await state.loadstring(manualFactory+source("ManualReportsTest"),"manual diagnostics",true)();

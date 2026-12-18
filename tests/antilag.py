@@ -47,6 +47,7 @@ assert spec.count("-- INSERT FARM WORLD") == 1
 spec = spec.replace("-- INSERT FARM WORLD", world)
 body = "local Profiles = {Diagnostics=(function()\n" + diag + "\nend)()}\n"
 body += "local UDim2 = {fromOffset=function(x,y) return {x,y} end}\n"
+body += "local task={defer=function(fn)fn()end}\n"
 for module in ("Bridge", "Views"):
     code = (root / f"KartaUI/integration/{module}.luau").read_text(encoding="utf-8")
     assert code.strip() in src, module

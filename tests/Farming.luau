@@ -262,7 +262,7 @@ do
 	})
 	take(root,source)
 	local _,near,due,expires=predict()
-	assert(near.X==3 and math.abs(due-(now+3^0.7/6+0.2))<1e-5 and math.abs(expires-due-0.75)<1e-5)
+	assert(near.X==3 and math.abs(due-(now+3^0.7/6+0.5))<1e-5 and math.abs(expires-due-1.25)<1e-5)
 	take(root,existing)
 	assert(select(2,predict()).X==3)
 	local actual=spawn(3)
@@ -270,7 +270,7 @@ do
 	take(root,actual)
 	local _,far,last=predict()
 	assert(far.X==100)
-	now=last+0.75
+	now=last+1.25
 	assert(select(2,predict())==nil)
 	local retry=spawn(0)
 	state.observeLocalFX("PuffshroomSporeThrow",{Start=V(0,7,0),End=V(3,7,0)})
@@ -435,6 +435,31 @@ cfg.autoquest.enabled, cfg.beesmas.gummybeacon, tracked.gummybeacon = true, true
 af.autoguidingstar, tracked.guiding.A = true, 1
 state.chooseFarmField()
 assert(currentField == A and state.fieldReason == "Guiding Star")
+do
+	local owner=7
+	function C:GetAttribute(key)
+		if key=="GuidingStarActive" then return true end
+		if key=="GuidingStarOwnerUserId" then return owner end
+	end
+	state.hasGuidingStar=true
+	state.chooseFarmField()
+	assert(currentField==C and state.fieldReason=="Guiding Star")
+	owner=8
+	state.chooseFarmField()
+	assert(currentField==A)
+	af.guidingOwnOnly=true
+	state.chooseFarmField()
+	assert(currentField==B and state.fieldReason~="Guiding Star")
+	owner=7
+	af.guidingfieldblacklist={C=true}
+	state.chooseFarmField()
+	assert(currentField==B)
+	C.GetAttribute=nil
+	state.hasGuidingStar=false
+	state.chooseFarmField()
+	assert(currentField==A)
+	af.guidingOwnOnly=false
+end
 af.guidingfieldblacklist = {A=true}
 state.chooseFarmField()
 assert(currentField == B and tracked.guiding.A == 1)
@@ -469,8 +494,8 @@ enable(true)
 assert(not tracked.sproutSession())
 local root = folder("Sprouts")
 workspace.Sprouts = root
-local colors = {"Sage green","Light grey metallic","Medium blue","Alder","Other"}
-local labels = {"Basic","Rare","Moon","Gummy","Epic+"}
+local colors = {"Sage green","Light grey metallic","Medium blue","Alder","Deep orange","Toothpaste","Lime green"}
+local labels = {"Basic","Rare","Moon","Gummy","Epic","Legendary","Supreme"}
 local function sprout(i, field)
 	return {Name="Sprout",Parent=root,BrickColor={Name=colors[i]},Position=point(i,field)}
 end
@@ -500,18 +525,37 @@ do
 	assert(not tracked.chooseSprout())
 	s.plant,s.plantonly,s.plantnight=false,false,false
 end
-for i=1,5 do
-	for j=1,5 do
+for i=1,#colors do
+	for j=1,#colors do
 		x.BrickColor.Name, y.BrickColor.Name = colors[i], colors[j]
 		local target, name = tracked.chooseSprout()
 		assert(name == labels[math.max(i,j)] and target == (i >= j and x or y))
 		if i == j then assert(tracked.chooseSprout(y) == y) end
 	end
 end
-cfg.sprouts.rarity3 = {["Epic+"]=true}
+do
+	local old=cfg.serverhop
+	x.BrickColor.Name=colors[2]
+	cfg.sprouts.sproutRanks={Rare=1,Supreme=2}
+	for _,hopping in {false,true} do
+		cfg.sprouts.enabled=not hopping
+		cfg.serverhop={enabled=hopping,sprout={enabled=hopping}}
+		local winner,rarity=tracked.chooseSprout(y)
+		assert(winner==x and rarity=="Rare")
+		cfg.sprouts.rarity3={Rare=true}
+		assert(tracked.chooseSprout()==y)
+		cfg.sprouts.rarity3=nil
+	end
+	cfg.serverhop=old
+	cfg.sprouts.enabled=true
+	cfg.sprouts.sproutRanks={}
+	assert(tracked.chooseSprout()==y)
+	x.BrickColor.Name=colors[7]
+end
+cfg.sprouts.rarity3 = {Supreme=true}
 assert(not tracked.chooseSprout() and first.snapshot().count == 2)
 x.Position.field = A
-assert(tracked.chooseSprout() == x)
+assert(not tracked.chooseSprout(), "rarity exclusions also apply to the home field")
 x.Position.field, cfg.sprouts.rarity3 = B, nil
 cfg.sprouts.fieldsblacklist = {B=true}
 assert(tracked.chooseSprout() == y)
@@ -563,7 +607,7 @@ workspace.Sprouts = nil
 workspace.ChildRemoved:fire(root)
 assert(not tracked.sproutSession() and not next(root.ChildRemoved.live))
 assert(tracked.closeSprouts() and not next(workspace.ChildAdded.live))
-print("Farming: 25 rarity pairs, filters, stale sources and real Sprouts interruption passed")
+print("Farming: 49 rarity pairs, filters, stale sources and real Sprouts interruption passed")
 
 local character = folder("Character")
 localPlayer.Character = character
@@ -766,9 +810,19 @@ do
 		opts.predict = true
 		state.farmEpoch = state.farmEpoch or 0
 		state.blockedFarmEvent = function() return false end
-		state.observeLocalFX("PuffshroomSporeThrow",
-			{Start=vectorCreate(0,7,0),End=vectorCreate(3,7,0)})
+		-- The server can remove the model before the launch reaches the client.
 		take(predictionRoot,source)
+		state.sporeField=function(p) return p.X<2 and B or A end
+		opts.blacklistedfields={B=true}
+		state.observeLocalFX("__Batch",{
+			{"PuffshroomSporeThrow",{Start=vectorCreate(0,7,0),End=vectorCreate(1,7,0)}},
+			{"PuffshroomSporeThrow",{Start=vectorCreate(0,7,0),End=vectorCreate(3,7,0)}}})
+		assert(pendingSpore().X==3)
+		opts.blacklistedfields=nil
+		opts.priorityfields={A=true}
+		assert(pendingSpore().X==3)
+		opts.priorityfields=nil
+		opts.blacklistedfields={B=true}
 		local co = coroutine.create(farmPuffshroom)
 		run(co)
 		assert(coroutine.status(co)=="suspended")
@@ -776,14 +830,19 @@ do
 		run(co)
 		assert(coroutine.status(co)=="dead")
 		state.closePuffForecast()
+		state.sporeField=nil
+		opts.blacklistedfields=nil
 		opts.predict = false
 	end
 do
 	local tokenPriority = {autofarm={},sprout={},duped={}}
 	local buffNames = {}
 	table.clear(buffs)
-	local buffIconIds, treatIconIds = {Focus="123"}, {Treat="234"}
-	local priority = -- INSERT PRIORITY
+	state.tokenInfo={["123"]={name="Focus"},["234"]={name="Treat",category="resource"},
+		["1629547638"]={name="Link",duped=true},["1629649299"]={name="Focus",duped=true}}
+	local abilities = -- INSERT PRIORITY
+	local loot = -- INSERT LOOT PRIORITY
+	local function priority(n) abilities(n) loot(n) end
 	local reads = 0
 	local geometry
 	local function getFieldAt(pos)
@@ -939,6 +998,14 @@ do
 		state.observeLocalFX("__Batch",{{"PluckedPetal",hint},{"PluckedPetal",{ZoneName="B",GoalPos=vectorCreate(3,0,0),Duration=1}}})
 		assert(select(2,pickTarget(opts))==state.petalGoals[goal])
 		local expire=pending[#pending]
+		local farther=vectorCreate(16,0,0)
+		af.petalRanks={Red=1}
+		state.observeLocalFX("PluckedPetal",{ZoneName="A",Color="Red",GoalPos=farther,Duration=1})
+		assert(select(2,pickTarget(opts))==state.petalGoals[farther])
+		af.equalPetals=true
+		assert(select(2,pickTarget(opts))==state.petalGoals[goal])
+		state.petalGoals[farther]=nil
+		af.petalRanks,af.equalPetals=nil,nil
 		state.observeLocalFX("PluckedPetal",hint)
 		expire()
 		assert(state.petalGoals[goal] and select(2,pickTarget(opts)).Position==goal)
@@ -1158,10 +1225,22 @@ do
 	end
 	priority(nil)
 	expect(b,"Fallback")
+	af.abilityRanks,af.lootRanks={Focus=1},{Treat=2}
+	expect(a,"Fallback")
+	priority({Treat=true})
+	expect(b,"Priority")
+	af.abilityRanks,af.lootRanks=nil,nil
 	priority({Treat=true})
 	expect(b,"Priority")
 	priority({Focus=true})
-	expect(b,"Fallback")
+	expect(a,"Priority")
+	priority({Focus=true,Treat=true})
+	af.abilityRanks,af.lootRanks={Focus=1},{Treat=2}
+	expect(a,"Priority")
+	af.lootRanks.Treat=1
+	expect(b,"Priority")
+	af.abilityRanks,af.lootRanks=nil,nil
+	priority({Focus=true})
 	local normal, chosen = state.commonTarget({})
 	assert(normal == "Token" and chosen == a and state.targetStage == "Priority")
 	state.rbc = {PriorityToken=function() return b end}
@@ -1171,10 +1250,10 @@ do
 	local basic,primary = pickTarget({})
 	assert(basic == "Token" and primary == a)
 	currentField = B
-	expect(c,"Fallback")
+	expect(c,"Priority")
 	currentField = A
 	c.Position = point(1,A)
-	expect(c,"Fallback")
+	expect(c,"Priority")
 	take(root,c)
 	late.FrontDecal = {Texture="rbxassetid://1629547638"}
 	priority({Link=true})
@@ -1220,11 +1299,57 @@ do
 		assert(not state.dupeTarget({}))
 		smile.Position = pos(A)
 		assert(state.dupeTarget({}) == "Duped Smiley")
+		local prev=tracked.fieldTokens
+		local normal={Name=true,Icon="rbxassetid://123"}
+		tracked.fieldTokens=function()return {[normal]={position=point(3,A)}} end
+		state.tokenInfo["5877939956"]={name="Smiley"}
+		af.abilityRanks={Smiley=1,Focus=2}
+		priority({Smiley=true,Focus=true})
+		assert(pickTarget({})=="Duped Smiley")
+		priority({Focus=true})
+		assert(pickTarget({})=="Token")
+		state.tokenInfo["5877939956"]=nil
+		af.abilityRanks=nil
+		tracked.fieldTokens=prev
 		af.farmsmiley = false
 		priority({Smiley=true})
 		assert(not state.dupeTarget({}))
 		local dupedTokenIconIds = {Focus="1629649299"}
 		local allowedDupes = -- INSERT DUPED FILTER
+		local near,far=put(source,folder("near")),put(source,folder("far"))
+		near.FrontDecal={Texture="rbxassetid://1629649299"}
+		far.FrontDecal={Texture="rbxassetid://1629547638"}
+		near.Position,far.Position=pos(A),pos(A)
+		far.Position.X=8
+		allowedDupes({Focus=true,Link=true})
+		priority({Link=true})
+		assert(not state.dupeTarget({},true))
+		now+=2.1
+		assert(select(2,state.dupeTarget({},true))==far)
+		allowedDupes({Focus=true})
+		assert(select(2,state.dupeTarget({},true))==near)
+		-- An ordinary Lob no longer masks an allowed starred duplicate.
+		local lob={name="Inspire"}
+		workspace.GetServerTimeNow=function() return now end
+		state.lobs={select=function() return lob end}
+		af.farmlobs,af.farmdupedtokens=true,true
+		af.abilityRanks={Focus=2,Inspire=1}
+		priority({Focus=true})
+		assert(select(2,pickTarget({}))==near)
+		lob.starRank=1
+		assert(select(2,pickTarget({}))==lob)
+		lob.starRank=3
+		assert(select(2,pickTarget({}))==near)
+		lob.starRank=2
+		assert(select(2,pickTarget({}))==lob)
+		lob.starRank=nil
+		allowedDupes({Link=true})
+		assert(select(2,pickTarget({}))==lob)
+		state.lobs,workspace.GetServerTimeNow,af.abilityRanks=nil,nil,nil
+		af.farmlobs,af.farmdupedtokens=false,false
+		priority({Link=true})
+		take(source,near)
+		take(source,far)
 		allowedDupes({Smiley=true})
 		assert(not state.dupeTarget({}))
 		allowedDupes(nil)
