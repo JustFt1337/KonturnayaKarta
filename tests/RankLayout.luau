@@ -16,18 +16,23 @@ function w:label(p,text,x,y,a,h)
 	return l
 end
 function w:button(_,_,_,_,_,fn) table.insert(clicks,fn) end
+function w:Tooltip()end
 function w:RowHover() end
 function w:Setting(p,id,x,y,a) return self:box(p,x,y,a,48) end
 function w:animate(obj,props) for k,v in props do obj[k]=v end end
 function w:dragOn(_,fn) table.insert(handles,fn) end
-function w:Thumbnail(_,key) assert(manifest[key],key) end
+function w:Thumbnail(p,key,x,y,size)
+	assert(manifest[key],key)
+	return self:box(p,x,y,size,size,nil,nil,nil,"ImageLabel")
+end
+assert(tokenCatalog.Smiley.background==Color3.new(1,1,1) and not tokenCatalog["Bear Morph"].background)
 function w:Choose(list,fn) fn(list[1],1) end
 local view={host=Instance.new("Frame"),width=724,height=300,rows={}}
 local api={window=w,env={save=function()return true end}}
 local ranks,selected={},{}
-local list={"Focus","Inspire","Panda Bear Morph"}
+local list={"Focus","Inspire","Bear Morph"}
 local function inline(p,y,a)
-	return E.rankList(api,p,y,a,list,ranks,tokenCatalog,function()end,{groupable=true,selected=selected})
+	return E.rankList(api,p,y,a,list,ranks,tokenCatalog,function()end,{groupable=true,folders={},selected=selected})
 end
 local rows={{group="Sprouts",collapsed=true},{d={id="Farm Sprouts"}},{d={id="Allowed Fields"}}}
 for i=1,4 do table.insert(rows,{d={id="filter"..i},hidden=true,depth=1}) end
@@ -38,20 +43,20 @@ table.insert(rows,{d={id="Rarity"},depth=1,hidden=true})
 V.page(api,w,view,{rows=rows})
 clicks[1]()
 local body=view.rows["Farm Sprouts"].Parent
-assert(body.Position.Y.Offset==0 and body.Parent.Size.Y.Offset==96+56+3*52)
+assert(body.Position.Y.Offset==0 and body.Parent.Size.Y.Offset==96+4+3*52)
 assert(view.rows["Allowed Fields"].Position.Y.Offset==48)
 assert(view.rows["Sprout Hop"].Parent.Position.Y.Offset==0)
 rows[3].hidden=false
 rows[4].hidden=false
 view.reflow(false)
-assert(body.Position.Y.Offset==0 and body.Parent.Size.Y.Offset==144+56+3*52)
+assert(body.Position.Y.Offset==0 and body.Parent.Size.Y.Offset==144+4+3*52)
 local sc=body:FindFirstAncestorWhichIsA("ScrollingFrame")
 handles[3](Vector3.new(20,180,0))(Vector3.new(20,76,0))
 w.afterDrag()
-assert(sc.ScrollingEnabled and ranks["Panda Bear Morph"]==1)
-handles[2](Vector3.new(20,180,0))(Vector3.new(100,128,0))
+assert(sc.ScrollingEnabled and ranks["Bear Morph"]==1)
+handles[2](Vector3.new(20,180,0))(Vector3.new(body.AbsolutePosition.X+83,128,0))
 w.afterDrag()
-assert(ranks.Inspire==ranks.Focus and selected.Focus and selected.Inspire)
+assert(ranks.Inspire==ranks.Focus and not selected.Focus and not selected.Inspire)
 local buffs=require(ReplicatedStorage.Game.Progression.Buffs)
 local matched=0
 for name,item in pairs(tokenCatalog) do

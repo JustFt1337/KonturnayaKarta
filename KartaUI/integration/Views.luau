@@ -298,6 +298,8 @@ local function planterTimers(api, w, v, cards)
 end
 
 function V.page(api, w, v, f)
+	-- CreateApp may render the initial page before Mount returns.
+	api.window = w
 	if f.timerCards then
 		return planterTimers(api, w, v, f.timerCards)
 	end
@@ -305,14 +307,14 @@ function V.page(api, w, v, f)
 	local nested = false
 	local stats, data
 	for _, row in f.rows do
-		if not row.hidden or row.depth then
+		if not row.hidden or row.depth or row.localLayout then
 			table.insert(rows, row)
 			if row.stats then
 				stats = row
 			elseif row.cards then
 				data = row
 			elseif row.d then
-				if row.depth then nested = true end
+				if row.depth or row.localLayout then nested = true end
 				table.insert(ids, row.d.id)
 			end
 		end
@@ -442,11 +444,14 @@ function V.page(api, w, v, f)
 				section, removed = segment.group, 0
 			end
 			local top = segment.y - removed
-			if segment.clip then
+			if segment.inline then
+				move(segment.body,{Position=O(0,top), Size=O(a,segment.height)})
+				removed+=segment.initial-segment.height
+			elseif segment.clip then
 				local h = segment.height
 				local size = segment.row.hidden and 0 or h
 				move(segment.clip,{Position=O(0,top), Size=O(a,size)})
-				move(segment.body,{Position=O(0,size-h)})
+				segment.body.Position=O(0,0)
 				segment.clip.Interactable = size > 0
 				removed += h - size
 			else
@@ -463,7 +468,7 @@ function V.page(api, w, v, f)
 				g.height = g.row.content(g.body,a)
 				if not g.body.Parent then return end
 				g.body.Size = O(a,g.height)
-				g.body.Position = O(0,-g.height)
+				g.body.Position = O(0,0)
 				folded = g.row.collapsed
 			end
 			local size = folded and 0 or g.height - (offsets[g] or 0)
@@ -472,8 +477,9 @@ function V.page(api, w, v, f)
 			move(g.arrow,{Rotation=folded and 0 or 90})
 			top += 46
 			move(g.clip,{Position=O(0,top), Size=O(a,size)})
-			-- Nested rows are already compacted above. Only folded groups slide up.
-			move(g.body,{Position=O(0,folded and -g.height or 0)})
+			-- Reveal from the top. Sliding a tall list through a shrinking clip
+			-- used to flash unrelated rows at the end of the group.
+			g.body.Size=O(a,math.max(g.height,size))
 			g.clip.Interactable = not folded
 			g.top = top
 			top += size
@@ -495,7 +501,7 @@ function V.page(api, w, v, f)
 		local outer, start = parent, y
 		if row.group then
 			tail = nil
-		elseif row.depth then
+		elseif row.depth or (row.localLayout and row.d) then
 			local h = w.compact and 44 or 48
 			local clip = w:box(parent,0,y,a,h)
 			clip.ClipsDescendants = true
@@ -504,7 +510,7 @@ function V.page(api, w, v, f)
 			table.insert(segments,segment)
 			locations[row.d.id] = segment
 			y, tail = 0, true
-		elseif tail then
+		elseif tail and not row.localLayout then
 			if tail == true then
 				tail = {group=group,body=w:box(parent,0,y,a,0),y=y}
 				table.insert(segments,tail)
@@ -533,6 +539,25 @@ function V.page(api, w, v, f)
 				row.collapsed = not row.collapsed
 				layout(true)
 			end,11,true)
+		elseif row.inline and row.localLayout then
+			local host=w:box(parent,0,y,a,0)
+			local part={inline=true,group=group,body=host,y=y}
+			table.insert(segments,part)
+			local function redraw(height)
+				if v.disposed or not host.Parent then return end
+				if height then
+					part.height=height
+				else
+					host:ClearAllChildren()
+					part.height=row.inline(host,0,a,v,redraw)
+				end
+				if part.initial then layout(true) end
+			end
+			redraw()
+			part.initial=part.height
+			host.Size=O(a,part.height)
+			y+=part.height
+			tail=true
 		elseif row.inline then
 			y += row.inline(parent, y, a, v)
 		elseif row.d then
@@ -563,9 +588,9 @@ function V.page(api, w, v, f)
 			v.rows[row.command.id] = w:Action(parent, row.title, (a - width) / 2, y + 10, width, row.activate).Parent
 			y += 56
 		end
-		if row.depth then
+		if row.depth or (row.localLayout and row.d) then
 			parent, y = outer, start + y
-		elseif tail and not row.group then
+		elseif tail and not row.group and not row.localLayout then
 			tail.body.Size = O(a,y)
 			parent, y = outer, tail.y + y
 		end

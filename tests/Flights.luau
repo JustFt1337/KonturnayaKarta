@@ -87,7 +87,11 @@ local inspire=spawn(2,2000457501)
 assert(select(2,choose({}))==focus and focus.fast)
 assert(not choose({rbc=true}) and not choose({range=1,origin=start}))
 af.prioritytokens.Inspire=true
-assert(select(2,choose({}))==inspire and not inspire.fast)
+assert(select(2,choose({}))==inspire and not inspire.fast and inspire.starRank==1)
+af.prioritytokens.Inspire=nil
+assert(select(2,choose({}))==focus and not focus.starRank)
+af.prioritytokens.Inspire=true
+assert(select(2,choose({}))==inspire)
 live.observe({Caught=1},now)
 state.collectLob(inspire,{})
 assert(caught==1 and not playing,"walk")

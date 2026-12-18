@@ -1225,6 +1225,11 @@ do
 	end
 	priority(nil)
 	expect(b,"Fallback")
+	af.abilityRanks,af.lootRanks={Focus=1},{Treat=2}
+	expect(a,"Fallback")
+	priority({Treat=true})
+	expect(b,"Priority")
+	af.abilityRanks,af.lootRanks=nil,nil
 	priority({Treat=true})
 	expect(b,"Priority")
 	priority({Focus=true})
@@ -1294,6 +1299,18 @@ do
 		assert(not state.dupeTarget({}))
 		smile.Position = pos(A)
 		assert(state.dupeTarget({}) == "Duped Smiley")
+		local prev=tracked.fieldTokens
+		local normal={Name=true,Icon="rbxassetid://123"}
+		tracked.fieldTokens=function()return {[normal]={position=point(3,A)}} end
+		state.tokenInfo["5877939956"]={name="Smiley"}
+		af.abilityRanks={Smiley=1,Focus=2}
+		priority({Smiley=true,Focus=true})
+		assert(pickTarget({})=="Duped Smiley")
+		priority({Focus=true})
+		assert(pickTarget({})=="Token")
+		state.tokenInfo["5877939956"]=nil
+		af.abilityRanks=nil
+		tracked.fieldTokens=prev
 		af.farmsmiley = false
 		priority({Smiley=true})
 		assert(not state.dupeTarget({}))
@@ -1311,6 +1328,26 @@ do
 		assert(select(2,state.dupeTarget({},true))==far)
 		allowedDupes({Focus=true})
 		assert(select(2,state.dupeTarget({},true))==near)
+		-- An ordinary Lob no longer masks an allowed starred duplicate.
+		local lob={name="Inspire"}
+		workspace.GetServerTimeNow=function() return now end
+		state.lobs={select=function() return lob end}
+		af.farmlobs,af.farmdupedtokens=true,true
+		af.abilityRanks={Focus=2,Inspire=1}
+		priority({Focus=true})
+		assert(select(2,pickTarget({}))==near)
+		lob.starRank=1
+		assert(select(2,pickTarget({}))==lob)
+		lob.starRank=3
+		assert(select(2,pickTarget({}))==near)
+		lob.starRank=2
+		assert(select(2,pickTarget({}))==lob)
+		lob.starRank=nil
+		allowedDupes({Link=true})
+		assert(select(2,pickTarget({}))==lob)
+		state.lobs,workspace.GetServerTimeNow,af.abilityRanks=nil,nil,nil
+		af.farmlobs,af.farmdupedtokens=false,false
+		priority({Link=true})
 		take(source,near)
 		take(source,far)
 		allowedDupes({Smiley=true})

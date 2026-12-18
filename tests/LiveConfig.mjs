@@ -495,11 +495,11 @@ do
 	assert(#buttons==5 and labels[1].Text=="Dandelion Field")
 	state.fieldFarmStats={["Dandelion Field"]={Pollen=42}}
 	view.resume()
-	assert(labels[3].Text=="42 pollen")
+	assert(labels[2].Text=="First field")
 	cfg.autofarm.enabled=true
 	state.rotation={start=os.clock()-70,period=60}
 	view.refreshLocal()
-	assert(labels[2].Text=="Up next" and labels[6].Text:find("left"))
+	assert(labels[2].Text=="Up next" and labels[5].Text:find("left"))
 	cfg.autofarm.enabled=false
 	buttons[5]()
 	assert(#w.items==1 and w.items[1].name=="Rose Field")
@@ -569,17 +569,32 @@ do
 end
 do
 	local E,handles,saves,buttons={},{},0,{}
+	local task={spawn=function()end}
+	local Instance={new=function()return {}end}
+	local actions,folders={},{}
+
 	local UDim2={fromOffset=function(x,y) return {X=x,Y=y} end}
 	local Vector2={new=function(x,y) return {X=x,Y=y} end}
 	local w={scale={Scale=1}}
 	function w:label() return {} end
-	function w:box() return {Parent=true} end
+	function w:box() return {Parent=true,Destroy=function()end} end
 	function w:dragOn(_,fn) table.insert(handles,fn) end
 	function w:button(_,_,_,_,_,fn) table.insert(buttons,fn) end
 	function w:Notify() end
-	function w:Choose(items,fn) self.pick=fn self.items=items end
+	function w:Tooltip()end
+	function w:animate(node,props) for k,v in pairs(props)do node[k]=v end end
+	function w:Overlay() return {} end
+	function w:Close()end
+	function w:Scroll()return {}end
+	function w:Action(_,title,_,_,_,fn) actions[title]=fn end
+	w.W,w.H=720,560
+	function w:label(_,text,x,y,a,h,role,c,align,edit)
+		local l={Text=text}
+		if edit then self.input=l end
+		return l
+	end
 	local sc={Parent=true,ScrollingEnabled=true,CanvasPosition={Y=0},AbsolutePosition={Y=0},AbsoluteSize={Y=300},AbsoluteCanvasSize={Y=800}}
-	local parent={Parent=true,AbsolutePosition={X=0},IsA=function()return false end,
+	local parent={Parent=true,AbsolutePosition={X=0,Y=0},IsA=function()return false end,
 		FindFirstAncestorWhichIsA=function(_,kind) assert(kind=="ScrollingFrame") return sc end}
 	${section("local function saveEdit(api)","local function model(api, rows)")}
 	${section("function E.rankList(","local namesByKind =")}
@@ -587,12 +602,12 @@ do
 	local function render()
 		handles,buttons={},{}
 		E.rankList({window=w,env={save=function() saves+=1 if saves==2 then error("disk") end end}},parent,0,500,
-			{"A","B","C"},ranks,{},function() refreshes+=1 end,{selected=enabled,groupable=true})
+			{"A","B","C"},ranks,{},function() refreshes+=1 end,{selected=enabled,groupable=true,folders=folders})
 	end
 	render()
 	handles[3]({X=20,Y=180})({X=20,Y=76})
 	w.afterDrag()
-	assert(ranks.C==1 and ranks.A==2 and ranks.B==3 and sc.ScrollingEnabled and enabled.C)
+	assert(ranks.C==1 and ranks.A==2 and ranks.B==3 and sc.ScrollingEnabled and not enabled.C)
 	render()
 	handles[1]({X=20,Y=76})({X=20,Y=180})
 	w.afterDrag()
@@ -600,21 +615,30 @@ do
 	render()
 	handles[2]({X=20,Y=128})({X=82,Y=76})
 	w.afterDrag()
-	assert(ranks.A~=ranks.C)
-	w.pick(w.items[2],2)
-	assert(ranks.A~=ranks.C)
-	handles[2]({X=20,Y=128})({X=82,Y=76})
-	w.afterDrag()
-	w.pick(w.items[1],1)
-	assert(ranks.A==ranks.C and enabled.A and enabled.C)
+	assert(ranks.A==ranks.C and not enabled.A)
 	render()
 	assert(#handles==2)
 	buttons[1]()
-	w.pick(w.items[1],1)
-	assert(ranks.A~=ranks.C)
+	w.input.Text="Boosts"
+	actions.Save()
+	assert(folders.A=="Boosts" and folders.C=="Boosts")
 	render()
+	buttons[3]()
+	assert(enabled.A and enabled.C)
 	buttons[1]()
-	assert(not enabled.A)
+	actions.Ungroup()
+	assert(ranks.A~=ranks.C and not folders.A)
+	render()
+	buttons[5]()
+	assert(ranks.B==1 and not enabled.B)
+	render()
+	handles[1]({X=20,Y=76})({X=82,Y=180})
+	w.afterDrag()
+	assert(ranks.B==ranks.C and enabled.B)
+	render()
+	buttons[3]()
+	actions.Ungroup()
+	render()
 	w.scale.Scale=0.5
 	handles[1]({X=20,Y=100})({X=20,Y=126})
 	w.afterDrag()

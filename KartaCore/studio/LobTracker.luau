@@ -62,8 +62,11 @@ return function(path,names)
 			if now>=item.deadline then live[id]=nil continue end
 			local name=item.name
 			if name=="Honey Gift" and af.ignorehoneytokens then continue end
-			local boosted=af.prioritytokens and af.prioritytokens[name]
-			local boost=boosted and (not af.equalAbilities and af.abilityRanks and af.abilityRanks[name] or 256) or 512
+			local key=name=="Honey Gift" and "Honey" or name
+			local loot=key=="Honey" or key=="Snowflake"
+			local stars=if loot then af.lootTokens else af.prioritytokens
+			local order=if loot then af.lootRanks else af.abilityRanks
+			local boost=stars and stars[key] and (order and order[key] or 256) or 512
 			local rank=(af.lobRanks and af.lobRanks[name]) or (256+(defaults[name] or 999))
 			local flight=item.flight
 			local elapsed=now-item.start
@@ -84,6 +87,7 @@ return function(path,names)
 				if not best or boost<bestBoost or boost==bestBoost and (rank<bestOrder or rank==bestOrder and at<bestTime) then
 					best,bestBoost,bestOrder,bestTime=item,boost,rank,at
 					item.Position,item.fast=point,useFast
+					item.starRank=if boost<512 then boost else nil
 				end
 				break
 			end

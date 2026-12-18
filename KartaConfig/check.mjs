@@ -144,6 +144,11 @@ local migrated=k.snapshot({sprouts={rarity3={["Epic+"]=true}},serverhop={resethi
 assert(migrated.sprouts.rarity3.Legendary and migrated.sprouts.rarity3.Epic and migrated.sprouts.rarity3.Supreme)
 assert(migrated.serverhop.resethistory==1 and migrated.serverhop.hopRanks.Sprout==1)
 assert(migrated.autofarm.abilityRanks.Link==2 and migrated.autofarm.petalRanks.Red==1)
+local cards=k.snapshot({autofarm={priorityVersion=1,farmsmiley=true,prioritytokens={Smiley=true,["Black Bear Morph"]=true},dupedtokens={["Panda Bear Morph"]=true},
+	abilityFolders={Smiley="Main",["Bear Morph"]="Main"},abilityRanks={Smiley=1,["Bear Morph"]=1}}})
+local savedCards=k.snapshot(cards).autofarm
+assert(savedCards.prioritytokens.Smiley and savedCards.prioritytokens["Bear Morph"] and savedCards.dupedtokens["Bear Morph"])
+assert(not savedCards.prioritytokens["Black Bear Morph"] and savedCards.abilityFolders.Smiley=="Main")
 local grouped=k.snapshot({autofarm={priorityVersion=1,prioritytokens={Focus=true,Inspire=true},
 	abilityRanks={Focus=2,Inspire=2,Link=1},lootRanks={Ticket=1,Treat=1},petalRanks={Red=3,Blue=3}}})
 local restored=k.snapshot(grouped).autofarm

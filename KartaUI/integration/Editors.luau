@@ -517,135 +517,139 @@ end
 -- The card model is the saved rotation. Event destinations never own this view.
 function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
 	local w=api.window
-	local narrow=width<510
-	local gap=12
-	local span=math.floor((width-2*gap)/3)
-	local height=narrow and 114 or 214
+	local count=#fields
+	local narrow=width<560
+	local gap=10
+	local O=UDim2.fromOffset
 	local updates={}
-	local function label(p,text,x,top,a,h,size,color,bold,align)
-		local l=w:label(p,text,x,top,a,h,bold and "SectionTitle" or "ControlLabel",color or "Text",align or "Center")
+	local function text(b,t,x,top,a,h,role,color,align,size)
+		local l=w:label(b,t,x,top,a,h,role,color,align)
 		l.TextSize=size
 		return l
 	end
-	local function sign(p,cx,cy,plus,action)
-		local disc=w:box(p,cx-16,cy-16,32,32,16,"Accent",0.82)
-		w:box(disc,8,15,16,2,1,"Text")
-		if plus then w:box(disc,15,8,2,16,1,"Text") end
-		if action then w:button(p,cx-21,cy-21,42,42,action,21) end
-	end
-	local function placeholder(x,top,a,h)
-		local b=w:box(parent,x,top,a,h,17,"White",0.945)
-		w:rim(b,0.72)
-		local cx=math.floor(a/2)
-		if narrow then
-			sign(b,cx-49,h/2,true)
-			label(b,"Add field",cx-23,0,96,h,16,"Text",true,"Left")
-		else
-			sign(b,cx,h/2-15,true)
-			label(b,"Add field",0,h/2+9,a,30,16,"Text",true)
+	local function show(b,x,top)
+		if view.fieldsMounted then
+			b.Position=O(x,top+9)
+			w:animate(b,{Position=O(x,top)},"Spring")
 		end
-		w:button(b,0,0,a,h,function() choose(#fields+1) end,17)
 	end
-	local function card(i,name,x,top,a)
-		local b=w:glass(parent,x,top,a,height,17,"Panel","Panel",0.14)
-		local left=narrow and 78 or 10
-		local space=a-left-(narrow and 42 or 10)
-		local align=narrow and "Left" or "Center"
-		local size=narrow and 62 or 80
-		w:Thumbnail(b,api.env.image("field",name),narrow and 8 or math.floor((a-size)/2),narrow and 22 or 13,size,"?")
-		local title=label(b,name,left,narrow and 8 or 94,space,30,18,"Text",true,align)
-		if space<195 then title.TextSize=16 end
-		local status=label(b,"",left,narrow and 38 or 125,space,28,16,"Accent",true,align)
-		local pollen=label(b,"",left,narrow and 66 or 155,space,28,16,"Text",false,align)
-		local track=w:box(b,16,height-18,a-32,5,3,"Inactive",0.2)
-		local fill=w:box(track,0,0,0,5,3,"White")
+	local function add(x,top,a,h)
+		local b=w:box(parent,x,top,a,h,16,"White",0.95)
+		w:rim(b,0.82)
+		local cx=math.floor(a/2)
+		local cy=math.floor(h/2)
+		if narrow then cx-=46 else cy-=12 end
+		w:box(b,cx-8,cy-1,16,2,1,"Accent")
+		w:box(b,cx-1,cy-8,2,16,1,"Accent")
+		text(b,"Add field",narrow and 15 or 0,narrow and cy-13 or cy+10,a,26,"ControlLabel","Text","Center",16)
+		w:button(b,0,0,a,h,function()choose(count+1)end,16)
+		show(b,x,top)
+	end
+	local function card(i,x,top,a,h)
+		local name=fields[i]
+		local b=w:glass(parent,x,top,a,h,17,"Panel","Panel",0.1)
+		local wide=narrow or count==1
+		local size=wide and 72 or 52
+		local left=wide and 91 or 6
+		local span=a-left-(wide and 38 or 6)
+		local align=wide and "Left" or "Center"
+		local center=math.floor(h/2)
+		local titleY=wide and center-27 or 59
+		w:Thumbnail(b,api.env.image("field",name),wide and 12 or math.floor((a-size)/2),wide and center-size/2 or 6,size,"?")
+		text(b,name,left,titleY,span,29,"SectionTitle","Text",align,span<175 and 17 or 20)
+		local status=text(b,"",left,titleY+27,span,22,"ControlLabel","Accent",align,15)
+		local track=w:box(b,16,h-10,a-32,3,2,"Inactive",0.2)
+		local fill=w:box(track,0,0,0,3,2,"White")
 		w:gradient(fill,"Accent","Secondary")
-		w:button(b,0,0,a,height,function() choose(i) end,17)
-		if #fields>1 then
-			if not narrow then label(b,tostring(i),9,7,30,30,16,"Accent",true) end
-			sign(b,a-23,23,false,function() remove(i) end)
+		w:button(b,0,0,a,h,function() choose(i) end,17)
+		if count>1 then
+			if not wide then text(b,tostring(i),3,3,32,32,"SectionTitle","Muted","Center",15) end
+			w:box(b,a-29,20,14,2,1,"Text")
+			w:button(b,a-43,0,43,43,function()remove(i)end,18)
+		else
+			text(b,"›",a-36,center-19,28,38,"SectionTitle","Muted","Center",24)
 		end
 		updates[i]=function()
-			local text,value,progress=read(i,name)
-			if status.Text~=text then status.Text=text end
-			local amount=value.." pollen"
-			if pollen.Text~=amount then pollen.Text=amount end
+			local caption,progress=read(i)
+			if status.Text~=caption then status.Text=caption end
 			track.Visible=progress~=nil
-			if progress then fill.Size=UDim2.fromOffset(math.floor((a-32)*progress),5) end
+			if progress then fill.Size=O(math.floor((a-32)*progress),3) end
 		end
+		show(b,x,top)
 	end
-	local total
+	local total=136
 	if narrow then
-		total=0
-		for i,name in ipairs(fields) do
-			card(i,name,1,y+total+1,width-2)
-			total+=height+gap
-		end
-		if #fields<3 then placeholder(1,y+total,width-2,52) total+=64 end
+		total=2
+		for i=1,count do card(i,1,total,width-2,88) total+=96 end
+		if count<3 then add(1,total,width-2,44) total+=52 end
+	elseif count==1 then
+		local side=math.floor((width-2*gap)*0.245)
+		add(1,y+16,side-1,94)
+		card(1,side+gap,y+4,width-2*(side+gap),118)
+		add(width-side,y+16,side-1,94)
 	else
-		for col=1,3 do
-			local x=(col-1)*(span+gap)
-			local index=#fields==1 and col-1 or col
-			if fields[index] then
-				card(index,fields[index],x+1,y+2,span-2)
-			else
-				placeholder(x+10,y+23,span-20,height-42)
-			end
+		local span=math.floor((width-2*gap)/3)
+		for i=1,3 do
+			local x=(i-1)*(span+gap)
+			if fields[i] then card(i,x+1,y+3,span-2,122) else add(x+1,y+15,span-2,98) end
 		end
-		total=height+12
 	end
+	view.fieldsMounted=true
 	view.refreshName,view.refreshPeriod="FarmFields",1
-	view.refreshLocal=function()
-		for _,update in ipairs(updates) do update() end
-	end
+	view.refreshLocal=function() for _,update in ipairs(updates) do update() end end
 	view.resume=view.refreshLocal
 	view.refreshLocal()
 	return total
 end
 
-
-function E.rankList(api, parent, y, a, names, ranks, icons, onSaved, options)
+function E.rankList(api,parent,y,a,names,ranks,icons,onSaved,options)
 	local w,O=api.window,UDim2.fromOffset
-	-- Inline controls may be inside a clipped group and one or more nested rows.
-	local sc=parent:FindFirstAncestorWhichIsA("ScrollingFrame")
-	if parent:IsA("ScrollingFrame") then sc=parent end
+	local sc=parent:IsA("ScrollingFrame") and parent or parent:FindFirstAncestorWhichIsA("ScrollingFrame")
 	local opts=options or {}
-	local selected=opts.selected
-	local function groups()
-		local rows,index,byRank={},{},{}
-		for i,name in ipairs(names) do
-			local rank=ranks[name] or 256+i
-			if not byRank[rank] then
-				byRank[rank]={}
-				table.insert(rows,byRank[rank])
-				index[byRank[rank]]=rank
-			end
-			table.insert(byRank[rank],name)
+	local selected,folders=opts.selected,opts.folders
+	local rows,index,byRank={},{},{}
+	for i,name in ipairs(names) do
+		local rank=ranks[name] or 256+i
+		if not byRank[rank] then
+			byRank[rank]={}
+			table.insert(rows,byRank[rank])
+			index[byRank[rank]]=rank
 		end
-		table.sort(rows,function(l,r) return index[l]<index[r] end)
-		return rows
+		table.insert(byRank[rank],name)
 	end
-	local rows,cards,numbers=groups(),{},{}
-	local function layout()
+	table.sort(rows,function(l,r)return index[l]<index[r]end)
+	local cards,numbers,badges={},{},{}
+	local startY=y+(opts.title and 40 or 4)
+	local function layout(skip)
 		for i,row in ipairs(rows) do
-			cards[row].Position=O(0,y+56+(i-1)*52)
+			local goal=O(0,startY+(i-1)*52)
+			if not skip then cards[row].Position=goal
+			elseif row~=skip and numbers[row].Text~=tostring(i) then
+				w:animate(cards[row],{Position=goal},"Fast")
+			end
 			numbers[row].Text=tostring(i)
 		end
 	end
-	local function commit(change)
-		local old,flags=table.clone(ranks),selected and table.clone(selected)
+	local function commit(change,rebuild)
+		local old,flags,titles=table.clone(ranks),selected and table.clone(selected),folders and table.clone(folders)
 		change()
 		for i,row in ipairs(rows) do
-			for _,name in ipairs(row) do ranks[name]=i end
+			for _,name in ipairs(row) do
+				ranks[name]=i
+				if folders and #row==1 then folders[name]=nil end
+			end
 		end
-		if not (api.env.sessionOnly and api.env.sessionOnly()) and not saveEdit(api) then
+		local ok=(api.env.sessionOnly and api.env.sessionOnly()) or saveEdit(api)
+		if not ok then
 			for _,name in ipairs(names) do
 				ranks[name]=old[name]
 				if selected then selected[name]=flags[name] end
+				if folders then folders[name]=titles[name] end
 			end
 			w:Notify("Could not save priorities")
 		end
-		onSaved()
+		onSaved(rebuild or not ok)
+		return ok
 	end
 	local function iconAt(p,name,x,top,size)
 		local spec=icons[name]
@@ -655,60 +659,103 @@ function E.rankList(api, parent, y, a, names, ranks, icons, onSaved, options)
 			tile.BackgroundTransparency=0
 			tile.BackgroundColor3=spec.background
 		end
-		if spec.image then w:Thumbnail(p,spec.image,x+1,top+1,size-2,name:sub(1,1),spec.tint) end
-	end
-	local function separate(row)
-		local items={{name="Ungroup all"}}
-		for _,name in ipairs(row) do
-			local item=table.clone(icons[name] or {})
-			item.name,item.value="Move out · "..name,name
-			table.insert(items,item)
+		if spec.image then
+			local bear=name=="Bear Morph"
+			local inset=bear and 0 or 1
+			local image=w:Thumbnail(p,spec.image,x+inset,top+inset,size-2*inset,name:sub(1,1),spec.tint)
+			if bear then
+				image.ScaleType=Enum.ScaleType.Crop
+				local corner=Instance.new("UICorner")
+				corner.CornerRadius=UDim.new(0,math.floor(size/6))
+				corner.Parent=image
+			end
 		end
-		w:Choose(items,function(item)
-			if not parent.Parent then return end
+	end
+	local function title(row)
+		return folders and folders[row[1]] or table.concat(row,", ")
+	end
+	local function edit(row)
+		local width=math.min(w.W-42,410)
+		local h=math.min(w.H-64,176+#row*46)
+		local modal=w:Overlay(width,h)
+		w:label(modal,"Equal priority  ·  "..#row,18,8,width-36,34,"SectionTitle","Accent")
+		local rail=w:box(modal,16,48,width-114,40,11,"Surface",0.15)
+		local input=w:label(rail,folders[row[1]] or "",10,0,width-134,40,"ControlLabel","Text","Left",true)
+		input.PlaceholderText="Folder name"
+		w:Action(modal,"Save",width-90,49,74,function()
+			local name=input.Text:match("^%s*(.-)%s*$")
+			if #name>96 or name:find("%c") then w:Notify("Use a shorter, single-line name") return end
+			w:Close()
+			commit(function() for _,n in ipairs(row) do folders[n]=name~="" and name or nil end end,true)
+		end,true)
+		local list=w:Scroll(modal,14,97,width-28,h-159,#row*46)
+		for i,name in ipairs(row) do
+			local top=(i-1)*46
+			iconAt(list,name,4,6+top,34)
+			w:label(list,name,48,top,width-158,46,"Body")
+			w:Action(list,"Move out",width-110,top+6,76,function()
+				w:Close()
+				commit(function()
+					table.remove(row,i)
+					table.insert(rows,table.find(rows,row)+1,{name})
+				end,true)
+			end,false,34)
+		end
+		w:Action(modal,"Ungroup",16,h-53,110,function()
+			w:Close()
 			commit(function()
 				local at=table.find(rows,row)
-				if item.value then
-					table.remove(row,table.find(row,item.value))
-					table.insert(rows,at+1,{item.value})
-				else
-					table.remove(rows,at)
-					for i,name in ipairs(row) do table.insert(rows,at+i-1,{name}) end
-				end
-			end)
-		end,"Equal priority")
+				table.remove(rows,at)
+				for i,name in ipairs(row) do table.insert(rows,at+i-1,{name}) end
+			end,true)
+		end,false)
+		w:Action(modal,"Done",width-98,h-53,82,function() w:Close() end,true)
 	end
-	local function combine(row,other)
-		w:Choose({"Group with "..other[1],"Cancel"},function(_,choice)
-			if choice~=1 or not parent.Parent then return end
-			commit(function()
-				table.remove(rows,table.find(rows,row))
-				for _,name in ipairs(row) do table.insert(other,name) end
-				if selected then for _,name in ipairs(other) do selected[name]=true end end
-			end)
-		end,"Equal priority?")
-	end
-	local hint=w:label(parent,opts.title or "Priority",5,y,a-10,52,"SectionTitle","Accent")
+	if opts.title then w:label(parent,opts.title,5,y,a-10,38,"SectionTitle","Accent") end
 	for _,row in ipairs(rows) do
 		local card=w:box(parent,0,0,a,47,11,"Surface",0.48)
 		cards[row]=card
-		numbers[row]=w:label(card,"",2,0,31,47,"Body","Accent","Center")
-		w:label(card,"≡",33,0,28,47,"SectionTitle","Muted","Center")
-		local grouped=#row>1
-		if grouped then
-			local folder=w:box(card,62,3,41,41,9,"Inactive",0.2)
-			for i=1,math.min(4,#row) do iconAt(folder,row[i],3+(i-1)%2*18,3+math.floor((i-1)/2)*18,17) end
+		numbers[row]=w:label(card,"",2,0,30,47,"Body","Accent","Center")
+		w:label(card,"≡",32,0,28,47,"SectionTitle","Muted","Center")
+		local badge=w:box(card,62,3,41,41,9,"Accent",#row>1 and 0.79 or 1)
+		badges[row]=badge
+		local right=opts.switches and 76 or selected and 48 or 4
+		local span=a-111-right-40
+		if #row>1 then
+			for i=1,math.min(4,#row) do iconAt(badge,row[i],3+(i-1)%2*18,3+math.floor((i-1)/2)*18,17) end
+			w:label(card,title(row),111,1,span,24,"SectionTitle")
+			w:label(card,#row.." equal  ·  Tap to edit",111,23,span,21,"Description","Muted")
+			w:button(card,62,0,span+49,47,function()edit(row)end)
 		else
-			iconAt(card,row[1],64,5,37)
+			iconAt(badge,row[1],2,2,37)
+			w:label(card,row[1],111,0,span,47,"Body")
 		end
-		local title=grouped and (#row.." equal · "..table.concat(row,", ")) or row[1]
-		w:label(card,title,111,0,a-(selected and 163 or 120),47,"Body")
-		if grouped then w:button(card,62,0,a-(selected and 112 or 62),47,function() separate(row) end) end
-		if selected then
-			local active=selected[row[1]]==true
-			w:label(card,active and "✓" or "—",a-48,0,48,47,"SectionTitle",active and "Accent" or "Muted","Center")
+		local top=w:button(card,a-right-40,2,40,43,function()
+			local from=table.find(rows,row)
+			if from==1 then return end
+			if commit(function()table.insert(rows,1,table.remove(rows,from))end) then
+				layout(true)
+				local delta=parent.AbsolutePosition.Y-sc.AbsolutePosition.Y+startY*w.scale.Scale
+				sc.CanvasPosition=Vector2.new(0,math.max(0,sc.CanvasPosition.Y+delta-8))
+			end
+		end)
+		w:label(card,"↑",a-right-40,0,40,47,"SectionTitle","Muted","Center")
+		w:Tooltip(top,"Move to first place")
+		if opts.switches then
+			local sw=opts.switches[row[1]]
+			w:Toggle(card,a-63,10,sw.Get,sw.Set)
+		elseif selected then
+			local empty=w:label(card,"☆",a-46,0,42,47,"SectionTitle","Muted","Center")
+			local filled=w:label(card,"★",a-46,0,42,47,"SectionTitle","Accent","Center")
+			empty.TextSize,filled.TextSize=23,23
+			local function paint(active,instant)
+				w:animate(filled,{TextTransparency=active and 0 or 1},instant and 0 or "Fast")
+				w:animate(empty,{TextTransparency=active and 1 or 0},instant and 0 or "Fast")
+			end
+			paint(selected[row[1]],true)
 			w:button(card,a-48,0,48,47,function()
-				commit(function() for _,name in ipairs(row) do selected[name]=not active end end)
+				local enable=not selected[row[1]]
+				if commit(function() for _,name in ipairs(row) do selected[name]=enable end end) then paint(enable) end
 			end)
 		end
 		local handle=w:box(card,0,0,62,47)
@@ -716,54 +763,93 @@ function E.rankList(api, parent, y, a, names, ranks, icons, onSaved, options)
 			local original=table.find(rows,row)
 			local initial,scrolling=sc.CanvasPosition.Y,sc.ScrollingEnabled
 			sc.ScrollingEnabled=false
-			card.ZIndex,card.BackgroundTransparency=5,0.05
+			card.ZIndex,card.BackgroundTransparency=5,0.12
 			local dest,merge=original,nil
 			local function preview(to)
 				local from=table.find(rows,row)
-				if from~=to then table.insert(rows,to,table.remove(rows,from)) end
-				layout()
+				if from~=to then table.insert(rows,to,table.remove(rows,from)) layout(row) end
 			end
+			local previewTile
+			local function highlight(nextRow)
+				if merge==nextRow then return end
+				if previewTile then previewTile:Destroy() previewTile=nil end
+				card.Visible=not nextRow
+				if merge then
+					w:animate(badges[merge],{BackgroundTransparency=#merge>1 and 0.79 or 1},"Fast")
+					w:animate(cards[merge],{BackgroundTransparency=0.48},"Fast")
+				end
+				merge=nextRow
+				if merge then
+					-- Include both sides even when one side already contains four tokens.
+					previewTile=w:box(cards[merge],62,3,41,41,9,"Active",0)
+					local members={merge[1],row[1],merge[2] or row[2],merge[2] and row[2] or merge[3] or row[3]}
+					for i,name in ipairs(members) do iconAt(previewTile,name,3+(i-1)%2*18,3+math.floor((i-1)/2)*18,17) end
+					local scale=Instance.new("UIScale")
+					scale.Scale=0.8
+					scale.Parent=previewTile
+					w:animate(scale,{Scale=1},"Spring")
+					w:animate(badges[merge],{BackgroundTransparency=0.27},"Fast")
+					w:animate(cards[merge],{BackgroundTransparency=0.06},"Fast")
+				end
+			end
+			local cursor,edge,active=start,0,true
+			local function update(pos)
+				cursor=pos
+				local scale=w.scale.Scale
+				local offset=pos.Y-sc.AbsolutePosition.Y
+				edge=offset<28 and -1 or offset>sc.AbsoluteSize.Y-28 and 1 or 0
+				local dy=(pos.Y-start.Y+sc.CanvasPosition.Y-initial)/scale
+				local slot=original+dy/52
+				dest=math.clamp(math.round(slot),1,#rows)
+				local x=(pos.X-parent.AbsolutePosition.X)/scale
+				-- Only the icon is a drop zone. Overshooting either end always sorts.
+				if opts.groupable and dest~=original and x>=62 and x<=105 and math.abs(slot-dest)<0.39 then
+					preview(original)
+					highlight(rows[dest])
+				else
+					highlight(nil)
+					preview(dest)
+				end
+				card.Position=O(merge and 52 or 0,startY+math.clamp((original-1)*52+dy,0,(#rows-1)*52))
+				card.BackgroundTransparency=merge and 0.68 or 0.12
+			end
+			task.spawn(function()
+				while active and card.Parent and sc.Parent do
+					local dt=task.wait()
+					if active and edge~=0 and sc.Parent and card.Parent then
+						sc.CanvasPosition=Vector2.new(0,math.clamp(sc.CanvasPosition.Y+edge*math.min(dt,0.05)*550,0,math.max(0,sc.AbsoluteCanvasSize.Y-sc.AbsoluteSize.Y)))
+						update(cursor)
+					end
+				end
+			end)
 			w.afterDrag=function()
+				active=false
 				if sc.Parent then sc.ScrollingEnabled=scrolling end
 				if not card.Parent then return end
 				card.ZIndex,card.BackgroundTransparency=1,0.48
-				hint.Text=opts.title or "Priority"
-				preview(original)
 				if merge then
-					cards[merge].BackgroundTransparency=0.48
-					combine(row,merge)
-				elseif original~=dest then
+					local other=merge
+					highlight(nil)
 					commit(function()
-						preview(dest)
-						if selected then for _,name in ipairs(row) do selected[name]=true end end
-					end)
-				end
-			end
-			return function(pos)
-				local scale=w.scale.Scale
-				local offset=pos.Y-sc.AbsolutePosition.Y
-				if offset<26 or offset>sc.AbsoluteSize.Y-26 then
-					sc.CanvasPosition=Vector2.new(0,math.clamp(sc.CanvasPosition.Y+(offset<26 and -16 or 16),
-						0,math.max(0,sc.AbsoluteCanvasSize.Y-sc.AbsoluteSize.Y)))
-				end
-				local dy=(pos.Y-start.Y+sc.CanvasPosition.Y-initial)/scale
-				dest=math.clamp(original+math.round(dy/52),1,#rows)
-				if merge then cards[merge].BackgroundTransparency=0.48 merge=nil end
-				if opts.groupable and dest~=original and (pos.X-parent.AbsolutePosition.X)/scale>=62 then
-					preview(original)
-					merge=rows[dest]
-					cards[merge].BackgroundTransparency=0.08
-					hint.Text="Group with "..merge[1]
+						table.remove(rows,original)
+						local label=folders[other[1]] or folders[row[1]]
+						for _,name in ipairs(other) do folders[name]=label end
+						for _,name in ipairs(row) do
+							table.insert(other,name)
+							folders[name]=label
+							if selected then selected[name]=selected[other[1]]==true end
+						end
+					end,true)
 				else
-					preview(dest)
-					hint.Text=opts.title or "Priority"
+					if original~=dest then commit(function()end) end
+					w:animate(card,{Position=O(0,startY+(dest-1)*52)},"Spring")
 				end
-				card.Position=O(0,y+56+math.clamp((original-1)*52+dy,0,(#rows-1)*52))
 			end
+			return update
 		end)
 	end
 	layout()
-	return 56+#rows*52
+	return startY-y+#rows*52
 end
 
 local namesByKind = {

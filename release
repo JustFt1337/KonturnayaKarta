@@ -91,6 +91,7 @@ local cfg = {
 		meteorfields = false, fireflyfields = false,
 		farmlobs = false, lobRanks = {},
 		abilityRanks = {}, lootRanks = {}, petalRanks = {},
+		abilityFolders = {}, lootFolders = {}, petalFolders = {},
 		equalAbilities = false, equalLoot = false, equalPetals = false,
 		fieldinterval = 10,
 		field1 = "Dandelion Field",
@@ -2498,7 +2499,7 @@ local K = (function()
 		nectars rares cogtiers hiddenparticles
 	]], "%S+") do sets[key] = true end
 	for key in string.gmatch("farmposition bestbluefield bestredfield bestwhitefield follow bee ant3 kb3 moon3 rbc3 sb3 snail3 star3", "%S+") do optional[key] = true end
-	for key in string.gmatch("abilityRanks lootRanks petalRanks hopRanks lobRanks sproutRanks beepriorities beepriorityrounds upgrades driverules dicerules materials materials2 bqbuyconf bqdelconf mutas3 custompatterns route cogpools ant4 kb4 moon4 rbc4 sb4 snail4 star4", "%S+") do collections[key] = true end
+	for key in string.gmatch("abilityFolders lootFolders petalFolders abilityRanks lootRanks petalRanks hopRanks lobRanks sproutRanks beepriorities beepriorityrounds upgrades driverules dicerules materials materials2 bqbuyconf bqdelconf mutas3 custompatterns route cogpools ant4 kb4 moon4 rbc4 sb4 snail4 star4", "%S+") do collections[key] = true end
 	local function selection(t)
 		local out = {}
 		for k,v in pairs(t) do
@@ -2530,7 +2531,9 @@ local K = (function()
 		local out = {}
 		for name,v in pairs(t) do
 			if type(name) ~= "string" then continue end
-			if key=="lobRanks" or key=="abilityRanks" or key=="lootRanks" or key=="petalRanks" or key=="hopRanks" or key=="sproutRanks" then
+			if key=="abilityFolders" or key=="lootFolders" or key=="petalFolders" then
+				if type(v)=="string" and #v<=96 and #name<=64 and not v:find("%c") then out[name]=v end
+			elseif key=="lobRanks" or key=="abilityRanks" or key=="lootRanks" or key=="petalRanks" or key=="hopRanks" or key=="sproutRanks" then
 				if finite(v) and #name<=64 then out[name]=math.clamp(math.floor(v),1,256) end
 			elseif key == "beepriorityrounds" or key == "beepriorities" then
 				if finite(v) and table.find(bees,name) then
@@ -2675,7 +2678,7 @@ local K = (function()
 			local list = af[key]
 			if type(list) == "table" then
 				if legacy and af.farmdupedtokens and list.Smiley == true then af.farmsmiley = true end
-				list.Smiley = nil
+				if legacy or key=="dupedtokens" then list.Smiley = nil end
 			end
 		end
 		if af.priorityVersion==0 then
@@ -2687,6 +2690,19 @@ local K = (function()
 			end
 			for _,name in ipairs({"Inspire","Scratch","Festive Mark","Brown Bear Morph","Panda Bear Morph","Polar Bear Morph","Mother Bear Morph","Black Bear Morph","Science Bear Morph","Gummy Bear Morph"}) do
 				if af.dupedtokens[name]==nil then af.dupedtokens[name]=true end
+			end
+		end
+		if af.priorityVersion and af.priorityVersion>0 then
+			for _,key in ipairs({"prioritytokens","dupedtokens"}) do
+				local map=af[key]
+				if map then
+					for name,value in pairs(map) do
+						if name:match(" Bear Morph$") then
+							if value then map["Bear Morph"]=true end
+							map[name]=nil
+						end
+					end
+				end
 			end
 		end
 		-- Before independent planting, this combination could never consume a bean.
@@ -6725,7 +6741,13 @@ local Widgets = (function()
 						if sticker then
 							w:icon(sc, d.icon or d.name, 14, y + 11, 24)
 						elseif d.image or d.slot then
-							if d.background then
+							if d.crop then
+								local image = w:Thumbnail(sc, d.image, 12, y + 8, 30, tostring(d.value or d.name):sub(1,1), d.tint)
+								image.ScaleType = Enum.ScaleType.Crop
+								local corner = Instance.new("UICorner")
+								corner.CornerRadius = UDim.new(0, 5)
+								corner.Parent = image
+							elseif d.background then
 								local tile = w:box(sc, 12, y + 8, 30, 30, 5)
 								tile.BackgroundColor3 = d.background
 								tile.BackgroundTransparency = 0
@@ -8174,9 +8196,9 @@ return function(UI, env, editors, views)
 			function f.Group(title, collapsed)
 				add({ group = title, collapsed = collapsed == true })
 			end
-			function f.Inline(build)
+			function f.Inline(build, localLayout)
 				f.dynamic = true
-				add({ inline = build })
+				add({ inline = build, localLayout=localLayout })
 			end
 			function f.AddButton(title, fn)
 				local command = {
@@ -8236,7 +8258,7 @@ return function(UI, env, editors, views)
 					parent = byHandle[o.ParentSwitch]
 					assert(parent and parent.d.kind == "T", "ParentSwitch must be an earlier switch in this folder")
 				end
-				local row = add({})
+				local row = add({localLayout=o.LocalLayout})
 				local h = {}
 				if kind == "D" and type(initial) == "table" then
 					initial = d.items[1]
@@ -8417,12 +8439,18 @@ return function(UI, env, editors, views)
 					if row.children then
 						for _, update in row.children do update() end
 					end
-					if row.depth then
+					if row.depth or row.localLayout then
 						local w = api.window
 						if not w or w.dead then return end
 						local view = w.cache[f.tab .. "/" .. f.section]
 						if view and view.reflow then
-							view.reflow(view == w.current)
+							if not view.pendingLayout then
+								view.pendingLayout=true
+								task.defer(function()
+									view.pendingLayout=nil
+									if not view.disposed and not w.dead then view.reflow(view==w.current) end
+								end)
+							end
 							return
 						end
 					end
@@ -8506,7 +8534,7 @@ return function(UI, env, editors, views)
 							local icon = o.ItemIcons and o.ItemIcons[item]
 							local image = icon and icon.image or env.image
 								and env.image(o.Field and "field" or o.Planter and "planter" or o.Item and "item" or "option", item)
-							list[i] = { name = (mark and "✓  " or "") .. (o.Labels and o.Labels[item] or tostring(item)), value = item, image = image, background = icon and icon.background, tint = icon and icon.tint, slot = o.Item }
+							list[i] = { name = (mark and "✓  " or "") .. (o.Labels and o.Labels[item] or tostring(item)), value = item, image = image, background = icon and icon.background, tint = icon and icon.tint, crop = icon and icon.crop, slot = o.Item }
 						end
 						return list
 					end
@@ -9183,135 +9211,139 @@ end
 -- The card model is the saved rotation. Event destinations never own this view.
 function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
 	local w=api.window
-	local narrow=width<510
-	local gap=12
-	local span=math.floor((width-2*gap)/3)
-	local height=narrow and 114 or 214
+	local count=#fields
+	local narrow=width<560
+	local gap=10
+	local O=UDim2.fromOffset
 	local updates={}
-	local function label(p,text,x,top,a,h,size,color,bold,align)
-		local l=w:label(p,text,x,top,a,h,bold and "SectionTitle" or "ControlLabel",color or "Text",align or "Center")
+	local function text(b,t,x,top,a,h,role,color,align,size)
+		local l=w:label(b,t,x,top,a,h,role,color,align)
 		l.TextSize=size
 		return l
 	end
-	local function sign(p,cx,cy,plus,action)
-		local disc=w:box(p,cx-16,cy-16,32,32,16,"Accent",0.82)
-		w:box(disc,8,15,16,2,1,"Text")
-		if plus then w:box(disc,15,8,2,16,1,"Text") end
-		if action then w:button(p,cx-21,cy-21,42,42,action,21) end
-	end
-	local function placeholder(x,top,a,h)
-		local b=w:box(parent,x,top,a,h,17,"White",0.945)
-		w:rim(b,0.72)
-		local cx=math.floor(a/2)
-		if narrow then
-			sign(b,cx-49,h/2,true)
-			label(b,"Add field",cx-23,0,96,h,16,"Text",true,"Left")
-		else
-			sign(b,cx,h/2-15,true)
-			label(b,"Add field",0,h/2+9,a,30,16,"Text",true)
+	local function show(b,x,top)
+		if view.fieldsMounted then
+			b.Position=O(x,top+9)
+			w:animate(b,{Position=O(x,top)},"Spring")
 		end
-		w:button(b,0,0,a,h,function() choose(#fields+1) end,17)
 	end
-	local function card(i,name,x,top,a)
-		local b=w:glass(parent,x,top,a,height,17,"Panel","Panel",0.14)
-		local left=narrow and 78 or 10
-		local space=a-left-(narrow and 42 or 10)
-		local align=narrow and "Left" or "Center"
-		local size=narrow and 62 or 80
-		w:Thumbnail(b,api.env.image("field",name),narrow and 8 or math.floor((a-size)/2),narrow and 22 or 13,size,"?")
-		local title=label(b,name,left,narrow and 8 or 94,space,30,18,"Text",true,align)
-		if space<195 then title.TextSize=16 end
-		local status=label(b,"",left,narrow and 38 or 125,space,28,16,"Accent",true,align)
-		local pollen=label(b,"",left,narrow and 66 or 155,space,28,16,"Text",false,align)
-		local track=w:box(b,16,height-18,a-32,5,3,"Inactive",0.2)
-		local fill=w:box(track,0,0,0,5,3,"White")
+	local function add(x,top,a,h)
+		local b=w:box(parent,x,top,a,h,16,"White",0.95)
+		w:rim(b,0.82)
+		local cx=math.floor(a/2)
+		local cy=math.floor(h/2)
+		if narrow then cx-=46 else cy-=12 end
+		w:box(b,cx-8,cy-1,16,2,1,"Accent")
+		w:box(b,cx-1,cy-8,2,16,1,"Accent")
+		text(b,"Add field",narrow and 15 or 0,narrow and cy-13 or cy+10,a,26,"ControlLabel","Text","Center",16)
+		w:button(b,0,0,a,h,function()choose(count+1)end,16)
+		show(b,x,top)
+	end
+	local function card(i,x,top,a,h)
+		local name=fields[i]
+		local b=w:glass(parent,x,top,a,h,17,"Panel","Panel",0.1)
+		local wide=narrow or count==1
+		local size=wide and 72 or 52
+		local left=wide and 91 or 6
+		local span=a-left-(wide and 38 or 6)
+		local align=wide and "Left" or "Center"
+		local center=math.floor(h/2)
+		local titleY=wide and center-27 or 59
+		w:Thumbnail(b,api.env.image("field",name),wide and 12 or math.floor((a-size)/2),wide and center-size/2 or 6,size,"?")
+		text(b,name,left,titleY,span,29,"SectionTitle","Text",align,span<175 and 17 or 20)
+		local status=text(b,"",left,titleY+27,span,22,"ControlLabel","Accent",align,15)
+		local track=w:box(b,16,h-10,a-32,3,2,"Inactive",0.2)
+		local fill=w:box(track,0,0,0,3,2,"White")
 		w:gradient(fill,"Accent","Secondary")
-		w:button(b,0,0,a,height,function() choose(i) end,17)
-		if #fields>1 then
-			if not narrow then label(b,tostring(i),9,7,30,30,16,"Accent",true) end
-			sign(b,a-23,23,false,function() remove(i) end)
+		w:button(b,0,0,a,h,function() choose(i) end,17)
+		if count>1 then
+			if not wide then text(b,tostring(i),3,3,32,32,"SectionTitle","Muted","Center",15) end
+			w:box(b,a-29,20,14,2,1,"Text")
+			w:button(b,a-43,0,43,43,function()remove(i)end,18)
+		else
+			text(b,"›",a-36,center-19,28,38,"SectionTitle","Muted","Center",24)
 		end
 		updates[i]=function()
-			local text,value,progress=read(i,name)
-			if status.Text~=text then status.Text=text end
-			local amount=value.." pollen"
-			if pollen.Text~=amount then pollen.Text=amount end
+			local caption,progress=read(i)
+			if status.Text~=caption then status.Text=caption end
 			track.Visible=progress~=nil
-			if progress then fill.Size=UDim2.fromOffset(math.floor((a-32)*progress),5) end
+			if progress then fill.Size=O(math.floor((a-32)*progress),3) end
 		end
+		show(b,x,top)
 	end
-	local total
+	local total=136
 	if narrow then
-		total=0
-		for i,name in ipairs(fields) do
-			card(i,name,1,y+total+1,width-2)
-			total+=height+gap
-		end
-		if #fields<3 then placeholder(1,y+total,width-2,52) total+=64 end
+		total=2
+		for i=1,count do card(i,1,total,width-2,88) total+=96 end
+		if count<3 then add(1,total,width-2,44) total+=52 end
+	elseif count==1 then
+		local side=math.floor((width-2*gap)*0.245)
+		add(1,y+16,side-1,94)
+		card(1,side+gap,y+4,width-2*(side+gap),118)
+		add(width-side,y+16,side-1,94)
 	else
-		for col=1,3 do
-			local x=(col-1)*(span+gap)
-			local index=#fields==1 and col-1 or col
-			if fields[index] then
-				card(index,fields[index],x+1,y+2,span-2)
-			else
-				placeholder(x+10,y+23,span-20,height-42)
-			end
+		local span=math.floor((width-2*gap)/3)
+		for i=1,3 do
+			local x=(i-1)*(span+gap)
+			if fields[i] then card(i,x+1,y+3,span-2,122) else add(x+1,y+15,span-2,98) end
 		end
-		total=height+12
 	end
+	view.fieldsMounted=true
 	view.refreshName,view.refreshPeriod="FarmFields",1
-	view.refreshLocal=function()
-		for _,update in ipairs(updates) do update() end
-	end
+	view.refreshLocal=function() for _,update in ipairs(updates) do update() end end
 	view.resume=view.refreshLocal
 	view.refreshLocal()
 	return total
 end
 
-
-function E.rankList(api, parent, y, a, names, ranks, icons, onSaved, options)
+function E.rankList(api,parent,y,a,names,ranks,icons,onSaved,options)
 	local w,O=api.window,UDim2.fromOffset
-	-- Inline controls may be inside a clipped group and one or more nested rows.
-	local sc=parent:FindFirstAncestorWhichIsA("ScrollingFrame")
-	if parent:IsA("ScrollingFrame") then sc=parent end
+	local sc=parent:IsA("ScrollingFrame") and parent or parent:FindFirstAncestorWhichIsA("ScrollingFrame")
 	local opts=options or {}
-	local selected=opts.selected
-	local function groups()
-		local rows,index,byRank={},{},{}
-		for i,name in ipairs(names) do
-			local rank=ranks[name] or 256+i
-			if not byRank[rank] then
-				byRank[rank]={}
-				table.insert(rows,byRank[rank])
-				index[byRank[rank]]=rank
-			end
-			table.insert(byRank[rank],name)
+	local selected,folders=opts.selected,opts.folders
+	local rows,index,byRank={},{},{}
+	for i,name in ipairs(names) do
+		local rank=ranks[name] or 256+i
+		if not byRank[rank] then
+			byRank[rank]={}
+			table.insert(rows,byRank[rank])
+			index[byRank[rank]]=rank
 		end
-		table.sort(rows,function(l,r) return index[l]<index[r] end)
-		return rows
+		table.insert(byRank[rank],name)
 	end
-	local rows,cards,numbers=groups(),{},{}
-	local function layout()
+	table.sort(rows,function(l,r)return index[l]<index[r]end)
+	local cards,numbers,badges={},{},{}
+	local startY=y+(opts.title and 40 or 4)
+	local function layout(skip)
 		for i,row in ipairs(rows) do
-			cards[row].Position=O(0,y+56+(i-1)*52)
+			local goal=O(0,startY+(i-1)*52)
+			if not skip then cards[row].Position=goal
+			elseif row~=skip and numbers[row].Text~=tostring(i) then
+				w:animate(cards[row],{Position=goal},"Fast")
+			end
 			numbers[row].Text=tostring(i)
 		end
 	end
-	local function commit(change)
-		local old,flags=table.clone(ranks),selected and table.clone(selected)
+	local function commit(change,rebuild)
+		local old,flags,titles=table.clone(ranks),selected and table.clone(selected),folders and table.clone(folders)
 		change()
 		for i,row in ipairs(rows) do
-			for _,name in ipairs(row) do ranks[name]=i end
+			for _,name in ipairs(row) do
+				ranks[name]=i
+				if folders and #row==1 then folders[name]=nil end
+			end
 		end
-		if not (api.env.sessionOnly and api.env.sessionOnly()) and not saveEdit(api) then
+		local ok=(api.env.sessionOnly and api.env.sessionOnly()) or saveEdit(api)
+		if not ok then
 			for _,name in ipairs(names) do
 				ranks[name]=old[name]
 				if selected then selected[name]=flags[name] end
+				if folders then folders[name]=titles[name] end
 			end
 			w:Notify("Could not save priorities")
 		end
-		onSaved()
+		onSaved(rebuild or not ok)
+		return ok
 	end
 	local function iconAt(p,name,x,top,size)
 		local spec=icons[name]
@@ -9321,60 +9353,103 @@ function E.rankList(api, parent, y, a, names, ranks, icons, onSaved, options)
 			tile.BackgroundTransparency=0
 			tile.BackgroundColor3=spec.background
 		end
-		if spec.image then w:Thumbnail(p,spec.image,x+1,top+1,size-2,name:sub(1,1),spec.tint) end
-	end
-	local function separate(row)
-		local items={{name="Ungroup all"}}
-		for _,name in ipairs(row) do
-			local item=table.clone(icons[name] or {})
-			item.name,item.value="Move out · "..name,name
-			table.insert(items,item)
+		if spec.image then
+			local bear=name=="Bear Morph"
+			local inset=bear and 0 or 1
+			local image=w:Thumbnail(p,spec.image,x+inset,top+inset,size-2*inset,name:sub(1,1),spec.tint)
+			if bear then
+				image.ScaleType=Enum.ScaleType.Crop
+				local corner=Instance.new("UICorner")
+				corner.CornerRadius=UDim.new(0,math.floor(size/6))
+				corner.Parent=image
+			end
 		end
-		w:Choose(items,function(item)
-			if not parent.Parent then return end
+	end
+	local function title(row)
+		return folders and folders[row[1]] or table.concat(row,", ")
+	end
+	local function edit(row)
+		local width=math.min(w.W-42,410)
+		local h=math.min(w.H-64,176+#row*46)
+		local modal=w:Overlay(width,h)
+		w:label(modal,"Equal priority  ·  "..#row,18,8,width-36,34,"SectionTitle","Accent")
+		local rail=w:box(modal,16,48,width-114,40,11,"Surface",0.15)
+		local input=w:label(rail,folders[row[1]] or "",10,0,width-134,40,"ControlLabel","Text","Left",true)
+		input.PlaceholderText="Folder name"
+		w:Action(modal,"Save",width-90,49,74,function()
+			local name=input.Text:match("^%s*(.-)%s*$")
+			if #name>96 or name:find("%c") then w:Notify("Use a shorter, single-line name") return end
+			w:Close()
+			commit(function() for _,n in ipairs(row) do folders[n]=name~="" and name or nil end end,true)
+		end,true)
+		local list=w:Scroll(modal,14,97,width-28,h-159,#row*46)
+		for i,name in ipairs(row) do
+			local top=(i-1)*46
+			iconAt(list,name,4,6+top,34)
+			w:label(list,name,48,top,width-158,46,"Body")
+			w:Action(list,"Move out",width-110,top+6,76,function()
+				w:Close()
+				commit(function()
+					table.remove(row,i)
+					table.insert(rows,table.find(rows,row)+1,{name})
+				end,true)
+			end,false,34)
+		end
+		w:Action(modal,"Ungroup",16,h-53,110,function()
+			w:Close()
 			commit(function()
 				local at=table.find(rows,row)
-				if item.value then
-					table.remove(row,table.find(row,item.value))
-					table.insert(rows,at+1,{item.value})
-				else
-					table.remove(rows,at)
-					for i,name in ipairs(row) do table.insert(rows,at+i-1,{name}) end
-				end
-			end)
-		end,"Equal priority")
+				table.remove(rows,at)
+				for i,name in ipairs(row) do table.insert(rows,at+i-1,{name}) end
+			end,true)
+		end,false)
+		w:Action(modal,"Done",width-98,h-53,82,function() w:Close() end,true)
 	end
-	local function combine(row,other)
-		w:Choose({"Group with "..other[1],"Cancel"},function(_,choice)
-			if choice~=1 or not parent.Parent then return end
-			commit(function()
-				table.remove(rows,table.find(rows,row))
-				for _,name in ipairs(row) do table.insert(other,name) end
-				if selected then for _,name in ipairs(other) do selected[name]=true end end
-			end)
-		end,"Equal priority?")
-	end
-	local hint=w:label(parent,opts.title or "Priority",5,y,a-10,52,"SectionTitle","Accent")
+	if opts.title then w:label(parent,opts.title,5,y,a-10,38,"SectionTitle","Accent") end
 	for _,row in ipairs(rows) do
 		local card=w:box(parent,0,0,a,47,11,"Surface",0.48)
 		cards[row]=card
-		numbers[row]=w:label(card,"",2,0,31,47,"Body","Accent","Center")
-		w:label(card,"≡",33,0,28,47,"SectionTitle","Muted","Center")
-		local grouped=#row>1
-		if grouped then
-			local folder=w:box(card,62,3,41,41,9,"Inactive",0.2)
-			for i=1,math.min(4,#row) do iconAt(folder,row[i],3+(i-1)%2*18,3+math.floor((i-1)/2)*18,17) end
+		numbers[row]=w:label(card,"",2,0,30,47,"Body","Accent","Center")
+		w:label(card,"≡",32,0,28,47,"SectionTitle","Muted","Center")
+		local badge=w:box(card,62,3,41,41,9,"Accent",#row>1 and 0.79 or 1)
+		badges[row]=badge
+		local right=opts.switches and 76 or selected and 48 or 4
+		local span=a-111-right-40
+		if #row>1 then
+			for i=1,math.min(4,#row) do iconAt(badge,row[i],3+(i-1)%2*18,3+math.floor((i-1)/2)*18,17) end
+			w:label(card,title(row),111,1,span,24,"SectionTitle")
+			w:label(card,#row.." equal  ·  Tap to edit",111,23,span,21,"Description","Muted")
+			w:button(card,62,0,span+49,47,function()edit(row)end)
 		else
-			iconAt(card,row[1],64,5,37)
+			iconAt(badge,row[1],2,2,37)
+			w:label(card,row[1],111,0,span,47,"Body")
 		end
-		local title=grouped and (#row.." equal · "..table.concat(row,", ")) or row[1]
-		w:label(card,title,111,0,a-(selected and 163 or 120),47,"Body")
-		if grouped then w:button(card,62,0,a-(selected and 112 or 62),47,function() separate(row) end) end
-		if selected then
-			local active=selected[row[1]]==true
-			w:label(card,active and "✓" or "—",a-48,0,48,47,"SectionTitle",active and "Accent" or "Muted","Center")
+		local top=w:button(card,a-right-40,2,40,43,function()
+			local from=table.find(rows,row)
+			if from==1 then return end
+			if commit(function()table.insert(rows,1,table.remove(rows,from))end) then
+				layout(true)
+				local delta=parent.AbsolutePosition.Y-sc.AbsolutePosition.Y+startY*w.scale.Scale
+				sc.CanvasPosition=Vector2.new(0,math.max(0,sc.CanvasPosition.Y+delta-8))
+			end
+		end)
+		w:label(card,"↑",a-right-40,0,40,47,"SectionTitle","Muted","Center")
+		w:Tooltip(top,"Move to first place")
+		if opts.switches then
+			local sw=opts.switches[row[1]]
+			w:Toggle(card,a-63,10,sw.Get,sw.Set)
+		elseif selected then
+			local empty=w:label(card,"☆",a-46,0,42,47,"SectionTitle","Muted","Center")
+			local filled=w:label(card,"★",a-46,0,42,47,"SectionTitle","Accent","Center")
+			empty.TextSize,filled.TextSize=23,23
+			local function paint(active,instant)
+				w:animate(filled,{TextTransparency=active and 0 or 1},instant and 0 or "Fast")
+				w:animate(empty,{TextTransparency=active and 1 or 0},instant and 0 or "Fast")
+			end
+			paint(selected[row[1]],true)
 			w:button(card,a-48,0,48,47,function()
-				commit(function() for _,name in ipairs(row) do selected[name]=not active end end)
+				local enable=not selected[row[1]]
+				if commit(function() for _,name in ipairs(row) do selected[name]=enable end end) then paint(enable) end
 			end)
 		end
 		local handle=w:box(card,0,0,62,47)
@@ -9382,54 +9457,93 @@ function E.rankList(api, parent, y, a, names, ranks, icons, onSaved, options)
 			local original=table.find(rows,row)
 			local initial,scrolling=sc.CanvasPosition.Y,sc.ScrollingEnabled
 			sc.ScrollingEnabled=false
-			card.ZIndex,card.BackgroundTransparency=5,0.05
+			card.ZIndex,card.BackgroundTransparency=5,0.12
 			local dest,merge=original,nil
 			local function preview(to)
 				local from=table.find(rows,row)
-				if from~=to then table.insert(rows,to,table.remove(rows,from)) end
-				layout()
+				if from~=to then table.insert(rows,to,table.remove(rows,from)) layout(row) end
 			end
+			local previewTile
+			local function highlight(nextRow)
+				if merge==nextRow then return end
+				if previewTile then previewTile:Destroy() previewTile=nil end
+				card.Visible=not nextRow
+				if merge then
+					w:animate(badges[merge],{BackgroundTransparency=#merge>1 and 0.79 or 1},"Fast")
+					w:animate(cards[merge],{BackgroundTransparency=0.48},"Fast")
+				end
+				merge=nextRow
+				if merge then
+					-- Include both sides even when one side already contains four tokens.
+					previewTile=w:box(cards[merge],62,3,41,41,9,"Active",0)
+					local members={merge[1],row[1],merge[2] or row[2],merge[2] and row[2] or merge[3] or row[3]}
+					for i,name in ipairs(members) do iconAt(previewTile,name,3+(i-1)%2*18,3+math.floor((i-1)/2)*18,17) end
+					local scale=Instance.new("UIScale")
+					scale.Scale=0.8
+					scale.Parent=previewTile
+					w:animate(scale,{Scale=1},"Spring")
+					w:animate(badges[merge],{BackgroundTransparency=0.27},"Fast")
+					w:animate(cards[merge],{BackgroundTransparency=0.06},"Fast")
+				end
+			end
+			local cursor,edge,active=start,0,true
+			local function update(pos)
+				cursor=pos
+				local scale=w.scale.Scale
+				local offset=pos.Y-sc.AbsolutePosition.Y
+				edge=offset<28 and -1 or offset>sc.AbsoluteSize.Y-28 and 1 or 0
+				local dy=(pos.Y-start.Y+sc.CanvasPosition.Y-initial)/scale
+				local slot=original+dy/52
+				dest=math.clamp(math.round(slot),1,#rows)
+				local x=(pos.X-parent.AbsolutePosition.X)/scale
+				-- Only the icon is a drop zone. Overshooting either end always sorts.
+				if opts.groupable and dest~=original and x>=62 and x<=105 and math.abs(slot-dest)<0.39 then
+					preview(original)
+					highlight(rows[dest])
+				else
+					highlight(nil)
+					preview(dest)
+				end
+				card.Position=O(merge and 52 or 0,startY+math.clamp((original-1)*52+dy,0,(#rows-1)*52))
+				card.BackgroundTransparency=merge and 0.68 or 0.12
+			end
+			task.spawn(function()
+				while active and card.Parent and sc.Parent do
+					local dt=task.wait()
+					if active and edge~=0 and sc.Parent and card.Parent then
+						sc.CanvasPosition=Vector2.new(0,math.clamp(sc.CanvasPosition.Y+edge*math.min(dt,0.05)*550,0,math.max(0,sc.AbsoluteCanvasSize.Y-sc.AbsoluteSize.Y)))
+						update(cursor)
+					end
+				end
+			end)
 			w.afterDrag=function()
+				active=false
 				if sc.Parent then sc.ScrollingEnabled=scrolling end
 				if not card.Parent then return end
 				card.ZIndex,card.BackgroundTransparency=1,0.48
-				hint.Text=opts.title or "Priority"
-				preview(original)
 				if merge then
-					cards[merge].BackgroundTransparency=0.48
-					combine(row,merge)
-				elseif original~=dest then
+					local other=merge
+					highlight(nil)
 					commit(function()
-						preview(dest)
-						if selected then for _,name in ipairs(row) do selected[name]=true end end
-					end)
-				end
-			end
-			return function(pos)
-				local scale=w.scale.Scale
-				local offset=pos.Y-sc.AbsolutePosition.Y
-				if offset<26 or offset>sc.AbsoluteSize.Y-26 then
-					sc.CanvasPosition=Vector2.new(0,math.clamp(sc.CanvasPosition.Y+(offset<26 and -16 or 16),
-						0,math.max(0,sc.AbsoluteCanvasSize.Y-sc.AbsoluteSize.Y)))
-				end
-				local dy=(pos.Y-start.Y+sc.CanvasPosition.Y-initial)/scale
-				dest=math.clamp(original+math.round(dy/52),1,#rows)
-				if merge then cards[merge].BackgroundTransparency=0.48 merge=nil end
-				if opts.groupable and dest~=original and (pos.X-parent.AbsolutePosition.X)/scale>=62 then
-					preview(original)
-					merge=rows[dest]
-					cards[merge].BackgroundTransparency=0.08
-					hint.Text="Group with "..merge[1]
+						table.remove(rows,original)
+						local label=folders[other[1]] or folders[row[1]]
+						for _,name in ipairs(other) do folders[name]=label end
+						for _,name in ipairs(row) do
+							table.insert(other,name)
+							folders[name]=label
+							if selected then selected[name]=selected[other[1]]==true end
+						end
+					end,true)
 				else
-					preview(dest)
-					hint.Text=opts.title or "Priority"
+					if original~=dest then commit(function()end) end
+					w:animate(card,{Position=O(0,startY+(dest-1)*52)},"Spring")
 				end
-				card.Position=O(0,y+56+math.clamp((original-1)*52+dy,0,(#rows-1)*52))
 			end
+			return update
 		end)
 	end
 	layout()
-	return 56+#rows*52
+	return startY-y+#rows*52
 end
 
 local namesByKind = {
@@ -10983,6 +11097,8 @@ local function planterTimers(api, w, v, cards)
 end
 
 function V.page(api, w, v, f)
+	-- CreateApp may render the initial page before Mount returns.
+	api.window = w
 	if f.timerCards then
 		return planterTimers(api, w, v, f.timerCards)
 	end
@@ -10990,14 +11106,14 @@ function V.page(api, w, v, f)
 	local nested = false
 	local stats, data
 	for _, row in f.rows do
-		if not row.hidden or row.depth then
+		if not row.hidden or row.depth or row.localLayout then
 			table.insert(rows, row)
 			if row.stats then
 				stats = row
 			elseif row.cards then
 				data = row
 			elseif row.d then
-				if row.depth then nested = true end
+				if row.depth or row.localLayout then nested = true end
 				table.insert(ids, row.d.id)
 			end
 		end
@@ -11127,11 +11243,14 @@ function V.page(api, w, v, f)
 				section, removed = segment.group, 0
 			end
 			local top = segment.y - removed
-			if segment.clip then
+			if segment.inline then
+				move(segment.body,{Position=O(0,top), Size=O(a,segment.height)})
+				removed+=segment.initial-segment.height
+			elseif segment.clip then
 				local h = segment.height
 				local size = segment.row.hidden and 0 or h
 				move(segment.clip,{Position=O(0,top), Size=O(a,size)})
-				move(segment.body,{Position=O(0,size-h)})
+				segment.body.Position=O(0,0)
 				segment.clip.Interactable = size > 0
 				removed += h - size
 			else
@@ -11148,7 +11267,7 @@ function V.page(api, w, v, f)
 				g.height = g.row.content(g.body,a)
 				if not g.body.Parent then return end
 				g.body.Size = O(a,g.height)
-				g.body.Position = O(0,-g.height)
+				g.body.Position = O(0,0)
 				folded = g.row.collapsed
 			end
 			local size = folded and 0 or g.height - (offsets[g] or 0)
@@ -11157,8 +11276,9 @@ function V.page(api, w, v, f)
 			move(g.arrow,{Rotation=folded and 0 or 90})
 			top += 46
 			move(g.clip,{Position=O(0,top), Size=O(a,size)})
-			-- Nested rows are already compacted above. Only folded groups slide up.
-			move(g.body,{Position=O(0,folded and -g.height or 0)})
+			-- Reveal from the top. Sliding a tall list through a shrinking clip
+			-- used to flash unrelated rows at the end of the group.
+			g.body.Size=O(a,math.max(g.height,size))
 			g.clip.Interactable = not folded
 			g.top = top
 			top += size
@@ -11180,7 +11300,7 @@ function V.page(api, w, v, f)
 		local outer, start = parent, y
 		if row.group then
 			tail = nil
-		elseif row.depth then
+		elseif row.depth or (row.localLayout and row.d) then
 			local h = w.compact and 44 or 48
 			local clip = w:box(parent,0,y,a,h)
 			clip.ClipsDescendants = true
@@ -11189,7 +11309,7 @@ function V.page(api, w, v, f)
 			table.insert(segments,segment)
 			locations[row.d.id] = segment
 			y, tail = 0, true
-		elseif tail then
+		elseif tail and not row.localLayout then
 			if tail == true then
 				tail = {group=group,body=w:box(parent,0,y,a,0),y=y}
 				table.insert(segments,tail)
@@ -11218,6 +11338,25 @@ function V.page(api, w, v, f)
 				row.collapsed = not row.collapsed
 				layout(true)
 			end,11,true)
+		elseif row.inline and row.localLayout then
+			local host=w:box(parent,0,y,a,0)
+			local part={inline=true,group=group,body=host,y=y}
+			table.insert(segments,part)
+			local function redraw(height)
+				if v.disposed or not host.Parent then return end
+				if height then
+					part.height=height
+				else
+					host:ClearAllChildren()
+					part.height=row.inline(host,0,a,v,redraw)
+				end
+				if part.initial then layout(true) end
+			end
+			redraw()
+			part.initial=part.height
+			host.Size=O(a,part.height)
+			y+=part.height
+			tail=true
 		elseif row.inline then
 			y += row.inline(parent, y, a, v)
 		elseif row.d then
@@ -11248,9 +11387,9 @@ function V.page(api, w, v, f)
 			v.rows[row.command.id] = w:Action(parent, row.title, (a - width) / 2, y + 10, width, row.activate).Parent
 			y += 56
 		end
-		if row.depth then
+		if row.depth or (row.localLayout and row.d) then
 			parent, y = outer, start + y
-		elseif tail and not row.group then
+		elseif tail and not row.group and not row.localLayout then
 			tail.body.Size = O(a,y)
 			parent, y = outer, tail.y + y
 		end
@@ -12471,9 +12610,12 @@ token("Enzymes", "2584584968", "resource", "fec650")
 token("Glitter", "2542899798", "resource", "6ef4f0")
 token("Glue", "2504978518", "resource", "fec650")
 token("Oil", "2545746569", "resource", "fec650")
-token("Smiley", "5877939956", "activation", "ffffff", "000000")
+token("Smiley", "5877939956", "smiley", "ffffff", "000000")
 -- END TOKEN CATALOG
 register("serverhop","sprout","rbxassetid://15482490363")
+register("serverhop","vicious","rbxassetid://15460473043")
+register("serverhop","windy","rbxassetid://15482553467")
+register("serverhop","fireflies","rbxassetid://15482492019")
 register("petal","bloom","rbxassetid://79506050397237")
 manifest["petal/bloom"].mask=true
 state.petalBackgrounds={Blue="90a1fc",Cyan="8ee2ef",Scarlet="d58989",Grey="bfbfbf",Pink="ffc1e4",Periwinkle="cbcef6",Violet="af93d8",Black="858585",Green="91f482",Merigold="edd48e",Yellow="f7e6a7",White="fcfcfc",Red="fc9191"}
@@ -12526,6 +12668,20 @@ pcall(function()
         if not tokenCatalog[name] and name~="Honey Gift" then match(name,entry) end
     end
 end)
+-- Morph variants share one control, while their collectible textures remain distinct.
+state.morphIds={}
+for name,entry in pairs(tokenCatalog) do
+    if name:match(" Bear Morph$") then
+        state.morphIds[name]=entry.id
+        tokenCatalog[name]=nil
+    end
+end
+token("Bear Morph","1472425802","ability","f8f6ff")
+tokenCatalog["Bear Morph"].background=nil
+tokenCatalog["Bear Morph"].crop=true
+tokenCatalog.Smiley.background=Color3.new(1,1,1)
+tokenCatalog.Smiley.tint=Color3.new(0,0,0)
+manifest[tokenCatalog.Smiley.image].mask=true
 for n,id in fieldImages do register("field",n,id) end
 for n,id in planterImages do register("planter",n,id) end
 register("nectar","Comforting","rbxassetid://8137322789")
@@ -53486,8 +53642,11 @@ do
 							if now>=item.deadline then live[id]=nil continue end
 							local name=item.name
 							if name=="Honey Gift" and af.ignorehoneytokens then continue end
-							local boosted=af.prioritytokens and af.prioritytokens[name]
-							local boost=boosted and (not af.equalAbilities and af.abilityRanks and af.abilityRanks[name] or 256) or 512
+							local key=name=="Honey Gift" and "Honey" or name
+							local loot=key=="Honey" or key=="Snowflake"
+							local stars=if loot then af.lootTokens else af.prioritytokens
+							local order=if loot then af.lootRanks else af.abilityRanks
+							local boost=stars and stars[key] and (order and order[key] or 256) or 512
 							local rank=(af.lobRanks and af.lobRanks[name]) or (256+(defaults[name] or 999))
 							local flight=item.flight
 							local elapsed=now-item.start
@@ -53508,6 +53667,7 @@ do
 								if not best or boost<bestBoost or boost==bestBoost and (rank<bestOrder or rank==bestOrder and at<bestTime) then
 									best,bestBoost,bestOrder,bestTime=item,boost,rank,at
 									item.Position,item.fast=point,useFast
+									item.starRank=if boost<512 then boost else nil
 								end
 								break
 							end
@@ -53774,6 +53934,10 @@ do
 				return af.equalAbilities and 999 or (af.abilityRanks or {})[entry.name] or 999
 			end
 			local function chooseTokens(opts)
+				local function score(id)
+					if opts.ignoreprio then return 999 end
+					return tokenRank(id)
+				end
 				local set = tracked.fieldTokens(currentField,opts.ignorefield)
 				local rules = opts.loot and tokenPriority.sprout or tokenPriority.autofarm
 				local link, priority, fallback, timers
@@ -53788,12 +53952,12 @@ do
 					if opts.avoid and isPathClear(pos,opts.avoid) then continue end
 					local d = distanceTo(pos,true)
 					local id=icon:match("%d+")
-					local rank=tokenRank(id)
+					local rank=score(id)
 					if (cached and tracked.tokenlink[item]) or icon == "rbxassetid://1629547638" then
 						if (opts.ignoreprio or tokenPriority.autofarm["1629547638"]) and (not link or d < link.d) then
 							link = {v=item,d=d,rank=rank}
 						end
-						continue
+						if opts.ignoreprio or tokenPriority.autofarm["1629547638"] or rank==999 then continue end
 					end
 					if cfg.autofarm.ignorehoneytokens and (id=="1472135114" or id=="1952683491") then continue end
 					local special = (item.Name == true and item.Rainbow) or (item.Name ~= true and item:FindFirstChild("Spots"))
@@ -53827,11 +53991,23 @@ do
 					if not opts.xflame and opts.range and (opts.origin-pos).magnitude >= opts.range then continue end
 					if not opts.loot and not opts.skipoverlap and (cfg.autofarm.farmballoons2 or cfg.autofarm.farmmarks)
 						and not questTasks:check(pos) then continue end
-					if not fallback or d < fallback.d then fallback = {v=item,d=d} end
+					if not fallback or rank<fallback.rank or rank==fallback.rank and d<fallback.d then
+						fallback={v=item,d=d,rank=rank}
+					end
 				end
-				if link and (not priority or link.rank<priority.rank or link.rank==priority.rank and link.d<priority.d) then return "Link",link.v end
-				if priority then return "Priority",priority.v end
-				if fallback then return "Fallback",fallback.v end
+				if link and (not priority or link.rank<priority.rank or link.rank==priority.rank and link.d<priority.d) then
+					link.kind="Link"
+					priority=link
+				end
+				local candidate=opts.rankedPickup
+				if candidate then
+					local best=if candidate.star then priority else fallback
+					if not best or candidate.rank<best.rank or candidate.rank==best.rank and candidate.d<best.d then
+						if candidate.star then priority=candidate else fallback=candidate end
+					end
+				end
+				if priority then return priority.kind or "Priority",priority.v end
+				if fallback then return fallback.kind or "Fallback",fallback.v end
 			end
 			local function nearest(opts, group)
 				local objects
@@ -53979,6 +54155,12 @@ do
 				return true
 			end
 			local function chooseDupe(opts, ordinary)
+				local function queue(kind,item,rank,d,star)
+					local old=opts.rankedPickup
+					if not old or star and not old.star or star==old.star and (rank<old.rank or rank==old.rank and d<old.d) then
+						opts.rankedPickup={kind=kind,v=item,rank=rank,d=d,star=star}
+					end
+				end
 				local views = opts.dupeViews or tracked.dupeViews()
 				opts.dupeViews = views
 				local function nearestDupe(set, delay, name)
@@ -53991,17 +54173,20 @@ do
 							continue
 						end
 						local rank=1000
+						local id="5877939956"
 						if (ordinary or name=="Duped Bear") and not opts.dupedtokensquest then
 							local decal = item.Name~=true and (ordinary and entry.decal or item:FindFirstChild("FrontDecal"))
 							local icon = item.Name==true and item.Icon or decal and decal.Texture
-							local id=type(icon)=="string" and icon:match("%d+")
+							id=type(icon)=="string" and icon:match("%d+")
 							if not id or not tokenPriority.duped[id] then continue end
-							if tokenPriority.autofarm[id] then rank=tokenRank(id) end
+							rank=tokenRank(id)+(tokenPriority.autofarm[id] and 0 or 1000)
 						end
 						local pos = item.Position-Vector3.new(0,10,0)
 						if allowed(opts,pos,opts.xflame) then
 							local d = distanceTo(pos,true)
-							if not best or rank<bestRank or rank==bestRank and d<distance then best,distance,bestRank=item,d,rank end
+							if opts.rankPickups and (tokenRank(id)<999 or tokenPriority.autofarm[id]) then
+								queue(name,item,tokenRank(id),d,tokenPriority.autofarm[id]==true)
+							elseif not best or rank<bestRank or rank==bestRank and d<distance then best,distance,bestRank=item,d,rank end
 						end
 					end
 					if best then return name,best end
@@ -54020,7 +54205,9 @@ do
 				local af = cfg.autofarm
 				state.targetStage = "Idle"
 				local mode,token = stage("Tokens",chooseTokens,opts)
-				if mode and mode ~= "Fallback" then return "Token",token end
+				local dupe=opts.rankedPickup
+				if dupe and token==dupe.v and dupe.star then return dupe.kind,token end
+				if mode and mode~="Fallback" and (not dupe or token~=dupe.v) then return "Token",token end
 				if not opts.loot then
 					local kind,item
 					if af.farmclouds and (buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0) < 0.25 then
@@ -54044,6 +54231,7 @@ do
 						if kind then return kind,item end
 					end
 				end
+				if dupe and token==dupe.v then return dupe.kind,token end
 				if token then return "Token",token end
 				if not opts.loot and af.farmleaves then return stage("Leaf",nearest,opts) end
 			end
@@ -54435,21 +54623,31 @@ do
 						kind,item = state.dupeTarget(opts,false)
 						if kind then return kind,item end
 					end
+					-- Compare starred pickups before ordinary tasks. A Lob wins a tie
+					-- at its token rank because its catch window closes in flight.
+					local ordinaryKind,ordinaryItem
+					if dupes then ordinaryKind,ordinaryItem=state.dupeTarget(opts,true) end
+					local lob
 					if cfg.autofarm.farmlobs then
-						kind,item=decide("Lob",lobTarget,opts)
-						if kind then return kind,item end
+						kind,lob=decide("Lob",lobTarget,opts)
 					end
-					kind,item = decide("Petal",petals,opts)
-					if kind then return kind,item end
-					if dupes then
-						kind,item = state.dupeTarget(opts,true)
-						if kind then return kind,item end
+					local candidate=opts.rankedPickup
+					if lob and lob.starRank and opts.rankPickups and
+						(not candidate or not candidate.star or lob.starRank<=candidate.rank) then
+						candidate={kind="Lob",v=lob,rank=lob.starRank,d=-1,star=true}
+						opts.rankedPickup=candidate
 					end
-					kind,item = decide("Puppy",puppy,opts)
-					if kind then return kind,item end
-					kind,item = decide("Coconut",coconuts,opts)
-					if kind then return kind,item end
-					decide("Bloom",bloom,opts)
+					if not (candidate and candidate.star) then
+						if lob then return "Lob",lob end
+						kind,item = decide("Petal",petals,opts)
+						if kind then return kind,item end
+						if ordinaryKind then return ordinaryKind,ordinaryItem end
+						kind,item = decide("Puppy",puppy,opts)
+						if kind then return kind,item end
+						kind,item = decide("Coconut",coconuts,opts)
+						if kind then return kind,item end
+						decide("Bloom",bloom,opts)
+					end
 				end
 				return state.commonTarget(opts)
 			end
@@ -54460,7 +54658,8 @@ do
 				opts = table.clone(opts)
 				if opts.avoid then opts.avoid = table.clone(opts.avoid) end
 			end
-			opts.dupeViews = nil
+			opts.dupeViews,opts.rankedPickup=nil,nil
+			opts.rankPickups=not (opts.rbc or opts.rbcPrep or opts.ignoreprio or opts.dupedtokensquest)
 			if opts.rbc or opts.showerPrep then
 				local token = state.rbc.PriorityToken(opts)
 				if token then return "Token",token end
@@ -69739,12 +69938,12 @@ do
 			local patternFolder, faceFolder, Puffshrooms, followFolder, Badges, ServerHop
 			local function sproutOrder(folder)
 				folder.AddLabel("Drag to rank sprouts for World Events and Server Hop.")
-				folder.Inline(function(parent,y,width)
+				folder.Inline(function(parent,y,width,view,redraw)
 					local names={"Supreme","Legendary","Epic","Gummy","Moon","Rare","Basic"}
 					local icons={}
 					for _,name in ipairs(names) do icons[name]={image="serverhop/sprout"} end
-					return ui.editors.rankList(ui,parent,y,width,names,cfg.sprouts.sproutRanks,icons,folder.Refresh,{title="Rarity order"})
-				end)
+					return ui.editors.rankList(ui,parent,y,width,names,cfg.sprouts.sproutRanks,icons,function(refresh)if refresh then redraw() end end,{title="Rarity order"})
+				end,true)
 			end
 
 			do
@@ -69770,10 +69969,11 @@ do
 					end
 					return fields
 				end
+				local drawCards
 				local function syncCards()
 					state.rotation=nil
 					controls["Field Interval"].SetVisible(#farmFields()>1)
-					Farming.Refresh()
+					if drawCards then drawCards() else Farming.Refresh() end
 				end
 				local function editField(index,value)
 					local fields=farmFields()
@@ -69805,24 +70005,23 @@ do
 					ui.window:Choose(items,function(item) editField(index,item.name) end,
 						fields[index] and "Change field" or "Add field",true)
 				end
-				Farming.Inline(function(parent,y,width,view)
+				Farming.Inline(function(parent,y,width,view,redraw)
+					drawCards=redraw
 					local fields=farmFields()
 					return ui.editors.fieldCards(ui,parent,y,width,view,fields,chooseField,editField,function(i,name)
-						local stats=state.fieldFarmStats and state.fieldFarmStats[name]
-						local pollen=formatNumber(stats and stats.Pollen or 0)
-						if #fields==1 then return "Change field  ›",pollen end
+						if #fields==1 then return "Farm field" end
 						local rotation=state.rotation
 						if not rotation or not cfg.autofarm.enabled or state.stop or rotation.epoch~=state.farmEpoch then
-							return i==1 and "First field" or "In rotation",pollen
+							return i==1 and "First field" or "In rotation"
 						end
 						local elapsed=math.max(0,os.clock()-rotation.start)
 						local active=math.floor(elapsed/rotation.period)%#fields+1
-						if active~=i then return i==active%#fields+1 and "Up next" or "In rotation",pollen end
+						if active~=i then return i==active%#fields+1 and "Up next" or "In rotation" end
 						local left=rotation.period-elapsed%rotation.period
 						local sec=math.ceil(left)
-						return string.format("%02d:%02d left",math.floor(sec/60),sec%60),pollen,left/rotation.period
+						return string.format("%02d:%02d left",math.floor(sec/60),sec%60),left/rotation.period
 					end)
-				end)
+				end,true)
 				Farming.AddSwitch("Autofarm", function(n)
 					if n and not state.stop and not threads:Get("Autofarm") then
 						threads:Add("Autofarm", autofarmLoop)
@@ -69833,7 +70032,7 @@ do
 				end, "autofarm", "enabled", {Tooltip="Starts the main automation cycle. Auto Dig and Server Hop have separate switches."})
 				controls["Field Interval"]=Farming.AddSlider("Minutes per field",function()
 					state.rotation=nil
-				end,1,60,"autofarm","fieldinterval",{Left=true})
+				end,1,60,"autofarm","fieldinterval",{Left=true,LocalLayout=true})
 				syncCards()
 				table.insert(K.refresh,syncCards)
 
@@ -69971,6 +70170,16 @@ do
 				end, "autofarm", "farmblooms")
 
 				events.AddSwitch("Farm Petals", nil, "autofarm", "farmpetals")
+				local petals,icons={},{}
+				for name,hex in pairs(state.petalColors) do
+					table.insert(petals,name)
+					icons[name]={image="petal/bloom",background=Color3.fromHex(state.petalBackgrounds[name]),tint=Color3.fromHex(hex)}
+				end
+				table.sort(petals)
+				events.Inline(function(parent,y,width,view,redraw)
+					return ui.editors.rankList(ui,parent,y,width,petals,cfg.autofarm.petalRanks,icons,
+						function(refresh)if refresh then redraw() end end,{title="Petal priority",groupable=true,folders=cfg.autofarm.petalFolders})
+				end,true)
 				pos.Group("Coco Combo", true)
 				cocoComboFolder.AddSwitch("Farm Coconuts", nil, "autofarm", "farmcoconuts")
 				cocoComboFolder.AddSwitch("Farm Combo Coconuts", nil, "autofarm", "farmcombococonuts", { Tooltip = "Maximum Combo 0 = No Limit" })
@@ -70089,7 +70298,7 @@ which bees and get all 3 targets if
 				end, "autofarm", "farmballoons2")
 
 				farmFolder.Group("Token Priorities")
-				farmFolder.AddLabel("✓ gives priority. Drag ≡ vertically to reorder, or onto another icon to group. Tap a folder to separate. Nearest wins ties.")
+				farmFolder.AddLabel("★ puts tokens, allowed dupes and matching Lobs ahead of ordinary actions. Drag ≡ onto an icon to group. ↑ moves to first.")
 				farmFolder.AddSwitch("Ignore Honey Tokens", nil, "autofarm", "ignorehoneytokens")
 				pos.AddSwitch("Farm Near Position", nil, "autofarm", "farmposenabled")
 				pos.AddDropdown("Field Position", { "Left", "Right", "Center" }, nil, nil, "autofarm", "farmposition")
@@ -70105,6 +70314,7 @@ which bees and get all 3 targets if
 					end
 				end
 
+				for _,id in pairs(state.morphIds) do state.tokenInfo[id]=catalog["Bear Morph"] end
 				table.sort(abilityNames)
 				table.sort(lootNames)
 				local dupedTokenIconIds={}
@@ -70141,14 +70351,19 @@ which bees and get all 3 targets if
 					end
 				end, "autofarm", "dupedtokens", { Multiple = true, ItemIcons = catalog })
 
-				local petals,icons={},{}
-				for name,hex in pairs(state.petalColors) do
-					table.insert(petals,name)
-					icons[name]={image="petal/bloom",background=Color3.fromHex(state.petalBackgrounds[name]),tint=Color3.fromHex(hex)}
-				end
-				table.sort(petals)
 				local function prepareRanks()
 					local af=cfg.autofarm
+					af.prioritytokens=af.prioritytokens or {}
+					af.dupedtokens=af.dupedtokens or {}
+					for name in pairs(state.morphIds) do
+						local old=af.abilityRanks[name]
+						if old then af.abilityRanks["Bear Morph"]=math.min(old,af.abilityRanks["Bear Morph"] or 256) end
+						if af.prioritytokens[name] then af.prioritytokens["Bear Morph"]=true end
+						if af.dupedtokens[name] then af.dupedtokens["Bear Morph"]=true end
+						if af.abilityFolders[name] then af.abilityFolders["Bear Morph"]=af.abilityFolders[name] end
+						af.prioritytokens[name],af.dupedtokens[name],af.abilityRanks[name],af.abilityFolders[name]=nil,nil,nil,nil
+					end
+					for _,id in pairs(state.morphIds) do tokenPriority.duped[id]=af.dupedtokens["Bear Morph"] or nil end
 					local function initialize(names,key,equal,flags)
 						local order=af[key]
 						local count=0
@@ -70169,31 +70384,43 @@ which bees and get all 3 targets if
 				prepareRanks()
 				table.insert(K.refresh,prepareRanks)
 				local lootPage=false
-				farmFolder.Inline(function(parent,y,width)
+				farmFolder.Inline(function(parent,y,width,view,redraw)
 					local w=ui.window
-					local half=math.floor((width-8)/2)
-					w:Action(parent,"Abilities",0,y+6,half,function() lootPage=false farmFolder.Refresh() end,not lootPage)
-					w:Action(parent,"Loot",half+8,y+6,half,function() lootPage=true farmFolder.Refresh() end,lootPage)
-					local af=cfg.autofarm
-					local function saved() projectRanks() farmFolder.Refresh() end
-					return 50+ui.editors.rankList(ui,parent,y+50,width,lootPage and lootNames or abilityNames,
-						lootPage and af.lootRanks or af.abilityRanks,catalog,saved,{
-							title=lootPage and "Loot" or "Abilities",groupable=true,
-							selected=lootPage and af.lootTokens or af.prioritytokens})
-				end)
-				events.Group("Petal priority",true)
-				events.AddLabel("Drag ≡ to reorder or drop on a petal to group. Tap a folder to separate.")
-				events.Inline(function(parent,y,width)
-					return ui.editors.rankList(ui,parent,y,width,petals,cfg.autofarm.petalRanks,icons,events.Refresh,{title="Petals",groupable=true})
-				end)
-				farmFolder.Group("Lobs")
+					local half=math.floor(width/2)
+					local rail=w:box(parent,0,y+6,width,44,13,"Panel",0.15)
+					local marker=w:box(rail,lootPage and half+3 or 3,3,half-6,38,10,"Active",0.04)
+					local list=w:box(parent,0,y+54,width,0)
+					local function draw()
+						list:ClearAllChildren()
+						local af=cfg.autofarm
+						local height=ui.editors.rankList(ui,list,0,width,lootPage and lootNames or abilityNames,
+							lootPage and af.lootRanks or af.abilityRanks,catalog,function(rebuild)
+								projectRanks()
+								if rebuild then redraw() end
+							end,{groupable=true,folders=lootPage and af.lootFolders or af.abilityFolders,
+								selected=lootPage and af.lootTokens or af.prioritytokens})
+						list.Size=UDim2.fromOffset(width,height)
+						return height+54
+					end
+					for i,label in ipairs({"Abilities","Loot"}) do
+						local x=(i-1)*half
+						w:label(rail,label,x,0,half,44,"SectionTitle","Text","Center")
+						w:button(rail,x,0,half,44,function()
+							if lootPage==(i==2) then return end
+							lootPage=i==2
+							w:animate(marker,{Position=UDim2.fromOffset(x+3,3)},"Fast")
+							redraw(draw())
+						end,10,true)
+					end
+					return draw()
+				end,true)
+				farmFolder.Group("Lobs",true)
 				farmFolder.AddSwitch("Farm Lobs",function(on) state.syncFlightFeed(on) end,"autofarm","farmlobs",
-					{Tooltip="Intercept descending lobs on the current field. Priority abilities come first."})
-				farmFolder.Group("Lob priority",true)
-				farmFolder.AddLabel("Enabled abilities take precedence. Drag ≡ to rank the remaining lobs.")
-				farmFolder.Inline(function(parent,y,width)
-					return ui.editors.rankList(ui,parent,y,width,state.lobNames,cfg.autofarm.lobRanks,state.lobIcons,farmFolder.Refresh,{title="Lob order"})
-				end)
+					{Tooltip="Intercept descending lobs on the current field. Starred abilities come first."})
+				farmFolder.Inline(function(parent,y,width,view,redraw)
+					return ui.editors.rankList(ui,parent,y,width,state.lobNames,cfg.autofarm.lobRanks,state.lobIcons,
+						function(refresh)if refresh then redraw() end end,{title="Lob order"})
+				end,true)
 				local function registerConvert()
 					convertFolder.Group("Backpack")
 					local bag=convertFolder.AddSwitch("Convert Honey", nil, "convert", "convertHoney")
@@ -70225,7 +70452,6 @@ which bees and get all 3 targets if
 						convertFolder.AddSlider("Use Snowflake At Percentage", nil, 1, 100, "beesmas", "snowflakeAt")
 					end
 
-					convertFolder.Group("Instant conversion",true)
 					local instant=convertFolder.AddSwitch("Instant Convert", nil, "convert", "instantToggle")
 					local instantConvertTypes = { "Honey Wreath", "Micro Converter", "Ticket Converters", "Whirligig" }
 
@@ -70544,12 +70770,13 @@ which bees and get all 3 targets if
 					end
 				end)
 				ServerHop.Group("Event priority")
-				ServerHop.Inline(function(parent,y,width)
+				local hopSwitches={}
+				ServerHop.Inline(function(parent,y,width,view,redraw)
 					local icons={}
 					for id,name in pairs(state.serverHop.names) do icons[name]={image=ui.env.image("serverhop",id)} end
-					return ui.editors.rankList(ui,parent,y,width,{"Vicious Bee","Windy Bee","Sprout","Fireflies"},cfg.serverhop.hopRanks,icons,ServerHop.Refresh,{title="Drag to rank events"})
-				end)
-				ServerHop.Group("Sprout Hop settings")
+					return ui.editors.rankList(ui,parent,y,width,{"Vicious Bee","Windy Bee","Sprout","Fireflies"},cfg.serverhop.hopRanks,icons,function(refresh)if refresh then redraw() end end,{switches=hopSwitches})
+				end,true)
+				ServerHop.Group("Event filters",true)
 
 				local sproutHop = ServerHop.AddSwitch("Sprout Hop", function()
 					refreshHopWatchers()
@@ -70557,23 +70784,26 @@ which bees and get all 3 targets if
 					Image = "serverhop/sprout",
 					Tooltip = "Hops to servers with a Sprout. Field, rarity and loot filters come from World Events.",
 				})
+				hopSwitches["Sprout"]=sproutHop
+				sproutHop.SetVisible(false)
 				ServerHop.AddDropdown("Sprout Allowed Fields", availableFields, true, nil, "sprouts", "fieldsblacklist", {
-					Field = true, Multiple = true, Blacklist = true, ParentSwitch = sproutHop,
+					Field = true, Multiple = true, Blacklist = true,
 				})
 				ServerHop.AddDropdown("Sprout Rarity", { "Basic", "Rare", "Moon", "Gummy", "Epic", "Legendary", "Supreme" }, nil, nil, "sprouts", "rarity3", {
-					Multiple = true, Blacklist = true, ParentSwitch = sproutHop,
+					Multiple = true, Blacklist = true,
 				})
-				ServerHop.AddSwitch("Collect Sprout Loot", nil, "sprouts", "collect", { ParentSwitch = sproutHop })
+				ServerHop.AddSwitch("Collect Sprout Loot", nil, "sprouts", "collect", { })
 
 				ServerHop.AddLabel("Rarity order is shared with World Events › Sprouts.")
-				ServerHop.Group("Combat & Fireflies")
 				local viciousHop = ServerHop.AddSwitch("Vicious Hop", nil, cfg.serverhop.vicious, "enabled", {
 					Image = "serverhop/vicious",
 					Tooltip = "Hops to servers with a Vicious Bee and reuses Combat's level and Gifted filters.",
 				})
-				ServerHop.AddSwitch("Gifted Vicious Only", nil, "combat", "giftedvicious", { ParentSwitch = viciousHop })
-				ServerHop.AddSlider("Minimum Vicious Level", nil, 1, 12, "combat", "viciousmin", { Left = true, ParentSwitch = viciousHop })
-				ServerHop.AddSlider("Maximum Vicious Level", nil, 1, 12, "combat", "viciousmax", { Left = true, ParentSwitch = viciousHop })
+				hopSwitches["Vicious Bee"]=viciousHop
+				viciousHop.SetVisible(false)
+				ServerHop.AddSwitch("Gifted Vicious Only", nil, "combat", "giftedvicious", { })
+				ServerHop.AddSlider("Minimum Vicious Level", nil, 1, 12, "combat", "viciousmin", { Left = true })
+				ServerHop.AddSlider("Maximum Vicious Level", nil, 1, 12, "combat", "viciousmax", { Left = true })
 
 				local windyHop = ServerHop.AddSwitch("Windy Hop", function()
 					refreshHopWatchers()
@@ -70581,8 +70811,10 @@ which bees and get all 3 targets if
 					Image = "serverhop/windy",
 					Tooltip = "Hops to servers with Windy Bee activity and reuses Combat's level range.",
 				})
-				ServerHop.AddSlider("Minimum Windy Level", nil, 1, 25, "combat", "windymin", { Left = true, ParentSwitch = windyHop })
-				ServerHop.AddSlider("Maximum Windy Level", nil, 1, 25, "combat", "windymax", { Left = true, ParentSwitch = windyHop })
+				hopSwitches["Windy Bee"]=windyHop
+				windyHop.SetVisible(false)
+				ServerHop.AddSlider("Minimum Windy Level", nil, 1, 25, "combat", "windymin", { Left = true })
+				ServerHop.AddSlider("Maximum Windy Level", nil, 1, 25, "combat", "windymax", { Left = true })
 
 				local firefliesHop = ServerHop.AddSwitch("Fireflies Hop", function()
 					refreshHopWatchers()
@@ -70590,8 +70822,10 @@ which bees and get all 3 targets if
 					Image = "serverhop/fireflies",
 					Tooltip = "Hops to night servers with Fireflies and reuses the existing Fireflies farm handler.",
 				})
+				hopSwitches["Fireflies"]=firefliesHop
+				firefliesHop.SetVisible(false)
 				ServerHop.AddDropdown("Fireflies Allowed Fields", availableFields, true, nil, cfg.serverhop.fireflies, "fieldsblacklist", {
-					Field = true, Multiple = true, Blacklist = true, ParentSwitch = firefliesHop,
+					Field = true, Multiple = true, Blacklist = true,
 				})
 			end
 
