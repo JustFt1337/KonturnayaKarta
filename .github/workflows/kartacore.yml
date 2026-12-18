@@ -5,6 +5,15 @@ on:
   pull_request:
     paths: ['release', 'tests/**', 'KartaUI/**', 'KartaConfig/**', 'RBCResearch/**', 'KartaCore/**', '.github/workflows/kartacore.yml']
   workflow_dispatch:
+    inputs:
+      origin:
+        description: "Approved HTTPS test origin without trailing slash"
+        type: string
+        required: false
+      bot:
+        description: "Approved test bot username without @"
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -65,6 +74,26 @@ jobs:
           git diff --exit-code -- KartaUI/dist/KartaUI.luau
       - name: Install isolated Luau runtime for Node
         run: npm install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund luau-web@1.5.1
+      - name: Compile Phase A review build and test device sign-in
+        run: node KartaUI/account/check.mjs
+      - name: Build isolated A.4 beta files
+        env:
+          ORIGIN: ${{ inputs.origin || vars.KK_PUBLIC_ORIGIN || 'https://kk.michaelswarm.site' }}
+          BOT: ${{ inputs.bot || vars.KK_BOT_USERNAME || 'KKarta_app' }}
+        run: |
+          mkdir -p review
+          python3 KartaUI/account/build.py --preview review/KartaPreview.rbxmx
+          python3 KartaUI/account/build.py --preview review/KartaPreview.rbxlx
+          python3 KartaUI/account/build.py --preview review/KartaPreview.client.luau
+          cp KartaUI/account/README.md review/
+          cp KartaUI/account/BETA_TESTER.md review/
+          python3 KartaUI/account/build.py --origin "$ORIGIN" --bot "$BOT" review/KartaAccount.luau
+          (cd review && zip -q -r KartaAccount-A4-Beta.zip .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KartaAccount-A4-Beta
+          path: review/
+          retention-days: 30
       - name: Check KartaConfig and built-in profiles
         run: node KartaConfig/check.mjs
       - name: Check Atlas 1.2 R6 profile import compatibility
