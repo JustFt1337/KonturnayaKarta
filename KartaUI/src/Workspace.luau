@@ -122,7 +122,7 @@ return function(w, make, o)
 					continue
 				end
 				local tw = game:GetService("TextService")
-					:GetTextSize(s.name, 17, Enum.Font.BuilderSans, Vector2.new(2000, 44)).X
+					:GetTextSize(s.name, 18, Enum.Font.BuilderSans, Vector2.new(2000, 44)).X
 				local width = math.max(w.mobile and 86 or 106, tw + 32)
 				lengths[i] = width
 				total += width + 7
@@ -454,6 +454,7 @@ return function(w, make, o)
 		local base = math.min(1, fit * (mobile and 0.93 or 0.92))
 		local target = math.max(0.15, math.min(fit, base * w.appearance.Scale))
 		targetScale = target
+		self:setTextScale(target)
 		if self.drag then
 			self.drag = nil
 		end

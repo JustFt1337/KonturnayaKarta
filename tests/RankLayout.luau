@@ -10,6 +10,7 @@ function w:box(p,x,y,a,h,_,_,_,class)
 end
 function w:glass(p,x,y,a,h) return self:box(p,x,y,a,h) end
 function w:Scroll(p,x,y,a,h) return self:box(p,x,y,a,h,nil,nil,nil,"ScrollingFrame") end
+function w:setTextSize(label,size) label.TextSize=size end
 function w:label(p,text,x,y,a,h)
 	local l=self:box(p,x,y,a,h,nil,nil,nil,"TextLabel")
 	l.Text=text

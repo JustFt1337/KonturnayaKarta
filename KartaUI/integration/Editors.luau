@@ -524,7 +524,7 @@ function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
 	local updates={}
 	local function text(b,t,x,top,a,h,role,color,align,size)
 		local l=w:label(b,t,x,top,a,h,role,color,align)
-		l.TextSize=size
+		w:setTextSize(l,size,role=="Caption")
 		return l
 	end
 	local function show(b,x,top)
@@ -533,32 +533,56 @@ function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
 			w:animate(b,{Position=O(x,top)},"Spring")
 		end
 	end
+	local colors={
+		["Pepper Patch"]="ff615c", ["Rose Field"]="ff6994", ["Strawberry Field"]="ff646f",
+		["Pine Tree Forest"]="5bbaff", ["Blue Flower Field"]="659aff", ["Stump Field"]="839aff",
+		["Clover Field"]="57dc8c", ["Bamboo Field"]="74d6bd", ["Cactus Field"]="8fd86a",
+		["Mushroom Field"]="fd8965", ["Pumpkin Patch"]="ff983e", ["Sunflower Field"]="ffcd47",
+		["Pineapple Patch"]="facc67", ["Dandelion Field"]="ffecad", ["Coconut Field"]="edbc91",
+		["Spider Field"]="c3c4ea", ["Mountain Top Field"]="b6dafe",
+	}
 	local function add(x,top,a,h)
-		local b=w:box(parent,x,top,a,h,16,"White",0.95)
-		w:rim(b,0.82)
-		local cx=math.floor(a/2)
+		local b=w:box(parent,x,top,a,h,13,"White",0.975)
+		local function dash(dx,dy,length,angle)
+			local d=w:box(b,dx-length/2,dy-0.5,length,1,nil,"Muted",0.49)
+			d.Rotation=angle
+		end
+		-- Share the remainder evenly so the last dash never runs into a corner.
+		for _,horizontal in ipairs({true,false}) do
+			local length=(horizontal and a or h)-26
+			local n=math.max(1,math.round(length/13))
+			local step=length/n
+			for i=1,n do
+				local t=13+(i-0.5)*step
+				if horizontal then dash(t,1,step*0.56,0) dash(t,h-1,step*0.56,0)
+				else dash(1,t,step*0.56,90) dash(a-1,t,step*0.56,90) end
+			end
+		end
+		dash(5,5,8,-45) dash(a-5,5,8,45)
+		dash(5,h-5,8,45) dash(a-5,h-5,8,-45)
+		local cx=math.floor(a/2)-42
 		local cy=math.floor(h/2)
-		if narrow then cx-=46 else cy-=12 end
-		w:box(b,cx-8,cy-1,16,2,1,"Accent")
-		w:box(b,cx-1,cy-8,2,16,1,"Accent")
-		text(b,"Add field",narrow and 15 or 0,narrow and cy-13 or cy+10,a,26,"ControlLabel","Text","Center",16)
-		w:button(b,0,0,a,h,function()choose(count+1)end,16)
+		w:box(b,cx-7,cy-1,14,2,1,"Accent")
+		w:box(b,cx-1,cy-7,2,14,1,"Accent")
+		text(b,"Add field",25,cy-14,a-25,28,"ControlLabel","Text","Center",17)
+		w:button(b,0,0,a,h,function()choose(count+1)end,13)
 		show(b,x,top)
 	end
 	local function card(i,x,top,a,h)
 		local name=fields[i]
-		local b=w:glass(parent,x,top,a,h,17,"Panel","Panel",0.1)
+		local b=w:glass(parent,x,top,a,h,13,"Panel","Panel",0.1)
+		w:box(b,1,1,a-2,h-2,12,function() return Color3.fromHex(colors[name] or "bf9dfa") end,0.895)
 		local wide=narrow or count==1
-		local size=wide and 72 or 52
-		local left=wide and 91 or 6
-		local span=a-left-(wide and 38 or 6)
+		local size=wide and 60 or 36
+		local left=wide and 78 or 6
+		local span=a-left-(wide and 40 or 6)
 		local align=wide and "Left" or "Center"
 		local center=math.floor(h/2)
-		local titleY=wide and center-27 or 59
-		w:Thumbnail(b,api.env.image("field",name),wide and 12 or math.floor((a-size)/2),wide and center-size/2 or 6,size,"?")
-		text(b,name,left,titleY,span,29,"SectionTitle","Text",align,span<175 and 17 or 20)
-		local status=text(b,"",left,titleY+27,span,22,"ControlLabel","Accent",align,15)
-		local track=w:box(b,16,h-10,a-32,3,2,"Inactive",0.2)
+		local titleY=wide and center-25 or 36
+		w:Thumbnail(b,api.env.image("field",name),wide and 10 or math.floor((a-size)/2),wide and center-size/2 or 3,size,"?")
+		text(b,name,left,titleY,span,25,"SectionTitle","Text",align,wide and 21 or 18)
+		local status=text(b,"",left,titleY+24,span,20,"Caption","Accent",align,16)
+		local track=w:box(b,16,h-7,a-32,3,2,"Inactive",0.2)
 		local fill=w:box(track,0,0,0,3,2,"White")
 		w:gradient(fill,"Accent","Secondary")
 		w:button(b,0,0,a,h,function() choose(i) end,17)
@@ -577,21 +601,25 @@ function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
 		end
 		show(b,x,top)
 	end
-	local total=136
+	local height=narrow and 72 or (count==1 and 76 or 92)
+	local total=height+8
 	if narrow then
-		total=2
-		for i=1,count do card(i,1,total,width-2,88) total+=96 end
-		if count<3 then add(1,total,width-2,44) total+=52 end
+		local slots=math.min(3,count+1)
+		for i=1,slots do
+			local top=y+3+(i-1)*(height+6)
+			if fields[i] then card(i,1,top,width-2,height) else add(1,top,width-2,height) end
+		end
+		total=slots*(height+6)+2
 	elseif count==1 then
 		local side=math.floor((width-2*gap)*0.245)
-		add(1,y+16,side-1,94)
-		card(1,side+gap,y+4,width-2*(side+gap),118)
-		add(width-side,y+16,side-1,94)
+		add(1,y+3,side-1,height)
+		card(1,side+gap,y+3,width-2*(side+gap),height)
+		add(width-side,y+3,side-1,height)
 	else
 		local span=math.floor((width-2*gap)/3)
 		for i=1,3 do
 			local x=(i-1)*(span+gap)
-			if fields[i] then card(i,x+1,y+3,span-2,122) else add(x+1,y+15,span-2,98) end
+			if fields[i] then card(i,x+1,y+3,span-2,height) else add(x+1,y+3,span-2,height) end
 		end
 	end
 	view.fieldsMounted=true
@@ -747,7 +775,7 @@ function E.rankList(api,parent,y,a,names,ranks,icons,onSaved,options)
 		elseif selected then
 			local empty=w:label(card,"☆",a-46,0,42,47,"SectionTitle","Muted","Center")
 			local filled=w:label(card,"★",a-46,0,42,47,"SectionTitle","Accent","Center")
-			empty.TextSize,filled.TextSize=23,23
+			w:setTextSize(empty,23) w:setTextSize(filled,23)
 			local function paint(active,instant)
 				w:animate(filled,{TextTransparency=active and 0 or 1},instant and 0 or "Fast")
 				w:animate(empty,{TextTransparency=active and 1 or 0},instant and 0 or "Fast")
@@ -1842,7 +1870,7 @@ function E.cogHeader(api,bar,width,tier,i)
 	else
 		local icon = w:label(bar,"⚙",4,0,40,42,"SectionTitle","Accent","Center")
 		icon.TextColor3 = Color3.fromHex(colors[i])
-		icon.TextSize = 26
+		w:setTextSize(icon,26)
 	end
 	w:label(bar,tier,48,0,width-160,42,"SectionTitle")
 	w:Toggle(bar,width-58,8,function() return (cfg.cogtiers or {})[tier] == true end,function(value)
@@ -1957,7 +1985,7 @@ function E.cogStats(api,sc,y,a,tier)
 			local caption = key=="+% Bee Attack" and "Bee Attack (%)" or choice.title
 			local title = w:label(card,caption,left,0,titleWidth-left,choice.rank and 30 or 48,"Body")
 			title.TextWrapped = not choice.rank
-			if choice.rank and titleWidth-left < 180 then title.TextSize = 14 end
+			if choice.rank and titleWidth-left < 180 then w:setTextSize(title, 15) end
 			if choice.rank then
 				local hint = preset=="Red" and redGuide[choice.rank] or preset.." · Recommended"
 				w:label(card,hint,left,26,titleWidth-left,21,"Caption","Accent")

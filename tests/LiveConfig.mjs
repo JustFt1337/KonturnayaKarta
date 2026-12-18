@@ -475,11 +475,16 @@ do
 	${section("local farming = controls.farming",'Farming.Group("Tools")')}
 	assert(controls["Field Interval"].IsVisible())
 	local w,buttons,labels={},{},{}
-	function w:box() return {} end
-	function w:glass() return {} end
+	local parent,slots={},{}
+	function w:box(p,x,y,a,h)
+		if p==parent then table.insert(slots,{top=y,height=h}) end
+		return {}
+	end
+	w.glass=w.box
 	function w:rim() end
 	function w:gradient() end
 	function w:Thumbnail() end
+	function w:setTextSize(label,size) label.TextSize=size end
 	function w:label(_,text) local l={Text=text} table.insert(labels,l) return l end
 	function w:button(_,_,_,_,_,fn) table.insert(buttons,fn) end
 	function w:Choose(list,fn) self.items=list self.pick=fn end
@@ -487,7 +492,13 @@ do
 		buttons,labels={},{}
 		ui.window=w
 		local view={}
-		Farming.rows[1].inline({},0,width,view)
+		slots={}
+		local h=Farming.rows[1].inline(parent,0,width,view)
+		assert(#slots==(width>=560 and 3 or math.min(3,#farmFields()+1)))
+		for _,slot in ipairs(slots) do
+			assert(slot.height==slots[1].height and slot.top+slot.height<=h)
+			if width>=560 then assert(slot.top==slots[1].top and h<=100) end
+		end
 		view.refreshLocal()
 		return view
 	end
@@ -576,6 +587,7 @@ do
 	local UDim2={fromOffset=function(x,y) return {X=x,Y=y} end}
 	local Vector2={new=function(x,y) return {X=x,Y=y} end}
 	local w={scale={Scale=1}}
+	function w:setTextSize(label,size) label.TextSize=size end
 	function w:label() return {} end
 	function w:box() return {Parent=true,Destroy=function()end} end
 	function w:dragOn(_,fn) table.insert(handles,fn) end

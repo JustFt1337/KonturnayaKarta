@@ -110,6 +110,7 @@ function KartaUI:CreateWindow(options)
 			)
 		)
 		self.scale.Scale = scale
+		self:setTextScale(scale)
 		local x = math.max(0, (size.X - 720 * scale) / 2)
 		local y = math.max(0, (size.Y - 510 * scale) / 2)
 		delta = Vector2.new(math.clamp(delta.X, -x, x), math.clamp(delta.Y, -y, y))
