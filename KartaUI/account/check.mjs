@@ -147,6 +147,23 @@ assert(d.accept(issued,true) and Device(host,http).saved()==token)
 assert(d.check().username=="KonturnayaKarta")
 assert(d.logout() and calls==6 and not vault)
 assert(d.accept(issued,true))
+local scoped=Device(host,http,{roblox="123"})
+assert(not scoped.saved())
+assert(scoped.accept(issued,true) and scoped.saved()==token)
+assert(not Device(host,http,{roblox="456"}).saved())
+data.account.roblox="456"
+local wrong,_,wrongCode,invalidated=scoped.check(token)
+assert(not wrong and wrongCode=="profile" and invalidated)
+data.account.roblox="123"
+data.account.avatar_asset="123456"
+assert(scoped.check(token).avatar=="rbxassetid://123456")
+for _,bad in {"", "0", "0123", "123?x", string.rep("3",20)} do
+    data.account.avatar_asset=bad
+    assert(scoped.check(token).avatar==nil)
+end
+data.account.avatar_asset=nil
+assert(scoped.check(token).avatar==nil)
+assert(d.accept(issued,true))
 local restarted=Device(host,http)
 assert(restarted.check(restarted.saved()).profile=="KonturnayaKarta" and pairs==2)
 host.request=function() return {StatusCode=403,Body="err_no_license"} end
@@ -186,6 +203,21 @@ end
 data.account.badges={false}
 host.request=function() return {StatusCode=200,Body="account"} end
 assert(not d.check(token))
+for _,mode in {"throw","false","mismatch"} do
+    local record=nil
+    local partial=Device({vault={
+        read=function() return record end,
+        save=function(v)
+            record=v
+            if mode=="throw" then error("storage") end
+            if mode=="false" then return false end
+            record="incomplete"
+        end,
+        clear=function() record=nil end,
+    }},http,{roblox="123"})
+    assert(not partial.accept(issued,true))
+    assert(not partial.saved() and not record and not partial.rememberDefault)
+end
 local broken=Device({vault={read=function() error(secret) end,save=function() end,clear=function() end}},http)
 assert(not broken.saved() and not broken.canRemember)
 return true

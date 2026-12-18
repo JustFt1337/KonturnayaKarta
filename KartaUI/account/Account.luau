@@ -4,22 +4,20 @@ function KartaUI.Account(host, onReady, owner)
     local player = game:GetService("Players").LocalPlayer
     local parent = player and player:WaitForChild("PlayerGui", 10)
     if not parent then return nil end
-    local device = Device(host, game:GetService("HttpService"))
+    local identity
+    if player.UserId and player.UserId>0 and not host.preview then
+        local input=game:GetService("UserInputService")
+        local kind=input.TouchEnabled and not input.KeyboardEnabled and "Touch"
+            or input.KeyboardEnabled and "Desktop" or input.GamepadEnabled and "Gamepad" or "Roblox"
+        identity={roblox=tostring(player.UserId),username=player.Name,display=player.DisplayName,
+            kind=kind,name="KARTA · "..kind}
+    end
+    local device = Device(host, game:GetService("HttpService"),identity)
+    if not identity and not host.preview then device.canRemember=false device.rememberDefault=false end
     local roleNames={owner="Owner",admin="Admin",moderator="Moderator",user="Member"}
     local function roleName(value)
         return roleNames[value] or (type(value)=="string" and #value>0
             and string.upper(string.sub(value,1,1))..string.sub(value,2) or "Member")
-    end
-    local function portrait(view, parent, data, size)
-        -- W1 catalog keys are not URLs. Keep their display name as a monogram
-        -- unless the account has an explicit native image.
-        local name=data.avatar_label or data.username
-        local first=name:sub(1,(utf8.offset(name,2) or #name+1)-1):upper()
-        view:label(parent,first,0,0,size,size,"NumericValue","White","Center")
-        if type(data.avatar)=="string" and data.avatar:match("^rbxassetid://%d+$") then
-            local image=view:box(parent,0,0,size,size,size/2,nil,nil,"ImageLabel")
-            image.Image=data.avatar
-        end
     end
     local w = Core.new(Themes, {Theme="Amethyst"}, Motion)
     w.appearance.ReducedMotion = host.reducedMotion == true
@@ -203,13 +201,24 @@ function KartaUI.Account(host, onReady, owner)
             text.RichText=true
             text.Text="<u>"..s.."</u>"
         end
-        local b=w:button(p,x,y,width,34,fn,9)
+        local b=w:button(p,x,y,width,34,fn,9,true)
+        local function tint(alpha)
+            if b.Interactable then w:animate(text,{TextTransparency=alpha},"Fast") end
+        end
+        local hovered=false
+        b.MouseEnter:Connect(function() hovered=true tint(.14) end)
+        b.MouseButton1Down:Connect(function() tint(.36) end)
+        b.MouseButton1Up:Connect(function() tint(hovered and .14 or 0) end)
+        b.MouseLeave:Connect(function() hovered=false tint(0) end)
+
         b.Name=id
         return b
     end
     local splash=page("Splash")
     local title=w:label(splash,"KARTA",0,118,266,96,"Brand","White","Center")
     title.TextSize=99
+    title.TextScaled=true
+    Core.make("UITextSizeConstraint",title,{MinTextSize=48,MaxTextSize=99})
     w:label(splash,"Konturnaya Karta",0,202,266,34,"Body","Text","Center").TextSize=25
     w:label(splash,"Initializing KK Account…",6,260,520,38,"SectionTitle","White").TextSize=26
     local track=w:box(splash,6,305,526,14,7,"White",.83)
@@ -279,13 +288,28 @@ function KartaUI.Account(host, onReady, owner)
         return box,w:rim(box,.69)
     end
     local function heading(p,title,subtitle)
-        w:label(p,title,0,content.Name=="Authentication" and 14 or 21,400,50,"Brand","White").TextSize=#title>17 and 43 or 46
-        w:label(p,subtitle,0,content.Name=="Authentication" and 62 or 69,400,28,"Body","Muted").TextSize=20
+        local titleLabel=w:label(p,title,0,content.Name=="Authentication" and 14 or 21,400,50,"Brand","White")
+        titleLabel.TextSize=46
+        titleLabel.TextScaled=true
+        titleLabel.TextWrapped=false
+        Core.make("UITextSizeConstraint",titleLabel,{MinTextSize=24,MaxTextSize=#title>17 and 43 or 46})
+        local sub=w:label(p,subtitle,0,content.Name=="Authentication" and 62 or 69,400,28,"Body","Muted")
+        sub.TextSize=20
+        sub.TextScaled=true
+        sub.TextWrapped=false
+        Core.make("UITextSizeConstraint",sub,{MinTextSize=13,MaxTextSize=20})
     end
     local login,readyBar,proceed
     local function verify(n, token, saved)
         progress(172)
         local data, reason, code, denied = invoke(n, device.check, token)
+        -- A newly connected host can briefly lack networking after a hop.
+        -- Retry only the idempotent account check, never the pairing exchange.
+        if saved and current(n) and not data and not denied and code=="network" then
+            task.wait(1)
+            if not current(n) then return end
+            data, reason, code, denied = invoke(n, device.check, token)
+        end
         if not current(n) then
             if not saved then task.spawn(device.revoke,token) end
             return
@@ -375,19 +399,20 @@ function KartaUI.Account(host, onReady, owner)
             if current(n) and status then status.Text=s end
         end
         local function help(route,copyOnly)
-            local text,manual=device.visit(route,nil,copyOnly~=false)
+            local text,manual=device.visit(route,nil,copyOnly==true)
             if not current(n) then return end
             if manual then
-                local linkBox=linkField(w,p,0,441,400,device.link(route))
+                local linkBox=linkField(w,p,0,content.Name=="Authentication" and 370 or 0,400,device.link(route))
+                linkBox.Parent.ZIndex=20
                 linkBox:CaptureFocus()
                 linkBox.FocusLost:Connect(function() linkBox.Parent:Destroy() end)
-            else message(text) end
+            else message(text=="Copied" and "Link copied · paste it in your browser" or text) end
         end
         local function links(y,activation)
             if activation then
-                link(p,"Register","Create account",0,y,120,function() help("register") end)
-                link(p,"Activate","Activate key",120,y,108,function() help("activate",false) end)
-                link(p,"Recover","Forgot password?",230,y,170,function() help("recover") end)
+                link(p,"Register","Create account",0,y,125,function() help("register") end)
+                link(p,"Activate","Activate key",136,y,108,function() help("activate",false) end)
+                link(p,"Recover","Forgot password?",255,y,145,function() help("recover") end)
             else
                 link(p,"Register","Create account",0,y,128,function() help("register") end)
                 link(p,"Recover","Forgot password?",258,y,142,function() help("recover") end)
@@ -416,7 +441,7 @@ function KartaUI.Account(host, onReady, owner)
             local field,label
             local function selectValue(value)
                 if field then field.Parent:Destroy() end
-                field=linkField(w,p,0,browser and 397 or 284,400,value)
+                field=linkField(w,p,0,browser and 362 or 287,400,value)
                 if not browser then status.Visible=false end
                 field:CaptureFocus()
                 local box=field
@@ -427,17 +452,18 @@ function KartaUI.Account(host, onReady, owner)
             local function visit(copy)
                 task.spawn(function()
                     local result,manual=device.visit("pair",browserCode,copy)
+                    if result=="Copied" then result="Link copied" end
                     if not current(n) or not pending then return end
                     if manual then selectValue(device.link("pair",browserCode)) else message(result) end
                 end)
             end
             if browser then
-                heading(p,"Continue in browser","Approve this device on the website to continue.")
+                heading(p,"Browser sign-in","Confirm this device on the website.")
                 local box=panel(p,0,114,400,100)
                 w:box(box,24,26,52,52,14,"White",.86)
                 lucide(w,box,"link",36,38,28,"Text")
                 w:box(box,92,17,1,70,nil,"Muted",.6)
-                w:label(box,address,107,13,282,30,"SectionTitle","White").TextSize=23
+                w:label(box,address:gsub("/pair$",""),107,13,282,30,"SectionTitle","White").TextSize=22
                 local pill=w:box(box,106,52,192,34,17,"White",.89)
                 status=w:label(pill,"Waiting for approval",34,0,156,34,"Caption","Text")
                 local spinner=lucide(w,pill,"loader-circle",9,7,20,"Accent")
@@ -450,17 +476,22 @@ function KartaUI.Account(host, onReady, owner)
                     end
                     turn()
                 end
-                local match=center(p,"Match this code on the website   ·   "..pin,217,32,"SectionTitle","Text")
+                local match=center(p,"Compare codes   ·   "..pin,217,32,"SectionTitle","Text")
                 match.TextScaled=true
                 match.TextWrapped=false
                 Core.make("UITextSizeConstraint",match,{MinTextSize=12,MaxTextSize=19})
-                label,second=action(p,"Open","Open website",0,264,400,function() visit(false) end,true)
-                action(p,"Copy","Copy link",0,320,400,function() visit(true) end)
-                link(p,"Back","Back",100,368,200,back)
-                links(431)
+                if host.open then
+                    label,second=action(p,"Open","Open website",0,258,400,function() visit(false) end,true)
+                    action(p,"Copy","Copy link",0,314,400,function() visit(true) end)
+                else
+                    center(p,"Paste the link in your browser.",258,36,"Body","Text")
+                    label,second=action(p,"CopyLink",host.copy and "Copy sign-in link" or "Select sign-in link",0,307,400,function() visit(true) end,true)
+                end
+                link(p,"Back","Back",100,400,200,back)
+                links(441)
                 if not host.preview then visit(false) end
             else
-                heading(p,"Use device code","Enter the code on the website to link this device.")
+                heading(p,"Use device code","Enter this code on the website.")
                 local box,edge=panel(p,0,120,400,108)
                 box.BackgroundColor3=w.colors.Active
                 box.BackgroundTransparency=.12
@@ -471,8 +502,8 @@ function KartaUI.Account(host, onReady, owner)
                 Core.make("UITextSizeConstraint",pinLabel,{MinTextSize=24,MaxTextSize=65})
                 local site=panel(p,0,241,400,43)
                 local url=w:label(site,address,48,0,336,43,"SectionTitle","White","Center")
-                url.TextSize=22
-                lucide(w,site,"link",69,10,23,"Text")
+                url.TextSize=20
+                lucide(w,site,"link",20,10,23,"Text")
                 status=center(p,"",288,32,"Body","Text")
                 local function tick()
                     if not current(n) or not pending then return end
@@ -488,7 +519,7 @@ function KartaUI.Account(host, onReady, owner)
                     end
                     selectValue(pin)
                 end,true,52)
-                label,second=action(p,"Open","Open website",206,337,194,function() visit(false) end,false,52)
+                label,second=action(p,"Open",host.open and "Open website" or host.copy and "Copy URL" or "Show URL",206,337,194,function() visit(false) end,false,52)
                 action(p,"Back","Back",0,410,400,back)
             end
             if host.preview then
@@ -545,7 +576,7 @@ function KartaUI.Account(host, onReady, owner)
                 return
             end
             local expired=reason:find("expired")~=nil
-            heading(p,expired and "Code expired" or "Connection problem",expired and "Request a fresh code to link this device." or "We could not connect to KK Account.")
+            heading(p,expired and "Code expired" or "Cannot connect",expired and "Request a fresh code to link this device." or "We could not connect to KK Account.")
             local box=panel(p,0,124,400,98)
             local icon=w:box(box,18,22,58,58,14,"White",.86)
             lucide(w,icon,"wifi-off",10,10,38,"Secondary")
@@ -553,47 +584,45 @@ function KartaUI.Account(host, onReady, owner)
             w:label(box,"Check your connection or try another sign-in method.",90,44,292,47,"Description","Text").TextWrapped=true
             primary,first=action(p,"Retry","Retry",0,244,400,function() start(method~=false,true) end,true,50)
             local ignored
-            ignored,alternate=action(p,"Browser","Continue in browser",0,304,400,function() start(true) end)
-            ignored,second=action(p,"DeviceCode","Use device code",0,358,400,function() start(false) end)
+            if retry or method==false then
+                ignored,alternate=action(p,"Browser","Browser sign-in",0,304,400,function() start(true) end)
+            end
+            if retry or method~=false then
+                ignored,second=action(p,"DeviceCode","Use device code",0,retry and 358 or 304,400,function() start(false) end)
+            end
             link(p,"Cancel","Cancel",100,423,200,back)
             return
         end
         heading(p,"Welcome back","Sign in to your KK Account.")
-        -- Never mount an editable credential field in the game client.
-        local function protectedField(name,y)
-            local box=w:box(p,0,y,400,42,11,"White",.91)
-            w:rim(box,.69)
-            w:label(box,name,16,0,336,42,"Body","Text")
-            if name=="Password" then
-                lucide(w,box,"eye",362,10,22,"Text")
+        local info=panel(p,0,105,400,88)
+        lucide(w,info,"link",20,29,30,"Text")
+        w:label(info,device.link("pair"):match("^https://([^/]+)"),66,10,325,32,"SectionTitle","White")
+        w:label(info,identity and ("Roblox  ·  @"..identity.username) or "Confirm in your browser",66,44,325,30,"Description","Text")
+        if device.canRemember then
+            local rail=w:box(p,352,211,48,26,13,"White",.85)
+            local dot=w:box(rail,3,3,20,20,10,"Accent")
+            w:label(p,"Remember this device",0,201,336,46,"Body","White")
+            local function update()
+                w:animate(dot,{Position=offset(remember and 25 or 3,3),BackgroundTransparency=remember and 0 or .38},"Fast")
             end
-            local b=w:button(box,0,0,400,42,function() start(true) end,11)
-            b.Name=name.."OnWebsite"
-        end
-        protectedField("Username",106)
-        protectedField("Password",154)
-        local rail=w:box(p,352,204,48,25,13,"White",.85)
-        local dot=w:box(rail,3,3,19,19,10,"Accent")
-        w:label(p,"Remember this device",0,198,336,30,"Body","White")
-        status=w:label(p,device.canRemember and "Sign in securely on the website." or "Session only · Sign in on the website.",0,224,400,22,"Caption","Text")
-        local function update()
-            w:animate(dot,{Position=offset(remember and 26 or 3,3),BackgroundTransparency=remember and 0 or .38},"Fast")
-        end
-        toggle=w:button(p,0,194,400,48,function()
-            if busy or not device.canRemember then return end
-            remember=not remember
+            toggle=w:button(p,0,201,400,46,function()
+                if busy then return end
+                remember=not remember
+                update()
+            end,10,true)
             update()
-        end)
-        if not device.canRemember then remember=false toggle.Interactable=false end
-        update()
-        primary,first=action(p,"SignIn","Sign in",0,264,400,function() start(true) end,true,44)
-        local alt
-        alt,alternate=action(p,"Browser","Continue in browser",0,316,400,function() start(true) end,false,39)
+        else
+            remember=false
+            w:label(p,"Session only",0,202,400,26,"Body","White")
+            w:label(p,"This host has no secure storage.",0,228,400,23,"Caption","Text")
+        end
+        primary,first=action(p,"SignIn",host.open and "Continue in browser" or host.copy and "Copy sign-in link" or "Get sign-in link",0,266,400,function() start(true) end,true,50)
         local code
-        code,second=action(p,"DeviceCode","Use device code",0,361,400,function() start(false) end,false,39)
+        code,second=action(p,"DeviceCode","Use device code",0,326,400,function() start(false) end,false,44)
+        status=center(p,"",372,30,"Caption","Text")
         if not host.request then
-            for _,b in {first,alternate,second} do b.Interactable=false end
-            for _,label in {primary,alt,code} do label.TextTransparency=.5 end
+            first.Interactable=false second.Interactable=false
+            primary.TextTransparency=.5 code.TextTransparency=.5
             message("Connection unavailable")
         end
         links(405,true)

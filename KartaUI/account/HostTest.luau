@@ -47,7 +47,7 @@ local Color3={fromHex=color,new=color}
 local TweenInfo, ColorSequence, NumberSequence, NumberSequenceKeypoint={new=pair},{new=pair},{new=pair},{new=pair}
 local http={JSONEncode=function(_,v) return v.cancel and "cancel" or "poll" end,
     JSONDecode=function(_,v) return signals[v] end}
-local player={WaitForChild=function() return {} end}
+local player={Name="Test",DisplayName="Demo",UserId=123,WaitForChild=function() return {} end}
 local game={GetService=function(_,name)
     if name=="UserInputService" then return {InputChanged=signal(),InputEnded=signal(),InputBegan=signal()} end
     if name=="GuiService" then return {GetGuiInset=function() return pair(0,0) end} end
@@ -65,7 +65,7 @@ end}
 local key="kkd_"..string.rep("k",43)
 signals.begin={expires_in=600,user_code="ABCDEF2345",device_code=string.rep("x",43)}
 signals.poll={token=key}
-signals.device={username="KonturnayaKarta",kkid=1,used=1,profile_id="pid",seen=100,expires=200,state="active",profile="Test",license={status="active",features={"stats"},slots=2}}
+signals.device={roblox="123",username="KonturnayaKarta",kkid=1,used=1,profile_id="pid",seen=100,expires=200,state="active",profile="Test",license={status="active",features={"stats"},slots=2}}
 local saved,opened,starts,cancels=nil,nil,0,0
 local host={open=function(url) opened=url end,
     vault={read=function() return saved end,save=function(v) saved=v end,clear=function() saved=nil end},
@@ -79,8 +79,15 @@ local host={open=function(url) opened=url end,
     end}
 onWait=function(dt) if not dt then click("SignIn") end end
 assert(UI.Account(host) and saved and starts==1 and opened:match("/pair#ABCDEF2345$"))
-onWait=function() error("valid saved session showed login") end
-assert(UI.Account(host) and starts==1)
+local online=host.request
+local attempts=0
+host.request=function(req)
+    attempts+=1
+    if attempts==1 then error("temporary outage") end
+    return online(req)
+end
+onWait=function(dt) assert(dt==1,"valid saved session showed login") end
+assert(UI.Account(host) and starts==1 and attempts==2)
 saved,opened=nil,nil
 onWait=function(dt) if not dt then click("DeviceCode") end end
 assert(UI.Account(host) and not opened and starts==2)
@@ -120,8 +127,44 @@ local view={box=function() return {} end,glass=function() return {} end,
 for _,width in {390,780} do
     folder.build(view,{host={},width=width,height=300})
     assert(strings["KK ID 1"] and strings["Lifetime"] and strings["Sign out"])
-    assert(actions["Open website"] and actions["Open Telegram"])
+    assert(actions[width<520 and "Website" or "Open website"] and actions[width<520 and "Telegram" or "Open Telegram"])
 end
+-- Simulate ImageLabel events without making any Roblox asset requests.
+local image, fallback, changed
+local portraitView=table.clone(view)
+portraitView.box=function(_,parent,x,y,width,height,radius,color,alpha,class)
+    if class~="ImageLabel" or width~=52 then return {} end
+    changed=signal()
+    image={Parent=parent,IsLoaded=false,GetPropertyChangedSignal=function(_,prop)
+        assert(prop=="IsLoaded")
+        return changed
+    end}
+    return image
+end
+portraitView.label=function(_,parent,text)
+    local label={Parent=parent}
+    if text=="B" then fallback=label end
+    return label
+end
+for _,id in {"123456","654321"} do
+    signals.device=table.clone(signals.device)
+    signals.device.avatar_label="Baby Bee"
+    signals.device.avatar_asset=id
+    buttons["Refresh connection"]()
+    folder.build(portraitView,{host={},width=780,height=300})
+    assert(image.Image=="rbxassetid://"..id and image.ScaleType=="Fit",tostring(image.Image).." "..tostring(image.ScaleType).." "..id)
+    assert(fallback.Visible and image.ImageTransparency==1)
+    image.IsLoaded=true
+    changed.fn()
+    assert(not fallback.Visible and image.ImageTransparency==0)
+    image.IsLoaded=false
+    changed.fn()
+    assert(fallback.Visible and image.ImageTransparency==1)
+    image.Parent=nil
+    changed.fn()
+end
+signals.device.avatar_asset=nil
+buttons["Refresh connection"]()
 local request=ui.accountConnection.request
 assert(request("Statistics","access").profile_id=="pid")
 assert(not request("Studio","access") and not request("Collections","access"))
@@ -196,7 +239,7 @@ host.request=function(req)
     assert(req.Url:match("/device$"))
     return {StatusCode=403,Body="no_license"}
 end
-saved,opened="https://review.invalid|"..key,nil
+saved,opened="https://review.invalid|roblox:123|"..key,nil
 phase=0
 onWait=function()
     phase+=1
@@ -207,5 +250,5 @@ onWait=function()
         click("Cancel")
     end
 end
-assert(not UI.Account(host) and saved=="https://review.invalid|"..key and phase==2 and opened:match("/activate$"))
+assert(not UI.Account(host) and saved=="https://review.invalid|roblox:123|"..key and phase==2 and opened:match("/activate$"))
 return true
