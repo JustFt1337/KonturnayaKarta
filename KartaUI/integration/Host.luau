@@ -192,11 +192,11 @@ return function(api, logger)
 		return Vector2.zero, Vector2.zero
 	end
 	-- END LOCAL CONSOLE
-	function api.ShowScheduler(sections)
+	function api.ShowScheduler(sections,title)
 		local w = api.window
 		local a,h = math.min(490,w.W-32), math.min(495,w.H-32)
 		local p = w:Overlay(a,h)
-		w:label(p,"Scheduler Report",18,6,a-110,46,"SectionTitle")
+		w:label(p,title or "Scheduler Report",18,6,a-110,46,"SectionTitle")
 		w:Action(p,"Close",a-90,10,76,function() w:Close() end,false,32)
 		local list = w:Scroll(p,18,56,a-32,h-74,0)
 		list.AutomaticCanvasSize = Enum.AutomaticSize.Y

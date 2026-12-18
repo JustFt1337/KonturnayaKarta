@@ -13722,11 +13722,11 @@ return function(api, logger)
 		return Vector2.zero, Vector2.zero
 	end
 	-- END LOCAL CONSOLE
-	function api.ShowScheduler(sections)
+	function api.ShowScheduler(sections,title)
 		local w = api.window
 		local a,h = math.min(490,w.W-32), math.min(495,w.H-32)
 		local p = w:Overlay(a,h)
-		w:label(p,"Scheduler Report",18,6,a-110,46,"SectionTitle")
+		w:label(p,title or "Scheduler Report",18,6,a-110,46,"SectionTitle")
 		w:Action(p,"Close",a-90,10,76,function() w:Close() end,false,32)
 		local list = w:Scroll(p,18,56,a-32,h-74,0)
 		list.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -54846,6 +54846,327 @@ do
 			end
 		end
 		-- END FARM TRACE
+		-- BEGIN SCORCH ANALYTICS
+		do
+			-- Read-only sampler. Never feed normalized values back to the farm.
+			local A = {}
+			state.scorchAnalytics = A
+			local kinds = {"PreciseMark","AreaRing","Crosshair","Flame","Smiley","Bear","Dupe"}
+			local period, limit = 0.25, 100
+			local function clean(s)
+				return tostring(s or ""):match("^%s*(.-)%s*$")
+			end
+			function A.score(raw)
+				local s = clean(raw):lower():gsub("^x%s*", "")
+				if s:match("^%d+$") then return tonumber(s) end
+				if s:match("^%d%d?%d?[, ]%d%d%d$") then return tonumber((s:gsub("[, ]",""))) end
+				local n = s:match("^(%d+)%s*k$") or s:match("^(%d+[.,]%d+)%s*k$")
+				if n then return math.round(tonumber((n:gsub(",","."))) * 1000) end
+				return nil
+			end
+			local function charge(s, cap)
+				s = clean(s)
+				local n,total = s:match("^(%d+)%s*/%s*(%d+)$")
+				if total and tonumber(total) ~= cap then return nil end
+				n = tonumber(n or s:match("^[xX]?(%d+)$"))
+				if n and n <= cap then return n end
+				return nil
+			end
+			local ids = {["2594637519"]="x",["5101327864"]="scorch"}
+			function A.counters(grid)
+				local result = {}
+				if not grid or not grid.Parent then return result end
+				for _,tile in ipairs(grid:GetChildren()) do
+					local bg = tile:FindFirstChild("BG")
+					local icon = bg and bg:FindFirstChild("Icon")
+					local key = icon and ids[icon.Image:match("%d+")]
+					if not key then continue end
+					local label = bg:FindFirstChild("Text")
+					local raw = key.."Raw"
+					if result[raw] then
+						result[raw],result[key] = "duplicate",nil
+					elseif label and tile.Visible and bg.Visible and label.Visible and icon.Visible and icon.ImageTransparency == 0 then
+						result[raw] = label.Text
+						result[key] = charge(label.Text,key=="x" and 25 or 30)
+					else
+						result[raw] = "hidden"
+					end
+				end
+				return result
+			end
+			local function close(s, reason)
+				local r = s.open
+				if not r then return end
+				for _,v in pairs(r.objects) do
+					v.meanAge=v.measured>0 and v.totalAge/v.measured or nil
+					v.meanCount=v.countSum/v.samples
+				end
+				r.reason = reason
+				r.complete = not r.partialStart and reason=="ended" and r.gaps==0 and r.seconds>0
+				table.insert(s.data.stars,r)
+				if #s.data.stars > limit then table.remove(s.data.stars,1) end
+				s.open,s.previous,s.missing = nil,nil,nil
+			end
+			function A.new()
+				return {data={version=1,period=period,stars={},samples=0,errors=0},serial=0,seen={}}
+			end
+			local function objects(s,f,r)
+				for _,kind in ipairs(kinds) do
+					local view = f.objects[kind]
+					local old = s.seen[kind]
+					if not view then s.seen[kind]=nil continue end
+					local stats = r and r.objects[kind]
+					if r and not stats then
+						stats={seen=0,disappeared=0,measured=0,totalAge=0,maxAge=0,samples=0,countSum=0}
+						r.objects[kind]=stats
+					end
+					local count=0
+					for id in pairs(view) do
+						count+=1
+						local entry=old and old[id]
+						if not entry then entry={since=f.t,known=old~=nil} end
+						view[id]=entry
+						if stats then
+							if entry.star~=r.id then stats.seen+=1 entry.star=r.id end
+							stats.maxAge=math.max(stats.maxAge,f.t-entry.since)
+						end
+					end
+					if stats then
+						stats.samples+=1
+						stats.countSum+=count
+						for id,entry in pairs(old or {}) do
+							if not view[id] and entry.star==r.id then
+								stats.disappeared+=1
+								if entry.known then
+									stats.measured+=1
+									stats.totalAge+=f.t-entry.since
+								end
+							end
+						end
+					end
+					s.seen[kind]=view
+				end
+			end
+			function A.step(s,f)
+				local d=s.data
+				d.samples+=1
+				d.live={field=f.field,counters=f.counters,scoreRaw=f.raw,score=A.score(f.raw),active=f.active}
+				local gap=s.last and f.t-s.last>1
+				if gap or s.character~=f.character or s.field~=f.field then
+					close(s,gap and "gap" or "context changed")
+					s.seen,s.idle,s.pre,s.xAt,s.changes={},nil,nil,nil,nil
+				end
+				s.last,s.character,s.field=f.t,f.character,f.field
+				if not f.character or not f.field or f.active==nil then
+					close(s,"unavailable")
+					s.seen,s.idle,s.pre,s.xAt,s.changes={},nil,nil,nil,nil
+					return
+				end
+				if s.open and not f.active then
+					s.missing=s.missing or f.t
+					if f.t-s.missing<0.6 then return end
+					local ended=s.missing
+					close(s,"ended")
+					s.idle=ended
+				end
+				if not f.active then
+					s.idle=s.idle or f.t
+					s.changes=s.changes or {}
+					local c=f.counters
+					if not s.pre or s.pre.xRaw~=c.xRaw or s.pre.scorchRaw~=c.scorchRaw then
+						if #s.changes==64 then table.remove(s.changes,1) end
+						table.insert(s.changes,{t=f.t,counters=c})
+					end
+					s.pre=c
+					objects(s,f,nil)
+					return
+				end
+				if not s.open then
+					s.serial+=1
+					s.open={id=s.serial,field=f.field,start=f.t,partialStart=not s.idle,
+						preObserved=s.idle and f.t-s.idle,preCounters=s.pre,chargeHistory=s.changes,objects={},seconds=0,
+						samples=0,gaps=0,unknownScore=0,legacyMismatch=0,honeyStart=f.honey,
+						fullSeconds=0,precision10Seconds=0,bearSeconds=0,distance=0}
+					s.pre,s.idle,s.changes=nil,nil,nil
+				end
+				local r,p=s.open,s.previous
+				if s.missing then r.gaps+=1 s.seen={} p=nil s.missing=nil end
+				if s.xAt and s.xAt>=r.start-12 and (not r.xOffset or math.abs(s.xAt-r.start)<math.abs(r.xOffset)) then
+					r.xOffset=s.xAt-r.start
+				end
+				r.samples+=1
+				r.seconds=f.t-r.start
+				r.honeyDelta=f.honey-r.honeyStart
+				if p then
+					local dt=f.t-p.t
+					if p.full then r.fullSeconds+=dt end
+					if p.precision==10 then r.precision10Seconds+=dt end
+					if p.bear then r.bearSeconds+=dt end
+					r.distance+=math.sqrt((p.x-f.x)^2+(p.z-f.z)^2)
+				end
+				local score=A.score(f.raw)
+				r.lastRaw=f.raw
+				if score then
+					if not r.peak or score>r.peak then r.peak,r.peakRaw=score,f.raw end
+					if score>=6000 and not r.to6000 then r.to6000=r.seconds end
+					if score>=10000 and not r.to10000 then r.to10000=r.seconds end
+					if score~=tonumber(f.raw:match("%d+")) then r.legacyMismatch+=1 end
+				else
+					r.unknownScore+=1
+					r.unknownExample=f.raw
+				end
+				objects(s,f,r)
+				s.previous={t=f.t,full=f.full,precision=f.precision,bear=f.bear,x=f.x,z=f.z}
+			end
+			-- Observe the visible world without starting or changing farm trackers.
+			local bearIds={["1472425802"]=true,["1472580249"]=true,["1472532912"]=true,
+				["1472491940"]=true,["1837410537"]=true,["2032949183"]=true,["1489734171"]=true}
+			local function decalId(item)
+				local decal=item and item:FindFirstChild("FrontDecal")
+				return decal and decal.Texture:match("%d+")
+			end
+			local function readObjects(field)
+				local out={}
+				local cf,half=field.CFrame,field.Size*0.5
+				local function include(kind,item,part)
+					if not part or not part:IsA("BasePart") then return end
+					local p=cf:PointToObjectSpace(part.Position)
+					if math.abs(p.X)<=half.X and math.abs(p.Z)<=half.Z and math.abs(p.Y)<35 then
+						out[kind][item]=true
+					end
+				end
+				local stations=workspace:FindFirstChild("Stations")
+				if stations then
+					out.PreciseMark={}
+					for _,item in ipairs(stations:GetChildren()) do
+						if decalId(item:FindFirstChild("Sign"))=="8173559749" then
+							include("PreciseMark",item,item:FindFirstChild("Base"))
+						end
+					end
+				end
+				local particles=workspace:FindFirstChild("Particles")
+				if particles then
+					out.AreaRing,out.Crosshair={},{}
+					for _,item in ipairs(particles:GetChildren()) do
+						if item.Name=="AreaRing" or item.Name=="Crosshair" then include(item.Name,item,item) end
+					end
+				end
+				local flames=workspace:FindFirstChild("PlayerFlames")
+				if flames then
+					out.Flame={}
+					for _,item in ipairs(flames:GetChildren()) do include("Flame",item,item) end
+				end
+				local camera=workspace.CurrentCamera
+				local dupes=camera and camera:FindFirstChild("DupedTokens")
+				if dupes then
+					out.Bear,out.Smiley,out.Dupe={},{},{}
+					for _,item in ipairs(dupes:GetChildren()) do
+						local id=decalId(item)
+						if id then include(id=="5877939956" and "Smiley" or bearIds[id] and "Bear" or "Dupe",item,item) end
+					end
+				end
+				return out
+			end
+			function A.read()
+				local character=localPlayer.Character
+				local root=character and character:FindFirstChild("HumanoidRootPart")
+				local pos=root and root.Position
+				local field=pos and getFieldAt(pos)
+				local grid=state.boostsgrid
+				local aura=state.liveScorchingAura(buffs["Scorching Star Aura"])
+				local stats=localPlayer.CoreStats
+				local precision=state.precisionSnapshot()
+				local f={t=os.clock(),character=character,field=field and field.Name,
+					counters=A.counters(state.passivesgrid),raw=aura and aura.Text,
+					honey=stats.Honey.Value,full=stats.Capacity.Value>0 and stats.Pollen.Value>=stats.Capacity.Value,
+					precision=precision and precision.stacks,bear=buffs.Bear==true,
+					x=pos and pos.X,z=pos and pos.Z}
+				if grid and grid.Parent and grid.Visible then
+					f.active=aura~=nil
+					if precision and buffs.Precision and not state.liveScorchingAura(buffs.Precision.Text) then
+						f.precision=nil
+					end
+				end
+				if field and f.active~=nil then f.objects=readObjects(field) end
+				return f
+			end
+			function A.start()
+				if A.session then return end
+				local s=A.new()
+				A.session,A.saved=s,s.data
+				threads:Add("Scorch Analytics",function()
+					while A.session==s do
+						local start=os.clock()
+						local ok=pcall(function() A.step(s,A.read()) end)
+						local elapsed=(os.clock()-start)*1000
+						s.data.maxSampleMs=math.max(s.data.maxSampleMs or 0,elapsed)
+						s.data.totalSampleMs=(s.data.totalSampleMs or 0)+elapsed
+						if not ok then
+							s.data.errors+=1
+							close(s,"sample error")
+							s.last,s.idle,s.pre,s.character,s.seen=nil,nil,nil,nil,{}
+						end
+						task.wait(period)
+					end
+				end)
+			end
+			function A.stop()
+				local s=A.session
+				if not s then return end
+				A.session=nil
+				threads:Cancel("Scorch Analytics")
+				close(s,"stopped")
+			end
+			function A.export()
+				if not A.saved then return end
+				local data=table.clone(A.saved)
+				data.current=A.session and A.session.open
+				return data
+			end
+			local function fmt(n)
+				return n and string.format("%.2f",n) or "?"
+			end
+			local function summary(rows,r,live)
+				local c=r.preCounters or {}
+				local lines={
+					"Last charge: Scorch "..(c.scorchRaw or "?").." | X "..(c.xRaw or "?"),
+					string.format("Honey Δ %.0f | %.2fs | %s",r.honeyDelta,r.seconds,r.field),
+					"Peak "..tostring(r.peak or "?").." | 6k "..fmt(r.to6000).."s | 10k "..fmt(r.to10000).."s",
+					"Pre observed "..fmt(r.preObserved).."s | X offset "..fmt(r.xOffset).."s",
+					"Full "..fmt(r.fullSeconds).."s | Bear "..fmt(r.bearSeconds).."s | XZ "..fmt(r.distance),
+					"Precision x10 "..(r.seconds>0 and fmt(100*r.precision10Seconds/r.seconds) or "?").."%",
+					"Score raw "..tostring(r.peakRaw or r.unknownExample or "?").." | unknown "..r.unknownScore.." | parser differences "..r.legacyMismatch,
+					"Seen / gone / mean observed lifetime (n)",
+				}
+				for _,kind in ipairs(kinds) do
+					local v=r.objects[kind]
+					if v then
+						local avg=v.measured>0 and fmt(v.totalAge/v.measured) or "?"
+						table.insert(lines,kind.." "..v.seen.." / "..v.disappeared.." / "..avg.."s ("..v.measured..") | avg count "..fmt(v.countSum/v.samples))
+					end
+				end
+				table.insert(rows,{"#"..r.id.." · "..(live and "live" or r.complete and "complete" or "partial: "..(r.partialStart and "late start" or r.reason)),table.concat(lines,"\n")})
+			end
+			function A.report()
+				local d=A.export()
+				if not d then return {{"Scorch","Start recording first"}} end
+				local n,total=0,0
+				for _,r in ipairs(d.stars) do
+					if r.complete then n+=1 total+=r.honeyDelta end
+				end
+				local live=d.live or {}
+				local c=live.counters or {}
+				local rows={{A.session and "Recording" or "Stopped",
+					"Complete "..n.." / "..#d.stars.." | mean honey Δ "..(n>0 and string.format("%.0f",total/n) or "?")
+					.."\nSamples "..d.samples.." | errors "..d.errors.." | "..(live.field or "off field")
+					.."\nScorch "..(c.scorchRaw or "?").." → "..tostring(c.scorch or "?").." | X "..(c.xRaw or "?").." → "..tostring(c.x or "?")
+					.."\nScore "..(live.scoreRaw or "?").." → "..tostring(live.score or "?").."\nGone does not confirm pickup. ? = unavailable."}}
+				if d.current then summary(rows,d.current,true) end
+				for i=#d.stars,1,-1 do summary(rows,d.stars[i],false) end
+				return rows
+			end
+		end
+		-- END SCORCH ANALYTICS
 -- BEGIN FARM PRECISION
 		function state.canUsePreciseMark(opts, autofarm, precision)
 			if opts.precisionPrep or not autofarm.farmprecisemark or not precision or not precision.Text or not precision.Percent or precision.Text.Text ~= "x10" then
@@ -55124,6 +55445,8 @@ do
 				local x = payload["X-Flame"]
 				if type(x) ~= "table" then return end
 				if x.Action == "Use" then
+					local analytics = state.scorchAnalytics
+					if analytics and analytics.session then analytics.session.xAt = os.clock() end
 					local window = state.ability
 					if not window or not cfg.autofarm.autoxflame or not localPlayer.Character then return end
 					window.xflameUntil = os.clock() + 12
@@ -75841,6 +76164,25 @@ Are you sure you want to enable it?]])
 				-- END RETRO SWARM
 				detectedFolder.Toggle(true, true)
 				local Diagnostics = debug_.AddFolder("Diagnostics")
+				Diagnostics.AddButton("Start Scorch Analytics",function()
+					local a=state.scorchAnalytics
+					if a.session then ui.Notify("Scorch","Already recording") return end
+					a.start()
+					ui.Notify("Scorch","Recording locally · last 100 stars")
+				end)
+				Diagnostics.AddButton("Scorch Report",function()
+					ui.ShowScheduler(state.scorchAnalytics.report(),"Scorch Report")
+				end)
+				Diagnostics.AddButton("Stop Scorch Analytics",function()
+					state.scorchAnalytics.stop()
+					ui.Notify("Scorch","Stopped · report retained until next start")
+				end)
+				Diagnostics.AddButton("Copy Scorch JSON",function()
+					local data=state.scorchAnalytics.export()
+					if not data then ui.Notify("Scorch","Start recording first") return end
+					local ok,copied=pcall(function() return setclipboard(HttpService:JSONEncode(data)) end)
+					ui.Notify("Scorch",ok and copied~=false and "JSON copied" or "Copy unavailable")
+				end)
 				Diagnostics.AddButton("Toggle Farming Trace", function()
 					ui.Notify("Farming Trace",state.toggleFarmTrace() and "Recording locally" or "Stopped and cleared")
 				end)
