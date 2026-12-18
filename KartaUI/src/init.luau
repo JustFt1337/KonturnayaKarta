@@ -175,4 +175,8 @@ function KartaUI:CreateWindow(options)
 	end)
 	return w
 end
+-- Keep the optional sign-in view on the same component and theme instances.
+function KartaUI.InstallAccount(factory)
+    factory(KartaUI, Core, Themes, GlassMaterial, Typography, Icons, Motion)
+end
 return KartaUI

@@ -1,0 +1,256 @@
+-- The browser receives a comparison code only. No account password, cookies or
+-- exchange secrets cross this adapter. Host exceptions never reach the logger.
+return function(host, http)
+    local self = {}
+    local bearer
+    local site = "https://kk.michaelswarm.site"
+    local routes = {pair="/pair", register="/register", recover="/recover",
+        account="/account", license="/license", activate="/activate",
+        profiles="/profiles", devices="/devices", stats="/stats",
+        telegram="https://t.me/KKarta_app"}
+    local messages = {
+        transport="HTTPS unavailable in this host",
+        network="Connection problem · try again",
+        server="Server unavailable · retry",
+        invalid="Invalid response · retry",
+        rate="Too many attempts · try later",
+        wait="Too many attempts · try later",
+        expired="Code expired or cancelled",
+        denied="Access denied · check your account",
+        no_license="No active license · activate one on the website",
+        license_expired="License expired · activate a new key",
+        license_revoked="License revoked · check your account",
+        feature="This feature is not in your license",
+        limit="No free slots · choose an existing profile",
+        profile="Profile inactive · choose one on the website",
+        account_suspended="Account suspended · contact support",
+        device_revoked="Device revoked · sign in again",
+        device_expired="Session expired · sign in again",
+        device="Session expired or revoked · sign in again",
+        unauthorized="Sign in required",
+    }
+    local function codeOK(code)
+        return type(code) == "string" and #code == 10 and code:match("^[A-Z2-7]+$") ~= nil
+    end
+    local function errorCode(value)
+        if type(value) == "string" and #value <= 32
+            and value:match("^[a-z0-9_]+$") ~= nil then
+            return value
+        end
+    end
+    local function explain(code, status)
+        if code and messages[code] then return messages[code] end
+        if status == 429 then return messages.rate end
+        if status == 401 then return messages.device end
+        if status == 403 then return messages.denied end
+        if status == 410 then return messages.expired end
+        return messages.server
+    end
+    function self.link(route, code)
+        local url = assert(routes[route])
+        if route=="telegram" and site=="https://review.invalid" then return site.."/telegram" end
+        if code then
+            assert(route == "pair" and codeOK(code))
+            url ..= "#" .. code
+        end
+        return route == "telegram" and url or site .. url
+    end
+    function self.visit(route, code, copyOnly)
+        local url = self.link(route, code)
+        if host.open and not copyOnly then
+            local ok, opened = pcall(host.open, url)
+            if ok and opened ~= false then return "Opened in browser" end
+        end
+        if host.copy then
+            local ok, copied = pcall(host.copy, url)
+            if ok and copied ~= false then return "Copied" end
+        end
+        return "Select link to copy", true
+    end
+    local function post(path, data, token, live)
+        local preferences = path == "stats/preferences"
+        if not host.request then return nil, messages.transport, "transport", false end
+        local headers = {["Content-Type"]="application/json"}
+        if token then headers.Authorization = "Bearer " .. token end
+        local ok, response = pcall(host.request, {
+            Url=site .. (live and "/kk/v2/" or preferences and "/kk/" or "/kk/v1/") .. path, Method=preferences and "GET" or "POST", Headers=headers,
+            Body=not preferences and (data and http:JSONEncode(data) or "{}") or nil, Redirect=false,
+        })
+        if not ok or type(response) ~= "table" then
+            return nil, messages.network, "network", false
+        end
+        local status = tonumber(response.StatusCode) or 0
+        local body
+        if type(response.Body) == "string" and #response.Body > 0
+            and #response.Body <= 32768 then
+            local parsed, result = pcall(http.JSONDecode, http, response.Body)
+            if parsed and type(result) == "table" then body = result end
+        end
+        if status == 204 then return {} end
+        if status == 401 then
+            local code = errorCode(body and body.error) or "device"
+            return nil, explain(code, status), code, true
+        end
+        if status < 200 or status > 299 then
+            local code = (status==403 or status==429 or status==410) and errorCode(body and body.error)
+                or (status == 429 and "rate"
+                    or status == 410 and "expired"
+                    or status == 403 and "denied"
+                    or "server")
+            if live and status>=400 and status<500 and status~=429 then
+                if status==404 then code="lab_off"
+                elseif status==412 and body and body.error=="resync" then code="resync"
+                elseif status==409 then code="restart"
+                elseif status~=403 or not messages[code] then code="rejected" end
+            end
+            return nil, explain(code, status), code, false
+        end
+        if type(body) == "table" then return body end
+        return nil, messages.invalid, "invalid", false
+    end
+    local vault = host.vault
+    self.canRemember = type(vault)=="table" and type(vault.read)=="function"
+        and type(vault.save)=="function" and type(vault.clear)=="function"
+    self.rememberDefault = self.canRemember
+    local function valid(value)
+        return type(value)=="string" and #value==47 and value:match("^kkd_[%w_-]+$")~=nil
+    end
+    function self.saved()
+        if self.canRemember then
+            local ok, value = pcall(vault.read, site)
+            if not ok then
+                self.canRemember, self.rememberDefault = false, false
+                return nil, "Secure storage unavailable"
+            end
+            if type(value)=="string" and value:sub(1,#site+1)==site.."|" then
+                local token=value:sub(#site+2)
+                if valid(token) then return token end
+            end
+            -- Legacy A5 vault records were issued only for this exact origin.
+            if site=="https://kk.michaelswarm.site" and valid(value) then return value end
+        end
+    end
+    function self.begin()
+        local result, message, code = post("pair")
+        if not result then return nil, message, code end
+        if type(result.device_code)=="string" and #result.device_code==43 and codeOK(result.user_code)
+            and type(result.expires_in)=="number" and result.expires_in>0 and result.expires_in<=600 then return result end
+        return nil, "Invalid code · retry", "invalid"
+    end
+    function self.cancel(secret)
+        return post("pair/poll", {device_code=secret,cancel=true})
+    end
+    function self.poll(secret)
+        local result, message, code = post("pair/poll", {device_code=secret})
+        if not result then
+            -- A poll just before the five-second server window is still pending.
+            if code == "wait" then return false end
+            return nil, message, code
+        end
+        if result.pending == true then return false end
+        if valid(result.token) then return result.token end
+        return nil, "Connection refused", "invalid"
+    end
+    function self.check(token)
+        local data, message, code, denied = post("device", nil, token or bearer)
+        if not data then return nil, message, code, denied end
+        if type(data.username)~="string" or type(data.license)~="table" or not data.kkid
+            or data.state~="active" or data.license.status~="active" or type(data.profile)~="string"
+            or type(data.license.features)~="table" then
+            return nil, "Check access in your account", "invalid", false
+        end
+        local function unsigned(x)
+            return type(x)=="number" and x>=0 and x%1==0 and x<253402300800
+        end
+        local function strings(values)
+            if type(values)~="table" then return false end
+            for i,v in values do
+                if not unsigned(i) or i<1 or i>#values or type(v)~="string" then return false end
+            end
+            return true
+        end
+        local lic=data.license
+        if (data.avatar_label~=nil and type(data.avatar_label)~="string")
+            or (data.display~=nil and type(data.display)~="string")
+            or data.username=="" or type(data.profile_id)~="string" or data.profile_id==""
+            or not unsigned(data.used) or not unsigned(lic.slots) or lic.slots<1 or data.used<1 or data.used>lic.slots
+            or not unsigned(data.seen) or not unsigned(data.expires) or data.expires<=data.seen
+            or (lic.ends~=nil and (not unsigned(lic.ends) or lic.ends<=data.seen))
+            or not strings(lic.features) or (data.badges~=nil and not strings(data.badges)) then
+            return nil, "Check access in your account", "invalid", false
+        end
+        return data
+    end
+    -- Only named operations may select a URL. Never return the bearer to a caller.
+    local features = {Statistics="stats", Diagnostics="diagnostics", Dashboard="dashboard",
+        CloudConfigs="cloud_publish", Studio="studio"}
+    function self.request(module, operation)
+        -- Collections has no dedicated entitlement in W1. Never infer one.
+        if module=="Collections" then return nil,"unsupported" end
+        local feature=features[module]
+        if not feature then return nil,"unsupported" end
+        local grant=bearer
+        if not grant then return nil,"unauthorized" end
+        local data,message,code,denied=self.check(grant)
+        if grant~=bearer then return nil,"disconnected" end
+        if not data then
+            if self.onDenied and (denied or code=="account_suspended" or code=="license_expired"
+                or code=="license_revoked" or code=="no_license" or code=="profile") then
+                self.onDenied(message)
+            end
+            return nil,code
+        end
+        if not table.find(data.license.features,feature) then return nil,"feature" end
+        if operation=="access" then return {profile_id=data.profile_id,expires=data.expires} end
+        if module=="Statistics" and operation=="preferences" then
+            local prefs,_,problem=post("stats/preferences",nil,grant)
+            if grant~=bearer then return nil,"disconnected" end
+            return prefs,problem
+        end
+        return nil,"unsupported"
+    end
+    local liveRoutes={permissions=true,sessions=true,batches=true,["end"]=true,
+        ["diagnostic-permissions"]=true,incidents=true}
+    function self.telemetry(op,body)
+        local grant=bearer
+        if not grant or not liveRoutes[op] then return nil,"unauthorized" end
+        local result,_,code,denied=post(op,body,grant,true)
+        if grant~=bearer then return nil,"disconnected" end
+        if denied or code=="account_suspended" or code=="license_expired" or code=="license_revoked"
+            or code=="no_license" or code=="profile" then
+            if self.onDenied then self.onDenied(messages[code] or messages.device) end
+            return nil,"unauthorized"
+        end
+        return result,code
+    end
+    function self.accept(token, persist)
+        assert(valid(token))
+        bearer = token
+        if persist and self.canRemember then
+            local ok, saved = pcall(vault.save, site.."|"..token, site)
+            return ok and saved ~= false
+        end
+        return true
+    end
+    function self.release()
+        bearer = nil
+    end
+    function self.forget()
+        bearer = nil
+        if self.canRemember then
+            local ok, cleared = pcall(vault.clear, site)
+            return ok and cleared ~= false
+        end
+        return true
+    end
+    function self.revoke(token)
+        return post("device/logout", nil, token)
+    end
+    function self.logout()
+        local token = bearer
+        local cleared = self.forget()
+        local result, message, code = self.revoke(token)
+        return result, message, code, cleared
+    end
+    return self
+end
