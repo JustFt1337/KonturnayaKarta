@@ -129,6 +129,42 @@ for _,width in {390,780} do
     assert(strings["KK ID 1"] and strings["Lifetime"] and strings["Sign out"])
     assert(actions[width<520 and "Website" or "Open website"] and actions[width<520 and "Telegram" or "Open Telegram"])
 end
+-- Simulate ImageLabel events without making any Roblox asset requests.
+local image, fallback, changed
+local portraitView=table.clone(view)
+portraitView.box=function(_,parent,x,y,width,height,radius,color,alpha,class)
+    if class~="ImageLabel" or width~=52 then return {} end
+    changed=signal()
+    image={Parent=parent,IsLoaded=false,GetPropertyChangedSignal=function(_,prop)
+        assert(prop=="IsLoaded")
+        return changed
+    end}
+    return image
+end
+portraitView.label=function(_,parent,text)
+    local label={Parent=parent}
+    if text=="B" then fallback=label end
+    return label
+end
+for _,id in {"123456","654321"} do
+    signals.device=table.clone(signals.device)
+    signals.device.avatar_label="Baby Bee"
+    signals.device.avatar_asset=id
+    buttons["Refresh connection"]()
+    folder.build(portraitView,{host={},width=780,height=300})
+    assert(image.Image=="rbxassetid://"..id and image.ScaleType=="Fit",tostring(image.Image).." "..tostring(image.ScaleType).." "..id)
+    assert(fallback.Visible and image.ImageTransparency==1)
+    image.IsLoaded=true
+    changed.fn()
+    assert(not fallback.Visible and image.ImageTransparency==0)
+    image.IsLoaded=false
+    changed.fn()
+    assert(fallback.Visible and image.ImageTransparency==1)
+    image.Parent=nil
+    changed.fn()
+end
+signals.device.avatar_asset=nil
+buttons["Refresh connection"]()
 local request=ui.accountConnection.request
 assert(request("Statistics","access").profile_id=="pid")
 assert(not request("Studio","access") and not request("Collections","access"))
