@@ -1,5 +1,18 @@
 # Клиент W2 · аудит и каталог наблюдений
 
+## W2.4 · Account Overview
+
+[Актуальный каталог, точность и стоимость](https://github.com/JustFt1337/KKartaBot/blob/review/account-overview-amethyst/docs/W2/NativeCatalog.md) · [парный стенд #10](https://github.com/JustFt1337/KKartaBot/pull/10).
+
+Основой release стал main fb124f0 с изменениями Retro #52. Ветка продолжает #51. Генератор KartaUI/account/build.py вставляет Overview.luau перед kk.attach. Блок получит доступ к локальным переменным игры только при сборке release. Не вставляйте старую копию release для обновления блока. Проверяйте node KartaUI/account/check.mjs и node KartaUI/account/telemetry.mjs с luau-web 1.5.1. Перед игрой собрать отдельный артефакт с разрешённым тестовым HTTPS origin. Сохранённый release не предназначен для нативной проверки на боевом домене.
+
+На изолированном стенде разрешите баланс, историю и снимки в настройках профиля. Создайте тестовую пару со stats. В Telemetry запустите Start local statistics, при необходимости Toggle backpack and pollen, затем Toggle Dashboard upload, Toggle history for uploads и Toggle profile snapshots. Включение снимков перезапускает сессию. После остановки включайте их заново. Смена ревизии требует повторного старта. Постоянного флага, файлов и фонового сбора до согласия нет.
+
+Базовые точки поступают раз в 5 или 15 с. При сбросе очереди читаются overview и stock. Более тяжёлый gear читается при первом сбросе и каждый третий пакет. Лимиты и формат приведены в каталоге. При пропуске сверх лимита проверяйте время категории. Моносессионная оценка Blender не подтверждает выдачу. Не считать UI-полосы точными таймерами. Не трактовать факт чтения или закрытия сессии как игровой онлайн или выход.
+
+Выполнены синтетические проверки, включая передачу подставного Cache и нулевого Ticket через Device и TLS до Chromium. Для допуска в игру см. план в OWNER_HANDOFF.md парного сервера. Ниже сохранены сведения о предыдущих этапах.
+
+
 [Master Architecture, матрица и этапы](https://github.com/JustFt1337/KKartaBot/tree/feature/w2-native-account/docs/W2) · [источники W0](https://github.com/JustFt1337/KKartaBot/blob/feature/website-w1/WebsiteW0/Telemetry.md). Срез release 4babb95 до вставки Account. Строки меняются при сборке, ориентир — имена источников.
 
 #40 и #42 разошлись с main от 4cbab85. Не заменять текущие части release версиями из веток. Сохранить транзакции LiveConfig, импорт Atlas, Editors и Views, RBC lifecycle и rejoin, приоритеты, Server Hop, Planters, Convert и Retro, движение Bloom/Petal, слияние баффов и сохранение кнопок магазина Anti-Lag. Отдельная исследовательская ветка Sable не нужна. KartaCore обслуживает локальные службы, Scheduler и Diagnostics ошибок не являются транспортом отчётов #40.
