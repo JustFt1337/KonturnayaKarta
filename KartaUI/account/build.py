@@ -73,8 +73,13 @@ def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
         first = view.index("            if host.preview then\n                local demo=")
         last = view.index("            repeat\n", first)
         view = view[:first] + view[last:]
+    helpers = "local Device = (function()\n" + device + "\nend)()\n" + summary + "\n"
+    # The standalone Studio entry also calls the profile renderer. Keep the
+    # production helpers private to the account installer.
+    if preview:
+        ui += helpers
     ui += ("UI.InstallAccount(function(KartaUI, Core, Themes, GlassMaterial, Typography, Icons, Motion)\n"
-           + "local Device = (function()\n" + device + "\nend)()\n" + summary + "\n" + view + "\nend)\n")
+           + ("" if preview else helpers) + view + "\nend)\n")
     if preview:
         return (
             "-- Offline KartaUI preview. Use in a Studio LocalScript.\n"

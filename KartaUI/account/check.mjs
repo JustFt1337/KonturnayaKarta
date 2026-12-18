@@ -46,6 +46,31 @@ try {
     assert.doesNotMatch(startupSource,/LocaleId|Atlas|[А-Яа-яЁё]/);
     assert.match(startupSource,/username="KonturnayaKarta"/);
     const harness=readFileSync("KartaUI/account/HostTest.luau","utf8");
+    // Execute the actual Studio entry and its Profile callback. Compilation
+    // alone misses an out-of-scope renderer, which Luau treats as a global.
+    const previewHost=harness.split("-- INSERT UI")[0] + `
+local script={GetAttribute=function() return nil end}
+local getService=game.GetService
+game.GetService=function(self,name)
+    if name=="RunService" then return {IsStudio=function() return true end} end
+    return getService(self,name)
+end
+http.JSONEncode=function(_,v) return v end
+http.JSONDecode=function(_,v) return signals[v] end
+local rendered=false
+`;
+    const exercise=startupSource.replace("local gate=UI.Account(demo)", `
+local gate={previewData={username="Studio",kkid=1,used=1,license={slots=2},profile="First",
+    seen=100,role="Member",badges={}},reveal=function() end}
+UI.CreateApp=function(_,o)
+    local view={box=function()return {}end,glass=function()return {}end,color=function()end,
+        label=function()return {}end,button=function()end,appearance={},
+        Action=function()end}
+    o.Pages[2].sections[1].build(view,{host={},width=780,height=330})
+    rendered=true
+    return view
+end`);
+    assert.deepEqual(await state.loadstring(previewHost+exercise+"\nreturn rendered","preview-profile",true)(),[true]);
     const ui=src.split("local kk = (function()\n")[1].split("\n    return UI.Account({")[0];
     const startup=state.loadstring(harness.replace("-- INSERT UI",()=>ui),"startup",true);
     assert.deepEqual(await startup(),[true]);
