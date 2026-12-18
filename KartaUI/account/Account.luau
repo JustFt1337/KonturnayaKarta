@@ -303,6 +303,13 @@ function KartaUI.Account(host, onReady, owner)
     local function verify(n, token, saved)
         progress(172)
         local data, reason, code, denied = invoke(n, device.check, token)
+        -- A newly connected host can briefly lack networking after a hop.
+        -- Retry only the idempotent account check, never the pairing exchange.
+        if saved and current(n) and not data and not denied and code=="network" then
+            task.wait(1)
+            if not current(n) then return end
+            data, reason, code, denied = invoke(n, device.check, token)
+        end
         if not current(n) then
             if not saved then task.spawn(device.revoke,token) end
             return

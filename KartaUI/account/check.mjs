@@ -203,6 +203,21 @@ end
 data.account.badges={false}
 host.request=function() return {StatusCode=200,Body="account"} end
 assert(not d.check(token))
+for _,mode in {"throw","false","mismatch"} do
+    local record=nil
+    local partial=Device({vault={
+        read=function() return record end,
+        save=function(v)
+            record=v
+            if mode=="throw" then error("storage") end
+            if mode=="false" then return false end
+            record="incomplete"
+        end,
+        clear=function() record=nil end,
+    }},http,{roblox="123"})
+    assert(not partial.accept(issued,true))
+    assert(not partial.saved() and not record and not partial.rememberDefault)
+end
 local broken=Device({vault={read=function() error(secret) end,save=function() end,clear=function() end}},http)
 assert(not broken.saved() and not broken.canRemember)
 return true

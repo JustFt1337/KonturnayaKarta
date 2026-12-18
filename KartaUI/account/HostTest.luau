@@ -79,8 +79,15 @@ local host={open=function(url) opened=url end,
     end}
 onWait=function(dt) if not dt then click("SignIn") end end
 assert(UI.Account(host) and saved and starts==1 and opened:match("/pair#ABCDEF2345$"))
-onWait=function() error("valid saved session showed login") end
-assert(UI.Account(host) and starts==1)
+local online=host.request
+local attempts=0
+host.request=function(req)
+    attempts+=1
+    if attempts==1 then error("temporary outage") end
+    return online(req)
+end
+onWait=function(dt) assert(dt==1,"valid saved session showed login") end
+assert(UI.Account(host) and starts==1 and attempts==2)
 saved,opened=nil,nil
 onWait=function(dt) if not dt then click("DeviceCode") end end
 assert(UI.Account(host) and not opened and starts==2)

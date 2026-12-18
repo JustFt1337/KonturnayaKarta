@@ -236,10 +236,12 @@ return function(host, http, identity)
         bearer = token
         if persist and self.canRemember then
             local ok, saved = pcall(vault.save, scope.."|"..token, scope)
-            if not ok or saved==false then return false end
+            -- A host may write and then throw. Never leave a failed write
+            -- eligible for silent recovery on the next launch.
             local readable, value = pcall(vault.read, scope)
-            if readable and value==scope.."|"..token then return true end
+            if ok and saved~=false and readable and value==scope.."|"..token then return true end
             pcall(vault.clear, scope)
+            self.rememberDefault = false
             return false
         end
         return true
