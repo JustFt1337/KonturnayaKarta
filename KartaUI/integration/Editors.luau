@@ -514,6 +514,96 @@ function E.beeList(api, sc, y, a, names, ranks)
 	return 56 + #order*52
 end
 
+-- The card model is the saved rotation. Event destinations never own this view.
+function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
+	local w=api.window
+	local narrow=width<510
+	local gap=12
+	local span=math.floor((width-2*gap)/3)
+	local height=narrow and 114 or 214
+	local updates={}
+	local function label(p,text,x,top,a,h,size,color,bold,align)
+		local l=w:label(p,text,x,top,a,h,bold and "SectionTitle" or "ControlLabel",color or "Text",align or "Center")
+		l.TextSize=size
+		return l
+	end
+	local function sign(p,cx,cy,plus,action)
+		local disc=w:box(p,cx-16,cy-16,32,32,16,"Accent",0.82)
+		w:box(disc,8,15,16,2,1,"Text")
+		if plus then w:box(disc,15,8,2,16,1,"Text") end
+		if action then w:button(p,cx-21,cy-21,42,42,action,21) end
+	end
+	local function placeholder(x,top,a,h)
+		local b=w:box(parent,x,top,a,h,17,"White",0.945)
+		w:rim(b,0.72)
+		local cx=math.floor(a/2)
+		if narrow then
+			sign(b,cx-49,h/2,true)
+			label(b,"Add field",cx-23,0,96,h,16,"Text",true,"Left")
+		else
+			sign(b,cx,h/2-15,true)
+			label(b,"Add field",0,h/2+9,a,30,16,"Text",true)
+		end
+		w:button(b,0,0,a,h,function() choose(#fields+1) end,17)
+	end
+	local function card(i,name,x,top,a)
+		local b=w:glass(parent,x,top,a,height,17,"Panel","Panel",0.14)
+		local left=narrow and 78 or 10
+		local space=a-left-(narrow and 42 or 10)
+		local align=narrow and "Left" or "Center"
+		local size=narrow and 62 or 80
+		w:Thumbnail(b,api.env.image("field",name),narrow and 8 or math.floor((a-size)/2),narrow and 22 or 13,size,"?")
+		local title=label(b,name,left,narrow and 8 or 94,space,30,18,"Text",true,align)
+		if space<195 then title.TextSize=16 end
+		local status=label(b,"",left,narrow and 38 or 125,space,28,16,"Accent",true,align)
+		local pollen=label(b,"",left,narrow and 66 or 155,space,28,16,"Text",false,align)
+		local track=w:box(b,16,height-18,a-32,5,3,"Inactive",0.2)
+		local fill=w:box(track,0,0,0,5,3,"White")
+		w:gradient(fill,"Accent","Secondary")
+		w:button(b,0,0,a,height,function() choose(i) end,17)
+		if #fields>1 then
+			if not narrow then label(b,tostring(i),9,7,30,30,16,"Accent",true) end
+			sign(b,a-23,23,false,function() remove(i) end)
+		end
+		updates[i]=function()
+			local text,value,progress=read(i,name)
+			if status.Text~=text then status.Text=text end
+			local amount=value.." pollen"
+			if pollen.Text~=amount then pollen.Text=amount end
+			track.Visible=progress~=nil
+			if progress then fill.Size=UDim2.fromOffset(math.floor((a-32)*progress),5) end
+		end
+	end
+	local total
+	if narrow then
+		total=0
+		for i,name in ipairs(fields) do
+			card(i,name,1,y+total+1,width-2)
+			total+=height+gap
+		end
+		if #fields<3 then placeholder(1,y+total,width-2,52) total+=64 end
+	else
+		for col=1,3 do
+			local x=(col-1)*(span+gap)
+			local index=#fields==1 and col-1 or col
+			if fields[index] then
+				card(index,fields[index],x+1,y+2,span-2)
+			else
+				placeholder(x+10,y+23,span-20,height-42)
+			end
+		end
+		total=height+12
+	end
+	view.refreshName,view.refreshPeriod="FarmFields",1
+	view.refreshLocal=function()
+		for _,update in ipairs(updates) do update() end
+	end
+	view.resume=view.refreshLocal
+	view.refreshLocal()
+	return total
+end
+
+
 function E.rankList(api, sc, y, a, names, ranks, icons, onSaved)
 	local w = api.window
 	local function ordered()

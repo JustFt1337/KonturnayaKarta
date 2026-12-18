@@ -2614,7 +2614,7 @@ local K = (function()
 	-- Only view dependencies and selection projections. Never replay action switches.
 	local viewKeys = {
 		["cfg.planters.method"]=true, ["cfg.hive.feedtype"]=true, ["cfg.vars.walkdynamic"]=true,
-		["cfg.misc.farmmultiplefields"]=true, ["cfg.toys.interrupt"]=true, ["cfg.detected.rares"]=true,
+		["cfg.toys.interrupt"]=true, ["cfg.detected.rares"]=true,
 		["cfg.autofarm.lootTokens"]=true, ["cfg.autofarm.prioritytokens"]=true, ["cfg.autofarm.dupedtokens"]=true, ["cfg.memorymatch.blacklist"]=true,
 	}
 	function K.viewOnly(source,key)
@@ -9180,6 +9180,96 @@ function E.beeList(api, sc, y, a, names, ranks)
 	return 56 + #order*52
 end
 
+-- The card model is the saved rotation. Event destinations never own this view.
+function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
+	local w=api.window
+	local narrow=width<510
+	local gap=12
+	local span=math.floor((width-2*gap)/3)
+	local height=narrow and 114 or 214
+	local updates={}
+	local function label(p,text,x,top,a,h,size,color,bold,align)
+		local l=w:label(p,text,x,top,a,h,bold and "SectionTitle" or "ControlLabel",color or "Text",align or "Center")
+		l.TextSize=size
+		return l
+	end
+	local function sign(p,cx,cy,plus,action)
+		local disc=w:box(p,cx-16,cy-16,32,32,16,"Accent",0.82)
+		w:box(disc,8,15,16,2,1,"Text")
+		if plus then w:box(disc,15,8,2,16,1,"Text") end
+		if action then w:button(p,cx-21,cy-21,42,42,action,21) end
+	end
+	local function placeholder(x,top,a,h)
+		local b=w:box(parent,x,top,a,h,17,"White",0.945)
+		w:rim(b,0.72)
+		local cx=math.floor(a/2)
+		if narrow then
+			sign(b,cx-49,h/2,true)
+			label(b,"Add field",cx-23,0,96,h,16,"Text",true,"Left")
+		else
+			sign(b,cx,h/2-15,true)
+			label(b,"Add field",0,h/2+9,a,30,16,"Text",true)
+		end
+		w:button(b,0,0,a,h,function() choose(#fields+1) end,17)
+	end
+	local function card(i,name,x,top,a)
+		local b=w:glass(parent,x,top,a,height,17,"Panel","Panel",0.14)
+		local left=narrow and 78 or 10
+		local space=a-left-(narrow and 42 or 10)
+		local align=narrow and "Left" or "Center"
+		local size=narrow and 62 or 80
+		w:Thumbnail(b,api.env.image("field",name),narrow and 8 or math.floor((a-size)/2),narrow and 22 or 13,size,"?")
+		local title=label(b,name,left,narrow and 8 or 94,space,30,18,"Text",true,align)
+		if space<195 then title.TextSize=16 end
+		local status=label(b,"",left,narrow and 38 or 125,space,28,16,"Accent",true,align)
+		local pollen=label(b,"",left,narrow and 66 or 155,space,28,16,"Text",false,align)
+		local track=w:box(b,16,height-18,a-32,5,3,"Inactive",0.2)
+		local fill=w:box(track,0,0,0,5,3,"White")
+		w:gradient(fill,"Accent","Secondary")
+		w:button(b,0,0,a,height,function() choose(i) end,17)
+		if #fields>1 then
+			if not narrow then label(b,tostring(i),9,7,30,30,16,"Accent",true) end
+			sign(b,a-23,23,false,function() remove(i) end)
+		end
+		updates[i]=function()
+			local text,value,progress=read(i,name)
+			if status.Text~=text then status.Text=text end
+			local amount=value.." pollen"
+			if pollen.Text~=amount then pollen.Text=amount end
+			track.Visible=progress~=nil
+			if progress then fill.Size=UDim2.fromOffset(math.floor((a-32)*progress),5) end
+		end
+	end
+	local total
+	if narrow then
+		total=0
+		for i,name in ipairs(fields) do
+			card(i,name,1,y+total+1,width-2)
+			total+=height+gap
+		end
+		if #fields<3 then placeholder(1,y+total,width-2,52) total+=64 end
+	else
+		for col=1,3 do
+			local x=(col-1)*(span+gap)
+			local index=#fields==1 and col-1 or col
+			if fields[index] then
+				card(index,fields[index],x+1,y+2,span-2)
+			else
+				placeholder(x+10,y+23,span-20,height-42)
+			end
+		end
+		total=height+12
+	end
+	view.refreshName,view.refreshPeriod="FarmFields",1
+	view.refreshLocal=function()
+		for _,update in ipairs(updates) do update() end
+	end
+	view.resume=view.refreshLocal
+	view.refreshLocal()
+	return total
+end
+
+
 function E.rankList(api, sc, y, a, names, ranks, icons, onSaved)
 	local w = api.window
 	local function ordered()
@@ -11054,7 +11144,7 @@ function V.page(api, w, v, f)
 				layout(true)
 			end,11,true)
 		elseif row.inline then
-			y += row.inline(parent, y, a)
+			y += row.inline(parent, y, a, v)
 		elseif row.d then
 			local id = row.d.id
 			owners[id] = group
@@ -12761,7 +12851,6 @@ end
 			currentField = workspace.FlowerZones[fieldName]
 			position = currentField.Position
 			currentFieldName = fieldName
-			if controls and controls.Farming then controls.Farming.Refresh() end
 			local x = currentField.Size.X
 			local z = currentField.Size.Z
 
@@ -67226,7 +67315,7 @@ end
 					if not (not bestField or not (not state.progfield and cfg.autofarm.field1 ~= bestField)) then
 						state.progfield = true
 						cfg.autofarm.field1 = bestField
-						controls.Field.SetValue(bestField)
+						controls.Farming.Refresh()
 						saveConfig()
 					end
 				elseif not (routeItem.Type ~= "Codes" or game.PlaceId ~= 1537690962 or not (not routeItem.Bees or not not (routeItem.Bees <= state.bees))) then
@@ -69360,6 +69449,10 @@ local Home = controls.home.AddFolder("Overview")
 	threads:Add("Stats", function()
 		while task.wait(1) do
 			local n = os.clock() - state.start
+			if state.refreshStars and n >= (state.nextStarsCheck or 0) then
+				state.nextStarsCheck=n+3
+				state.refreshStars()
+			end
 			local P = localPlayer.CoreStats.Honey.Value - state.honeyatstart
 			local H = P / n * 3600
 			uptimeLabel.Text = formatTime(n)
@@ -69615,110 +69708,82 @@ do
 				patternFolder, faceFolder, Puffshrooms, followFolder = pos, pos, events, pos
 				ServerHop = farming.AddFolder("Server Hop", true)
 
-				Farming.Inline(function(parent,y,width)
-					local w=ui.window
-					local card=w:box(parent,0,y,width,82,13,"Surface",0.35)
-					local name=(cfg.autofarm.enabled or state.serverHopActive) and currentFieldName or cfg.autofarm.field1
-					w:Thumbnail(card,ui.env.image("field",name),10,9,64,"?")
-					w:label(card,name,86,4,width-96,38,"SectionTitle","Accent")
-					local fields={}
-					for i=1,cfg.misc.farmmultiplefields and 3 or 1 do
-						local field=cfg.autofarm["field"..i]
-						if field and field~="None" then table.insert(fields,field) end
+				local function farmFields()
+					local fields={cfg.autofarm.field1}
+					if cfg.misc.farmmultiplefields then
+						for i=2,3 do
+							local name=cfg.autofarm["field"..i]
+							if name and name~="None" then table.insert(fields,name) end
+						end
 					end
-					local status=#fields>1 and (#fields.." fields  ·  "..cfg.autofarm.fieldinterval.." min each") or "Single field"
-					local index=table.find(fields,name)
-	if index and #fields>1 then status ..= "  ·  Next: "..fields[index%#fields+1]
-	elseif not index then status ..= "  ·  Home: "..tostring(fields[1]) end
-					w:label(card,status,86,40,width-96,34,"Description")
-					if #fields<2 then return 90 end
-					local span=(width+6)/#fields
-					for i,field in ipairs(fields) do
-						local active=field==name
-						local tile=w:box(parent,(i-1)*span,y+88,span-6,50,10,active and "Active" or "Surface",0.25)
-						w:Thumbnail(tile,ui.env.image("field",field),7,8,34,tostring(i))
-						local short=field:gsub(" Field$",""):gsub(" Patch$",""):gsub(" Forest$","")
-						w:label(tile,short,46,0,span-56,50,"Caption",active and "Accent" or "Text")
+					return fields
+				end
+				local function syncCards()
+					state.rotation=nil
+					controls["Field Interval"].SetVisible(#farmFields()>1)
+					Farming.Refresh()
+				end
+				local function editField(index,value)
+					local fields=farmFields()
+					if value then
+						if not availableFields[value] or table.find(fields,value) or index>#fields+1 or index>3 then return end
+						fields[index]=value
+					else
+						if #fields<2 or index>#fields then return end
+						table.remove(fields,index)
 					end
-					return 146
+					for i=1,3 do cfg.autofarm["field"..i]=fields[i] or "None" end
+					cfg.misc.farmmultiplefields=#fields>1
+					syncCards()
+					saveConfig()
+					if threads:Get("Autofarm") then
+						threads:Cancel("Autofarm")
+						stopMovement()
+						threads:Add("Autofarm", autofarmLoop)
+					end
+				end
+				local function chooseField(index)
+					local fields,items=farmFields(),{}
+					for name,allowed in pairs(availableFields) do
+						if allowed and (fields[index]==name or not table.find(fields,name)) then
+							table.insert(items,{name=name,image=ui.env.image("field",name)})
+						end
+					end
+					table.sort(items,function(a,b) return a.name<b.name end)
+					ui.window:Choose(items,function(item) editField(index,item.name) end,
+						fields[index] and "Change field" or "Add field",true)
+				end
+				Farming.Inline(function(parent,y,width,view)
+					local fields=farmFields()
+					return ui.editors.fieldCards(ui,parent,y,width,view,fields,chooseField,editField,function(i,name)
+						local stats=state.fieldFarmStats and state.fieldFarmStats[name]
+						local pollen=formatNumber(stats and stats.Pollen or 0)
+						if #fields==1 then return "Change field  ›",pollen end
+						local rotation=state.rotation
+						if not rotation or not cfg.autofarm.enabled or state.stop or rotation.epoch~=state.farmEpoch then
+							return i==1 and "First field" or "In rotation",pollen
+						end
+						local elapsed=math.max(0,os.clock()-rotation.start)
+						local active=math.floor(elapsed/rotation.period)%#fields+1
+						if active~=i then return i==active%#fields+1 and "Up next" or "In rotation",pollen end
+						local left=rotation.period-elapsed%rotation.period
+						local sec=math.ceil(left)
+						return string.format("%02d:%02d left",math.floor(sec/60),sec%60),pollen,left/rotation.period
+					end)
 				end)
 				Farming.AddSwitch("Autofarm", function(n)
-					Farming.Refresh()
-	if n and not state.stop and not threads:Get("Autofarm") then
+					if n and not state.stop and not threads:Get("Autofarm") then
 						threads:Add("Autofarm", autofarmLoop)
 					elseif not n and threads:Get("Autofarm") then
 						threads:Cancel("Autofarm")
 						stopMovement()
 					end
 				end, "autofarm", "enabled", {Tooltip="Starts the main automation cycle. Auto Dig and Server Hop have separate switches."})
-				Farming.Group("Fields")
-				controls.Field = Farming.AddDropdown("Field", availableFields, true, function(n, l)
-					Farming.Refresh()
-					if l ~= n and threads:Get("Autofarm") then
-						threads:Cancel("Autofarm")
-						stopMovement()
-						threads:Add("Autofarm", autofarmLoop)
-					end
-				end, "autofarm", "field1", { Field = true })
-
-				local draft
-				local function syncSlots(on)
-					-- The bridge replays initial values while controls are being registered.
-					if not controls["Field Interval"] then return end
-					controls.Field.SetTitle(on and "Field 1" or "Field")
-					for i=2,3 do
-						controls["Field "..i].SetVisible(on and (draft==i or cfg.autofarm["field"..i]~="None"))
-					end
-					controls["Field Interval"].SetVisible(on)
-					Farming.Refresh()
-				end
-				Farming.AddSwitch("Farm Multiple Fields",function(on)
-					state.rotation,draft=nil,nil
-					syncSlots(on)
-				end,"misc","farmmultiplefields",{Tooltip="Cycle through up to three fields in order. Choose None to remove a field. Follow Player takes precedence."})
-				Farming.Inline(function(parent,y,width)
-					if not cfg.misc.farmmultiplefields then return 0 end
-					local w=ui.window
-					local slot
-					for i=2,3 do
-						if cfg.autofarm["field"..i]=="None" then slot=i break end
-					end
-					if not slot then return 0 end
-					w:Action(parent,draft and "Cancel adding field" or "+  Add field",0,y+3,width,function()
-						if draft then draft=nil else draft=slot end
-						syncSlots(true)
-					end,true)
-					return 46
-				end)
-				local field2Dropdown = Farming.AddDropdown("Field 2", availableFields, true, function(n, l)
-					draft=nil
-					syncSlots(cfg.misc.farmmultiplefields)
-					if l ~= n and threads:Get("Autofarm") then
-						threads:Cancel("Autofarm")
-						stopMovement()
-						threads:Add("Autofarm", autofarmLoop)
-					end
-				end, "autofarm", "field2", { Field = true, Start = "None" })
-
-				field2Dropdown.SetVisible(cfg.misc.farmmultiplefields)
-				controls["Field 2"] = field2Dropdown
-
-				local field3Dropdown = Farming.AddDropdown("Field 3", availableFields, true, function(n, l)
-					draft=nil
-					syncSlots(cfg.misc.farmmultiplefields)
-					if l ~= n and threads:Get("Autofarm") then
-						threads:Cancel("Autofarm")
-						stopMovement()
-						threads:Add("Autofarm", autofarmLoop)
-					end
-				end, "autofarm", "field3", { Field = true, Start = "None" })
-
-				field3Dropdown.SetVisible(cfg.misc.farmmultiplefields)
-				controls["Field 3"] = field3Dropdown
-				local fieldIntervalSlider = Farming.AddSlider("Field Interval (minutes)", function() Farming.Refresh() end, 1, 60, "autofarm", "fieldinterval", { Left = true })
-				controls["Field Interval"] = fieldIntervalSlider
-				syncSlots(cfg.misc.farmmultiplefields)
-
+				controls["Field Interval"]=Farming.AddSlider("Minutes per field",function()
+					state.rotation=nil
+				end,1,60,"autofarm","fieldinterval",{Left=true})
+				syncCards()
+				table.insert(K.refresh,syncCards)
 
 				Farming.Group("Tools")
 				controls["Auto Sprinkler"] = Farming.AddSwitch("Auto Sprinkler", function(n)
@@ -69783,11 +69848,12 @@ do
 					end
 					return "No Star Amulet",{}
 				end
-				local amuletLabel=pass.AddLabel("")
+				local lastStars
 				local groups={}
 				local function passive(name)
 					pass.Group(name,true)
 					groups[name]=pass.rows[#pass.rows]
+					groups[name].passive=name
 				end
 				local function guidingControls(folder)
 					local toggle=folder.AddSwitch("Follow Guiding Star",nil,"autofarm","autoguidingstar",
@@ -69802,24 +69868,34 @@ do
 				local showPassive,showGeneral,ownOnly,generalHeader
 				local function refreshStars()
 					local ok,title,stars=pcall(starInfo)
-					if not ok then title,stars="Amulet data unavailable",{} end
-					amuletLabel.Text=title..(#stars==0 and "  ·  No passives detected" or "")
-					for name,row in pairs(groups) do
-						local idx=table.find(stars,name)
-						row.group=(idx==1 and "Primary Passive  ·  " or idx==2 and "Secondary Passive  ·  " or "")..name
-						row.collapsed=not idx
+					if not ok or title=="Amulet data unavailable" then
+						if lastStars~=nil then return end
+						stars={}
+					end
+					local signature=table.concat(stars,"|")
+					if signature==lastStars then return end
+					lastStars=signature
+					local visible=false
+					for _,row in ipairs(pass.rows) do
+						if row.group then
+							local name=row.passive
+							local idx=table.find(stars,name)
+							visible=idx~=nil
+							row.group=(idx==1 and "Primary Passive  ·  " or idx==2 and "Secondary Passive  ·  " or "")..name
+							row.collapsed=not visible
+						end
+						row.hidden=not visible
+						if row.d then row.d.hidden=row.hidden end
 					end
 					local equipped=table.find(stars,"Guiding Star")~=nil
 					state.hasGuidingStar=equipped
-					groups["Guiding Star"].hidden=not equipped
 					generalHeader.hidden=equipped
 					showPassive(equipped)
 					ownOnly.SetVisible(equipped)
 					showGeneral(not equipped)
 					pos.Refresh()
-					pass.Refresh()
+					pass.SetVisible(#stars>0)
 				end
-				pass.AddButton("Refresh Star Amulet",refreshStars)
 				passive("Pop Star")
 				pass.AddSwitch("Auto Pop Star", nil, "autofarm", "autopopstar")
 
@@ -69843,16 +69919,6 @@ do
 				end, "autofarm", "farmblooms")
 
 				events.AddSwitch("Farm Petals", nil, "autofarm", "farmpetals")
-				farmFolder.Group("Lobs")
-				farmFolder.AddSwitch("Farm Lobs",function(on) state.syncFlightFeed(on) end,"autofarm","farmlobs",
-					{Tooltip="Intercept descending lobs on the current field. Priority abilities come first."})
-				farmFolder.Group("Lob priority",true)
-				farmFolder.AddLabel("Priority Tokens and Ability order take precedence. Drag to rank the remaining lobs.")
-				farmFolder.Inline(function(parent,y,width)
-					return ui.editors.rankList(ui,parent,y,width,state.lobNames,cfg.autofarm.lobRanks,state.lobIcons)
-				end)
-				farmFolder.Group("Bubbles")
-				farmFolder.AddSwitch("Farm Bubbles", nil, "autofarm", "farmbubbles")
 				pos.Group("Coco Combo", true)
 				cocoComboFolder.AddSwitch("Farm Coconuts", nil, "autofarm", "farmcoconuts")
 				cocoComboFolder.AddSwitch("Farm Combo Coconuts", nil, "autofarm", "farmcombococonuts", { Tooltip = "Maximum Combo 0 = No Limit" })
@@ -69880,7 +69946,8 @@ do
 					farmFolder.AddSlider("Marks In Field", nil, 0, 30, "autofarm", "smileymarks", requirements)
 				end
 
-				farmFolder.Group("Flames, Fuzz & Marks", true)
+				farmFolder.Group("Field abilities")
+				farmFolder.AddSwitch("Farm Bubbles", nil, "autofarm", "farmbubbles")
 				farmFolder.AddSwitch("Farm Fires", function(n)
 					watchFlames(n)
 				end, "autofarm", "farmfires")
@@ -69906,6 +69973,27 @@ do
 				events.AddSwitch("Farm Meteor Showers", nil, "autofarm", "farmmeteorshowers")
 
 				events.AddDropdown("Meteor Fields",availableFields,true,nil,"autofarm","meteorfields",{Field=true,Multiple=true,Blacklist=true})
+				farmFolder.AddSwitch("Farm Puppy Ball", function(n)
+					if n and not connections:Get("puppyball") then
+						connections:Add("puppyball", workspace.ChildAdded:Connect(function(H)
+							if H.Name == "ReindeerBall" or H.Name == "TennisBall" then
+								tracked.puppyball[H] = true
+							end
+						end))
+
+						connections:Add("puppyball2", workspace.ChildRemoved:Connect(function(P)
+							if P.Name == "ReindeerBall" or P.Name == "TennisBall" then
+								tracked.puppyball[P] = nil
+							end
+						end))
+					elseif not n then
+						connections:Cancel("puppyball")
+						connections:Cancel("puppyball2")
+					end
+				end, "autofarm", "farmpuppyball")
+
+				farmFolder.AddSwitch("Farm Triangulate", nil, "autofarm", "farmtriangulate")
+
 				farmFolder.Group("Precise", true)
 				farmFolder.AddSwitch("Farm Precise", function(n)
 					watchStations(n)
@@ -69931,26 +70019,6 @@ which bees and get all 3 targets if
 
 				farmFolder.AddSlider("Minimum Time Left To Farm Precise (secs)", nil, 0, 60, "autofarm", "precisemin", { Left = true })
 
-				farmFolder.Group("Puppy Ball & Triangulate", true)
-				farmFolder.AddSwitch("Farm Puppy Ball", function(n)
-					if n and not connections:Get("puppyball") then
-						connections:Add("puppyball", workspace.ChildAdded:Connect(function(H)
-							if H.Name == "ReindeerBall" or H.Name == "TennisBall" then
-								tracked.puppyball[H] = true
-							end
-						end))
-
-						connections:Add("puppyball2", workspace.ChildRemoved:Connect(function(P)
-							if P.Name == "ReindeerBall" or P.Name == "TennisBall" then
-								tracked.puppyball[P] = nil
-							end
-						end))
-					elseif not n then
-						connections:Cancel("puppyball")
-						connections:Cancel("puppyball2")
-					end
-				end, "autofarm", "farmpuppyball")
-
 				passive("Star Shower")
 				pass.AddSwitch("Farm Showers", nil, "autofarm", "farmshowers")
 				passive("Guiding Star")
@@ -69959,8 +70027,6 @@ which bees and get all 3 targets if
 					{Tooltip="Skip other players’ stars and stars with unknown owners. Requires field ownership data."})
 				passive("Star Saw")
 				pass.AddSwitch("Auto Star Saw",nil,"combat","starsaw",{Tooltip="Uses your Combat whitelist."})
-				farmFolder.AddSwitch("Farm Triangulate", nil, "autofarm", "farmtriangulate")
-
 				pos.AddSwitch("Farm Under Clouds", function(n)
 					watchClouds(n)
 				end, "autofarm", "farmclouds")
@@ -70032,6 +70098,14 @@ which bees and get all 3 targets if
 				end
 				rankGroup(farmFolder,"Ability order",abilityNames,"abilityRanks","equalAbilities",catalog)
 				rankGroup(farmFolder,"Loot order",lootNames,"lootRanks","equalLoot",catalog)
+				farmFolder.Group("Lobs")
+				farmFolder.AddSwitch("Farm Lobs",function(on) state.syncFlightFeed(on) end,"autofarm","farmlobs",
+					{Tooltip="Intercept descending lobs on the current field. Priority abilities come first."})
+				farmFolder.Group("Lob priority",true)
+				farmFolder.AddLabel("Priority Tokens and Ability order take precedence. Drag to rank the remaining lobs.")
+				farmFolder.Inline(function(parent,y,width)
+					return ui.editors.rankList(ui,parent,y,width,state.lobNames,cfg.autofarm.lobRanks,state.lobIcons)
+				end)
 				local petals,icons={},{}
 				for name,hex in pairs(state.petalColors) do
 					table.insert(petals,name)
@@ -70092,6 +70166,7 @@ which bees and get all 3 targets if
 				generalHeader=pos.rows[#pos.rows]
 				showGeneral=guidingControls(pos)
 				refreshStars()
+				state.refreshStars=refreshStars
 
 				events.Group("Sprouts", true)
 				controls["Farm Sprouts"] = sproutFolder.AddSwitch("Farm Sprouts", function(enabled)

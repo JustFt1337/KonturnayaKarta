@@ -459,32 +459,85 @@ do
 	local state={}
 	local ui=Bridge({SettingsRegistry=S.Registry,AssetProvider={new=function() return {} end}},
 		{config=cfg,save=function() end},{},{})
-	local availableFields={["Dandelion Field"]=true,["Pepper Patch"]=true}
+	local availableFields={["Dandelion Field"]=true,["Pepper Patch"]=true,["Rose Field"]=true}
+	local saves=0
+	local function saveConfig() saves+=1 end
+	local function formatNumber(v) return tostring(v) end
+	local threads={Get=function()return nil end}
+	local UDim2={fromOffset=function(x,y)return {X=x,Y=y} end}
+	local E={}
+	${section("function E.fieldCards(", "function E.rankList(")}
+	ui.editors=E
+	ui.env.image=function(_,name)return name end
 	local controls={farming=ui.AddTab("Farming"),toys=ui.AddTab("Toys")}
 	local patternFolder,faceFolder,Puffshrooms,followFolder,Badges,ServerHop
 	${section("local farming = controls.farming",'Farming.Group("Tools")')}
-	assert(controls["Field 2"].IsVisible() and not controls["Field 3"].IsVisible())
 	assert(controls["Field Interval"].IsVisible())
-	local add
-	ui.window={Action=function(_,_,label,_,_,_,click) if label=="+  Add field" then add=click end end}
-	for _,row in ipairs(Farming.rows) do
-		if row.inline and row~=Farming.rows[1] then row.inline({},0,500) end
+	local w,buttons,labels={},{},{}
+	function w:box() return {} end
+	function w:glass() return {} end
+	function w:rim() end
+	function w:gradient() end
+	function w:Thumbnail() end
+	function w:label(_,text) local l={Text=text} table.insert(labels,l) return l end
+	function w:button(_,_,_,_,_,fn) table.insert(buttons,fn) end
+	function w:Choose(list,fn) self.items=list self.pick=fn end
+	local function draw(width)
+		buttons,labels={},{}
+		ui.window=w
+		local view={}
+		Farming.rows[1].inline({},0,width,view)
+		view.refreshLocal()
+		return view
 	end
+	local view=draw(740)
+	assert(#buttons==5 and labels[1].Text=="Dandelion Field")
+	state.fieldFarmStats={["Dandelion Field"]={Pollen=42}}
+	view.resume()
+	assert(labels[3].Text=="42 pollen")
+	cfg.autofarm.enabled=true
+	state.rotation={start=os.clock()-70,period=60}
+	view.refreshLocal()
+	assert(labels[2].Text=="Up next" and labels[6].Text:find("left"))
+	cfg.autofarm.enabled=false
+	buttons[5]()
+	assert(#w.items==1 and w.items[1].name=="Rose Field")
 	ui.window=nil
-	assert(add)
-	add()
-	assert(controls["Field 3"].IsVisible())
-	syncSlots(false)
-	assert(not controls["Field 2"].IsVisible() and not controls["Field Interval"].IsVisible())
+	w.pick(w.items[1])
+	assert(#farmFields()==3 and cfg.autofarm.field3=="Rose Field")
+	draw(740)
+	ui.window=nil
+	buttons[4]()
+	assert(cfg.autofarm.field2=="Rose Field" and cfg.autofarm.field3=="None")
+	editField(2)
+	assert(not cfg.misc.farmmultiplefields and not controls["Field Interval"].IsVisible())
+	draw(740)
+	assert(#buttons==3)
+	buttons[2]()
+	ui.window=nil
+	for _,item in ipairs(w.items) do if item.name=="Pepper Patch" then w.pick(item) end end
+	assert(cfg.autofarm.field1=="Pepper Patch" and saves==4)
+	draw(380)
+	assert(#buttons==2)
+	ui.window=nil
+	editField(2,"Rose Field")
+	assert(cfg.misc.farmmultiplefields and controls["Field Interval"].IsVisible())
+	editField(3,"Rose Field")
+	assert(#farmFields()==2)
+	cfg.misc.farmmultiplefields=false
+	K.refresh[#K.refresh]()
+	assert(#farmFields()==1 and not controls["Field Interval"].IsVisible())
+	table.remove(K.refresh)
 	local description=""
 	local gameApi={Cache=function() return {Amulets={Star={Type="Supreme Star Amulet"}}} end,Amulets=function() return description end}
-	${section("local function starInfo()","local amuletLabel=pass.AddLabel")}
+	${section("local function starInfo()","local lastStars")}
 	for _,pair in ipairs({{"Pop Star","Gummy Star"},{"Pop Star","Scorching Star"},{"Scorching Star","Gummy Star"},{"Star Shower","Guiding Star"}}) do
 		description="Passive: "..pair[2].." / Passive: "..pair[1]
 		local title,stars=starInfo()
 		assert(title=="Supreme Star Amulet" and stars[1]==pair[1] and stars[2]==pair[2])
 	end
-	${section("local amuletLabel=pass.AddLabel", 'passive("Pop Star")')}
+	${section("local lastStars", 'passive("Pop Star")')}
+	${section('passive("Pop Star")','passive("Scorching Star")')}
 	${section('passive("Guiding Star")','passive("Star Saw")')}
 	${section('pos.Group("Guiding Star",true)','events.Group("Sprouts", true)')}
 	assert(state.hasGuidingStar and not groups["Guiding Star"].hidden and generalHeader.hidden and ownOnly.IsVisible())
@@ -500,7 +553,18 @@ do
 	refreshStars()
 	assert(not state.hasGuidingStar and groups["Guiding Star"].hidden and not generalHeader.hidden and not ownOnly.IsVisible())
 	assert(visible(pass)==0 and visible(pos)==1)
-	print("Farming boot, field slots and passive combinations OK")
+	assert(not groups["Pop Star"].hidden and not pass.hidden)
+	groups["Pop Star"].collapsed=true
+	state.refreshStars()
+	assert(groups["Pop Star"].collapsed)
+	description=""
+	state.refreshStars()
+	assert(pass.hidden and groups["Pop Star"].hidden)
+	for _,row in ipairs(pass.rows) do assert(row.hidden and (not row.d or row.d.hidden)) end
+	description="Passive: Guiding Star"
+	state.refreshStars()
+	assert(not pass.hidden and groups["Pop Star"].hidden and visible(pass)==1 and visible(pos)==0)
+	print("Farming cards, field slots and automatic passive visibility OK")
 end
 do
 	local E,handles,saves={},{},0

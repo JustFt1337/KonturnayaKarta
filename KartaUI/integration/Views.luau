@@ -533,7 +533,7 @@ function V.page(api, w, v, f)
 				layout(true)
 			end,11,true)
 		elseif row.inline then
-			y += row.inline(parent, y, a)
+			y += row.inline(parent, y, a, v)
 		elseif row.d then
 			local id = row.d.id
 			owners[id] = group
