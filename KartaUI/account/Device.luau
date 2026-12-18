@@ -235,7 +235,11 @@ return function(host, http, identity)
         bearer = token
         if persist and self.canRemember then
             local ok, saved = pcall(vault.save, scope.."|"..token, scope)
-            return ok and saved ~= false
+            if not ok or saved==false then return false end
+            local readable, value = pcall(vault.read, scope)
+            if readable and value==scope.."|"..token then return true end
+            pcall(vault.clear, scope)
+            return false
         end
         return true
     end
@@ -246,7 +250,9 @@ return function(host, http, identity)
         bearer = nil
         if self.canRemember then
             local ok, cleared = pcall(vault.clear, scope)
-            return ok and cleared ~= false
+            if not ok or cleared==false then return false end
+            local readable, value = pcall(vault.read, scope)
+            return readable and value==nil
         end
         return true
     end

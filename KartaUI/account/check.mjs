@@ -147,6 +147,18 @@ assert(d.accept(issued,true) and Device(host,http).saved()==token)
 assert(d.check().username=="KonturnayaKarta")
 assert(d.logout() and calls==6 and not vault)
 assert(d.accept(issued,true))
+local scoped=Device(host,http,{roblox="123"})
+assert(not scoped.saved())
+assert(scoped.accept(issued,true) and scoped.saved()==token)
+assert(not Device(host,http,{roblox="456"}).saved())
+data.account.roblox="456"
+local wrong,_,wrongCode,invalidated=scoped.check(token)
+assert(not wrong and wrongCode=="profile" and invalidated)
+data.account.roblox="123"
+data.account.avatar_asset="123456"
+assert(scoped.check(token).avatar=="rbxassetid://123456")
+data.account.avatar_asset=nil
+assert(d.accept(issued,true))
 local restarted=Device(host,http)
 assert(restarted.check(restarted.saved()).profile=="KonturnayaKarta" and pairs==2)
 host.request=function() return {StatusCode=403,Body="err_no_license"} end

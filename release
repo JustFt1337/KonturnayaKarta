@@ -4545,7 +4545,11 @@ return function(host, http, identity)
         bearer = token
         if persist and self.canRemember then
             local ok, saved = pcall(vault.save, scope.."|"..token, scope)
-            return ok and saved ~= false
+            if not ok or saved==false then return false end
+            local readable, value = pcall(vault.read, scope)
+            if readable and value==scope.."|"..token then return true end
+            pcall(vault.clear, scope)
+            return false
         end
         return true
     end
@@ -4556,7 +4560,9 @@ return function(host, http, identity)
         bearer = nil
         if self.canRemember then
             local ok, cleared = pcall(vault.clear, scope)
-            return ok and cleared ~= false
+            if not ok or cleared==false then return false end
+            local readable, value = pcall(vault.read, scope)
+            return readable and value==nil
         end
         return true
     end
@@ -4913,8 +4919,16 @@ function KartaUI.Account(host, onReady, owner)
         return box,w:rim(box,.69)
     end
     local function heading(p,title,subtitle)
-        w:label(p,title,0,content.Name=="Authentication" and 14 or 21,400,50,"Brand","White").TextSize=#title>17 and 43 or 46
-        w:label(p,subtitle,0,content.Name=="Authentication" and 62 or 69,400,28,"Body","Muted").TextSize=20
+        local titleLabel=w:label(p,title,0,content.Name=="Authentication" and 14 or 21,400,50,"Brand","White")
+        titleLabel.TextSize=46
+        titleLabel.TextScaled=true
+        titleLabel.TextWrapped=false
+        Core.make("UITextSizeConstraint",titleLabel,{MinTextSize=24,MaxTextSize=#title>17 and 43 or 46})
+        local sub=w:label(p,subtitle,0,content.Name=="Authentication" and 62 or 69,400,28,"Body","Muted")
+        sub.TextSize=20
+        sub.TextScaled=true
+        sub.TextWrapped=false
+        Core.make("UITextSizeConstraint",sub,{MinTextSize=13,MaxTextSize=20})
     end
     local login,readyBar,proceed
     local function verify(n, token, saved)
@@ -5012,7 +5026,7 @@ function KartaUI.Account(host, onReady, owner)
             local text,manual=device.visit(route,nil,copyOnly==true)
             if not current(n) then return end
             if manual then
-                local linkBox=linkField(w,p,0,0,400,device.link(route))
+                local linkBox=linkField(w,p,0,content.Name=="Authentication" and 370 or 0,400,device.link(route))
                 linkBox.Parent.ZIndex=20
                 linkBox:CaptureFocus()
                 linkBox.FocusLost:Connect(function() linkBox.Parent:Destroy() end)
@@ -5051,7 +5065,7 @@ function KartaUI.Account(host, onReady, owner)
             local field,label
             local function selectValue(value)
                 if field then field.Parent:Destroy() end
-                field=linkField(w,p,0,browser and 353 or 287,400,value)
+                field=linkField(w,p,0,browser and 362 or 287,400,value)
                 if not browser then status.Visible=false end
                 field:CaptureFocus()
                 local box=field
@@ -5062,17 +5076,18 @@ function KartaUI.Account(host, onReady, owner)
             local function visit(copy)
                 task.spawn(function()
                     local result,manual=device.visit("pair",browserCode,copy)
+                    if result=="Copied" then result="Link copied" end
                     if not current(n) or not pending then return end
                     if manual then selectValue(device.link("pair",browserCode)) else message(result) end
                 end)
             end
             if browser then
-                heading(p,"Continue in browser","Approve this device on the website to continue.")
+                heading(p,"Browser sign-in","Confirm this device on the website.")
                 local box=panel(p,0,114,400,100)
                 w:box(box,24,26,52,52,14,"White",.86)
                 lucide(w,box,"link",36,38,28,"Text")
                 w:box(box,92,17,1,70,nil,"Muted",.6)
-                w:label(box,address,107,13,282,30,"SectionTitle","White").TextSize=23
+                w:label(box,address:gsub("/pair$",""),107,13,282,30,"SectionTitle","White").TextSize=22
                 local pill=w:box(box,106,52,192,34,17,"White",.89)
                 status=w:label(pill,"Waiting for approval",34,0,156,34,"Caption","Text")
                 local spinner=lucide(w,pill,"loader-circle",9,7,20,"Accent")
@@ -5085,7 +5100,7 @@ function KartaUI.Account(host, onReady, owner)
                     end
                     turn()
                 end
-                local match=center(p,"Match this code on the website   ·   "..pin,217,32,"SectionTitle","Text")
+                local match=center(p,"Compare codes   ·   "..pin,217,32,"SectionTitle","Text")
                 match.TextScaled=true
                 match.TextWrapped=false
                 Core.make("UITextSizeConstraint",match,{MinTextSize=12,MaxTextSize=19})
@@ -5093,14 +5108,14 @@ function KartaUI.Account(host, onReady, owner)
                     label,second=action(p,"Open","Open website",0,258,400,function() visit(false) end,true)
                     action(p,"Copy","Copy link",0,314,400,function() visit(true) end)
                 else
-                    center(p,"Paste the link in your browser to continue.",258,36,"Body","Text")
+                    center(p,"Paste the link in your browser.",258,36,"Body","Text")
                     label,second=action(p,"CopyLink",host.copy and "Copy sign-in link" or "Select sign-in link",0,307,400,function() visit(true) end,true)
                 end
-                link(p,"Back","Back",100,391,200,back)
-                links(431)
+                link(p,"Back","Back",100,400,200,back)
+                links(441)
                 if not host.preview then visit(false) end
             else
-                heading(p,"Use device code","Enter the code on the website to link this device.")
+                heading(p,"Use device code","Enter this code on the website.")
                 local box,edge=panel(p,0,120,400,108)
                 box.BackgroundColor3=w.colors.Active
                 box.BackgroundTransparency=.12
@@ -5111,8 +5126,8 @@ function KartaUI.Account(host, onReady, owner)
                 Core.make("UITextSizeConstraint",pinLabel,{MinTextSize=24,MaxTextSize=65})
                 local site=panel(p,0,241,400,43)
                 local url=w:label(site,address,48,0,336,43,"SectionTitle","White","Center")
-                url.TextSize=22
-                lucide(w,site,"link",69,10,23,"Text")
+                url.TextSize=20
+                lucide(w,site,"link",20,10,23,"Text")
                 status=center(p,"",288,32,"Body","Text")
                 local function tick()
                     if not current(n) or not pending then return end
@@ -5179,7 +5194,7 @@ function KartaUI.Account(host, onReady, owner)
                 return
             end
             local expired=reason:find("expired")~=nil
-            heading(p,expired and "Code expired" or "Connection problem",expired and "Request a fresh code to link this device." or "We could not connect to KK Account.")
+            heading(p,expired and "Code expired" or "Cannot connect",expired and "Request a fresh code to link this device." or "We could not connect to KK Account.")
             local box=panel(p,0,124,400,98)
             local icon=w:box(box,18,22,58,58,14,"White",.86)
             lucide(w,icon,"wifi-off",10,10,38,"Secondary")
@@ -5187,8 +5202,12 @@ function KartaUI.Account(host, onReady, owner)
             w:label(box,"Check your connection or try another sign-in method.",90,44,292,47,"Description","Text").TextWrapped=true
             primary,first=action(p,"Retry","Retry",0,244,400,function() start(method~=false,true) end,true,50)
             local ignored
-            ignored,alternate=action(p,"Browser","Continue in browser",0,304,400,function() start(true) end)
-            ignored,second=action(p,"DeviceCode","Use device code",0,358,400,function() start(false) end)
+            if retry or method==false then
+                ignored,alternate=action(p,"Browser","Browser sign-in",0,304,400,function() start(true) end)
+            end
+            if retry or method~=false then
+                ignored,second=action(p,"DeviceCode","Use device code",0,retry and 358 or 304,400,function() start(false) end)
+            end
             link(p,"Cancel","Cancel",100,423,200,back)
             return
         end
