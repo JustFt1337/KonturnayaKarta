@@ -4580,6 +4580,26 @@ return function(host, http, identity)
 end
 
 end)()
+local function portrait(view, parent, data, size)
+    -- W1 catalog keys are not URLs. Keep their display name as a monogram
+    -- unless the account has an explicit native image.
+    local name=data.avatar_label or data.username
+    local first=name:sub(1,(utf8.offset(name,2) or #name+1)-1):upper()
+    local fallback=view:label(parent,first,0,0,size,size,"NumericValue","White","Center")
+    if type(data.avatar)=="string" and data.avatar:match("^rbxassetid://%d+$") then
+        local image=view:box(parent,0,0,size,size,size/2,nil,nil,"ImageLabel")
+        image.ScaleType=Enum.ScaleType.Fit
+        local function loaded()
+            if not image.Parent or not fallback.Parent then return end
+            image.ImageTransparency=image.IsLoaded and 0 or 1
+            fallback.Visible=not image.IsLoaded
+        end
+        image:GetPropertyChangedSignal("IsLoaded"):Connect(loaded)
+        image.Image=data.avatar
+        loaded()
+    end
+end
+
 local function renderProfile(w,v,a,show,signOut,sessionName,connected)
     local narrow=v.width<520
     local h=narrow and 438 or 280
@@ -4593,11 +4613,7 @@ local function renderProfile(w,v,a,show,signOut,sessionName,connected)
     local right=narrow and width or width-left-12
     local identity=w:glass(host,0,0,left,146,18,"Glass","Panel",.05,false)
     local monogram=w:box(identity,16,16,52,52,26,"Accent",.44)
-    w:label(monogram,string.upper(string.sub(a.username,1,(utf8.offset(a.username,2) or #a.username+1)-1)),0,0,52,52,"NumericValue","White","Center")
-    if type(a.avatar)=="string" and a.avatar:match("^rbxassetid://%d+$") then
-        local image=w:box(monogram,0,0,52,52,26,nil,nil,"ImageLabel")
-        image.Image=a.avatar
-    end
+    portrait(w,monogram,a,52)
     w:label(identity,a.username,80,14,left-94,30,"SectionTitle").TextSize=21
     w:label(identity,"@"..a.username,80,40,left-94,21,"Caption","Text")
     w:label(identity,"KK ID "..a.kkid,80,61,left-94,21,"Caption")
@@ -4642,25 +4658,6 @@ function KartaUI.Account(host, onReady, owner)
     local function roleName(value)
         return roleNames[value] or (type(value)=="string" and #value>0
             and string.upper(string.sub(value,1,1))..string.sub(value,2) or "Member")
-    end
-    local function portrait(view, parent, data, size)
-        -- W1 catalog keys are not URLs. Keep their display name as a monogram
-        -- unless the account has an explicit native image.
-        local name=data.avatar_label or data.username
-        local first=name:sub(1,(utf8.offset(name,2) or #name+1)-1):upper()
-        local fallback=view:label(parent,first,0,0,size,size,"NumericValue","White","Center")
-        if type(data.avatar)=="string" and data.avatar:match("^rbxassetid://%d+$") then
-            local image=view:box(parent,0,0,size,size,size/2,nil,nil,"ImageLabel")
-            image.ScaleType=Enum.ScaleType.Fit
-            local function loaded()
-                if not image.Parent or not fallback.Parent then return end
-                image.ImageTransparency=image.IsLoaded and 0 or 1
-                fallback.Visible=not image.IsLoaded
-            end
-            image:GetPropertyChangedSignal("IsLoaded"):Connect(loaded)
-            image.Image=data.avatar
-            loaded()
-        end
     end
     local w = Core.new(Themes, {Theme="Amethyst"}, Motion)
     w.appearance.ReducedMotion = host.reducedMotion == true

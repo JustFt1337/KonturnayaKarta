@@ -19,25 +19,6 @@ function KartaUI.Account(host, onReady, owner)
         return roleNames[value] or (type(value)=="string" and #value>0
             and string.upper(string.sub(value,1,1))..string.sub(value,2) or "Member")
     end
-    local function portrait(view, parent, data, size)
-        -- W1 catalog keys are not URLs. Keep their display name as a monogram
-        -- unless the account has an explicit native image.
-        local name=data.avatar_label or data.username
-        local first=name:sub(1,(utf8.offset(name,2) or #name+1)-1):upper()
-        local fallback=view:label(parent,first,0,0,size,size,"NumericValue","White","Center")
-        if type(data.avatar)=="string" and data.avatar:match("^rbxassetid://%d+$") then
-            local image=view:box(parent,0,0,size,size,size/2,nil,nil,"ImageLabel")
-            image.ScaleType=Enum.ScaleType.Fit
-            local function loaded()
-                if not image.Parent or not fallback.Parent then return end
-                image.ImageTransparency=image.IsLoaded and 0 or 1
-                fallback.Visible=not image.IsLoaded
-            end
-            image:GetPropertyChangedSignal("IsLoaded"):Connect(loaded)
-            image.Image=data.avatar
-            loaded()
-        end
-    end
     local w = Core.new(Themes, {Theme="Amethyst"}, Motion)
     w.appearance.ReducedMotion = host.reducedMotion == true
     GlassMaterial(w, Core.make, {UseBlur=false})
