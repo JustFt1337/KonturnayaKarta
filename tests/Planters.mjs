@@ -15,7 +15,7 @@ function between(a,b) {
 }
 const info = between("local planterInfo = {","timers = {}");
 for (const [,field] of info.slice(info.indexOf("comforting =")).matchAll(/"([^"]+)"(?!\])/g))
-    assert(src.includes('register("stamp","'+field+'"'),field);
+    assert(src.includes('["'+field+'"] = "rbxassetid://'),field);
 assert.equal(src.match(/register\("nectar",/g).length,5);
 const vm = await LuauState.createAsync();
 try {
@@ -136,7 +136,7 @@ for _,width in {320,680,760,1024} do
         for _,value in bound do if value==key then return true end end
         return false
     end
-    assert(has("stampCoconut Field") and has("nectarRefreshing"))
+    assert(has("fieldCoconut Field") and has("nectarRefreshing"))
     assert(labels[4].Text==(width==320 and "Coconut" or "Coconut Field"))
     assert(labels[6].Text=="50%")
     count=binds
@@ -145,10 +145,10 @@ for _,width in {320,680,760,1024} do
     cards[1].detail.Text="Rose Field"
     cards[1].nectarName.Text="Motivating"
     v.refreshLocal()
-    assert(binds==count+2 and has("stampRose Field") and has("nectarMotivating"))
+    assert(binds==count+2 and has("fieldRose Field") and has("nectarMotivating"))
     cards[1].track.Visible=false
     v.refreshLocal()
-    assert(not has("stampRose Field") and not has("nectarMotivating") and labels[6].Text=="")
+    assert(not has("fieldRose Field") and not has("nectarMotivating") and labels[6].Text=="")
 end
 `,"planters",true);
     await test();

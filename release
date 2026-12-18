@@ -86,6 +86,11 @@ local cfg = {
 		enabled = false,
 		autosprinkler = false,
 		autodig = false,
+		lootTokens = false,
+		priorityVersion = 0,
+		meteorfields = false, fireflyfields = false,
+		abilityRanks = {}, lootRanks = {}, petalRanks = {},
+		equalAbilities = false, equalLoot = false, equalPetals = false,
 		fieldinterval = 10,
 		field1 = "Dandelion Field",
 		field2 = "None",
@@ -651,7 +656,8 @@ local cfg = {
 	serverhop = {
 		enabled = false,
 		waitforworld = true,
-		mindelay = 10,
+		hopRanks = {},
+		mindelay = 3,
 		maxfailures = 5,
 		avoidvisited = true,
 		resethistory = 50,
@@ -1206,7 +1212,7 @@ end
 -- False is also the empty selection for legacy dropdowns and editors.
 local selections = {}
 for key in string.gmatch([[
-	patternblacklist guidingfieldblacklist prioritytokens dupedtokens badgebl claim2 allowedplanters
+	meteorfields fireflyfields patternblacklist guidingfieldblacklist prioritytokens lootTokens dupedtokens badgebl claim2 allowedplanters
 	rjbl gummybeacon3 partymobsbl2 allowed allowedBlue allowedRed allowedWhite fieldsblacklist required
 	instantType dmwhitelist wlstingers wlstarsaw rares mutas3 beetypes rjbeetypes rjrarity blacklist
 	custompatterns followfieldblacklist bqbuyconf bqdelconf blacklistedfields swirledwaxp causticwaxp
@@ -2479,7 +2485,7 @@ local K = (function()
 	end
 	local sets, optional, collections = {}, {}, {}
 	for key in string.gmatch([[
-		patternblacklist guidingfieldblacklist prioritytokens dupedtokens badgebl claim2 allowedplanters rjbl
+		meteorfields fireflyfields patternblacklist guidingfieldblacklist prioritytokens lootTokens dupedtokens badgebl claim2 allowedplanters rjbl
 		partymobsbl2 gummybeacon3 allowed allowedBlue allowedRed allowedWhite fieldsblacklist fieldsblacklistBlue
 		fieldsblacklistRed fieldsblacklistWhite instantType dmwhitelist wlstingers wlstarsaw beetypes rjbeetypes
 		rjrarity blacklist followfieldblacklist blacklistedfields swirledwaxp causticwaxp priorityfields fieldboosters buydrives
@@ -2487,7 +2493,7 @@ local K = (function()
 		nectars rares cogtiers hiddenparticles
 	]], "%S+") do sets[key] = true end
 	for key in string.gmatch("farmposition bestbluefield bestredfield bestwhitefield follow bee ant3 kb3 moon3 rbc3 sb3 snail3 star3", "%S+") do optional[key] = true end
-	for key in string.gmatch("beepriorities beepriorityrounds upgrades driverules dicerules materials materials2 bqbuyconf bqdelconf mutas3 custompatterns route cogpools ant4 kb4 moon4 rbc4 sb4 snail4 star4", "%S+") do collections[key] = true end
+	for key in string.gmatch("abilityRanks lootRanks petalRanks hopRanks beepriorities beepriorityrounds upgrades driverules dicerules materials materials2 bqbuyconf bqdelconf mutas3 custompatterns route cogpools ant4 kb4 moon4 rbc4 sb4 snail4 star4", "%S+") do collections[key] = true end
 	local function selection(t)
 		local out = {}
 		for k,v in pairs(t) do
@@ -2519,7 +2525,9 @@ local K = (function()
 		local out = {}
 		for name,v in pairs(t) do
 			if type(name) ~= "string" then continue end
-			if key == "beepriorityrounds" or key == "beepriorities" then
+			if key=="abilityRanks" or key=="lootRanks" or key=="petalRanks" or key=="hopRanks" then
+				if finite(v) and #name<=64 then out[name]=math.clamp(math.floor(v),1,256) end
+			elseif key == "beepriorityrounds" or key == "beepriorities" then
 				if finite(v) and table.find(bees,name) then
 					out[name] = math.clamp(math.floor(v),1,key == "beepriorities" and #bees or 25)
 				end
@@ -2602,7 +2610,7 @@ local K = (function()
 	local viewKeys = {
 		["cfg.planters.method"]=true, ["cfg.hive.feedtype"]=true, ["cfg.vars.walkdynamic"]=true,
 		["cfg.misc.farmmultiplefields"]=true, ["cfg.toys.interrupt"]=true, ["cfg.detected.rares"]=true,
-		["cfg.autofarm.prioritytokens"]=true, ["cfg.autofarm.dupedtokens"]=true, ["cfg.memorymatch.blacklist"]=true,
+		["cfg.autofarm.lootTokens"]=true, ["cfg.autofarm.prioritytokens"]=true, ["cfg.autofarm.dupedtokens"]=true, ["cfg.memorymatch.blacklist"]=true,
 	}
 	function K.viewOnly(source,key)
 		return paths[source] and viewKeys[paths[source].."."..key]
@@ -2647,6 +2655,15 @@ local K = (function()
 		end
 		visual.precise = visual.particles and visual.hiddenparticles["Precise Targets"] == true
 		local ranks = result.rbc.beepriorities
+		local hop=result.serverhop
+		hop.mindelay=math.clamp(hop.mindelay,0,10)
+		hop.maxfailures=math.clamp(hop.maxfailures,1,10)
+		hop.resethistory=math.clamp(hop.resethistory,1,100)
+		local rarity=result.sprouts.rarity3
+		if rarity and rarity["Epic+"] then
+			rarity.Epic,rarity.Legendary,rarity.Supreme=true,true,true
+			rarity["Epic+"]=nil
+		end
 		local af = result.autofarm
 		local legacy = type(src.autofarm) == "table" and src.autofarm.farmsmiley == nil
 		for _,key in ipairs({"prioritytokens","dupedtokens"}) do
@@ -2656,7 +2673,25 @@ local K = (function()
 				list.Smiley = nil
 			end
 		end
+		if af.priorityVersion==0 then
+			af.priorityVersion=1
+			af.prioritytokens=af.prioritytokens or {}
+			af.dupedtokens=af.dupedtokens or {}
+			for _,name in ipairs({"Smooth Dice","Moon Charm","Festive Nymph Blessing","Impale","Inspire","Scratch","Festive Mark","Beesmas Cheer","Brown Bear Morph","Panda Bear Morph","Polar Bear Morph","Mother Bear Morph","Black Bear Morph","Science Bear Morph","Gummy Bear Morph","Ticket","Hard Wax","Silver Egg","Gifted Silver Egg","Gold Egg","Diamond Egg","Mythic Egg","Gifted Gold Egg","Gifted Diamond Egg","Gifted Mythic Egg","Marshmallow Bee","Caustic Wax","Swirled Wax","Turpentine","Cloud Vial","Blue Extract","Red Extract","Star Treat","Star Jelly","Magic Bean","Enzymes","Glitter","Glue","Oil"}) do
+				if af.prioritytokens[name]==nil then af.prioritytokens[name]=true end
+			end
+			for _,name in ipairs({"Inspire","Scratch","Festive Mark","Brown Bear Morph","Panda Bear Morph","Polar Bear Morph","Mother Bear Morph","Black Bear Morph","Science Bear Morph","Gummy Bear Morph"}) do
+				if af.dupedtokens[name]==nil then af.dupedtokens[name]=true end
+			end
+		end
 		-- Before independent planting, this combination could never consume a bean.
+		if af.lootTokens==false and af.prioritytokens then
+			af.lootTokens={}
+			for _,name in ipairs({"Snowflake","Gingerbread Bear","Sunflower Seed","Strawberry","Pineapple","Blueberry","Coconut","Neonberry","Bitterberry","Honey","Treat","Soft Wax","Atomic Treat","Smooth Dice","Moon Charm","Festive Nymph Blessing","Ticket","Hard Wax","Silver Egg","Gifted Silver Egg","Gold Egg","Diamond Egg","Mythic Egg","Gifted Gold Egg","Gifted Diamond Egg","Gifted Mythic Egg","Star Egg","Tropical Drink","Marshmallow Bee","Super Smoothie","Purple Potion","Loaded Dice","Caustic Wax","Swirled Wax","Turpentine","Cloud Vial","Blue Extract","Red Extract","Star Treat","Star Jelly","Magic Bean","Enzymes","Glitter","Glue","Oil"}) do
+				af.lootTokens[name]=af.prioritytokens[name]
+				af.prioritytokens[name]=nil
+			end
+		end
 		if type(src.sprouts) == "table" and type(src.sprouts.plantonly) ~= "boolean" and not result.sprouts.enabled then
 			result.sprouts.plant = false
 		end
@@ -9139,6 +9174,91 @@ function E.beeList(api, sc, y, a, names, ranks)
 	return 56 + #order*52
 end
 
+function E.rankList(api, sc, y, a, names, ranks, icons)
+	local w = api.window
+	local function ordered()
+		local order = table.clone(names)
+		local index = {}
+		for i,name in ipairs(names) do index[name]=i end
+		table.sort(order,function(x,z)
+			local rx,rz=ranks[x] or 999,ranks[z] or 999
+			if rx==rz then return index[x]<index[z] end
+			return rx<rz
+		end)
+		return order
+	end
+	local order=ordered()
+	w:label(sc,"Drag ≡ to reorder. Top rows come first.",6,y,a-12,56,"Description")
+	local O = UDim2.fromOffset
+	local cards, numbers = {}, {}
+	local function layout()
+		for i,name in ipairs(order) do
+			cards[name].Position = O(0, y+56+(i-1)*52)
+			numbers[name].Text = tostring(i)
+		end
+	end
+	local function place(from, to)
+		if from == to then return end
+		table.insert(order, to, table.remove(order, from))
+		layout()
+	end
+	local function save()
+		local old = table.clone(ranks)
+		for i,name in ipairs(order) do ranks[name] = i end
+		if not saveEdit(api) then
+			for _,name in ipairs(names) do ranks[name] = old[name] end
+			order = ordered()
+			layout()
+			w:Notify("Could not save priorities")
+		end
+	end
+	for _,name in ipairs(table.clone(order)) do
+		local card = w:box(sc, 0, 0, a, 47, 11, "Surface", 0.48)
+		cards[name] = card
+		w:RowHover(card)
+		numbers[name] = w:label(card,"", 3,0,31,47,"Body","Accent","Center")
+		w:label(card,"≡",34,0,26,47,"SectionTitle","Muted","Center")
+		local icon=icons[name]
+		if icon then
+			if icon.background then
+				local tile=w:box(card,63,5,37,37,10)
+				tile.BackgroundTransparency=0
+				tile.BackgroundColor3=icon.background
+			end
+			if icon.image then w:Thumbnail(card,icon.image,65,7,33,name:sub(1,1),icon.tint) end
+		end
+		w:label(card,name,110,0,a-120,47,"Body")
+		local handle = w:box(card,0,0,62,47)
+		w:dragOn(handle, function(start)
+			local original = table.find(order, name)
+			local initialScroll = sc.CanvasPosition.Y
+			sc.ScrollingEnabled = false
+			card.ZIndex = 5
+			card.BackgroundTransparency = 0.05
+			w.afterDrag = function()
+				if not card.Parent then return end
+				sc.ScrollingEnabled = true
+				card.ZIndex = 1
+				card.BackgroundTransparency = 0.48
+				layout()
+				if original ~= table.find(order,name) then save() end
+			end
+			return function(pos)
+				local offset = pos.Y - sc.AbsolutePosition.Y
+				if offset < 26 or offset > sc.AbsoluteSize.Y - 26 then
+					sc.CanvasPosition = Vector2.new(0, math.clamp(sc.CanvasPosition.Y + (offset < 26 and -16 or 16),
+						0, math.max(0, sc.AbsoluteCanvasSize.Y-sc.AbsoluteSize.Y)))
+				end
+				local dy = (pos.Y - start.Y + sc.CanvasPosition.Y - initialScroll) / w.scale.Scale
+				local nextIndex = math.clamp(original+math.round(dy/52),1,#order)
+				place(table.find(order,name), nextIndex)
+				card.Position = O(0,y+56+math.clamp((original-1)*52+dy,0,(#order-1)*52))
+			end
+		end)
+	end
+	layout()
+	return 56 + #order*52
+end
 local namesByKind = {
 	["BQs To Buy"] = { "misc", "bqbuyconf" },
 	["BQs To Delete"] = { "misc", "bqdelconf" },
@@ -10585,7 +10705,7 @@ local function activePlanter(api, w, parent, y, width, card)
 		local remaining = active and card.remaining or ""
 		time.Text = compact and remaining:gsub(" left$", "") or remaining
 		pot(api.env.image("planter", active and title.Text or "None"))
-		stamp(api.env.image("stamp", fieldName))
+		stamp(api.env.image("field", fieldName))
 		drop(api.env.image("nectar", kind))
 		track.Visible = active
 		fill.Size = active and card.fill.Size or UDim2.fromScale(0, 1)
@@ -10673,7 +10793,7 @@ local function planterTimers(api, w, v, cards)
 			field.Text = active and card.detail.Text or ""
 			nectar.Text = active and card.nectarName.Text or ""
 			pot(api.env.image("planter", active and title.Text or "None"))
-			stamp(api.env.image("stamp", field.Text))
+			stamp(api.env.image("field", field.Text))
 			drop(api.env.image("nectar", nectar.Text))
 			eta.Text = active and card.remaining or ""
 			percent.Text = active and card.percentText or ""
@@ -12040,7 +12160,7 @@ end)()
 		["Rose Field"] = "rbxassetid://2908818982",
 		["Mountain Top Field"] = "rbxassetid://2908769086",
 		["Coconut Field"] = "rbxassetid://2908769010",
-		["Pepper Patch"] = "http://www.roblox.com/asset/?id=3835712489",
+		["Pepper Patch"] = "rbxassetid://3835712489",
 		None = "rbxassetid://10747384394",
 	}
 
@@ -12094,7 +12214,7 @@ local function token(name, id, category, background, tint, texture)
     manifest[key].mask = tint ~= nil
     tokenCatalog[name] = {
         name=name, id=id, category=category, priority=category ~= "activation",
-        duped=category == "ability", image=key, background=Color3.fromHex(background),
+        duped=category == "ability" or category == "link", image=key, background=Color3.fromHex(background),
         tint=tint and Color3.fromHex(tint), texture=texture or id,
     }
 end
@@ -12129,27 +12249,57 @@ token("Neonberry", "6087992633", "resource", "6ef4f0", nil, "4483267595")
 token("Bitterberry", "6087985073", "resource", "6ef4f0", nil, "4483236276")
 token("Honey", "1952683491", "resource", "dfbb1b", nil, "1472135114")
 token("Link", "1629547638", "link", "ffffff", "111111")
+token("Treat", "2028574353", "resource", "6ef4f0")
+token("Soft Wax", "8277778300", "resource", "6ef4f0")
+token("Atomic Treat", "4520736128", "resource", "6ef4f0")
+token("Smooth Dice", "8054996680", "resource", "6ef4f0")
+token("Moon Charm", "2306224708", "resource", "6ef4f0")
+token("Festive Nymph Blessing", "6299503651", "resource", "6ef4f0", "6de56d")
+token("Impale", "2319083910", "ability", "020205", "98d3ff")
+token("Inspire", "2000457501", "ability", "5f4c62", "fcfd0a")
+token("Scratch", "1104415222", "ability", "000000", "f99d27")
+token("Festive Mark", "6077288982", "ability", "f0f0f0")
+token("Beesmas Cheer", "2652364563", "ability", "f0f0f0")
+token("Brown Bear Morph", "1472425802", "ability", "965c34", "f8f6ff")
+token("Panda Bear Morph", "1472580249", "ability", "f0f0f0")
+token("Polar Bear Morph", "1472532912", "ability", "f0f0f0")
+token("Mother Bear Morph", "2032949183", "ability", "f0f0f0")
+token("Black Bear Morph", "1472491940", "ability", "f0f0f0")
+token("Science Bear Morph", "1489734171", "ability", "f0f0f0")
+token("Gummy Bear Morph", "1837410537", "ability", "f0f0f0")
+token("Ticket", "1674871631", "resource", "6ef4f0")
+token("Hard Wax", "8277780065", "resource", "6ef4f0")
+token("Silver Egg", "1471848094", "resource", "6ef4f0")
+token("Gifted Silver Egg", "1987253833", "resource", "6ef4f0")
+token("Gold Egg", "1471849394", "resource", "6ef4f0")
+token("Diamond Egg", "1471850677", "resource", "6ef4f0")
+token("Mythic Egg", "4520739302", "resource", "6ef4f0")
+token("Gifted Gold Egg", "1987255318", "resource", "6ef4f0")
+token("Gifted Diamond Egg", "1987257040", "resource", "6ef4f0")
+token("Gifted Mythic Egg", "6134473023", "resource", "6ef4f0")
+token("Star Egg", "2007771339", "resource", "6ef4f0")
+token("Tropical Drink", "3835877932", "resource", "6ef4f0")
+token("Marshmallow Bee", "3027672238", "resource", "6ef4f0")
+token("Super Smoothie", "5144657109", "resource", "6ef4f0")
+token("Purple Potion", "4935580111", "resource", "6ef4f0")
+token("Loaded Dice", "8055428094", "resource", "6ef4f0")
+token("Caustic Wax", "8277781666", "resource", "6ef4f0")
+token("Swirled Wax", "8277783113", "resource", "6ef4f0")
+token("Turpentine", "8310376128", "resource", "6ef4f0")
+token("Cloud Vial", "3030569073", "resource", "6ef4f0")
+token("Blue Extract", "2495936060", "resource", "6ef4f0")
+token("Red Extract", "2495935291", "resource", "6ef4f0")
+token("Star Treat", "2028603146", "resource", "6ef4f0")
+token("Star Jelly", "2319943273", "resource", "6ef4f0")
+token("Magic Bean", "2529092020", "resource", "6ef4f0")
+token("Enzymes", "2584584968", "resource", "6ef4f0")
+token("Glitter", "2542899798", "resource", "6ef4f0")
+token("Glue", "2504978518", "resource", "6ef4f0")
+token("Oil", "2545746569", "resource", "6ef4f0")
 token("Smiley", "5877939956", "activation", "ffffff", "000000")
 -- END TOKEN CATALOG
 for n,id in fieldImages do register("field",n,id) end
 for n,id in planterImages do register("planter",n,id) end
-register("stamp","Sunflower Field","rbxassetid://15617806418")
-register("stamp","Stump Field","rbxassetid://15617805381")
-register("stamp","Strawberry Field","rbxassetid://15617805499")
-register("stamp","Spider Field","rbxassetid://15617805611")
-register("stamp","Rose Field","rbxassetid://15617805712")
-register("stamp","Pumpkin Patch","rbxassetid://15617805864")
-register("stamp","Pineapple Patch","rbxassetid://15617805930")
-register("stamp","Pine Tree Forest","rbxassetid://15617805993")
-register("stamp","Pepper Patch","rbxassetid://15617806096")
-register("stamp","Mushroom Field","rbxassetid://15617806189")
-register("stamp","Mountain Top Field","rbxassetid://15617806273")
-register("stamp","Clover Field","rbxassetid://15617806641")
-register("stamp","Cactus Field","rbxassetid://15617806727")
-register("stamp","Blue Flower Field","rbxassetid://15617806925")
-register("stamp","Bamboo Field","rbxassetid://15617807109")
-register("stamp","Dandelion Field","rbxassetid://15617826387")
-register("stamp","Coconut Field","rbxassetid://15617838168")
 register("nectar","Comforting","rbxassetid://8137322789")
 register("nectar","Invigorating","rbxassetid://8137321630")
 register("nectar","Motivating","rbxassetid://8137317537")
@@ -12579,6 +12729,7 @@ end
 			currentField = workspace.FlowerZones[fieldName]
 			position = currentField.Position
 			currentFieldName = fieldName
+			if controls and controls.Farming then controls.Farming.Refresh() end
 			local x = currentField.Size.X
 			local z = currentField.Size.Z
 
@@ -13237,7 +13388,7 @@ end
 				tracked.tokenlink[n],tracked.tokens[n] = nil,nil
 				local decal = n:FindFirstChild("FrontDecal")
 				local icon = decal and decal.Texture
-				if icon == "rbxassetid://1472135114" or icon == "rbxassetid://2028574353" then
+				if icon == "rbxassetid://1472135114" then
 					state.honeyTokenCollectUntil = os.clock()+3
 					local field = getFieldAt(n.Position)
 					state.honeyTokenField = field and field.Name
@@ -14154,7 +14305,7 @@ end
 			local field = getFieldAt(k.Position)
 
 			if field then
-				if availableFields[field.Name] then
+				if availableFields[field.Name] and not (cfg.autofarm.meteorfields and cfg.autofarm.meteorfields[field.Name]) then
 					if not (not anyField and field ~= currentField) then
 						if not bestMeteor or k.Size.X < bestMeteor.s then
 							bestMeteor = { s = k.Size.X, v = k, field = field }
@@ -49745,7 +49896,7 @@ do
 									return true
 								end
 							else
-								local petalEntry = { Name = true, ZoneName = effectData.ZoneName, Position = effectData.GoalPos }
+								local petalEntry = { Name = true, Color=effectData.Color, ZoneName = effectData.ZoneName, Position = effectData.GoalPos }
 								threadCount += 1
 								tracked.petals[petalEntry] = true
 
@@ -49883,8 +50034,9 @@ do
 		end,
 		DupedTokenSpawn = function(owner, tokenData)
 			local tokenEntry = { Name = true, ID = tokenData.ID, Position = tokenData.Pos, Icon = tokenData.Icon, Start = os.clock() }
-			local listName = owner.dupedmap[tokenData.Icon] or "dupedtokens"
-			if tostring(tokenData.Icon):match("%d+") == "5877939956" then listName = "dupedsmiley" end
+			local assetId=tostring(tokenData.Icon):match("%d+")
+			local listName = owner.dupedmap[tokenData.Icon] or (assetId and owner.dupedmap["rbxassetid://"..assetId]) or "dupedtokens"
+			if assetId == "5877939956" then listName = "dupedsmiley" end
 			tracked[listName][tokenData.ID] = tokenEntry
 			threadCount += 1
 
@@ -53157,7 +53309,7 @@ do
 				local af=cfg.autofarm
 				if not (af.farmblooms or af.farmpetals or cfg.autoquest and cfg.autoquest.blooms) then return end
 				local goals=state.petalGoals
-				local goal={Name=true,Position=pos,ZoneName=data.ZoneName,expires=os.clock()+duration,
+				local goal={Name=true,Color=data.Color,Position=pos,ZoneName=data.ZoneName,expires=os.clock()+duration,
 					epoch=state.farmEpoch,character=localPlayer.Character}
 				goals[pos]=goal
 				task.delay(duration,function()
@@ -53265,6 +53417,15 @@ do
 				if opts.ignorefield then return not field end
 				return field == currentField
 			end
+			local function tokenRank(id)
+				local entry=state.tokenInfo and state.tokenInfo[id]
+				if not entry then return 999 end
+				local af=cfg.autofarm
+				if entry.category=="resource" then
+					return af.equalLoot and 999 or (af.lootRanks or {})[entry.name] or 999
+				end
+				return af.equalAbilities and 999 or (af.abilityRanks or {})[entry.name] or 999
+			end
 			local function chooseTokens(opts)
 				local set = tracked.fieldTokens(currentField,opts.ignorefield)
 				local rules = opts.loot and tokenPriority.sprout or tokenPriority.autofarm
@@ -53279,14 +53440,15 @@ do
 					if opts.checkheight and math.abs(pos.Y-getRootPart().Position.Y) >= 6 then continue end
 					if opts.avoid and isPathClear(pos,opts.avoid) then continue end
 					local d = distanceTo(pos,true)
+					local id=icon:match("%d+")
+					local rank=tokenRank(id)
 					if (cached and tracked.tokenlink[item]) or icon == "rbxassetid://1629547638" then
 						if (opts.ignoreprio or tokenPriority.autofarm["1629547638"]) and (not link or d < link.d) then
-							link = {v=item,d=d}
+							link = {v=item,d=d,rank=rank}
 						end
 						continue
 					end
-					if (opts.loot or cfg.autofarm.ignorehoneytokens) and not opts.loot2 and
-						(icon == "rbxassetid://1472135114" or icon == "rbxassetid://2028574353") then continue end
+					if cfg.autofarm.ignorehoneytokens and (id=="1472135114" or id=="1952683491") then continue end
 					local special = (item.Name == true and item.Rainbow) or (item.Name ~= true and item:FindFirstChild("Spots"))
 					local urgent
 					local buff = buffNames[icon]
@@ -53310,7 +53472,9 @@ do
 						urgent = timers[buff]
 					end
 					if not opts.ignoreprio and (special or urgent or rules[icon:match("%d+")]) then
-						if not priority or d < priority.d then priority = {v=item,d=d} end
+						if not priority or rank<priority.rank or rank==priority.rank and d<priority.d then
+							priority = {v=item,d=d,rank=rank}
+						end
 						continue
 					end
 					if not opts.xflame and opts.range and (opts.origin-pos).magnitude >= opts.range then continue end
@@ -53318,7 +53482,7 @@ do
 						and not questTasks:check(pos) then continue end
 					if not fallback or d < fallback.d then fallback = {v=item,d=d} end
 				end
-				if link then return "Link",link.v end
+				if link and (not priority or link.rank<priority.rank or link.rank==priority.rank and link.d<priority.d) then return "Link",link.v end
 				if priority then return "Priority",priority.v end
 				if fallback then return "Fallback",fallback.v end
 			end
@@ -53471,7 +53635,7 @@ do
 				local views = opts.dupeViews or tracked.dupeViews()
 				opts.dupeViews = views
 				local function nearestDupe(set, delay, name)
-					local best, distance
+					local best, distance, bestRank
 					for key, entry in pairs(set) do
 						local item = type(entry) == "table" and entry.Name == true and entry or key
 						local born = item.Name == true and item.Start or (ordinary and entry.time or entry)
@@ -53479,14 +53643,18 @@ do
 							if state.farmTrace then state.farmCount(name.." age gate") end
 							continue
 						end
-						if ordinary and not opts.dupedtokensquest then
-							local icon = item.Name == true and item.Icon or entry.decal.Texture
-							if not tokenPriority.duped[icon:match("%d+")] then continue end
+						local rank=1000
+						if (ordinary or name=="Duped Bear") and not opts.dupedtokensquest then
+							local decal = item.Name~=true and (ordinary and entry.decal or item:FindFirstChild("FrontDecal"))
+							local icon = item.Name==true and item.Icon or decal and decal.Texture
+							local id=type(icon)=="string" and icon:match("%d+")
+							if not id or not tokenPriority.duped[id] then continue end
+							if tokenPriority.autofarm[id] then rank=tokenRank(id) end
 						end
 						local pos = item.Position-Vector3.new(0,10,0)
 						if allowed(opts,pos,opts.xflame) then
 							local d = distanceTo(pos,true)
-							if not best or d < distance then best,distance = item,d end
+							if not best or rank<bestRank or rank==bestRank and d<distance then best,distance,bestRank=item,d,rank end
 						end
 					end
 					if best then return name,best end
@@ -53713,6 +53881,24 @@ do
 				local af=cfg.autofarm
 				if not (af.farmblooms or af.farmpetals or opts.petals) then return end
 				local best,nearest
+				local bestRank
+				local function prefer(item,d)
+					local rank=999
+					if not af.equalPetals and af.petalRanks then
+						local color=item.Color
+						if typeof(color)=="Color3" then
+							local hex=string.lower(color:ToHex())
+							for name,value in pairs(state.petalColors or {}) do
+								if value==hex then color=name break end
+							end
+						end
+						rank=af.petalRanks[color] or 999
+					end
+					if not bestRank or rank<bestRank or rank==bestRank and d<nearest then
+						bestRank=rank
+						return true
+					end
+				end
 				-- Prefer final positions over parts that are still fanning out at the stem.
 				if not opts.ignorefield then
 					for pos,goal in pairs(state.petalGoals) do
@@ -53723,7 +53909,7 @@ do
 							local d=distanceTo(pos,true)
 							if d<=petalReach then
 								state.petalGoals[pos]=nil
-							elseif not nearest or d<nearest then
+							elseif prefer(goal,d) then
 								best,nearest=goal,d
 							end
 						end
@@ -53734,7 +53920,7 @@ do
 					if tracked.cooling(item) or touchedMarks[item] then continue end
 					-- Parts can spawn together at the stem and only separate later.
 					local d=distanceTo(item.Position,true)
-					if d>petalReach and (not best or d<nearest) and petalAllowed(opts,item) then
+					if d>petalReach and petalAllowed(opts,item) and prefer(item,d) then
 						best,nearest=item,d
 					end
 				end
@@ -57285,7 +57471,7 @@ do
 								end
 							end
 
-							if not (not cfg.autofarm.prioritytokens or cfg.autofarm.prioritytokens["1472135114"]) then
+							if not (cfg.autofarm.lootTokens and cfg.autofarm.lootTokens.Honey) then
 								tokenPriority.sprout["1472135114"] = nil
 							end
 						elseif name ~= "Snow Machine" then
@@ -57368,7 +57554,7 @@ do
 								end
 							end
 
-							if not (not cfg.autofarm.prioritytokens or cfg.autofarm.prioritytokens["6087969886"]) then
+							if not (cfg.autofarm.lootTokens and cfg.autofarm.lootTokens.Snowflake) then
 								tokenPriority.sprout["6087969886"] = nil
 							end
 						end
@@ -57708,7 +57894,7 @@ do
 									end
 								end
 
-								if not (not cfg.autofarm.prioritytokens or cfg.autofarm.prioritytokens["1472135114"]) then
+								if not (cfg.autofarm.lootTokens and cfg.autofarm.lootTokens.Honey) then
 									tokenPriority.sprout["1472135114"] = nil
 								end
 							elseif name ~= "Snow Machine" then
@@ -57790,7 +57976,7 @@ do
 									end
 								end
 
-								if not (not cfg.autofarm.prioritytokens or cfg.autofarm.prioritytokens["6087969886"]) then
+								if not (cfg.autofarm.lootTokens and cfg.autofarm.lootTokens.Snowflake) then
 									tokenPriority.sprout["6087969886"] = nil
 								end
 							end
@@ -58734,6 +58920,10 @@ do
 		local closestFirefly = nil
 
 		for k in pairs(tracked.fireflies) do
+			if not fieldFilter and cfg.autofarm.fireflyfields then
+				local zone=getFieldAt(k.Position)
+				if not zone or cfg.autofarm.fireflyfields[zone.Name] then continue end
+			end
 			if fieldFilter and not fieldFilter(k) then
 				continue
 			end
@@ -59901,8 +60091,9 @@ do
 			or name == "Stump Field" and not mobCooldown(monsterSpawners.StumpSnail)
 			or name == "Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab)
 	end
-	local rank = {["Sage green"]=1, ["Light grey metallic"]=2, ["Medium blue"]=3, Alder=4}
-	local labels = {"Basic", "Rare", "Moon", "Gummy", "Epic+"}
+	local rank = {["Sage green"]=1, ["Medium stone grey"]=1, ["Light grey metallic"]=2,
+		["Medium blue"]=3, ["Pastel blue-green"]=3, Alder=4, Pink=4, ["Deep orange"]=5, Toothpaste=6, ["Lime green"]=7}
+	local labels = {"Basic", "Rare", "Moon", "Gummy", "Epic", "Legendary", "Supreme"}
 	function tracked.plantOnly()
 		return cfg.sprouts.plant and cfg.sprouts.plantonly and not state.serverHopActive
 	end
@@ -67674,6 +67865,7 @@ end
 					hopsSinceReset = 0,
 					failures = 0,
 					pending = false,
+					loot = {},
 					eventsFound = 0,
 					lastEvent = "",
 					lastHopAt = 0,
@@ -67700,6 +67892,13 @@ end
 				session.hops = clampInt(raw.hops, 0, 1000000000, 0)
 				session.hopsSinceReset = clampInt(raw.hopsSinceReset, 0, 1000000000, 0)
 				session.failures = clampInt(raw.failures, 0, 1000000, 0)
+				if type(raw.loot)=="table" then
+					for name,count in pairs(raw.loot) do
+						if type(name)=="string" and #name<=64 and finite(count) and count>0 then
+							session.loot[name]=clampInt(count,0,1000000000,0)
+						end
+					end
+				end
 				session.eventsFound = clampInt(raw.eventsFound, 0, 1000000000, 0)
 				session.lastEvent = type(raw.lastEvent) == "string" and raw.lastEvent or ""
 				session.lastHopAt = finite(raw.lastHopAt) and raw.lastHopAt or 0
@@ -67729,6 +67928,16 @@ end
 			function client:update()
 				if env.onUpdate then pcall(env.onUpdate, self) end
 			end
+			function client:eventOrder()
+				local ranks=settings().hopRanks or {}
+				local order=table.clone(self.priority)
+				table.sort(order,function(x,y)
+					local a,b=ranks[self.names[x]] or 99,ranks[self.names[y]] or 99
+					if a==b then return table.find(self.priority,x)<table.find(self.priority,y) end
+					return a<b
+				end)
+				return order
+			end
 			function client:diagnostics()
 				local session = self.session or emptySession(env.placeId(), env.now())
 				local current = self.currentEvent and self.names[self.currentEvent] or "—"
@@ -67742,7 +67951,7 @@ end
 					"Last completed: " .. completed,
 					"Skipped: " .. (self.lastSkipped ~= "" and self.lastSkipped or "—"),
 					"Last result: " .. (self.lastResult ~= "" and self.lastResult or "—"),
-					"Priority: Vicious > Windy > Sprout > Fireflies",
+					"Priority: "..table.concat(self:eventOrder()," > "),
 				}, "\n")
 			end
 			function client:setState(state, reason)
@@ -67776,7 +67985,7 @@ end
 						session.hopsSinceReset += 1
 						session.failures = 0
 						session.pending = false
-						local threshold = clampInt(settings().resethistory, 0, 500, 50)
+						local threshold = clampInt(settings().resethistory, 1, 100, 50)
 						if threshold > 0 and session.hopsSinceReset >= threshold then
 							session.jobs = {}
 							session.hopsSinceReset = 0
@@ -67888,7 +68097,7 @@ end
 			end
 			function client:waitForDelay()
 				local session = self.session
-				local delay = clampInt(settings().mindelay, 0, 120, 10)
+				local delay = clampInt(settings().mindelay, 0, 10, 3)
 				local elapsed = env.now() - (session.lastHopAt or 0)
 				if elapsed >= delay then return true end
 				self:setState("Cooldown", string.format("Waiting %.1f s before the next hop", delay - elapsed))
@@ -67911,7 +68120,7 @@ end
 			end
 			function client:chooseEvent(scan)
 				local present = {}
-				for _, id in ipairs(self.priority) do
+				for _, id in ipairs(self:eventOrder()) do
 					if scan.events[id] then table.insert(present, id) end
 				end
 				local chosen = present[1]
@@ -68047,7 +68256,7 @@ end
 			function client:noteHopFailure(reason)
 				local session = self.session
 				session.failures += 1
-				local maximum = clampInt(settings().maxfailures, 1, 20, 5)
+				local maximum = clampInt(settings().maxfailures, 1, 10, 5)
 				self.lastResult = tostring(reason)
 				if session.failures >= maximum then
 					self:save()
@@ -68074,7 +68283,7 @@ end
 			end
 			function client:run()
 				if not self.active then return end
-				local maximum = clampInt(settings().maxfailures, 1, 20, 5)
+				local maximum = clampInt(settings().maxfailures, 1, 10, 5)
 				if self.session.failures >= maximum then
 					self:abort("Maximum consecutive hop failures reached (" .. self.session.failures .. "/" .. maximum .. ")")
 					return
@@ -68114,8 +68323,22 @@ end
 						self.session.eventsFound += 1
 						self:save()
 						env.setAction(id)
+						local read,initial=false,nil
+						if env.inventory then read,initial=pcall(env.inventory) end
 						local ok, result = pcall(env.farmEvent, id, detail)
 						env.setAction(nil)
+						if read and type(initial)=="table" and self.active then
+							local sampled,latest=pcall(env.inventory)
+							if sampled and type(latest)=="table" then
+								for name,count in pairs(latest) do
+									local old=initial[name] or 0
+									if type(name)=="string" and #name<=64 and finite(count) and finite(old) and count>old then
+										local loot=self.session.loot
+										loot[name]=(loot[name] or 0)+math.floor(count-old)
+									end
+								end
+							end
+						end
 						if not self.active then break end
 						self.currentEvent = nil
 						if not ok then
@@ -68321,6 +68544,10 @@ end
 				return "Waiting for disconnect handling"
 			end,
 			scanEvent = scanServerHopEvent,
+			inventory = function()
+				local data=gameApi:Cache()
+				if data and type(data.Eggs)=="table" then return table.clone(data.Eggs) end
+			end,
 			farmEvent = farmServerHopEvent,
 			hop = hopViaSharedFlow,
 			refreshWatchers = function()
@@ -68359,6 +68586,7 @@ end
 			end,
 			log = function(...) logger.log(...) end,
 			onUpdate = function(hop)
+				if state.hopSummary then state.hopSummary(hop) end
 				if state.serverHopDiagnostics then
 					state.serverHopDiagnostics.Text = hop:diagnostics()
 				end
@@ -69036,20 +69264,56 @@ do
 
 			do
 				local farming = controls.farming
-				local Farming = farming.AddFolder("Farming")
-				local farmFolder = farming.AddFolder("Farm Settings")
-				local cocoComboFolder = farming.AddFolder("Farm CocoCombo")
-				local convertFolder = farming.AddFolder("Convert Settings")
-				local guidingStarFolder = farming.AddFolder("Guiding Star Settings")
-				local sproutFolder = farming.AddFolder("Sprout Settings", true)
-				patternFolder = farming.AddFolder("Natro Patterns")
-				faceFolder = farming.AddFolder("Face Settings")
-				Puffshrooms = farming.AddFolder("Puffshrooms", true)
-				followFolder = farming.AddFolder("Follow Player", true)
-				Badges = farming.AddFolder("Badges", true)
+				state.petalColors={Red="f92222",Blue="2142f9",White="f9f9f9",Green="23e805",Black="0b0b0b",Yellow="eecc4f",Scarlet="ab1313",Cyan="1dc4de",Grey="7f7f7f",Violet="5e26b1",Pink="ff82c9",Merigold="daa81c",Periwinkle="969cec"}
+				local Farming = farming.AddFolder("Overview")
+				local pass = farming.AddFolder("Passives")
+				local farmFolder = farming.AddFolder("Tokens")
+				local pos = farming.AddFolder("Positioning")
+				local events = farming.AddFolder("World Events")
+				local convertFolder = farming.AddFolder("Convert")
+				local cocoComboFolder, guidingStarFolder, sproutFolder = pos, pos, events
+				patternFolder, faceFolder, Puffshrooms, followFolder = pos, pos, events, pos
 				ServerHop = farming.AddFolder("Server Hop", true)
 
+				Farming.Inline(function(parent,y,width)
+					local w=ui.window
+					local card=w:box(parent,0,y,width,82,13,"Surface",0.35)
+					local name=(cfg.autofarm.enabled or state.serverHopActive) and currentFieldName or cfg.autofarm.field1
+					w:Thumbnail(card,ui.env.image("field",name),10,9,64,"?")
+					w:label(card,name,86,4,width-96,38,"SectionTitle","Accent")
+					local fields={}
+					for i=1,cfg.misc.farmmultiplefields and 3 or 1 do
+						local field=cfg.autofarm["field"..i]
+						if field and field~="None" then table.insert(fields,field) end
+					end
+					local status=#fields>1 and (#fields.." fields  ·  "..cfg.autofarm.fieldinterval.." min each") or "Single field"
+					local index=table.find(fields,name)
+	if index and #fields>1 then status ..= "  ·  Next: "..fields[index%#fields+1]
+	elseif not index then status ..= "  ·  Home: "..tostring(fields[1]) end
+					w:label(card,status,86,40,width-96,34,"Description")
+					if #fields<2 then return 90 end
+					local span=(width+6)/#fields
+					for i,field in ipairs(fields) do
+						local active=field==name
+						local tile=w:box(parent,(i-1)*span,y+88,span-6,50,10,active and "Active" or "Surface",0.25)
+						w:Thumbnail(tile,ui.env.image("field",field),7,8,34,tostring(i))
+						local short=field:gsub(" Field$",""):gsub(" Patch$",""):gsub(" Forest$","")
+						w:label(tile,short,46,0,span-56,50,"Caption",active and "Accent" or "Text")
+					end
+					return 146
+				end)
+				Farming.AddSwitch("Autofarm", function(n)
+					Farming.Refresh()
+	if n and not state.stop and not threads:Get("Autofarm") then
+						threads:Add("Autofarm", autofarmLoop)
+					elseif not n and threads:Get("Autofarm") then
+						threads:Cancel("Autofarm")
+						stopMovement()
+					end
+				end, "autofarm", "enabled", {Tooltip="Starts the main automation cycle. Auto Dig and Server Hop have separate switches."})
+				Farming.Group("Fields")
 				controls.Field = Farming.AddDropdown("Field", availableFields, true, function(n, l)
+					Farming.Refresh()
 					if l ~= n and threads:Get("Autofarm") then
 						threads:Cancel("Autofarm")
 						stopMovement()
@@ -69057,7 +69321,38 @@ do
 					end
 				end, "autofarm", "field1", { Field = true })
 
+				local draft
+				local function syncSlots(on)
+					-- The bridge replays initial values while controls are being registered.
+					if not controls["Field Interval"] then return end
+					controls.Field.SetTitle(on and "Field 1" or "Field")
+					for i=2,3 do
+						controls["Field "..i].SetVisible(on and (draft==i or cfg.autofarm["field"..i]~="None"))
+					end
+					controls["Field Interval"].SetVisible(on)
+					Farming.Refresh()
+				end
+				Farming.AddSwitch("Farm Multiple Fields",function(on)
+					state.rotation,draft=nil,nil
+					syncSlots(on)
+				end,"misc","farmmultiplefields",{Tooltip="Cycle through up to three fields in order. Choose None to remove a field. Follow Player takes precedence."})
+				Farming.Inline(function(parent,y,width)
+					if not cfg.misc.farmmultiplefields then return 0 end
+					local w=ui.window
+					local slot
+					for i=2,3 do
+						if cfg.autofarm["field"..i]=="None" then slot=i break end
+					end
+					if not slot then return 0 end
+					w:Action(parent,draft and "Cancel adding field" or "+  Add field",0,y+3,width,function()
+						if draft then draft=nil else draft=slot end
+						syncSlots(true)
+					end,true)
+					return 46
+				end)
 				local field2Dropdown = Farming.AddDropdown("Field 2", availableFields, true, function(n, l)
+					draft=nil
+					syncSlots(cfg.misc.farmmultiplefields)
 					if l ~= n and threads:Get("Autofarm") then
 						threads:Cancel("Autofarm")
 						stopMovement()
@@ -69065,10 +69360,12 @@ do
 					end
 				end, "autofarm", "field2", { Field = true, Start = "None" })
 
-				field2Dropdown.SetVisible(false)
+				field2Dropdown.SetVisible(cfg.misc.farmmultiplefields)
 				controls["Field 2"] = field2Dropdown
 
 				local field3Dropdown = Farming.AddDropdown("Field 3", availableFields, true, function(n, l)
+					draft=nil
+					syncSlots(cfg.misc.farmmultiplefields)
 					if l ~= n and threads:Get("Autofarm") then
 						threads:Cancel("Autofarm")
 						stopMovement()
@@ -69076,21 +69373,14 @@ do
 					end
 				end, "autofarm", "field3", { Field = true, Start = "None" })
 
-				field3Dropdown.SetVisible(false)
+				field3Dropdown.SetVisible(cfg.misc.farmmultiplefields)
 				controls["Field 3"] = field3Dropdown
-				local fieldIntervalSlider = Farming.AddSlider("Field Interval (minutes)", nil, 1, 60, "autofarm", "fieldinterval", { Left = true })
+				local fieldIntervalSlider = Farming.AddSlider("Field Interval (minutes)", function() Farming.Refresh() end, 1, 60, "autofarm", "fieldinterval", { Left = true })
 				controls["Field Interval"] = fieldIntervalSlider
-				fieldIntervalSlider.SetVisible(false)
+				syncSlots(cfg.misc.farmmultiplefields)
 
-				Farming.AddSwitch("Autofarm", function(n)
-					if n and not state.stop and not threads:Get("Autofarm") then
-						threads:Add("Autofarm", autofarmLoop)
-					elseif not n and threads:Get("Autofarm") then
-						threads:Cancel("Autofarm")
-						stopMovement()
-					end
-				end, "autofarm", "enabled")
 
+				Farming.Group("Tools")
 				controls["Auto Sprinkler"] = Farming.AddSwitch("Auto Sprinkler", function(n)
 					if n and not connections:Get("sprinklers") then
 						table.clear(tracked.sprinklers)
@@ -69137,31 +69427,72 @@ do
 
 				Farming.Toggle(true)
 				controls.Farming = Farming
-				farmFolder.AddSwitch("Auto Pop Star", nil, "autofarm", "autopopstar")
+				local function starInfo()
+					local cache=gameApi:Cache()
+					if not cache or type(cache.Amulets)~="table" then return "Amulet data unavailable",{} end
+					for key,item in pairs(cache.Amulets) do
+						local title=tostring(item.Type or key)
+						if string.find(title,"Star") or string.find(tostring(key),"Star") then
+							local desc=secureCall(gameApi.Amulets,item)
+							local found={}
+							for _,name in ipairs({"Pop Star","Scorching Star","Gummy Star","Star Shower","Guiding Star","Star Saw"}) do
+								if string.find(desc,name,1,true) then table.insert(found,name) end
+							end
+							return title,found
+						end
+					end
+					return "No Star Amulet",{}
+				end
+				local amuletLabel=pass.AddLabel("")
+				local groups={}
+				local function passive(name)
+					pass.Group(name,true)
+					groups[name]=pass.rows[#pass.rows]
+				end
+				local function refreshStars()
+					local ok,title,stars=pcall(starInfo)
+					if not ok then title,stars="Amulet data unavailable",{} end
+					amuletLabel.Text=title..(#stars==0 and "  ·  No passives detected" or "")
+					for name,row in pairs(groups) do
+						local idx=table.find(stars,name)
+						row.group=(idx==1 and "Primary Passive  ·  " or idx==2 and "Secondary Passive  ·  " or "")..name
+						row.collapsed=not idx
+					end
+					pass.Refresh()
+				end
+				pass.AddButton("Refresh Star Amulet",refreshStars)
+				passive("Pop Star")
+				pass.AddSwitch("Auto Pop Star", nil, "autofarm", "autopopstar")
 
-				farmFolder.AddSwitch("Auto Scorching Star", function(n)
+				passive("Scorching Star")
+				pass.AddSwitch("Auto Scorching Star", function(n)
 					watchFlames(n)
 				end, "autofarm", "autoscorchingstar")
 
-				farmFolder.AddSlider("Maximum Scorching Score", nil, 0, 250, "autofarm", "scorchingscore", { Left = true })
-				farmFolder.AddSwitch("Auto Line Up X-Flame", function(on)
+				pass.AddSlider("Maximum Scorching Score", nil, 0, 250, "autofarm", "scorchingscore", { Left = true })
+				pass.AddSwitch("Auto Line Up X-Flame", function(on)
 					if not on and state.clearAbilityWindows then state.clearAbilityWindows() end
 					state.syncLocalFXTracking()
 				end, "autofarm", "autoxflame", { Tooltip = "The 12 s line-up window opens only when the authorized LocalFX stream delivers an X-Flame Use event." })
-				farmFolder.AddSlider("Minimum Scorching Tokens To Line Up", nil, 0, 29, "autofarm", "xflametokens", { Left = true, Tooltip = "0 keeps X-Flame only. Otherwise require this charge or an active Scorching Star Aura." })
-				farmFolder.AddSwitch("Auto Gummy Star", nil, "autofarm", "autogummystar")
+				pass.AddSlider("Minimum Scorching Tokens To Line Up", nil, 0, 29, "autofarm", "xflametokens", { Left = true, Tooltip = "0 keeps X-Flame only. Otherwise require this charge or an active Scorching Star Aura." })
+				passive("Gummy Star")
+				pass.AddSwitch("Auto Gummy Star", nil, "autofarm", "autogummystar")
 
-				farmFolder.AddSwitch("Farm Blooms", function(n)
+				events.Group("Blooms & Petals")
+				events.AddSwitch("Farm Blooms", function(n)
 					watchBlooms(n)
 				end, "autofarm", "farmblooms")
 
-				farmFolder.AddSwitch("Farm Petals", nil, "autofarm", "farmpetals")
+				events.AddSwitch("Farm Petals", nil, "autofarm", "farmpetals")
+				farmFolder.Group("Bubbles")
 				farmFolder.AddSwitch("Farm Bubbles", nil, "autofarm", "farmbubbles")
+				pos.Group("Coco Combo", true)
 				cocoComboFolder.AddSwitch("Farm Coconuts", nil, "autofarm", "farmcoconuts")
 				cocoComboFolder.AddSwitch("Farm Combo Coconuts", nil, "autofarm", "farmcombococonuts", { Tooltip = "Maximum Combo 0 = No Limit" })
 				cocoComboFolder.AddSlider("Maximum Combo Amount", nil, 0, 99, "autofarm", "comboamount", { Left = true })
 				cocoComboFolder.AddSwitch("Change Field During Combo (Alt)", nil, "autofarm", "combofield")
 
+				farmFolder.Group("Dupes & Smiley", true)
 				farmFolder.AddSwitch("Farm Duped Tokens", function(n)
 					watchDupedTokens(n)
 				end, "autofarm", "farmdupedtokens")
@@ -69182,17 +69513,21 @@ do
 					farmFolder.AddSlider("Marks In Field", nil, 0, 30, "autofarm", "smileymarks", requirements)
 				end
 
+				farmFolder.Group("Flames, Fuzz & Marks", true)
 				farmFolder.AddSwitch("Farm Fires", function(n)
 					watchFlames(n)
 				end, "autofarm", "farmfires")
 
-				farmFolder.AddSwitch("Farm Fireflies", function(n)
+				events.Group("Fireflies", true)
+				events.AddSwitch("Farm Fireflies", function(n)
 					watchNpcBees(n)
 				end, "autofarm", "farmfireflies")
 
+				events.AddDropdown("Firefly Fields",availableFields,true,nil,"autofarm","fireflyfields",{Field=true,Multiple=true,Blacklist=true})
 				farmFolder.AddSwitch("Farm Fuzz Bombs", nil, "autofarm", "farmfuzzbombs")
 
-				farmFolder.AddSwitch("Farm Leaves", function(n)
+				pos.Group("Field targets")
+				pos.AddSwitch("Farm Leaves", function(n)
 					watchFlowers(n)
 				end, "autofarm", "farmleaves")
 
@@ -69200,8 +69535,11 @@ do
 					questTasks:task(n)
 				end, "autofarm", "farmmarks")
 
-				farmFolder.AddSwitch("Farm Meteor Showers", nil, "autofarm", "farmmeteorshowers")
+				events.Group("Mythic Meteor Shower", true)
+				events.AddSwitch("Farm Meteor Showers", nil, "autofarm", "farmmeteorshowers")
 
+				events.AddDropdown("Meteor Fields",availableFields,true,nil,"autofarm","meteorfields",{Field=true,Multiple=true,Blacklist=true})
+				farmFolder.Group("Precise", true)
 				farmFolder.AddSwitch("Farm Precise", function(n)
 					watchStations(n)
 				end, "autofarm", "farmprecise")
@@ -69226,6 +69564,7 @@ which bees and get all 3 targets if
 
 				farmFolder.AddSlider("Minimum Time Left To Farm Precise (secs)", nil, 0, 60, "autofarm", "precisemin", { Left = true })
 
+				farmFolder.Group("Puppy Ball & Triangulate", true)
 				farmFolder.AddSwitch("Farm Puppy Ball", function(n)
 					if n and not connections:Get("puppyball") then
 						connections:Add("puppyball", workspace.ChildAdded:Connect(function(H)
@@ -69245,61 +69584,93 @@ which bees and get all 3 targets if
 					end
 				end, "autofarm", "farmpuppyball")
 
-				farmFolder.AddSwitch("Farm Showers", nil, "autofarm", "farmshowers")
+				passive("Star Shower")
+				pass.AddSwitch("Farm Showers", nil, "autofarm", "farmshowers")
+				passive("Guiding Star")
+				pass.AddLabel("Positioning follows visible stars from any player. The star signal does not identify an owner.")
+				passive("Star Saw")
+				pass.AddSwitch("Auto Star Saw",nil,"combat","starsaw",{Tooltip="Uses your Combat whitelist."})
+				refreshStars()
 				farmFolder.AddSwitch("Farm Triangulate", nil, "autofarm", "farmtriangulate")
 
-				farmFolder.AddSwitch("Farm Under Clouds", function(n)
+				pos.AddSwitch("Farm Under Clouds", function(n)
 					watchClouds(n)
 				end, "autofarm", "farmclouds")
 
-				farmFolder.AddSwitch("Farm Under Balloons", function(n)
+				pos.AddSwitch("Farm Under Balloons", function(n)
 					watchBalloons(n)
 					questTasks:task(n)
 				end, "autofarm", "farmballoons2")
 
+				farmFolder.Group("Token priorities")
+				farmFolder.AddLabel("Select priority drops here, then drag to rank them below. Ties go to the nearest drop.")
 				farmFolder.AddSwitch("Ignore Honey Tokens", nil, "autofarm", "ignorehoneytokens")
-				farmFolder.AddSwitch("Farm Near Position", nil, "autofarm", "farmposenabled")
-				farmFolder.AddDropdown("Field Position", { "Left", "Right", "Center" }, nil, nil, "autofarm", "farmposition")
+				pos.AddSwitch("Farm Near Position", nil, "autofarm", "farmposenabled")
+				pos.AddDropdown("Field Position", { "Left", "Right", "Center" }, nil, nil, "autofarm", "farmposition")
 
 				local catalog = ui.env.tokenCatalog
-				local buffIconIds, treatIconIds, combinedIconIds, dupedTokenIconIds = {}, {}, {}, {}
+				local abilityNames,lootNames={},{}
+				state.tokenInfo={}
+				for name,entry in pairs(catalog) do
+					if entry.priority then
+						table.insert(entry.category=="resource" and lootNames or abilityNames,name)
+						state.tokenInfo[entry.id]=entry
+						state.tokenInfo[entry.texture]=entry
+					end
+				end
+
+				table.sort(abilityNames)
+				table.sort(lootNames)
+				local treatIconIds, combinedIconIds, dupedTokenIconIds = {}, {}, {}
 				for name, entry in pairs(catalog) do
-					if entry.priority then combinedIconIds[name] = entry.id end
+					if entry.priority and entry.category~="resource" then combinedIconIds[name] = entry.id end
 					if entry.duped then dupedTokenIconIds[name] = entry.id end
-					if entry.category == "ability" then buffIconIds[name] = entry.id end
 					if entry.category == "resource" then treatIconIds[name] = entry.id end
 				end
 
 				farmFolder.AddDropdown("Priority Tokens", combinedIconIds, true, function(n)
-		n = n or {}
-					for G, u in pairs(buffIconIds) do
-						tokenPriority.autofarm[u] = n[G] and true or nil
-					end
-
-					tokenPriority.autofarm["1629547638"] = n["Link"] and true or nil
-
-
-					for P, G in pairs(treatIconIds) do
-						if P == "Neonberry" or P == "Bitterberry" then
-							tokenPriority.autofarm[G] = n[P] and true or nil
-						elseif n[P] then
-							tokenPriority.autofarm[G] = true
-							tokenPriority.sprout[G] = true
-						else
-							tokenPriority.autofarm[G] = nil
-							tokenPriority.sprout[G] = nil
+					n=n or {}
+					for id,entry in pairs(state.tokenInfo) do
+						if entry.category~="resource" then
+							tokenPriority.autofarm[id]=n[entry.name] and true or nil
+							tokenPriority.sprout[id]=tokenPriority.autofarm[id]
 						end
 					end
 				end, "autofarm", "prioritytokens", { Multiple = true, ItemIcons = catalog })
+				farmFolder.AddDropdown("Priority Loot", treatIconIds, true, function(n)
+					n=n or {}
+					for id,entry in pairs(state.tokenInfo) do
+						if entry.category=="resource" then
+							tokenPriority.autofarm[id]=n[entry.name] and true or nil
+							tokenPriority.sprout[id]=tokenPriority.autofarm[id]
+						end
+					end
+				end, "autofarm", "lootTokens", { Multiple = true, ItemIcons = catalog })
 
 
 				farmFolder.AddDropdown("Allowed Duped Tokens", dupedTokenIconIds, true, function(n)
-		n = n or {}
-					for H, G in pairs(dupedTokenIconIds) do
-						tokenPriority.duped[G] = n[H] and true or nil
+					n=n or {}
+					for id,entry in pairs(state.tokenInfo) do
+						tokenPriority.duped[id]=entry.duped and n[entry.name] and true or nil
 					end
 				end, "autofarm", "dupedtokens", { Multiple = true, ItemIcons = catalog })
 
+				local function rankGroup(folder,title,names,key,equal,icons)
+					folder.Group(title,true)
+					folder.AddSwitch("Equal priority · nearest first",nil,"autofarm",equal,{Tooltip="Ignore saved order in this group. Turn off to use drag order again."})
+					folder.Inline(function(parent,y,width)
+						return ui.editors.rankList(ui,parent,y,width,names,cfg.autofarm[key],icons)
+					end)
+				end
+				rankGroup(farmFolder,"Ability order",abilityNames,"abilityRanks","equalAbilities",catalog)
+				rankGroup(farmFolder,"Loot order",lootNames,"lootRanks","equalLoot",catalog)
+				local petals,icons={},{}
+				for name,hex in pairs(state.petalColors) do
+					table.insert(petals,name)
+					icons[name]={background=Color3.fromHex(hex)}
+				end
+				table.sort(petals)
+				rankGroup(events,"Petal order",petals,"petalRanks","equalPetals",icons)
 				convertFolder.AddSwitch("Convert Honey", nil, "convert", "convertHoney")
 				convertFolder.AddSlider("Bag Threshold (%)", nil, 1, 100, "convert", "convertHoneyAt")
 				convertFolder.AddSwitch("Convert Hive Balloon", nil, "convert", "convertHiveBalloon")
@@ -69348,16 +69719,18 @@ which bees and get all 3 targets if
 
 				convertFolder.AddSwitch("Use Enzymes For Converting Balloon", nil, "convert", "useEnzymesBalloon")
 				convertFolder.AddSwitch("Reset When Converting", nil, "convert", "resetWhenConverting")
-				guidingStarFolder.AddSwitch("Auto Guiding Star", nil, "autofarm", "autoguidingstar")
+				pos.Group("Visible Guiding Stars", true)
+				guidingStarFolder.AddSwitch("Follow Visible Stars (Any Player)", nil, "autofarm", "autoguidingstar")
 				guidingStarFolder.AddDropdown("Allowed Fields", availableFields, true, nil, "autofarm", "guidingfieldblacklist", { Field = true, Multiple = true, Blacklist = true })
 
+				events.Group("Sprouts", true)
 				controls["Farm Sprouts"] = sproutFolder.AddSwitch("Farm Sprouts", function(enabled)
 					tracked.watchSprouts(enabled or cfg.sprouts.plant)
 				end, "sprouts", "enabled")
 				tracked.watchSprouts(cfg.sprouts.enabled or cfg.sprouts.plant)
 
 				sproutFolder.AddDropdown("Allowed Fields", availableFields, true, nil, "sprouts", "fieldsblacklist", { Field = true, Multiple = true, Blacklist = true })
-				sproutFolder.AddDropdown("Sprout Rarity", { "Basic", "Rare", "Moon", "Gummy", "Epic+" }, nil, nil, "sprouts", "rarity3", { Multiple = true, Blacklist = true })
+				sproutFolder.AddDropdown("Sprout Rarity", { "Basic", "Rare", "Moon", "Gummy", "Epic", "Legendary", "Supreme" }, nil, nil, "sprouts", "rarity3", { Multiple = true, Blacklist = true })
 				sproutFolder.AddSwitch("Collect Tokens", nil, "sprouts", "collect")
 				local plant = sproutFolder.AddSwitch("Auto Plant Sprouts", function(on)
 					tracked.watchSprouts(on or cfg.sprouts.enabled)
@@ -69368,26 +69741,37 @@ which bees and get all 3 targets if
 				sproutFolder.AddSwitch("Plant During Day Only", nil, "sprouts", "plantday", { ParentSwitch = plant })
 				sproutFolder.AddSwitch("Plant During Night Only", nil, "sprouts", "plantnight", { ParentSwitch = plant })
 
+				local function setRemaining(text)
+					local label=controls["Sprouts Left"]
+					local changed=(label.Text=="")~=(text=="")
+					label.Text=text
+					if changed then
+						label.hidden=text==""
+						sproutFolder.Refresh()
+					end
+				end
 				sproutFolder.AddTextBox("Amount To Plant", function(n)
 					local G = tonumber(n)
 
 					if G and G >= 1 and G < math.huge and G % 1 == 0 then
-						controls["Sprouts Left"].Text = "Amount Left: " .. G
+						setRemaining("Amount Left: " .. G)
 						cfg.sprouts.amount = G
 						cfg.sprouts.left = G
 						saveConfig()
 					else
-						controls["Sprouts Left"].Text = "Amount Left: ?"
+						setRemaining("")
 						cfg.sprouts.amount = false
 						cfg.sprouts.left = 0
 						saveConfig()
 					end
 				end, cfg.sprouts.amount, true, { ParentSwitch = plant })
 
-				controls["Sprouts Left"] = sproutFolder.AddLabel("Amount Left: " .. (cfg.sprouts.amount and cfg.sprouts.left or "?"))
+				controls["Sprouts Left"] = sproutFolder.AddLabel(cfg.sprouts.amount and "Amount Left: "..tostring(cfg.sprouts.left or cfg.sprouts.amount) or "")
+				controls["Sprouts Left"].hidden=not cfg.sprouts.amount
 				sproutFolder.Toggle(true, true)
 			end
 
+			patternFolder.Group("Natro Patterns", true)
 			patternFolder.AddSwitch("Use Pattern", nil, "autofarm", "patternenabled")
 			local Pattern = patternFolder.AddDropdown("Pattern", { "CornerXSnake", "Tideshift", "Diamond", "Square", "E_lol" }, nil, nil, "autofarm", "pattern")
 
@@ -69400,7 +69784,9 @@ which bees and get all 3 targets if
 			table.insert(K.refresh,function(old)
 				for name in pairs(old.misc.custompatterns or {}) do Pattern.Remove(name) patterns[name] = nil end
 				for name,data in pairs(cfg.misc.custompatterns or {}) do Pattern.Add(name) patterns[name] = data end
-				controls["Sprouts Left"].Text = "Amount Left: "..tostring(cfg.sprouts.amount or "?")
+				controls["Sprouts Left"].hidden=not cfg.sprouts.amount
+				Puffshrooms.Refresh()
+				controls["Sprouts Left"].Text = cfg.sprouts.amount and "Amount Left: "..tostring(cfg.sprouts.left or cfg.sprouts.amount) or ""
 			end)
 
 			patternFolder.AddDropdown("Pattern Start", { "Top Left", "Top Right", "Center", "Bottom Left", "Bottom Right" }, nil, nil, "autofarm", "patternstart")
@@ -69475,6 +69861,7 @@ which bees and get all 3 targets if
 				end
 			end, 100)
 
+			faceFolder.Group("Facing", true)
 			faceFolder.AddSwitch("Face Balloons During Tidal Surge", function(n)
 				watchBalloons(n)
 				setFacing(n)
@@ -69512,6 +69899,7 @@ which bees and get all 3 targets if
 			faceFolder.AddDropdown("Face Method", { "Shift Lock", "BodyGyro" }, nil, setFacing, "face", "method")
 			faceFolder.AddDropdown("Shift Lock Direction", { "North", "East", "South", "West" }, nil, setFacing, "face", "sldirection")
 
+	Puffshrooms.Group("Puffshrooms", true)
 	Puffshrooms.AddSwitch("Farm Puffshrooms", function(on)
 		tracked.world("puffs", on or (cfg.autoquest.enabled and cfg.autoquest.puffshrooms) or false)
 		if state.syncPuffForecast then state.syncPuffForecast() end
@@ -69534,14 +69922,12 @@ which bees and get all 3 targets if
 			Puffshrooms.AddDropdown("Minimum Rarity", { "Common", "Rare", "Epic", "Legendary", "Mythic" }, nil, nil, "puffshrooms", "rarity")
 			Puffshrooms.AddDropdown("Allowed Fields", availableFields, true, nil, "puffshrooms", "blacklistedfields", { Field = true, Multiple = true, Blacklist = true })
 			Puffshrooms.AddDropdown("Priority Fields", availableFields, true, nil, "puffshrooms", "priorityfields", { Field = true, Multiple = true })
+			followFolder.Group("Follow Player", true)
 			followFolder.AddLabel("This will not work if hide other players is enabled")
 			followFolder.AddDropdown("Follow Player", "Players", nil, nil, "misc", "follow", { Start = "None" })
 				followFolder.AddSwitch("Place Sprinkler Only", nil, "misc", "sprinkleronly", { Tooltip = "Requires Auto Sprinkler. Visit the followed field for placement, then resume normal farming." })
 			followFolder.AddDropdown("Allowed Fields", availableFields, true, nil, "misc", "followfieldblacklist", { Field = true, Multiple = true, Blacklist = true })
-			controls["Farm Badges"] = Badges.AddSwitch("Farm Badges", nil, "autofarm", "farmbadges")
-			Badges.AddSwitch("Auto Claim Badges", nil, "autofarm", "badgesclaim")
-			Badges.AddDropdown("Allowed Badges", availableFields, true, nil, "autofarm", "badgebl", { Field = true, Multiple = true, Blacklist = true })
-			Badges.AddDropdown("Priority", { "Highest Level", "Lowest Level", "Lowest Pollen Needed" }, nil, nil, "autofarm", "badgep")
+
 
 			do
 				local enableServerHop
@@ -69575,40 +69961,60 @@ which bees and get all 3 targets if
 				})
 				controls["Enable Server Hop"] = enableServerHop
 				state.serverHopControl = enableServerHop
+				ServerHop.Group("Session")
+local summary=ServerHop.AddLabel("")
+local gains=ServerHop.AddLabel("")
+gains.Size=UDim2.new(1,0,0,62)
+				state.hopSummary=function(hop)
+					local stats=hop and hop.session or {}
+	local items={}
+	for name,count in pairs(stats.loot or {}) do table.insert(items,{name=name,count=count}) end
+	table.sort(items,function(x,y)
+		if x.count==y.count then return x.name<y.name end
+		return x.count>y.count
+	end)
+	local top={}
+	for i=1,math.min(4,#items) do table.insert(top,items[i].name.." +"..items[i].count) end
+	gains.Text=#items==0 and "No inventory gains recorded yet" or "Inventory gains  ·  "..table.concat(top,"  ·  ")..(#items>4 and "  +"..(#items-4).." more" or "")
+					summary.Text=string.format("%s   ·   %d hops   ·   %d events found   ·   %d failures",
+						hop and (hop.names[hop.currentEvent] or hop.state) or "Idle",stats.hops or 0,stats.eventsFound or 0,stats.failures or 0)
+				end
+				state.hopSummary(state.serverHop)
+				ServerHop.Group("Travel & history",true)
 				ServerHop.AddSwitch("Wait For World Load", nil, "serverhop", "waitforworld")
-				ServerHop.AddSlider("Minimum Delay Between Hops", nil, 0, 120, "serverhop", "mindelay", { Left = true })
-				ServerHop.AddSlider("Maximum Consecutive Hop Failures", nil, 1, 20, "serverhop", "maxfailures", { Left = true })
+				ServerHop.AddSlider("Minimum Delay Between Hops (seconds)", nil, 0, 10, "serverhop", "mindelay", { Left = true })
+				ServerHop.AddSlider("Maximum Consecutive Hop Failures", nil, 1, 10, "serverhop", "maxfailures", { Left = true })
 				ServerHop.AddSwitch("Avoid Previously Visited Servers", nil, "serverhop", "avoidvisited")
-				ServerHop.AddSlider("Reset Visited Server History After N Hops", nil, 0, 500, "serverhop", "resethistory", { Left = true })
+				ServerHop.AddSlider("Reset Visited Server History After N Hops", nil, 1, 100, "serverhop", "resethistory", { Left = true })
 				ServerHop.AddButton("Reset Visited Server History", function()
 					if not state.serverHop or not state.serverHop:resetSession() then
 						ui.Notify("Server Hop", "Enable Server Hop first")
 					end
 				end)
-				ServerHop.AddLabel("Diagnostics / Current State")
-				state.serverHopDiagnostics = ServerHop.AddLabel(state.serverHop and state.serverHop:diagnostics() or "State: Idle")
-				state.serverHopDiagnostics.TextWrapped = true
-				state.serverHopDiagnostics.Size = UDim2.new(1, 0, 0, 220)
-				ServerHop.AddLabel("Priority if several events are present: Vicious > Windy > Sprout > Fireflies")
+				ServerHop.Group("Event priority")
+				ServerHop.Inline(function(parent,y,width)
+					local icons={}
+					for id,name in pairs(state.serverHop.names) do icons[name]={image=ui.env.image("serverhop",id)} end
+					return ui.editors.rankList(ui,parent,y,width,{"Vicious Bee","Windy Bee","Sprout","Fireflies"},cfg.serverhop.hopRanks,icons)
+				end)
+				ServerHop.Group("Event filters")
 
 				local sproutHop = ServerHop.AddSwitch("Sprout Hop", function()
 					refreshHopWatchers()
 				end, cfg.serverhop.sprout, "enabled", {
 					Image = "serverhop/sprout",
-					Icon = "Sprout",
-					Tooltip = "Hops to servers with a Sprout. Field, rarity and loot filters come from Sprout Settings.",
+					Tooltip = "Hops to servers with a Sprout. Field, rarity and loot filters come from World Events.",
 				})
 				ServerHop.AddDropdown("Sprout Allowed Fields", availableFields, true, nil, "sprouts", "fieldsblacklist", {
 					Field = true, Multiple = true, Blacklist = true, ParentSwitch = sproutHop,
 				})
-				ServerHop.AddDropdown("Sprout Rarity", { "Basic", "Rare", "Moon", "Gummy", "Epic+" }, nil, nil, "sprouts", "rarity3", {
+				ServerHop.AddDropdown("Sprout Rarity", { "Basic", "Rare", "Moon", "Gummy", "Epic", "Legendary", "Supreme" }, nil, nil, "sprouts", "rarity3", {
 					Multiple = true, Blacklist = true, ParentSwitch = sproutHop,
 				})
 				ServerHop.AddSwitch("Collect Sprout Loot", nil, "sprouts", "collect", { ParentSwitch = sproutHop })
 
 				local viciousHop = ServerHop.AddSwitch("Vicious Hop", nil, cfg.serverhop.vicious, "enabled", {
 					Image = "serverhop/vicious",
-					Icon = "Waxing Crescent Moon",
 					Tooltip = "Hops to servers with a Vicious Bee and reuses Combat's level and Gifted filters.",
 				})
 				ServerHop.AddSwitch("Gifted Vicious Only", nil, "combat", "giftedvicious", { ParentSwitch = viciousHop })
@@ -69619,7 +70025,6 @@ which bees and get all 3 targets if
 					refreshHopWatchers()
 				end, cfg.serverhop.windy, "enabled", {
 					Image = "serverhop/windy",
-					Icon = "Tornado",
 					Tooltip = "Hops to servers with Windy Bee activity and reuses Combat's level range.",
 				})
 				ServerHop.AddSlider("Minimum Windy Level", nil, 1, 25, "combat", "windymin", { Left = true, ParentSwitch = windyHop })
@@ -69629,7 +70034,6 @@ which bees and get all 3 targets if
 					refreshHopWatchers()
 				end, cfg.serverhop.fireflies, "enabled", {
 					Image = "serverhop/fireflies",
-					Icon = "Glowing Smile",
 					Tooltip = "Hops to night servers with Fireflies and reuses the existing Fireflies farm handler.",
 				})
 				ServerHop.AddDropdown("Fireflies Allowed Fields", availableFields, true, nil, cfg.serverhop.fireflies, "fieldsblacklist", {
@@ -70658,6 +71062,12 @@ which bees and get all 3 targets if
 				end, "toys", "hiddenstickers", { Tween = true })
 			end
 
+			Badges = toys.AddFolder("Badges", true)
+			controls["Farm Badges"] = Badges.AddSwitch("Farm Badges", nil, "autofarm", "farmbadges")
+			Badges.AddSwitch("Auto Claim Badges", nil, "autofarm", "badgesclaim")
+			Badges.AddDropdown("Allowed Badges", availableFields, true, nil, "autofarm", "badgebl", { Field = true, Multiple = true, Blacklist = true })
+			Badges.AddDropdown("Priority", { "Highest Level", "Lowest Level", "Lowest Pollen Needed" }, nil, nil, "autofarm", "badgep")
+
 			local Progression = toys.AddFolder("Progression")
 			Progression.AddLabel("Default route is blue.")
 			controls["Next Item"] = Progression.AddLabel("Next item: ?")
@@ -71588,6 +71998,11 @@ which bees and get all 3 targets if
 			do
 				local debug_ = controls.debug
 				local Debug = debug_.AddFolder("Debug")
+				local hopDebug=debug_.AddFolder("Server Hop")
+				hopDebug.AddLabel("Diagnostics / Current State")
+				state.serverHopDiagnostics = hopDebug.AddLabel(state.serverHop and state.serverHop:diagnostics() or "State: Idle")
+				state.serverHopDiagnostics.TextWrapped = true
+				state.serverHopDiagnostics.Size = UDim2.new(1, 0, 0, 220)
 				local services = ui.services
 				local antiLagFolder = debug_.AddFolder("Anti Lag", true)
 				local detectedFolder = debug_.AddFolder("Detected Features")
@@ -71629,25 +72044,6 @@ which bees and get all 3 targets if
 					end
 				end, "misc", "anonymous", { Tooltip = "This hides names at hives (client side)" })
 
-				Debug.AddSwitch("Farm Multiple Fields", function(enabled)
-					if not enabled or controls["Field 2"].IsVisible() then
-						if not enabled and controls["Field 2"].IsVisible() then
-							controls.Field.SetTitle("Field")
-							controls.Field.SetValue(cfg.autofarm.field1)
-							controls["Field 2"].SetVisible(false)
-							controls["Field 3"].SetVisible(false)
-							controls["Field Interval"].SetVisible(false)
-							controls.Farming.Refresh()
-						end
-					else
-						controls.Field.SetTitle("Field 1")
-						controls.Field.SetValue(cfg.autofarm.field1)
-						controls["Field 2"].SetVisible(true)
-						controls["Field 3"].SetVisible(true)
-						controls["Field Interval"].SetVisible(true)
-						controls.Farming.Refresh()
-					end
-				end, "misc", "farmmultiplefields")
 
 				Debug.AddSwitch("Show Atlas Console", function(n)
 					logger.toggle(n)
@@ -71841,7 +72237,7 @@ Are you sure you want to enable it?]])
 							while token.Parent ~= root do token = token.Parent end
 							local icon = token:FindFirstChild("FrontDecal")
 							local id = icon and icon:IsA("Decal") and string.match(icon.Texture, "%d+$")
-							if id ~= "1472135114" and id ~= "2028574353" then return false end
+							if id ~= "1472135114" then return false end
 						end
 						if obj:IsA("BasePart") or obj:IsA("Decal") then
 							set(s, obj, "LocalTransparencyModifier", 1)

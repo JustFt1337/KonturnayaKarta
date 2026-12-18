@@ -131,6 +131,10 @@ do
 	local id, detail, reason = client:chooseEvent(scan)
 	assert(id == "vicious" and detail.field == "Rose Field")
 	assert(string.find(reason, "priority chose Vicious Bee", 1, true))
+	env.settings.hopRanks={Sprout=1,["Vicious Bee"]=2}
+	assert(client:chooseEvent(scan)=="sprout")
+	env.settings.hopRanks={}
+	assert(client:chooseEvent(scan)=="vicious")
 	env.settings.sprout.enabled = false
 	env.settings.vicious.enabled = false
 	env.settings.windy.enabled = true
@@ -281,7 +285,10 @@ do
 	env.candidates = { { id = "job-B" } }
 	env.hopResults = { { status = "failed", error = "No route" } }
 	env.scanResults = { sprout = { field = "Dandelion Field" } }
+	local stock={Turpentine=1,Glue=3}
+	env.inventory=function() return table.clone(stock) end
 	env.onFarm = function(id)
+		stock.Turpentine,stock.Glue,stock.Oil=2,1,3
 		env.scanResults[id] = nil
 	end
 	assert(client:start())
@@ -291,6 +298,7 @@ do
 	assert(env.counters.autoDisabled and not client.active)
 	assert(client.session.eventsFound == 1 and client.session.lastEvent == "sprout")
 	assert(client.lastCompleted == "sprout")
+	assert(client.session.loot.Turpentine==1 and client.session.loot.Oil==3 and not client.session.loot.Glue)
 	local sawSprout = false
 	for _, action in ipairs(env.counters.actions) do
 		if action == "sprout" then sawSprout = true end

@@ -230,6 +230,7 @@ cfg.rbc.trackmobs = false
 assert(syncLocalFXTracking() and not isfunctionhooked(clientRun) and tokenFilter.list[clientRun] == nil and state.precise == nil)
 
 local applyAutoSprinkler = ${autoSprinkler}
+local Farming
 local applyAutofarm = ${autofarm}
 local applyAutoDig = ${autoDig}
 local applyMovement = ${movement}
@@ -239,6 +240,7 @@ ${bridge}
 local ui = Bridge({SettingsRegistry=S.Registry,AssetProvider={new=function() return {} end}},
 	{config=cfg,store=K,save=function() end},{},{})
 local farm = ui.AddTab("Live").AddFolder("Farm")
+Farming=farm
 local move = ui.AddTab("Movement").AddFolder("Movement")
 local hSprinkler = farm.AddSwitch("Auto Sprinkler", applyAutoSprinkler, "autofarm", "autosprinkler")
 local hAutofarm = farm.AddSwitch("Autofarm", applyAutofarm, "autofarm", "enabled")
@@ -416,7 +418,8 @@ do
 	${section("watchDupedTokens = function(enable)", "watchStations = function(enable)")}
 	local smile=farm.AddSwitch("Farm Smiley Tokens",watchDupedTokens,"autofarm","farmsmiley")
 	local dupes=farm.AddSwitch("Farm Duped Tokens",watchDupedTokens,"autofarm","farmdupedtokens")
-	local buffIconIds,treatIconIds,dupedTokenIconIds={Focus="1629649299"},{},{Focus="1629649299"}
+	local dupedTokenIconIds={Focus="1629649299"}
+	state.tokenInfo={["1629649299"]={name="Focus",duped=true},["1629547638"]={name="Link",duped=true}}
 	local priority=farm.AddDropdown("Priority Tokens",{Focus=true,Link=true},true,
 		${callback('farmFolder.AddDropdown("Priority Tokens",')}, "autofarm","prioritytokens",{Multiple=true})
 	local allowed=farm.AddDropdown("Allowed Duped Tokens",dupedTokenIconIds,true,
@@ -446,6 +449,64 @@ do
 	assert(not tokenPriority.autofarm["1629547638"] and not tokenPriority.duped["1629649299"])
 	K.switch("R6 switches")
 	checkProjected()
+end
+do
+	local cfg=K.default()
+	cfg.misc.farmmultiplefields=true
+	cfg.autofarm.field2="Pepper Patch"
+	cfg.autofarm.field3="None"
+	cfg.autofarm.enabled=false
+	local state={}
+	local ui=Bridge({SettingsRegistry=S.Registry,AssetProvider={new=function() return {} end}},
+		{config=cfg,save=function() end},{},{})
+	local availableFields={["Dandelion Field"]=true,["Pepper Patch"]=true}
+	local controls={farming=ui.AddTab("Farming"),toys=ui.AddTab("Toys")}
+	local patternFolder,faceFolder,Puffshrooms,followFolder,Badges,ServerHop
+	${section("local farming = controls.farming",'Farming.Group("Tools")')}
+	assert(controls["Field 2"].IsVisible() and not controls["Field 3"].IsVisible())
+	assert(controls["Field Interval"].IsVisible())
+	local add
+	ui.window={Action=function(_,_,label,_,_,_,click) if label=="+  Add field" then add=click end end}
+	for _,row in ipairs(Farming.rows) do
+		if row.inline and row~=Farming.rows[1] then row.inline({},0,500) end
+	end
+	ui.window=nil
+	assert(add)
+	add()
+	assert(controls["Field 3"].IsVisible())
+	syncSlots(false)
+	assert(not controls["Field 2"].IsVisible() and not controls["Field Interval"].IsVisible())
+	local description=""
+	local gameApi={Cache=function() return {Amulets={Star={Type="Supreme Star Amulet"}}} end,Amulets=function() return description end}
+	${section("local function starInfo()","local amuletLabel=pass.AddLabel")}
+	for _,pair in ipairs({{"Pop Star","Gummy Star"},{"Pop Star","Scorching Star"},{"Scorching Star","Gummy Star"},{"Star Shower","Guiding Star"}}) do
+		description="Passive: "..pair[2].." / Passive: "..pair[1]
+		local title,stars=starInfo()
+		assert(title=="Supreme Star Amulet" and stars[1]==pair[1] and stars[2]==pair[2])
+	end
+	print("Farming boot, field slots and passive combinations OK")
+end
+do
+	local E,handles,saves={},{},0
+	local UDim2={fromOffset=function(x,y) return {X=x,Y=y} end}
+	local w={scale={Scale=1}}
+	function w:label() return {} end
+	function w:box() return {Parent=true} end
+	function w:RowHover() end
+	function w:dragOn(_,fn) table.insert(handles,fn) end
+	function w:Notify() end
+	local sc={CanvasPosition={Y=0},AbsolutePosition={Y=0},AbsoluteSize={Y=300}}
+	${section("local function saveEdit(api)","local function model(api, rows)")}
+	${section("function E.rankList(","local namesByKind =")}
+	local ranks={}
+	E.rankList({window=w,env={save=function() saves+=1 if saves>1 then error("disk") end end}},sc,0,500,{"A","B","C"},ranks,{})
+	handles[3]({Y=180})({Y=76})
+	w.afterDrag()
+	assert(ranks.C==1 and ranks.A==2 and ranks.B==3 and sc.ScrollingEnabled)
+	handles[3]({Y=76})({Y=180})
+	w.afterDrag()
+	assert(saves==2 and ranks.C==1 and ranks.A==2 and ranks.B==3)
+	print("Drag priority and failed save rollback OK")
 end
 print("Live configuration: Movement, Walk Speed, Auto Dig, Autofarm, rollback and 50 profile switches OK")
 `,"LiveConfig",true);

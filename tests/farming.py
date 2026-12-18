@@ -62,6 +62,7 @@ for key in ("smileyboosts", "smileymorph", "smileylove", "smileyfocus", "smileyr
     assert f'"autofarm", "{key}"' in src and f'{key} = ' in src
 spec = spec.replace("-- INSERT EXPIRY", section("PRECISE EXPIRY"))
 spec = spec.replace("-- INSERT DUPED FILTER", between('farmFolder.AddDropdown("Allowed Duped Tokens", dupedTokenIconIds, true, ', ', "autofarm", "dupedtokens", { Multiple = true, ItemIcons = catalog })'))
+spec = spec.replace("-- INSERT LOOT PRIORITY", between('farmFolder.AddDropdown("Priority Loot", treatIconIds, true, ', ', "autofarm", "lootTokens", { Multiple = true, ItemIcons = catalog })'))
 spec = spec.replace("-- INSERT PRIORITY", between('farmFolder.AddDropdown("Priority Tokens", combinedIconIds, true, ', ', "autofarm", "prioritytokens", { Multiple = true, ItemIcons = catalog })'))
 spec = spec.replace("-- INSERT PICK", between("\t\tpickTarget = function(opts)", "\t\tcollectObject = function("))
 spec = spec.replace("-- INSERT COLLECT", between("\t\tcollectObject = function(", "\t\tlocal function waitUntilNear("))

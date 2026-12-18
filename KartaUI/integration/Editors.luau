@@ -514,6 +514,92 @@ function E.beeList(api, sc, y, a, names, ranks)
 	return 56 + #order*52
 end
 
+function E.rankList(api, sc, y, a, names, ranks, icons)
+	local w = api.window
+	local function ordered()
+		local order = table.clone(names)
+		local index = {}
+		for i,name in ipairs(names) do index[name]=i end
+		table.sort(order,function(x,z)
+			local rx,rz=ranks[x] or 999,ranks[z] or 999
+			if rx==rz then return index[x]<index[z] end
+			return rx<rz
+		end)
+		return order
+	end
+	local order=ordered()
+	w:label(sc,"Drag ≡ to reorder. Top rows come first.",6,y,a-12,56,"Description")
+	local O = UDim2.fromOffset
+	local cards, numbers = {}, {}
+	local function layout()
+		for i,name in ipairs(order) do
+			cards[name].Position = O(0, y+56+(i-1)*52)
+			numbers[name].Text = tostring(i)
+		end
+	end
+	local function place(from, to)
+		if from == to then return end
+		table.insert(order, to, table.remove(order, from))
+		layout()
+	end
+	local function save()
+		local old = table.clone(ranks)
+		for i,name in ipairs(order) do ranks[name] = i end
+		if not saveEdit(api) then
+			for _,name in ipairs(names) do ranks[name] = old[name] end
+			order = ordered()
+			layout()
+			w:Notify("Could not save priorities")
+		end
+	end
+	for _,name in ipairs(table.clone(order)) do
+		local card = w:box(sc, 0, 0, a, 47, 11, "Surface", 0.48)
+		cards[name] = card
+		w:RowHover(card)
+		numbers[name] = w:label(card,"", 3,0,31,47,"Body","Accent","Center")
+		w:label(card,"≡",34,0,26,47,"SectionTitle","Muted","Center")
+		local icon=icons[name]
+		if icon then
+			if icon.background then
+				local tile=w:box(card,63,5,37,37,10)
+				tile.BackgroundTransparency=0
+				tile.BackgroundColor3=icon.background
+			end
+			if icon.image then w:Thumbnail(card,icon.image,65,7,33,name:sub(1,1),icon.tint) end
+		end
+		w:label(card,name,110,0,a-120,47,"Body")
+		local handle = w:box(card,0,0,62,47)
+		w:dragOn(handle, function(start)
+			local original = table.find(order, name)
+			local initialScroll = sc.CanvasPosition.Y
+			sc.ScrollingEnabled = false
+			card.ZIndex = 5
+			card.BackgroundTransparency = 0.05
+			w.afterDrag = function()
+				if not card.Parent then return end
+				sc.ScrollingEnabled = true
+				card.ZIndex = 1
+				card.BackgroundTransparency = 0.48
+				layout()
+				if original ~= table.find(order,name) then save() end
+			end
+			return function(pos)
+				local offset = pos.Y - sc.AbsolutePosition.Y
+				if offset < 26 or offset > sc.AbsoluteSize.Y - 26 then
+					sc.CanvasPosition = Vector2.new(0, math.clamp(sc.CanvasPosition.Y + (offset < 26 and -16 or 16),
+						0, math.max(0, sc.AbsoluteCanvasSize.Y-sc.AbsoluteSize.Y)))
+				end
+				local dy = (pos.Y - start.Y + sc.CanvasPosition.Y - initialScroll) / w.scale.Scale
+				local nextIndex = math.clamp(original+math.round(dy/52),1,#order)
+				place(table.find(order,name), nextIndex)
+				card.Position = O(0,y+56+math.clamp((original-1)*52+dy,0,(#order-1)*52))
+			end
+		end)
+	end
+	layout()
+	return 56 + #order*52
+end
+
 local namesByKind = {
 	["BQs To Buy"] = { "misc", "bqbuyconf" },
 	["BQs To Delete"] = { "misc", "bqdelconf" },

@@ -469,8 +469,8 @@ enable(true)
 assert(not tracked.sproutSession())
 local root = folder("Sprouts")
 workspace.Sprouts = root
-local colors = {"Sage green","Light grey metallic","Medium blue","Alder","Other"}
-local labels = {"Basic","Rare","Moon","Gummy","Epic+"}
+local colors = {"Sage green","Light grey metallic","Medium blue","Alder","Deep orange","Toothpaste","Lime green"}
+local labels = {"Basic","Rare","Moon","Gummy","Epic","Legendary","Supreme"}
 local function sprout(i, field)
 	return {Name="Sprout",Parent=root,BrickColor={Name=colors[i]},Position=point(i,field)}
 end
@@ -500,15 +500,15 @@ do
 	assert(not tracked.chooseSprout())
 	s.plant,s.plantonly,s.plantnight=false,false,false
 end
-for i=1,5 do
-	for j=1,5 do
+for i=1,#colors do
+	for j=1,#colors do
 		x.BrickColor.Name, y.BrickColor.Name = colors[i], colors[j]
 		local target, name = tracked.chooseSprout()
 		assert(name == labels[math.max(i,j)] and target == (i >= j and x or y))
 		if i == j then assert(tracked.chooseSprout(y) == y) end
 	end
 end
-cfg.sprouts.rarity3 = {["Epic+"]=true}
+cfg.sprouts.rarity3 = {Supreme=true}
 assert(not tracked.chooseSprout() and first.snapshot().count == 2)
 x.Position.field = A
 assert(tracked.chooseSprout() == x)
@@ -563,7 +563,7 @@ workspace.Sprouts = nil
 workspace.ChildRemoved:fire(root)
 assert(not tracked.sproutSession() and not next(root.ChildRemoved.live))
 assert(tracked.closeSprouts() and not next(workspace.ChildAdded.live))
-print("Farming: 25 rarity pairs, filters, stale sources and real Sprouts interruption passed")
+print("Farming: 49 rarity pairs, filters, stale sources and real Sprouts interruption passed")
 
 local character = folder("Character")
 localPlayer.Character = character
@@ -782,8 +782,11 @@ do
 	local tokenPriority = {autofarm={},sprout={},duped={}}
 	local buffNames = {}
 	table.clear(buffs)
-	local buffIconIds, treatIconIds = {Focus="123"}, {Treat="234"}
-	local priority = -- INSERT PRIORITY
+	state.tokenInfo={["123"]={name="Focus"},["234"]={name="Treat",category="resource"},
+		["1629547638"]={name="Link",duped=true},["1629649299"]={name="Focus",duped=true}}
+	local abilities = -- INSERT PRIORITY
+	local loot = -- INSERT LOOT PRIORITY
+	local function priority(n) abilities(n) loot(n) end
 	local reads = 0
 	local geometry
 	local function getFieldAt(pos)
@@ -939,6 +942,14 @@ do
 		state.observeLocalFX("__Batch",{{"PluckedPetal",hint},{"PluckedPetal",{ZoneName="B",GoalPos=vectorCreate(3,0,0),Duration=1}}})
 		assert(select(2,pickTarget(opts))==state.petalGoals[goal])
 		local expire=pending[#pending]
+		local farther=vectorCreate(16,0,0)
+		af.petalRanks={Red=1}
+		state.observeLocalFX("PluckedPetal",{ZoneName="A",Color="Red",GoalPos=farther,Duration=1})
+		assert(select(2,pickTarget(opts))==state.petalGoals[farther])
+		af.equalPetals=true
+		assert(select(2,pickTarget(opts))==state.petalGoals[goal])
+		state.petalGoals[farther]=nil
+		af.petalRanks,af.equalPetals=nil,nil
 		state.observeLocalFX("PluckedPetal",hint)
 		expire()
 		assert(state.petalGoals[goal] and select(2,pickTarget(opts)).Position==goal)
@@ -1161,7 +1172,14 @@ do
 	priority({Treat=true})
 	expect(b,"Priority")
 	priority({Focus=true})
-	expect(b,"Fallback")
+	expect(a,"Priority")
+	priority({Focus=true,Treat=true})
+	af.abilityRanks,af.lootRanks={Focus=1},{Treat=2}
+	expect(a,"Priority")
+	af.lootRanks.Treat=1
+	expect(b,"Priority")
+	af.abilityRanks,af.lootRanks=nil,nil
+	priority({Focus=true})
 	local normal, chosen = state.commonTarget({})
 	assert(normal == "Token" and chosen == a and state.targetStage == "Priority")
 	state.rbc = {PriorityToken=function() return b end}
@@ -1171,10 +1189,10 @@ do
 	local basic,primary = pickTarget({})
 	assert(basic == "Token" and primary == a)
 	currentField = B
-	expect(c,"Fallback")
+	expect(c,"Priority")
 	currentField = A
 	c.Position = point(1,A)
-	expect(c,"Fallback")
+	expect(c,"Priority")
 	take(root,c)
 	late.FrontDecal = {Texture="rbxassetid://1629547638"}
 	priority({Link=true})
@@ -1225,6 +1243,20 @@ do
 		assert(not state.dupeTarget({}))
 		local dupedTokenIconIds = {Focus="1629649299"}
 		local allowedDupes = -- INSERT DUPED FILTER
+		local near,far=put(source,folder("near")),put(source,folder("far"))
+		near.FrontDecal={Texture="rbxassetid://1629649299"}
+		far.FrontDecal={Texture="rbxassetid://1629547638"}
+		near.Position,far.Position=pos(A),pos(A)
+		far.Position.X=8
+		allowedDupes({Focus=true,Link=true})
+		priority({Link=true})
+		assert(not state.dupeTarget({},true))
+		now+=2.1
+		assert(select(2,state.dupeTarget({},true))==far)
+		allowedDupes({Focus=true})
+		assert(select(2,state.dupeTarget({},true))==near)
+		take(source,near)
+		take(source,far)
 		allowedDupes({Smiley=true})
 		assert(not state.dupeTarget({}))
 		allowedDupes(nil)

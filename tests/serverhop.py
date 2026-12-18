@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as tmp:
     )
 
 defaults = between("serverhop = {\n", "\t},\n\tstickbug = {")
-for field in ("enabled = false", "waitforworld = true", "mindelay = 10", "maxfailures = 5",
+for field in ("enabled = false", "waitforworld = true", "mindelay = 3", "maxfailures = 5",
               "avoidvisited = true", "resethistory = 50"):
     assert field in defaults, field
 assert "sprout = { enabled = false }" in defaults
@@ -83,7 +83,7 @@ for name in ('sprout="Sprout"', 'vicious="Waxing Crescent Moon"', 'windy="Tornad
 assert 'register("serverhop",key,iconOf(types[stickerName]))' in icons
 
 for label in (
-    "Enable Server Hop", "Wait For World Load", "Minimum Delay Between Hops",
+    "Enable Server Hop", "Wait For World Load", "Minimum Delay Between Hops (seconds)",
     "Maximum Consecutive Hop Failures", "Avoid Previously Visited Servers",
     "Reset Visited Server History After N Hops", "Diagnostics / Current State",
     "Sprout Hop", "Vicious Hop", "Windy Hop", "Fireflies Hop",
@@ -92,15 +92,15 @@ for label in (
 for event in ("sprout", "vicious", "windy", "fireflies"):
     assert f'Image = "serverhop/{event}"' in src, event
 for icon in ("Sprout", "Waxing Crescent Moon", "Tornado", "Glowing Smile"):
-    assert f'Icon = "{icon}"' in src, icon
+    assert f'Icon = "{icon}"' not in between("local sproutHop =", "local combat = controls.combat"), icon
 # The Server Hop folder must be created beside the other Farming folders while
 # the local `farming` handle is still in scope. The later UI block only uses
 # the captured ServerHop handle.
 assert "local patternFolder, faceFolder, Puffshrooms, followFolder, Badges, ServerHop" in src
 assert 'ServerHop = farming.AddFolder("Server Hop", true)' in src
 assert 'local ServerHop = farming.AddFolder("Server Hop", true)' not in src
-assert 'state.serverHopDiagnostics = ServerHop.AddLabel' in src
-assert 'ServerHop.AddLabel("Priority if several events are present: Vicious > Windy > Sprout > Fireflies")' in src
+assert 'state.serverHopDiagnostics = hopDebug.AddLabel' in src
+assert 'ServerHop.Group("Event priority")' in src
 for control in ("Sprout Allowed Fields", "Sprout Rarity", "Collect Sprout Loot",
                 "Gifted Vicious Only", "Minimum Vicious Level", "Maximum Vicious Level",
                 "Minimum Windy Level", "Maximum Windy Level", "Fireflies Allowed Fields"):

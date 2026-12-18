@@ -270,7 +270,8 @@ assert(honey.LocalTransparencyModifier==0 and connections==1)
 local second = node("Second",tokens,"Part")
 node("FrontDecal",second,"Decal").Texture="asset://2028574353"
 toggle("tokens",true)
-assert(second.LocalTransparencyModifier==1 and plain.LocalTransparencyModifier==0)
+-- 2028574353 is Treat. Honey-only mode must leave it visible.
+assert(second.LocalTransparencyModifier==0 and plain.LocalTransparencyModifier==0 and honey.LocalTransparencyModifier==1)
 toggle("tokens",false)
 assert(second.LocalTransparencyModifier==0 and honey.LocalTransparencyModifier==0)
 reset()

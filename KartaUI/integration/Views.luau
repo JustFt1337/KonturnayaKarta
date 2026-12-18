@@ -193,7 +193,7 @@ local function activePlanter(api, w, parent, y, width, card)
 		local remaining = active and card.remaining or ""
 		time.Text = compact and remaining:gsub(" left$", "") or remaining
 		pot(api.env.image("planter", active and title.Text or "None"))
-		stamp(api.env.image("stamp", fieldName))
+		stamp(api.env.image("field", fieldName))
 		drop(api.env.image("nectar", kind))
 		track.Visible = active
 		fill.Size = active and card.fill.Size or UDim2.fromScale(0, 1)
@@ -281,7 +281,7 @@ local function planterTimers(api, w, v, cards)
 			field.Text = active and card.detail.Text or ""
 			nectar.Text = active and card.nectarName.Text or ""
 			pot(api.env.image("planter", active and title.Text or "None"))
-			stamp(api.env.image("stamp", field.Text))
+			stamp(api.env.image("field", field.Text))
 			drop(api.env.image("nectar", nectar.Text))
 			eta.Text = active and card.remaining or ""
 			percent.Text = active and card.percentText or ""
