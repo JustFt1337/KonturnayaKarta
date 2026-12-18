@@ -1,6 +1,6 @@
 -- The browser receives a comparison code only. No account password, cookies or
 -- exchange secrets cross this adapter. Host exceptions never reach the logger.
-return function(host, http)
+return function(host, http, identity)
     local self = {}
     local bearer
     local site = "https://kk.michaelswarm.site"
@@ -109,6 +109,7 @@ return function(host, http)
         return nil, messages.invalid, "invalid", false
     end
     local vault = host.vault
+    local scope = identity and site.."|roblox:"..identity.roblox or site
     self.canRemember = type(vault)=="table" and type(vault.read)=="function"
         and type(vault.save)=="function" and type(vault.clear)=="function"
     self.rememberDefault = self.canRemember
@@ -117,21 +118,21 @@ return function(host, http)
     end
     function self.saved()
         if self.canRemember then
-            local ok, value = pcall(vault.read, site)
+            local ok, value = pcall(vault.read, scope)
             if not ok then
                 self.canRemember, self.rememberDefault = false, false
                 return nil, "Secure storage unavailable"
             end
-            if type(value)=="string" and value:sub(1,#site+1)==site.."|" then
-                local token=value:sub(#site+2)
+            if type(value)=="string" and value:sub(1, #scope+1)==scope.."|" then
+                local token=value:sub(#scope+2)
                 if valid(token) then return token end
             end
             -- Legacy A5 vault records were issued only for this exact origin.
-            if site=="https://kk.michaelswarm.site" and valid(value) then return value end
+            if not identity and site=="https://kk.michaelswarm.site" and valid(value) then return value end
         end
     end
     function self.begin()
-        local result, message, code = post("pair")
+        local result, message, code = post("pair", identity)
         if not result then return nil, message, code end
         if type(result.device_code)=="string" and #result.device_code==43 and codeOK(result.user_code)
             and type(result.expires_in)=="number" and result.expires_in>0 and result.expires_in<=600 then return result end
@@ -168,6 +169,12 @@ return function(host, http)
                 if not unsigned(i) or i<1 or i>#values or type(v)~="string" then return false end
             end
             return true
+        end
+        if identity and data.roblox~=identity.roblox then
+            return nil, "Roblox profile changed", "profile", true
+        end
+        if type(data.avatar_asset)=="string" and data.avatar_asset:match("^[1-9]%d*$") then
+            data.avatar="rbxassetid://"..data.avatar_asset
         end
         local lic=data.license
         if (data.avatar_label~=nil and type(data.avatar_label)~="string")
@@ -227,7 +234,7 @@ return function(host, http)
         assert(valid(token))
         bearer = token
         if persist and self.canRemember then
-            local ok, saved = pcall(vault.save, site.."|"..token, site)
+            local ok, saved = pcall(vault.save, scope.."|"..token, scope)
             return ok and saved ~= false
         end
         return true
@@ -238,7 +245,7 @@ return function(host, http)
     function self.forget()
         bearer = nil
         if self.canRemember then
-            local ok, cleared = pcall(vault.clear, site)
+            local ok, cleared = pcall(vault.clear, scope)
             return ok and cleared ~= false
         end
         return true

@@ -47,7 +47,7 @@ local Color3={fromHex=color,new=color}
 local TweenInfo, ColorSequence, NumberSequence, NumberSequenceKeypoint={new=pair},{new=pair},{new=pair},{new=pair}
 local http={JSONEncode=function(_,v) return v.cancel and "cancel" or "poll" end,
     JSONDecode=function(_,v) return signals[v] end}
-local player={WaitForChild=function() return {} end}
+local player={Name="Test",DisplayName="Demo",UserId=123,WaitForChild=function() return {} end}
 local game={GetService=function(_,name)
     if name=="UserInputService" then return {InputChanged=signal(),InputEnded=signal(),InputBegan=signal()} end
     if name=="GuiService" then return {GetGuiInset=function() return pair(0,0) end} end
@@ -65,7 +65,7 @@ end}
 local key="kkd_"..string.rep("k",43)
 signals.begin={expires_in=600,user_code="ABCDEF2345",device_code=string.rep("x",43)}
 signals.poll={token=key}
-signals.device={username="KonturnayaKarta",kkid=1,used=1,profile_id="pid",seen=100,expires=200,state="active",profile="Test",license={status="active",features={"stats"},slots=2}}
+signals.device={roblox="123",username="KonturnayaKarta",kkid=1,used=1,profile_id="pid",seen=100,expires=200,state="active",profile="Test",license={status="active",features={"stats"},slots=2}}
 local saved,opened,starts,cancels=nil,nil,0,0
 local host={open=function(url) opened=url end,
     vault={read=function() return saved end,save=function(v) saved=v end,clear=function() saved=nil end},
@@ -196,7 +196,7 @@ host.request=function(req)
     assert(req.Url:match("/device$"))
     return {StatusCode=403,Body="no_license"}
 end
-saved,opened="https://review.invalid|"..key,nil
+saved,opened="https://review.invalid|roblox:123|"..key,nil
 phase=0
 onWait=function()
     phase+=1
@@ -207,5 +207,5 @@ onWait=function()
         click("Cancel")
     end
 end
-assert(not UI.Account(host) and saved=="https://review.invalid|"..key and phase==2 and opened:match("/activate$"))
+assert(not UI.Account(host) and saved=="https://review.invalid|roblox:123|"..key and phase==2 and opened:match("/activate$"))
 return true
