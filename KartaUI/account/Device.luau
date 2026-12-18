@@ -173,7 +173,8 @@ return function(host, http, identity)
         if identity and data.roblox~=identity.roblox then
             return nil, "Roblox profile changed", "profile", true
         end
-        if type(data.avatar_asset)=="string" and data.avatar_asset:match("^[1-9]%d*$") then
+        data.avatar=nil
+        if type(data.avatar_asset)=="string" and #data.avatar_asset<=19 and data.avatar_asset:match("^[1-9]%d*$") then
             data.avatar="rbxassetid://"..data.avatar_asset
         end
         local lic=data.license

@@ -24,10 +24,18 @@ function KartaUI.Account(host, onReady, owner)
         -- unless the account has an explicit native image.
         local name=data.avatar_label or data.username
         local first=name:sub(1,(utf8.offset(name,2) or #name+1)-1):upper()
-        view:label(parent,first,0,0,size,size,"NumericValue","White","Center")
+        local fallback=view:label(parent,first,0,0,size,size,"NumericValue","White","Center")
         if type(data.avatar)=="string" and data.avatar:match("^rbxassetid://%d+$") then
             local image=view:box(parent,0,0,size,size,size/2,nil,nil,"ImageLabel")
+            image.ScaleType=Enum.ScaleType.Fit
+            local function loaded()
+                if not image.Parent or not fallback.Parent then return end
+                image.ImageTransparency=image.IsLoaded and 0 or 1
+                fallback.Visible=not image.IsLoaded
+            end
+            image:GetPropertyChangedSignal("IsLoaded"):Connect(loaded)
             image.Image=data.avatar
+            loaded()
         end
     end
     local w = Core.new(Themes, {Theme="Amethyst"}, Motion)
@@ -216,10 +224,11 @@ function KartaUI.Account(host, onReady, owner)
         local function tint(alpha)
             if b.Interactable then w:animate(text,{TextTransparency=alpha},"Fast") end
         end
-        b.MouseEnter:Connect(function() tint(.14) end)
+        local hovered=false
+        b.MouseEnter:Connect(function() hovered=true tint(.14) end)
         b.MouseButton1Down:Connect(function() tint(.36) end)
-        b.MouseButton1Up:Connect(function() tint(0) end)
-        b.MouseLeave:Connect(function() tint(0) end)
+        b.MouseButton1Up:Connect(function() tint(hovered and .14 or 0) end)
+        b.MouseLeave:Connect(function() hovered=false tint(0) end)
 
         b.Name=id
         return b

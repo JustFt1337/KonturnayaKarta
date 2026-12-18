@@ -157,7 +157,12 @@ assert(not wrong and wrongCode=="profile" and invalidated)
 data.account.roblox="123"
 data.account.avatar_asset="123456"
 assert(scoped.check(token).avatar=="rbxassetid://123456")
+for _,bad in {"", "0", "0123", "123?x", string.rep("3",20)} do
+    data.account.avatar_asset=bad
+    assert(scoped.check(token).avatar==nil)
+end
 data.account.avatar_asset=nil
+assert(scoped.check(token).avatar==nil)
 assert(d.accept(issued,true))
 local restarted=Device(host,http)
 assert(restarted.check(restarted.saved()).profile=="KonturnayaKarta" and pairs==2)
