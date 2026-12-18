@@ -217,6 +217,8 @@ function KartaUI.Account(host, onReady, owner)
     local splash=page("Splash")
     local title=w:label(splash,"KARTA",0,118,266,96,"Brand","White","Center")
     title.TextSize=99
+    title.TextScaled=true
+    Core.make("UITextSizeConstraint",title,{MinTextSize=48,MaxTextSize=99})
     w:label(splash,"Konturnaya Karta",0,202,266,34,"Body","Text","Center").TextSize=25
     w:label(splash,"Initializing KK Account…",6,260,520,38,"SectionTitle","White").TextSize=26
     local track=w:box(splash,6,305,526,14,7,"White",.83)

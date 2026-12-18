@@ -4630,11 +4630,11 @@ local function renderProfile(w,v,a,show,signOut,sessionName,connected)
     w:label(session,"Current device  ·  "..sessionName,14,7,width-28,26,"Body")
     w:label(session,"Last sync".."   "..os.date("!%H:%M UTC",a.seen),14,30,width-28,22,"Caption")
     local col=math.floor((width-16)/3)
-    w:Action(host,"Open website",0,y+72,col,function() show("account") end)
-    w:Action(host,"Open Telegram",col+8,y+72,col,function() show("telegram") end)
+    w:Action(host,col<155 and "Website" or "Open website",0,y+72,col,function() show("account") end)
+    w:Action(host,col<155 and "Telegram" or "Open Telegram",col+8,y+72,col,function() show("telegram") end)
     local logout=w:box(host,2*col+16,y+72,col,38,12,"Accent")
-    lucide(w,logout,"log-out",col/2-55,10,18,"Panel")
-    w:label(logout,"Sign out",12,0,col,38,"SectionTitle","Panel","Center")
+    if col>=120 then lucide(w,logout,"log-out",col/2-55,10,18,"Panel") end
+    w:label(logout,"Sign out",col>=120 and 12 or 0,0,col,38,"SectionTitle","Panel","Center")
     w:button(logout,0,0,col,38,signOut,12)
 end
 
@@ -4857,6 +4857,8 @@ function KartaUI.Account(host, onReady, owner)
     local splash=page("Splash")
     local title=w:label(splash,"KARTA",0,118,266,96,"Brand","White","Center")
     title.TextSize=99
+    title.TextScaled=true
+    Core.make("UITextSizeConstraint",title,{MinTextSize=48,MaxTextSize=99})
     w:label(splash,"Konturnaya Karta",0,202,266,34,"Body","Text","Center").TextSize=25
     w:label(splash,"Initializing KK Account…",6,260,520,38,"SectionTitle","White").TextSize=26
     local track=w:box(splash,6,305,526,14,7,"White",.83)

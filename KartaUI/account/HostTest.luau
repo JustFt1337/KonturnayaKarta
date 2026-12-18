@@ -120,7 +120,7 @@ local view={box=function() return {} end,glass=function() return {} end,
 for _,width in {390,780} do
     folder.build(view,{host={},width=width,height=300})
     assert(strings["KK ID 1"] and strings["Lifetime"] and strings["Sign out"])
-    assert(actions["Open website"] and actions["Open Telegram"])
+    assert(actions[width<520 and "Website" or "Open website"] and actions[width<520 and "Telegram" or "Open Telegram"])
 end
 local request=ui.accountConnection.request
 assert(request("Statistics","access").profile_id=="pid")
