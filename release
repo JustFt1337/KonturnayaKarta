@@ -205,6 +205,7 @@ local cfg = {
 	antilag = {
 		tokens = false,
 		honeytokens = false,
+		treattokens = false,
 		hiddenparticles = {["Precise Targets"]=true, ["Combo Coconuts"]=true, Coconuts=true, Bubbles=true, Showers=true, ["Star Saw"]=true, ["Other Effects"]=true},
 		blooms = false,
 		particles = false,
@@ -72600,12 +72601,13 @@ Are you sure you want to enable it?]])
 							end
 							return true
 						end
-						if k == "tokens" and s.honey and obj ~= root then
+						if k == "tokens" and (s.honey or s.treats) and obj ~= root then
 							local token = obj
 							while token.Parent ~= root do token = token.Parent end
 							local icon = token:FindFirstChild("FrontDecal")
 							local id = icon and icon:IsA("Decal") and string.match(icon.Texture, "%d+$")
-							if id ~= "1472135114" then return false end
+							if not ((s.honey and (id == "1472135114" or id == "1952683491"))
+								or (s.treats and id == "2028574353")) then return false end
 						end
 						if obj:IsA("BasePart") or obj:IsA("Decal") then
 							set(s, obj, "LocalTransparencyModifier", 1)
@@ -72643,7 +72645,7 @@ Are you sure you want to enable it?]])
 						s.roots[root] = id
 						local function added(obj)
 							if not obj:IsDescendantOf(root) then return end
-							if s.honey and obj.Name == "FrontDecal" and obj.Parent and obj.Parent ~= root then
+							if (s.honey or s.treats) and obj.Name == "FrontDecal" and obj.Parent and obj.Parent ~= root then
 								scan(s, root, obj.Parent)
 							else
 								metrics.visited += 1
@@ -72652,7 +72654,7 @@ Are you sure you want to enable it?]])
 						end
 						listen(s, "added"..id, root.DescendantAdded, function(obj)
 							if not relevant(s.key, obj, root) then return end
-							if s.key ~= "textures" and not s.honey and not (s.key == "particles" and root.Name == "Particles") then return added(obj) end
+							if s.key ~= "textures" and not s.honey and not s.treats and not (s.key == "particles" and root.Name == "Particles") then return added(obj) end
 							-- A new object's collision group or decal ID can be assigned just after parenting.
 							env.defer(function()
 								if active[s.key] ~= s then return end
@@ -72668,7 +72670,7 @@ Are you sure you want to enable it?]])
 					local function rebuild(s)
 						if active[s.key] ~= s then return end
 						stop(s.key)
-						apply(s.key, true, s.honey, s.filters)
+						apply(s.key, true, s.honey, s.filters, s.treats)
 					end
 					local function watch(s, parent, path)
 						local name, rest = string.match(path, "^([^/]+)/?(.*)$")
@@ -72753,7 +72755,7 @@ Are you sure you want to enable it?]])
 							error("Unknown visual setting")
 						end
 					end
-					apply = function(k, enabled, honey, selection)
+					apply = function(k, enabled, honey, selection, treats)
 						if closed then return false end
 						local s = active[k]
 						local filters, same = nil, true
@@ -72764,11 +72766,12 @@ Are you sure you want to enable it?]])
 								if s and filters[name] ~= s.filters[name] then same = false end
 							end
 						end
-						if s and enabled and same and (k ~= "tokens" or s.honey == honey) then return true end
+						if s and enabled and same and (k ~= "tokens" or (s.honey == honey and s.treats == treats)) then return true end
 						stop(k)
 						if enabled then
 							s = {key=k, scope=Registry.new(), rows={}, index={}, roots={},
-								serial=0, filters=filters, honey=k == "tokens" and honey or false}
+								serial=0, filters=filters, honey=k == "tokens" and honey or false,
+								treats=k == "tokens" and treats or false}
 							active[k] = s
 							local ok, err = pcall(start, s)
 							if not ok then fail(s, err) end
@@ -72798,8 +72801,9 @@ Are you sure you want to enable it?]])
 					local controller
 					local switches = {}
 					local settingsOrder = {
-						{"tokens","Hide Tokens","Only hides local geometry. Token tracking stays active."},
-						{"honeytokens","Only Hide Honey Tokens","Limits Hide Tokens to honey. Requires Hide Tokens."},
+						{"tokens","Hide Tokens","Hide all tokens, or select Honey and/or Treats below to hide only those types. Collection stays active."},
+						{"honeytokens","Hide Honey Tokens","Hide honey. Combine with Hide Treats to hide both."},
+						{"treattokens","Hide Treats","Hide regular Treats. Combine with Hide Honey Tokens to hide both."},
 						{"particles","Hide Particles","Choose which local effects to hide. Tracking stays active."},
 						{"dupedtokens","Hide Duped Tokens"},
 						{"blooms","Hide Blooms","Hide PoppablePlants locally."},
@@ -72813,21 +72817,22 @@ Are you sure you want to enable it?]])
 						{"bssui","Hide BSS UI"},
 						{"main","Anti Lag","Local light, water and available quality settings."},
 					}
+					local tokenFilters = {honeytokens=true, treattokens=true}
 					local function refresh(k)
 						if not controller then return end
-						if k == "honeytokens" then k = "tokens" end
-						return controller.apply(k, cfg.antilag[k] == true, cfg.antilag.honeytokens == true, cfg.antilag.hiddenparticles)
+						if tokenFilters[k] then k = "tokens" end
+						return controller.apply(k, cfg.antilag[k] == true, cfg.antilag.honeytokens == true, cfg.antilag.hiddenparticles, cfg.antilag.treattokens == true)
 					end
 					local function sync()
 						for _, entry in ipairs(settingsOrder) do
-							if entry[1] ~= "honeytokens" then refresh(entry[1]) end
+							if not tokenFilters[entry[1]] then refresh(entry[1]) end
 						end
 					end
 					for _, entry in ipairs(settingsOrder) do
 						local key = entry[1]
 						switches[key] = antiLagFolder.AddSwitch(entry[2], function()
 							refresh(key)
-						end, "antilag", key, {Tooltip=entry[3], ParentSwitch=key == "honeytokens" and switches.tokens or nil})
+						end, "antilag", key, {Tooltip=entry[3], ParentSwitch=tokenFilters[key] and switches.tokens or nil})
 						if key == "particles" then
 							antiLagFolder.AddDropdown("Hidden Particles", particleOptions, nil, function()
 								refresh("particles")

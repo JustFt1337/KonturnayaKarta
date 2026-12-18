@@ -107,7 +107,7 @@ local antiLagFolder = {
 	end,
 	AddLabel=function() error("unexpected live counter") end,
 	AddSwitch=function(_, cb, src, k, opt)
-		if k=="honeytokens" then assert(opt.ParentSwitch==entries.tokens) end
+		if k=="honeytokens" or k=="treattokens" then assert(opt.ParentSwitch==entries.tokens) end
 		assert(src=="antilag")
 		local api = {}
 		api.Sync = function() api.value = cfg.antilag[k] end
@@ -272,7 +272,16 @@ node("FrontDecal",second,"Decal").Texture="asset://2028574353"
 toggle("tokens",true)
 -- 2028574353 is Treat. Honey-only mode must leave it visible.
 assert(second.LocalTransparencyModifier==0 and plain.LocalTransparencyModifier==0 and honey.LocalTransparencyModifier==1)
+toggle("treattokens",true)
+assert(second.LocalTransparencyModifier==1 and honey.LocalTransparencyModifier==1 and plain.LocalTransparencyModifier==0)
+toggle("honeytokens",false)
+assert(second.LocalTransparencyModifier==1 and honey.LocalTransparencyModifier==0 and plain.LocalTransparencyModifier==0)
+local newTreat = node("NewTreat",tokens,"Part")
+node("FrontDecal",newTreat,"Decal").Texture="rbxassetid://2028574353"
+flushNew()
+assert(newTreat.LocalTransparencyModifier==1)
 toggle("tokens",false)
+assert(newTreat.LocalTransparencyModifier==0)
 assert(second.LocalTransparencyModifier==0 and honey.LocalTransparencyModifier==0)
 reset()
 
