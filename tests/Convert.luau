@@ -149,12 +149,13 @@ end
 now+=901 start=now-900 pollen.Value=0
 timeline(function(i,run)
 	if i==1 then amount=0 signal.Value="Busy" end
-	if i==6 then assert(run.phase=="Converting") signal.Value="Idle" end
+	if i==3 then assert(run.phase=="Settling") end
 end)
 local before=now
 convertHoney()
 drained()
-assert(now-before>=13 and state.conversions==1 and equipped=="Fire Mask")
+assert(now-before>=5 and now-before<10 and state.conversions==1 and equipped=="Fire Mask")
+signal.Value="Idle"
 amount=200 pollen.Value=100
 beat=function() c.convertHiveBalloon=false end
 convertHoney()
@@ -186,15 +187,15 @@ for _,stand in {false,true} do
 			assert(state.convertRun==run)
 		end)()
 		if i==1 then pollen.Value=0 end
-		if i==(stand and 7 or 4) then
-			assert(run.phase==(stand and "Stand After Converting" or "Settling"))
+		if i==4 then
+			assert(run.phase=="Settling")
 			pollen.Value=30 returned=now
 		elseif returned then pollen.Value=0 end
 	end)
 	convertHoney()
 	drained()
 	assert(state.baseField(now)==(stand and "A" or "C"))
-	assert(trips==1 and now-returned>=(stand and 11 or 5))
+	assert(trips==1 and now-returned>=(stand and 6 or 5) and now-returned<10)
 end
 c.standAfterConverting=false
 c.festivegift=true pollen.Value=100 trips=0
@@ -338,7 +339,8 @@ count=presses
 timeline(function(i,run)
 	if i==1 then signal.Value="Making" end
 	if i==2 then amount=nil end
-	if i==4 then assert(not run.quiet) signal.Value="Idle" finishedAt=now end
+	if i==2 then finishedAt=now end
+	if i==4 then assert(run.quiet) signal.Value="Idle" end
 end)
 convertHoney() drained()
 assert(now-finishedAt>=5 and now-finishedAt<8 and presses==count)
@@ -372,7 +374,7 @@ timeline(function(i)
 end)
 convertHoney() drained()
 
--- Either signal can stay stale after the bag clears. Never toggle or count a success.
+-- A stale phase or prompt cannot force a retry once the resources stay empty.
 c.convertHiveBalloon=false
 for _,stalePhase in {true,false} do
 	state.farmEpoch+=1 pollen.Value=100
@@ -382,8 +384,8 @@ for _,stalePhase in {true,false} do
 	timeline(function(i) if i==2 then pollen.Value=0 end end)
 	before=now
 	convertHoney()
-	assert(now-before>=17 and now-before<=19 and not state.convertRun)
-	assert(state.lastConvert.finish=="stalled" and state.conversions==completed and presses==initial)
+	assert(now-before>=5 and now-before<10 and not state.convertRun)
+	assert(state.lastConvert.finish=="drained" and state.conversions==completed+1 and presses==initial)
 end
 signal.Value="Idle"
 state.farmEpoch+=1 c.convertHiveBalloon=false pollen.Value=100
@@ -406,7 +408,7 @@ c.standAfterConverting=true c.standTime=60 pollen.Value=100
 timeline(function(i,run)
 	if i==1 then now+=1801 pollen.Value=0 end
 end)
-before=now convertHoney() drained() assert(now-before>=1866)
+before=now convertHoney() drained() assert(now-before>=1861 and now-before<1866)
 c.standAfterConverting=false
 pollen.Value=100 signal.Value="Making"
 local gifts=0

@@ -107,6 +107,7 @@ local cfg = {
 		autoscorchingstar = true,
 		scorchingscore = 0,
 		autoguidingstar = false,
+		guidingOwnOnly = false,
 		guidingfieldblacklist = false,
 		farmsmiley = false,
 		smileytime = 4,
@@ -645,6 +646,7 @@ local cfg = {
 		enabled = false,
 		fieldsblacklist = false,
 		rarity3 = false,
+		sproutRanks = {},
 		plant = false,
 		plantonly = false,
 		collect = true,
@@ -2493,7 +2495,7 @@ local K = (function()
 		nectars rares cogtiers hiddenparticles
 	]], "%S+") do sets[key] = true end
 	for key in string.gmatch("farmposition bestbluefield bestredfield bestwhitefield follow bee ant3 kb3 moon3 rbc3 sb3 snail3 star3", "%S+") do optional[key] = true end
-	for key in string.gmatch("abilityRanks lootRanks petalRanks hopRanks beepriorities beepriorityrounds upgrades driverules dicerules materials materials2 bqbuyconf bqdelconf mutas3 custompatterns route cogpools ant4 kb4 moon4 rbc4 sb4 snail4 star4", "%S+") do collections[key] = true end
+	for key in string.gmatch("abilityRanks lootRanks petalRanks hopRanks sproutRanks beepriorities beepriorityrounds upgrades driverules dicerules materials materials2 bqbuyconf bqdelconf mutas3 custompatterns route cogpools ant4 kb4 moon4 rbc4 sb4 snail4 star4", "%S+") do collections[key] = true end
 	local function selection(t)
 		local out = {}
 		for k,v in pairs(t) do
@@ -2525,7 +2527,7 @@ local K = (function()
 		local out = {}
 		for name,v in pairs(t) do
 			if type(name) ~= "string" then continue end
-			if key=="abilityRanks" or key=="lootRanks" or key=="petalRanks" or key=="hopRanks" then
+			if key=="abilityRanks" or key=="lootRanks" or key=="petalRanks" or key=="hopRanks" or key=="sproutRanks" then
 				if finite(v) and #name<=64 then out[name]=math.clamp(math.floor(v),1,256) end
 			elseif key == "beepriorityrounds" or key == "beepriorities" then
 				if finite(v) and table.find(bees,name) then
@@ -9174,7 +9176,7 @@ function E.beeList(api, sc, y, a, names, ranks)
 	return 56 + #order*52
 end
 
-function E.rankList(api, sc, y, a, names, ranks, icons)
+function E.rankList(api, sc, y, a, names, ranks, icons, onSaved)
 	local w = api.window
 	local function ordered()
 		local order = table.clone(names)
@@ -9210,6 +9212,8 @@ function E.rankList(api, sc, y, a, names, ranks, icons)
 			order = ordered()
 			layout()
 			w:Notify("Could not save priorities")
+		elseif onSaved then
+			onSaved()
 		end
 	end
 	for _,name in ipairs(table.clone(order)) do
@@ -9259,6 +9263,7 @@ function E.rankList(api, sc, y, a, names, ranks, icons)
 	layout()
 	return 56 + #order*52
 end
+
 local namesByKind = {
 	["BQs To Buy"] = { "misc", "bqbuyconf" },
 	["BQs To Delete"] = { "misc", "bqdelconf" },
@@ -11981,6 +11986,7 @@ return function(api, logger)
 		if message == lastStatus then return end
 		lastStatus = message
 		if activity then activity.Text = message end
+		if phase==2 and message:match("^Leaving hive in %d+s$") then return end
 		api.PushLog("["..os.date("%X").."] "..message,nil,"Activity")
 	end
 	local function clear()
@@ -58429,6 +58435,7 @@ do
 
 		local serial = 0
 		local function logEvent(run, name)
+			if not state.convertVerbose then return end
 			local stats = localPlayer.CoreStats
 			logger.log("Convert",string.format("#%d %s %s %.1fs %s owner=%s pollen=%s/%s balloon=%s blessing=%ss threshold=%sm hive=%s button=%s",
 				run.id,run.reason,run.phase,os.clock()-run.since,name,tostring(run.owner),
@@ -58791,10 +58798,13 @@ do
 				or emptyPrompt and run.balloon and run.amount and run.amount>0 and run.pollen==0)
 			if run.button~="Make Honey" and not fallback then run.idleSince=nil return end
 			run.idleSince=run.idleSince or now
-			if now-run.idleSince<(fallback and 3 or 1) or now<(run.nextPress or 0) then return end
+			-- R6 starts immediately on a confirmed idle hive. Ambiguous UI still needs a stable sample.
+			local delay=run.hive=="Idle" and run.button=="Make Honey" and 0 or (fallback and 3 or 1)
+			if now-run.idleSince<delay or now<(run.nextPress or 0) then return end
 			if (run.presses or 0)>=3 then return "error" end
 			run.presses=(run.presses or 0)+1
 			run.nextPress,run.idleSince=now+8,nil
+			run.confirmBy=now+2
 			secureCall(gameApi.Hives,localPlayer,run.comb.Platform.Value)
 		end
 
@@ -58814,8 +58824,6 @@ do
 				run.remaining=blessing()
 			end
 			local active=readHive(run)
-			local idle=not active and (run.hive=="Idle" or not run.hive and
-				(run.button=="To Make Honey, Collect Pollen From Flower Fields" or run.button=="Make Honey"))
 			local now,pollen=os.clock(),localPlayer.CoreStats.Pollen.Value
 			if run.pollen==0 and pollen>0 then event(run,"pollen returned") end
 			if not valid(run) then return "cancelled" end
@@ -58828,7 +58836,12 @@ do
 				run.progress,run.presses=now,0
 			end
 			run.pollen,run.previous=pollen,run.amount
-			if active then run.presses,run.nextPress,run.idleSince=0,nil,nil end
+			if active then
+				run.presses,run.nextPress,run.idleSince,run.confirmBy=0,nil,nil,nil
+			elseif run.confirmBy and now>=run.confirmBy then
+				if pollen>0 or run.balloon and run.amount and run.amount>0 then event(run,"no hive response after 2s") end
+				run.confirmBy=nil
+			end
 
 			-- Bound ambiguous end signals separately from a working balloon.
 			if pollen>0 or run.balloon and run.amount and run.amount>0
@@ -58838,27 +58851,26 @@ do
 				run.emptySince=run.emptySince or now
 			end
 
-			-- Require repeated idle observations at the hive, including throughout optional stand.
-			if pollen==0 and (not run.balloon or run.amount==0) and idle then
+			-- Atlas R6 ends on drained resources. Replicated hive text can lag behind.
+			-- Never issue a new press while settling. A refill restarts the single timer.
+			if pollen==0 and (not run.balloon or run.amount==0) then
 				run.idleSince,run.nextPress=nil,nil
-				if not run.quiet then
-					if now-run.started>3600 then return "stalled" end
-					run.quiet,run.samples=now,0
-				end
-				run.samples+=1
-				if now-run.quiet<5 or run.samples<4 then
-					phase(run,"Settling")
-				elseif run.settings.standAfterConverting then
-					phase(run,"Stand After Converting")
-					if now-run.since>=run.settings.standTime then return "drained" end
-				else
-					return "drained"
+				if not run.quiet and now-run.started>3600 then return "stalled" end
+				run.quiet=run.quiet or now
+				local total=run.settings.standAfterConverting and run.settings.standTime or 5
+				local remaining=total-(now-run.quiet)
+				if remaining<=0 then reportStatus(2,nil,"Conversion complete") return "drained" end
+				phase(run,"Settling")
+				local seconds=math.ceil(remaining)
+				if seconds~=run.secondsLeft then
+					run.secondsLeft=seconds
+					reportStatus(2,nil,"Leaving hive in "..seconds.."s")
 				end
 				return
 			end
-			run.quiet=nil
+			run.quiet,run.secondsLeft=nil,nil
 			if run.emptySince and now-run.emptySince>=15 then
-				event(run,"empty bag without stable hive confirmation")
+				event(run,"empty bag without confirmed balloon amount")
 				return "stalled"
 			end
 			if now-run.progress>120 or now-run.started>3600 then return "stalled" end
@@ -60113,23 +60125,24 @@ do
 		local options, session, epoch = cfg.sprouts, feed, state.farmEpoch
 		local hop = cfg.serverhop
 		if not (options.enabled or (hop and hop.enabled and hop.sprout.enabled)) or tracked.plantOnly() or not session then return end
-		local best, bestRank, bestField, bestPosition
+		local best, bestRank, bestField, bestPosition, bestOrder
+		local order=options.sproutRanks or {}
 		for item in pairs(tracked.sproutMembers()) do
 			if ignored[item] or item.Parent ~= root then continue end
 			local pos = item.Position
 			local field = getFieldAt(pos)
 			if not field or not availableFields[field.Name] then continue end
 			local level = rank[item.BrickColor.Name] or 5
-			if field.Name ~= cfg.autofarm.field1 and
-				((options.fieldsblacklist and options.fieldsblacklist[field.Name])
-				or (options.rarity3 and options.rarity3[labels[level]])) then continue end
+			if options.rarity3 and options.rarity3[labels[level]] then continue end
+			if field.Name~=cfg.autofarm.field1 and options.fieldsblacklist and options.fieldsblacklist[field.Name] then continue end
 			if state.blockedFarmEvent(field.Name) then continue end
-			-- Keep the active target on ties. A nearer low rarity cannot displace it.
-			if not best or level > bestRank or (level == bestRank and best ~= previous and
+			-- Same order as the editor, including partial profiles and equal ranks.
+			local score=(order[labels[level]] or 999)*10-level
+			if not best or score < bestOrder or (score == bestOrder and best ~= previous and
 				(item == previous or field.Name < bestField.Name or
 				(field.Name == bestField.Name and (pos.X < bestPosition.X or
 				(pos.X == bestPosition.X and pos.Z < bestPosition.Z))))) then
-				best, bestRank, bestField, bestPosition = item, level, field, pos
+				best, bestRank, bestField, bestPosition, bestOrder = item, level, field, pos, score
 			end
 		end
 		if session ~= feed or not state or state.farmEpoch ~= epoch then error("return", 0) end
@@ -67474,18 +67487,26 @@ end
 
 				if not options.gooquest then
 					if autofarm.autoguidingstar then
-				local chosen
-				local function consider(name)
-					if name and availableFields[name] and not (autofarm.guidingfieldblacklist and autofarm.guidingfieldblacklist[name])
-						and (name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab))
-						and (not chosen or name < chosen) then chosen = name end
-				end
-				for key in pairs(tracked.particles("stars")) do
-					local field = key.Parent and key:IsA("BasePart") and getFieldAt(key.Position)
-					consider(field and field.Name)
-				end
-				for name in pairs(tracked.guiding) do consider(name) end
-				if chosen then setField(chosen, "Guiding Star") end
+						local chosen, best
+						local function consider(name,visible)
+							if not name or not availableFields[name] or (autofarm.guidingfieldblacklist and autofarm.guidingfieldblacklist[name]) then return end
+							local zone=workspace.FlowerZones:FindFirstChild(name)
+							if not zone then return end
+							local active=zone.GetAttribute and zone:GetAttribute("GuidingStarActive")
+							if active==false or not (visible or active) then return end
+							local owner=zone.GetAttribute and tonumber(zone:GetAttribute("GuidingStarOwnerUserId"))
+							local mine=owner~=nil and owner==localPlayer.UserId
+							if state.hasGuidingStar and autofarm.guidingOwnOnly and not mine then return end
+							if name=="Coconut Field" and not mobCooldown(monsterSpawners.CoconutCrab) then return end
+							local score=mine and 1 or 2
+							if not chosen or score<best or score==best and name<chosen then chosen,best=name,score end
+						end
+						for name in pairs(availableFields) do consider(name,tracked.guiding[name]) end
+						for key in pairs(tracked.particles("stars")) do
+							local field=key.Parent and key:IsA("BasePart") and getFieldAt(key.Position)
+							if field then consider(field.Name,true) end
+						end
+						if chosen then setField(chosen,"Guiding Star") end
 					end
 
 					if not ((not toys.enabled or not cfg.boosters.enabled2 or not cfg.boosters.allowed) and not toys.farmwinds) then
@@ -69261,6 +69282,19 @@ do
 			end
 			updateAvailableFields()
 			local patternFolder, faceFolder, Puffshrooms, followFolder, Badges, ServerHop
+			local function sproutOrder(folder,other)
+				folder.Group("Sprout priority · shared",true)
+				folder.AddLabel("Used by both World Events and Server Hop. Excluded rarities stay excluded.")
+				folder.Inline(function(parent,y,width)
+					local icons={}
+					for name,color in pairs({Supreme="Lime green",Legendary="Toothpaste",Epic="Deep orange",
+						Gummy="Pink",Moon="Pastel blue-green",Rare="Light grey metallic",Basic="Medium stone grey"}) do
+						icons[name]={background=BrickColor.new(color).Color}
+					end
+					return ui.editors.rankList(ui,parent,y,width,{"Supreme","Legendary","Epic","Gummy","Moon","Rare","Basic"},
+						cfg.sprouts.sproutRanks,icons,other.Refresh)
+				end)
+			end
 
 			do
 				local farming = controls.farming
@@ -69449,6 +69483,17 @@ do
 					pass.Group(name,true)
 					groups[name]=pass.rows[#pass.rows]
 				end
+				local function guidingControls(folder)
+					local toggle=folder.AddSwitch("Follow Guiding Star",nil,"autofarm","autoguidingstar",
+						{Tooltip="Your star comes first when its owner is known. Otherwise follow visible stars in allowed fields."})
+					local fields=folder.AddDropdown("Guiding Star Fields",availableFields,true,nil,"autofarm","guidingfieldblacklist",
+						{Field=true,Multiple=true,Blacklist=true})
+					return function(show)
+						toggle.SetVisible(show)
+						fields.SetVisible(show)
+					end
+				end
+				local showPassive,showGeneral,ownOnly,generalHeader
 				local function refreshStars()
 					local ok,title,stars=pcall(starInfo)
 					if not ok then title,stars="Amulet data unavailable",{} end
@@ -69458,6 +69503,14 @@ do
 						row.group=(idx==1 and "Primary Passive  ·  " or idx==2 and "Secondary Passive  ·  " or "")..name
 						row.collapsed=not idx
 					end
+					local equipped=table.find(stars,"Guiding Star")~=nil
+					state.hasGuidingStar=equipped
+					groups["Guiding Star"].hidden=not equipped
+					generalHeader.hidden=equipped
+					showPassive(equipped)
+					ownOnly.SetVisible(equipped)
+					showGeneral(not equipped)
+					pos.Refresh()
 					pass.Refresh()
 				end
 				pass.AddButton("Refresh Star Amulet",refreshStars)
@@ -69587,10 +69640,11 @@ which bees and get all 3 targets if
 				passive("Star Shower")
 				pass.AddSwitch("Farm Showers", nil, "autofarm", "farmshowers")
 				passive("Guiding Star")
-				pass.AddLabel("Positioning follows visible stars from any player. The star signal does not identify an owner.")
+				showPassive=guidingControls(pass)
+				ownOnly=pass.AddSwitch("Only My Guiding Star",nil,"autofarm","guidingOwnOnly",
+					{Tooltip="Skip other players’ stars and stars with unknown owners. Requires field ownership data."})
 				passive("Star Saw")
 				pass.AddSwitch("Auto Star Saw",nil,"combat","starsaw",{Tooltip="Uses your Combat whitelist."})
-				refreshStars()
 				farmFolder.AddSwitch("Farm Triangulate", nil, "autofarm", "farmtriangulate")
 
 				pos.AddSwitch("Farm Under Clouds", function(n)
@@ -69677,8 +69731,9 @@ which bees and get all 3 targets if
 				convertFolder.AddSlider("Convert Balloon At (blessing minutes)", nil, 5, 55, "convert", "convertHiveBalloonAt")
 				convertFolder.AddSwitch("Wait Before Converting", nil, "convert", "waitBeforeConverting")
 				convertFolder.AddSlider("Time To Wait (seconds)", nil, 1, 60, "convert", "timeToWait")
-				convertFolder.AddSwitch("Stand After Converting", nil, "convert", "standAfterConverting")
-				convertFolder.AddSlider("Stand Time (seconds)", nil, 1, 60, "convert", "standTime")
+				local stand=convertFolder.AddSwitch("Custom Wait After Convert (default 5 s)",nil,"convert","standAfterConverting",
+					{Tooltip="Replace the default 5 seconds. The countdown restarts if pollen returns."})
+				convertFolder.AddSlider("Total Wait (seconds)",nil,1,60,"convert","standTime",{ParentSwitch=stand})
 
 				convertFolder.AddSwitch("Stand In Precise Crosshair", function(n)
 					watchStations(n)
@@ -69709,7 +69764,7 @@ which bees and get all 3 targets if
 				end
 
 				convertFolder.AddSwitch("Collect Festive Blessing", nil, "convert", "festivegift")
-				convertFolder.AddSwitch("Field Only (Bag Triggers)", nil, "convert", "convertField")
+				convertFolder.AddSwitch("Trigger From Target Field Only",nil,"convert","convertField",{Tooltip="Applies to bag triggers. Balloon Blessing can still start a trip from another field."})
 				convertFolder.AddSwitch("Convert Balloon At Bag Threshold (Any Bloat)", nil, "convert", "alwaysConvertBalloon")
 				convertFolder.AddSwitch("Convert Balloon At Bag Threshold With Bloat > 80%", nil, "convert", "convert6xBubbleBloat")
 
@@ -69719,9 +69774,10 @@ which bees and get all 3 targets if
 
 				convertFolder.AddSwitch("Use Enzymes For Converting Balloon", nil, "convert", "useEnzymesBalloon")
 				convertFolder.AddSwitch("Reset When Converting", nil, "convert", "resetWhenConverting")
-				pos.Group("Visible Guiding Stars", true)
-				guidingStarFolder.AddSwitch("Follow Visible Stars (Any Player)", nil, "autofarm", "autoguidingstar")
-				guidingStarFolder.AddDropdown("Allowed Fields", availableFields, true, nil, "autofarm", "guidingfieldblacklist", { Field = true, Multiple = true, Blacklist = true })
+				pos.Group("Guiding Star",true)
+				generalHeader=pos.rows[#pos.rows]
+				showGeneral=guidingControls(pos)
+				refreshStars()
 
 				events.Group("Sprouts", true)
 				controls["Farm Sprouts"] = sproutFolder.AddSwitch("Farm Sprouts", function(enabled)
@@ -69768,6 +69824,7 @@ which bees and get all 3 targets if
 
 				controls["Sprouts Left"] = sproutFolder.AddLabel(cfg.sprouts.amount and "Amount Left: "..tostring(cfg.sprouts.left or cfg.sprouts.amount) or "")
 				controls["Sprouts Left"].hidden=not cfg.sprouts.amount
+				sproutOrder(sproutFolder,ServerHop)
 				sproutFolder.Toggle(true, true)
 			end
 
@@ -70013,6 +70070,8 @@ gains.Size=UDim2.new(1,0,0,62)
 				})
 				ServerHop.AddSwitch("Collect Sprout Loot", nil, "sprouts", "collect", { ParentSwitch = sproutHop })
 
+				sproutOrder(ServerHop,Puffshrooms)
+				ServerHop.Group("Combat & Fireflies")
 				local viciousHop = ServerHop.AddSwitch("Vicious Hop", nil, cfg.serverhop.vicious, "enabled", {
 					Image = "serverhop/vicious",
 					Tooltip = "Hops to servers with a Vicious Bee and reuses Combat's level and Gifted filters.",
@@ -71998,6 +72057,7 @@ gains.Size=UDim2.new(1,0,0,62)
 			do
 				local debug_ = controls.debug
 				local Debug = debug_.AddFolder("Debug")
+				Debug.AddSwitch("Verbose Convert Logs",function(on) state.convertVerbose=on end)
 				local hopDebug=debug_.AddFolder("Server Hop")
 				hopDebug.AddLabel("Diagnostics / Current State")
 				state.serverHopDiagnostics = hopDebug.AddLabel(state.serverHop and state.serverHop:diagnostics() or "State: Idle")

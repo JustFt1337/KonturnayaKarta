@@ -144,6 +144,8 @@ local migrated=k.snapshot({sprouts={rarity3={["Epic+"]=true}},serverhop={resethi
 assert(migrated.sprouts.rarity3.Legendary and migrated.sprouts.rarity3.Epic and migrated.sprouts.rarity3.Supreme)
 assert(migrated.serverhop.resethistory==1 and migrated.serverhop.hopRanks.Sprout==1)
 assert(migrated.autofarm.abilityRanks.Link==2 and migrated.autofarm.petalRanks.Red==1)
+local choice=k.snapshot({sprouts={sproutRanks={Rare=1,Supreme=7}},autofarm={guidingOwnOnly=true}})
+assert(choice.sprouts.sproutRanks.Rare==1 and choice.sprouts.sproutRanks.Supreme==7 and choice.autofarm.guidingOwnOnly)
 local hopDefaults=k.snapshot({})
 assert(hopDefaults.serverhop.enabled==false and hopDefaults.serverhop.waitforworld==true)
 assert(hopDefaults.serverhop.mindelay==3 and hopDefaults.serverhop.maxfailures==5)

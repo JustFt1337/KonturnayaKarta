@@ -435,6 +435,31 @@ cfg.autoquest.enabled, cfg.beesmas.gummybeacon, tracked.gummybeacon = true, true
 af.autoguidingstar, tracked.guiding.A = true, 1
 state.chooseFarmField()
 assert(currentField == A and state.fieldReason == "Guiding Star")
+do
+	local owner=7
+	function C:GetAttribute(key)
+		if key=="GuidingStarActive" then return true end
+		if key=="GuidingStarOwnerUserId" then return owner end
+	end
+	state.hasGuidingStar=true
+	state.chooseFarmField()
+	assert(currentField==C and state.fieldReason=="Guiding Star")
+	owner=8
+	state.chooseFarmField()
+	assert(currentField==A)
+	af.guidingOwnOnly=true
+	state.chooseFarmField()
+	assert(currentField==B and state.fieldReason~="Guiding Star")
+	owner=7
+	af.guidingfieldblacklist={C=true}
+	state.chooseFarmField()
+	assert(currentField==B)
+	C.GetAttribute=nil
+	state.hasGuidingStar=false
+	state.chooseFarmField()
+	assert(currentField==A)
+	af.guidingOwnOnly=false
+end
 af.guidingfieldblacklist = {A=true}
 state.chooseFarmField()
 assert(currentField == B and tracked.guiding.A == 1)
@@ -508,10 +533,29 @@ for i=1,#colors do
 		if i == j then assert(tracked.chooseSprout(y) == y) end
 	end
 end
+do
+	local old=cfg.serverhop
+	x.BrickColor.Name=colors[2]
+	cfg.sprouts.sproutRanks={Rare=1,Supreme=2}
+	for _,hopping in {false,true} do
+		cfg.sprouts.enabled=not hopping
+		cfg.serverhop={enabled=hopping,sprout={enabled=hopping}}
+		local winner,rarity=tracked.chooseSprout(y)
+		assert(winner==x and rarity=="Rare")
+		cfg.sprouts.rarity3={Rare=true}
+		assert(tracked.chooseSprout()==y)
+		cfg.sprouts.rarity3=nil
+	end
+	cfg.serverhop=old
+	cfg.sprouts.enabled=true
+	cfg.sprouts.sproutRanks={}
+	assert(tracked.chooseSprout()==y)
+	x.BrickColor.Name=colors[7]
+end
 cfg.sprouts.rarity3 = {Supreme=true}
 assert(not tracked.chooseSprout() and first.snapshot().count == 2)
 x.Position.field = A
-assert(tracked.chooseSprout() == x)
+assert(not tracked.chooseSprout(), "rarity exclusions also apply to the home field")
 x.Position.field, cfg.sprouts.rarity3 = B, nil
 cfg.sprouts.fieldsblacklist = {B=true}
 assert(tracked.chooseSprout() == y)

@@ -484,6 +484,22 @@ do
 		local title,stars=starInfo()
 		assert(title=="Supreme Star Amulet" and stars[1]==pair[1] and stars[2]==pair[2])
 	end
+	${section("local amuletLabel=pass.AddLabel", 'passive("Pop Star")')}
+	${section('passive("Guiding Star")','passive("Star Saw")')}
+	${section('pos.Group("Guiding Star",true)','events.Group("Sprouts", true)')}
+	assert(state.hasGuidingStar and not groups["Guiding Star"].hidden and generalHeader.hidden and ownOnly.IsVisible())
+	local function visible(folder)
+		local n=0
+		for _,row in ipairs(folder.rows) do
+			if row.d and not row.hidden and row.d.name=="Follow Guiding Star" then n+=1 end
+		end
+		return n
+	end
+	assert(visible(pass)==1 and visible(pos)==0)
+	description="Passive: Pop Star"
+	refreshStars()
+	assert(not state.hasGuidingStar and groups["Guiding Star"].hidden and not generalHeader.hidden and not ownOnly.IsVisible())
+	assert(visible(pass)==0 and visible(pos)==1)
 	print("Farming boot, field slots and passive combinations OK")
 end
 do
@@ -498,14 +514,14 @@ do
 	local sc={CanvasPosition={Y=0},AbsolutePosition={Y=0},AbsoluteSize={Y=300}}
 	${section("local function saveEdit(api)","local function model(api, rows)")}
 	${section("function E.rankList(","local namesByKind =")}
-	local ranks={}
-	E.rankList({window=w,env={save=function() saves+=1 if saves>1 then error("disk") end end}},sc,0,500,{"A","B","C"},ranks,{})
+	local ranks,refreshes={},0
+	E.rankList({window=w,env={save=function() saves+=1 if saves>1 then error("disk") end end}},sc,0,500,{"A","B","C"},ranks,{},function() refreshes+=1 end)
 	handles[3]({Y=180})({Y=76})
 	w.afterDrag()
 	assert(ranks.C==1 and ranks.A==2 and ranks.B==3 and sc.ScrollingEnabled)
 	handles[3]({Y=76})({Y=180})
 	w.afterDrag()
-	assert(saves==2 and ranks.C==1 and ranks.A==2 and ranks.B==3)
+	assert(refreshes==1 and saves==2 and ranks.C==1 and ranks.A==2 and ranks.B==3)
 	print("Drag priority and failed save rollback OK")
 end
 print("Live configuration: Movement, Walk Speed, Auto Dig, Autofarm, rollback and 50 profile switches OK")

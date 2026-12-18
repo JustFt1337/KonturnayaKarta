@@ -514,7 +514,7 @@ function E.beeList(api, sc, y, a, names, ranks)
 	return 56 + #order*52
 end
 
-function E.rankList(api, sc, y, a, names, ranks, icons)
+function E.rankList(api, sc, y, a, names, ranks, icons, onSaved)
 	local w = api.window
 	local function ordered()
 		local order = table.clone(names)
@@ -550,6 +550,8 @@ function E.rankList(api, sc, y, a, names, ranks, icons)
 			order = ordered()
 			layout()
 			w:Notify("Could not save priorities")
+		elseif onSaved then
+			onSaved()
 		end
 	end
 	for _,name in ipairs(table.clone(order)) do
