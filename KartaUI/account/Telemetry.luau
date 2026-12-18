@@ -19,11 +19,14 @@ local function observe(read,bag,t)
     return p
 end
 
-local function engine(read,guid)
+local function engine(read,guid,collect,encode)
     local e={pending=0,state="Off",failures=0}
     local points,queue={},{}
     local run,rev,sid,start,nextSample,flush,nextSend,seq,active,observedAt
+    local native,last,checked
     function e.stop(reason)
+        native,last,checked=false,{},{}
+        e.optIn=false
         points,queue={},{}
         e.latest,e.last,e.pending,e.failures=nil,nil,0,0
         e.enabled,e.share,e.bag,e.history=false,false,false,false
@@ -67,6 +70,7 @@ local function engine(read,guid)
         if request.op=="permissions" then
             if response.stats~=true or type(response.rev)~="number" or (e.history and not response.history)
                 or (e.bag and not response.bag) then e.stop("Check website consent") return end
+            native=e.history and e.optIn and response.inventory==true and collect~=nil
             rev=response.rev
         elseif request.op=="sessions" then
             if type(response.sid)~="string" or #response.sid~=32 or response.rev~=rev then e.stop("Invalid session") return end
@@ -102,7 +106,25 @@ local function engine(read,guid)
         if #points>0 and (now>=flush or #points>=24) then
             if #queue>=120 then e.stop("Queue full · cleared") return end
             seq+=1
-            table.insert(queue,{schema=1,rev=rev,sid=sid,seq=seq,points=points})
+            local packet={schema=1,rev=rev,sid=sid,seq=seq,points=points}
+            if native then
+                local ok,result=pcall(collect)
+                if not e.enabled or sid~=packet.sid then return end
+                if ok and type(result)=="table" then
+                    local extra={}
+                    for _,kind in ipairs({"overview","stock"}) do
+                        if result[kind] then
+                            local valid,raw=pcall(encode,result[kind])
+                            if valid and #raw<=4800 and (last[kind]~=raw or now-(checked[kind] or 0)>=300) then
+                                extra[kind]=result[kind]
+                                last[kind],checked[kind]=raw,now
+                            end
+                        end
+                    end
+                    if next(extra) then packet.native=extra end
+                end
+            end
+            table.insert(queue,packet)
             points,flush={},now+55+math.random()*10
             e.pending=#queue
         end
@@ -224,10 +246,10 @@ local function manualReports(guid)
     return m
 end
 
-local function attach(tab,player,http,access)
+local function attach(tab,player,http,access,collect)
     local f=tab.AddFolder("Telemetry")
     local function guid() return (http:GenerateGUID(false):lower():gsub("-","")) end
-    local e=engine(function(name) return player.CoreStats[name].Value end,guid)
+    local e=engine(function(name) return player.CoreStats[name].Value end,guid,collect,function(x) return http:JSONEncode(x) end)
     local status,settings,latest=f.AddLabel(""),f.AddLabel(""),f.AddLabel("")
     local pollen,capacity,sampled=f.AddLabel(""),f.AddLabel(""),f.AddLabel("")
     local diagnosticsStatus=f.AddLabel("")
@@ -300,6 +322,13 @@ local function attach(tab,player,http,access)
     end)
     f.AddButton("Toggle history for uploads",function()
         if e.share then change(true,true,e.bag,not e.history) else hint("Enable Dashboard upload first") end
+    end)
+    f.AddButton("Toggle profile snapshots (gear, field, shop, quests, inventory)",function()
+        if not e.history then hint("Enable Dashboard history and website snapshot consent first") return end
+        local enabled=not e.optIn
+        change(true,true,e.bag,true)
+        e.optIn=enabled
+        hint(enabled and "Snapshots requested" or "Snapshots off")
     end)
     f.AddButton("Stop statistics and clear queue",function() change(false) end)
     -- Each button is a manual owner claim, never an inferred native cause.

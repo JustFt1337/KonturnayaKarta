@@ -97,7 +97,12 @@ if not kk then _G.loading = false return end
             "request = nil, copy = nil,",
         )
     source = replace(source, "_G.loading = true\n", "_G.loading = true\n" + entry)
-    return source
+    observer = (HERE / "Overview.luau").read_text(encoding="utf-8")
+    if "-- BEGIN W24 OBSERVER" in source:
+        a = source.index("-- BEGIN W24 OBSERVER")
+        b = source.index("-- END W24 OBSERVER\n", a) + len("-- END W24 OBSERVER\n")
+        source = source[:a] + source[b:]
+    return replace(source, "kk.attach(ui)\n", observer + "kk.attach(ui)\n")
 
 
 if __name__ == "__main__":

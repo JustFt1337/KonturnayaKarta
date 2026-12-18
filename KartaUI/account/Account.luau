@@ -734,7 +734,7 @@ function KartaUI.Account(host, onReady)
             if not available then return nil,false,true end
             if table.find(account.license.features,feature or "stats") then return device end
             return nil
-        end)
+        end,ui.readOverview)
         local checks=0
         local attempt = 0
         local function watch(session)

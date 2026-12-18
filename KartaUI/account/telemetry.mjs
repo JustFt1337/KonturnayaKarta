@@ -114,7 +114,7 @@ local function encode(x)
 end
 local http={JSONEncode=function(_,x) return encode(x) end,JSONDecode=function()
     local t={}
-    for _,k in {"rev","sid","stats","bag","history","ack","duplicate","error","diagnostics","ok"} do t[k]=field(k) end
+    for _,k in {"rev","sid","stats","bag","history","inventory","ack","duplicate","error","diagnostics","ok"} do t[k]=field(k) end
     return t
 end}
 local d=Device({request=function(r)
@@ -122,8 +122,10 @@ local d=Device({request=function(r)
     return {StatusCode=send(r.Url,r.Body,r.Headers.Authorization),Body="result"}
 end},http)
 d.accept("kkd_"..string.rep("0",43),false)
-local e=T.new(function(name) return name=="Honey" and 777 or 0 end,function() return string.rep("c",32) end)
+local e=T.new(function(name) return name=="Honey" and 777 or 0 end,function() return string.rep("c",32) end,
+    function() return {overview={field="Clover Field",nectar={Comforting=0}},stock={Ticket=0}} end,encode)
 e.configure(0,true,true,true,true)
+e.optIn=true
 for i=0,70 do
     local req=e.tick(i)
     if req then
