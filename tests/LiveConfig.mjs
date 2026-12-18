@@ -477,7 +477,10 @@ do
 	local w,buttons,labels={},{},{}
 	local parent,slots={},{}
 	function w:box(p,x,y,a,h)
-		if p==parent then table.insert(slots,{top=y,height=h}) end
+		if p==parent then
+			assert(a==h)
+			table.insert(slots,{top=y,height=h})
+		end
 		return {}
 	end
 	w.glass=w.box
@@ -497,7 +500,7 @@ do
 		assert(#slots==(width>=560 and 3 or math.min(3,#farmFields()+1)))
 		for _,slot in ipairs(slots) do
 			assert(slot.height==slots[1].height and slot.top+slot.height<=h)
-			if width>=560 then assert(slot.top==slots[1].top and h<=100) end
+			if width>=560 then assert(slot.top==slots[1].top and h==math.min(216,math.floor((width-24)/3))+6) end
 		end
 		view.refreshLocal()
 		return view

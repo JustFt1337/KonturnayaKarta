@@ -543,28 +543,27 @@ function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
 	}
 	local function add(x,top,a,h)
 		local b=w:box(parent,x,top,a,h,13,"White",0.975)
-		local function dash(dx,dy,length,angle)
-			local d=w:box(b,dx-length/2,dy-0.5,length,1,nil,"Muted",0.49)
-			d.Rotation=angle
+		-- Keep the actual bounds of every dash inside the slot, even under clipping.
+		local function dash(dx,dy,width,height)
+			return w:box(b,dx,dy,width,height,1,"Muted",0.58)
 		end
-		-- Share the remainder evenly so the last dash never runs into a corner.
-		for _,horizontal in ipairs({true,false}) do
-			local length=(horizontal and a or h)-26
-			local n=math.max(1,math.round(length/13))
-			local step=length/n
-			for i=1,n do
-				local t=13+(i-0.5)*step
-				if horizontal then dash(t,1,step*0.56,0) dash(t,h-1,step*0.56,0)
-				else dash(1,t,step*0.56,90) dash(a-1,t,step*0.56,90) end
-			end
+		local n=math.max(1,math.round((a-32)/14))
+		local step=(a-32)/n
+		for i=1,n do
+			local t=math.round(16+(i-0.5)*step)-4
+			dash(t,3,8,2) dash(t,h-5,8,2)
+			dash(3,t,2,8) dash(a-5,t,2,8)
 		end
-		dash(5,5,8,-45) dash(a-5,5,8,45)
-		dash(5,h-5,8,45) dash(a-5,h-5,8,-45)
-		local cx=math.floor(a/2)-42
-		local cy=math.floor(h/2)
-		w:box(b,cx-7,cy-1,14,2,1,"Accent")
-		w:box(b,cx-1,cy-7,2,14,1,"Accent")
-		text(b,"Add field",25,cy-14,a-25,28,"ControlLabel","Text","Center",17)
+		dash(5,7,7,2).Rotation=-45
+		dash(a-12,7,7,2).Rotation=45
+		dash(5,h-9,7,2).Rotation=45
+		dash(a-12,h-9,7,2).Rotation=-45
+		local cx=math.floor(a/2)
+		local cy=math.floor(h/2)-17
+		w:box(b,cx-22,cy-22,44,44,22,"Accent",0.88)
+		w:box(b,cx-10,cy-1,20,2,1,"Accent")
+		w:box(b,cx-1,cy-10,2,20,1,"Accent")
+		text(b,"Add field",0,cy+29,a,26,"ControlLabel","Text","Center",19)
 		w:button(b,0,0,a,h,function()choose(count+1)end,13)
 		show(b,x,top)
 	end
@@ -572,26 +571,22 @@ function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
 		local name=fields[i]
 		local b=w:glass(parent,x,top,a,h,13,"Panel","Panel",0.1)
 		w:box(b,1,1,a-2,h-2,12,function() return Color3.fromHex(colors[name] or "bf9dfa") end,0.895)
-		local wide=narrow or count==1
-		local size=wide and 60 or 36
-		local left=wide and 78 or 6
-		local span=a-left-(wide and 40 or 6)
-		local align=wide and "Left" or "Center"
-		local center=math.floor(h/2)
-		local titleY=wide and center-25 or 36
-		w:Thumbnail(b,api.env.image("field",name),wide and 10 or math.floor((a-size)/2),wide and center-size/2 or 3,size,"?")
-		text(b,name,left,titleY,span,25,"SectionTitle","Text",align,wide and 21 or 18)
-		local status=text(b,"",left,titleY+24,span,20,"Caption","Accent",align,16)
-		local track=w:box(b,16,h-7,a-32,3,2,"Inactive",0.2)
+		local size=math.floor(h*0.43)
+		local topIcon=math.floor((h-size-68)/2)
+		local titleY=topIcon+size+12
+		w:Thumbnail(b,api.env.image("field",name),math.floor((a-size)/2),topIcon,size,"?")
+		text(b,name,6,titleY,a-12,28,"SectionTitle","Text","Center",a<210 and 18 or 21)
+		local status=text(b,"",8,titleY+30,a-16,23,"Caption","Accent","Center",17)
+		local track=w:box(b,16,h-16,a-32,3,2,"Inactive",0.2)
 		local fill=w:box(track,0,0,0,3,2,"White")
 		w:gradient(fill,"Accent","Secondary")
 		w:button(b,0,0,a,h,function() choose(i) end,17)
 		if count>1 then
-			if not wide then text(b,tostring(i),3,3,32,32,"SectionTitle","Muted","Center",15) end
+			text(b,tostring(i),5,5,32,32,"SectionTitle","Muted","Center",16)
 			w:box(b,a-29,20,14,2,1,"Text")
 			w:button(b,a-43,0,43,43,function()remove(i)end,18)
 		else
-			text(b,"›",a-36,center-19,28,38,"SectionTitle","Muted","Center",24)
+			text(b,"›",a-36,2,28,38,"SectionTitle","Muted","Center",24)
 		end
 		updates[i]=function()
 			local caption,progress=read(i)
@@ -601,27 +596,19 @@ function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
 		end
 		show(b,x,top)
 	end
-	local height=narrow and 72 or (count==1 and 76 or 92)
-	local total=height+8
-	if narrow then
-		local slots=math.min(3,count+1)
-		for i=1,slots do
-			local top=y+3+(i-1)*(height+6)
-			if fields[i] then card(i,1,top,width-2,height) else add(1,top,width-2,height) end
-		end
-		total=slots*(height+6)+2
-	elseif count==1 then
-		local side=math.floor((width-2*gap)*0.245)
-		add(1,y+3,side-1,height)
-		card(1,side+gap,y+3,width-2*(side+gap),height)
-		add(width-side,y+3,side-1,height)
-	else
-		local span=math.floor((width-2*gap)/3)
-		for i=1,3 do
-			local x=(i-1)*(span+gap)
-			if fields[i] then card(i,x+1,y+3,span-2,height) else add(x+1,y+3,span-2,height) end
-		end
+	local side=math.min(216,narrow and width-4 or math.floor((width-2*gap-4)/3))
+	if not narrow then gap=math.floor((width-3*side)/4) end
+	local slots=narrow and math.min(3,count+1) or 3
+	local left=math.floor((width-(narrow and side or 3*side+2*gap))/2)
+	for slot=1,slots do
+		local i=slot
+		if not narrow and count==1 then i=if slot==2 then 1 else 2 end
+		local shift=(slot-1)*(side+gap)
+		local x=left+(narrow and 0 or shift)
+		local top=y+3+(narrow and shift or 0)
+		if fields[i] then card(i,x,top,side,side) else add(x,top,side,side) end
 	end
+	local total=side+6+(narrow and (slots-1)*(side+gap) or 0)
 	view.fieldsMounted=true
 	view.refreshName,view.refreshPeriod="FarmFields",1
 	view.refreshLocal=function() for _,update in ipairs(updates) do update() end end
