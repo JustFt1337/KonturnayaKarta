@@ -1,4 +1,4 @@
--- Local, read-only observations. No dependency on farm ownership, Auto Dig or LocalFX.
+-- Manual boost HUD and opt-in consumables. No dependency on farm ownership, Auto Dig or LocalFX.
 return function(api, env)
 	local store = api.env.store
 	local prefs = store.prefs
@@ -31,7 +31,8 @@ return function(api, env)
 	}
 	local divider=#fields
 	if env.extras then env.extras.settings(fields) end
-	local extra
+	if env.tools then env.tools.settings(fields) end
+	local extra,tools
 	local previous = type(prefs.boostHelperV1)=="table" and prefs.boostHelperV1 or {}
 	local options = {}
 	for _,spec in fields do
@@ -88,7 +89,7 @@ return function(api, env)
 		scroll=w:Scroll(p,12,94,187,44,0)
 		summary=w:label(p,"",12,139,188,22,"Caption")
 		resize()
-		for key,id in {smileyAlert="5877939956",scorchAlert="5101329167",bloomAlert="79506050397237"} do
+		for key,id in {bagAlert="1952681863",lineAlert="5101327864",smileyAlert="5877939956",scorchAlert="5101329167",bloomAlert="79506050397237"} do
 			local root=panels[key].live
 			icon(root,id,14,15,42)
 			alerts[key]={
@@ -102,7 +103,7 @@ return function(api, env)
 		setup()
 		local alert=alerts[key]
 		alert.main.Text,alert.sub.Text=title,sub
-		panels[key]:ShowFor(key=="smileyAlert" and options.smileDuration or key=="bloomAlert" and options.pinkDuration or options.duration)
+		panels[key]:ShowFor((key=="bagAlert" or key=="lineAlert") and options.toolDuration or key=="smileyAlert" and options.smileDuration or key=="bloomAlert" and options.pinkDuration or options.duration)
 	end
 	local function honey(v)
 		if not v then return "—" end
@@ -304,6 +305,16 @@ return function(api, env)
 		if options.tracker then safe(sample,"scorchError") end
 		if options.pink then safe(scan,"pinkError") end
 		if extra then extra.tick(safe) end
+		if tools then tools.tick(safe) end
+	end
+	local function ensureTools()
+		if not tools then
+			setup()
+			tools=env.tools.new(env,options,w,panels,notify)
+		end
+	end
+	function B.disarm()
+		if tools then tools.stop() end
 	end
 	local function sync()
 		if not options.enabled or not options.pink then clearPink() end
@@ -318,7 +329,10 @@ return function(api, env)
 			end
 		end
 		local extended=options.tokens or options.buffs or options.smile
-		local running=options.enabled and (options.tracker or options.pink or extended)
+		local manual=env.tools and (options.hotbar or options.lineup or options.overfill)
+		local running=options.enabled and (options.tracker or options.pink or extended or manual)
+		if manual and running then ensureTools() end
+		if tools then tools.sync() end
 		if options.enabled and extended and not extra then
 			setup()
 			extra=env.extras.new(api,env,options,w,panels,notify)
@@ -345,6 +359,7 @@ return function(api, env)
 		function w:shutdown()
 			if connection then connection:Disconnect() connection=nil end
 			clearPink()
+			B.disarm()
 			if extra then extra.destroy() end
 			if shutdown then shutdown(self) end
 		end
@@ -352,6 +367,7 @@ return function(api, env)
 	end
 	local function set(key,value)
 		if options[key]==value then return end
+		B.disarm()
 		options[key]=value
 		historyDirty=true
 		prefs.boostHelperV1=table.clone(options)
@@ -372,10 +388,15 @@ return function(api, env)
 		button("Configure Positions",0,0,two and col or width,function()
 			setup()
 			if extra then extra.resize() end
+			B.disarm()
 			app:ConfigurePositions()
 		end,true)
 		local half=math.floor((col-8)/2)
 		button("Test alerts",gap,two and 0 or 46,half,function()
+			if env.tools then
+				notify("bagAlert","Near full","Test  ·  92%",true)
+				notify("lineAlert","Both near ready","Test  ·  28/30  ·  24/25",true)
+			end
 			notify("smileyAlert","+22.85T","Test  ·  #60",true)
 			notify("scorchAlert","Scorch #21","Test  ·  +162T",true)
 			notify("bloomAlert","Pink Bloom","Test  ·  Pepper Patch",true)
@@ -389,26 +410,30 @@ return function(api, env)
 		description.TextWrapped=true
 		y+=two and 56 or 94
 		local nav=y
-		if env.extras then y+=46 end
+		if env.tools then y+=92 elseif env.extras then y+=46 end
 		local top=y
 		local left=0
 		local endLeft=0
-		local function shortcut(name,start,x)
+		local function shortcut(name,start,x,row)
 			local a=math.floor((width-12)/3)
-			app:Action(outer,name,(a+6)*x,nav,a,function()
+			app:Action(outer,name,(a+6)*x,nav+(row or 0),a,function()
 				outer.CanvasPosition=Vector2.new(0,math.max(0,start-6))
 			end,false,36)
 		end
 		for index,spec in fields do
+			if spec.custom then continue end
 			local key,name,default,lo,hi=table.unpack(spec)
 			if not name then
-				if index==divider+1 or key=="Smiley Tracker" then
+				if index==divider+1 or key=="Smiley Tracker" or key=="Lineup HUD" or key=="Macro Hotbar" then
 					left,y=0,math.max(endLeft,y)+8
 					top=y
 				end
+				if key=="Lineup HUD" then shortcut("Lineup",y,0,46) end
+				if key=="Overfill Helper" then shortcut("Overfill",two and top or y,1,46) end
+				if key=="Macro Hotbar" then shortcut("Macros",y,2,46) end
 				if key=="Token Overlay" then shortcut("Tokens",y,0) end
 				if key=="Smiley Tracker" then shortcut("Smiley",y,1) end
-				if two and (key=="Pink Bloom Helper" or key=="Token types" or key=="Buff Overlay") then
+				if two and (key=="Pink Bloom Helper" or key=="Token types" or key=="Buff Overlay" or key=="Overfill Helper") then
 					endLeft=y
 					left,y=gap,top
 				end
@@ -434,6 +459,12 @@ return function(api, env)
 				app:Toggle(panel,col-62,11,get,update)
 				y+=54
 			end
+		end
+		if env.tools then
+			ensureTools()
+			local editor=app:box(outer,gap,two and top+42 or y,col,720)
+			local bottom=tools.page(editor,0,col,set)
+			y=math.max(y,(two and top+42 or y)+bottom)
 		end
 		outer.CanvasSize=UDim2.fromOffset(0,math.max(endLeft,y)+12)
 	end

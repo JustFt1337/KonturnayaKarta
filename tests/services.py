@@ -53,6 +53,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert source.count(extras.strip()) == 1
         extra_test = (root / "tests/BoostExtras.luau").read_text(encoding="utf-8")
         test += "\n" + extra_test.replace("-- EXTRAS SOURCE", extras)
+        tools = (root / "KartaUI/integration/BoostTools.luau").read_text(encoding="utf-8")
+        assert source.count(tools.strip()) == 1
+        tools_test = (root / "tests/BoostTools.luau").read_text(encoding="utf-8")
+        test += "\n" + tools_test.replace("-- TOOLS SOURCE", tools)
         path = Path(tmp) / "boost.luau"
         path.write_text(shell + fixtures + analytics + test, encoding="utf-8")
         subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
