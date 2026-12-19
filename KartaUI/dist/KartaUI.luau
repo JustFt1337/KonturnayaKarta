@@ -3019,6 +3019,17 @@ local Hud = (function()
 			end
 			w:dragOn(h.handle,function(pos) return begin(h,pos,false) end)
 			w:dragOn(h.grip,function(pos) return begin(h,pos,true) end)
+			-- Content height is independent of the user's stored scale and anchor.
+			function h:SetHeight(height)
+				if draft or self.fixed or self.height==height then return end
+				assert(height>=30 and height<math.huge,"Invalid panel height")
+				self.height=height
+				for _,frame in {self.frame,self.surface,self.preview,self.live,self.handle} do
+					frame.Size=O(self.width,height)
+				end
+				self.grip.Position=O(self.width-30,height-30)
+				draw(self)
+			end
 			function h:SetVisible(value)
 				if self.timeout then
 					task.cancel(self.timeout)

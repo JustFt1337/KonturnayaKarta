@@ -1,0 +1,409 @@
+-- Local, read-only observations. No dependency on farm ownership, Auto Dig or LocalFX.
+return function(api, env)
+	local store = api.env.store
+	local prefs = store.prefs
+	local fields = {
+		{"General"},
+		{"enabled","Enable Boost Helper",false},
+		{"notifications","Notifications",true},
+		{"duration","Scorch alerts (s)",3,1,10},
+		{"pinkDuration","Pink alerts (s)",3,1,10},
+		{"Scorch Tracker"},
+		{"tracker","Track Scorching Star",true},
+		{"logs","Show Scorch logs",true},
+		{"lines","Visible rows",5,2,18},
+		{"history","History limit",20,1,100},
+		{"partial","Include partial stars",true},
+		{"summary","Average and best",true},
+		{"start","Star started",true},
+		{"finish","Star ended",true},
+		{"Pink Bloom Helper"},
+		{"pink","Watch pink blooms",true},
+		{"field","Current field only",true},
+		{"bloomAlert","Bloom appeared",true},
+		{"petalAlert","Pink petal released",true},
+		{"cooldown","Repeat delay (s)",3,1,15},
+		{"plants","Highlight blooms",true},
+		{"petals","Highlight flying petals",true},
+		{"through","Show through objects",true},
+		{"fill","Highlight fill (%)",32,0,100},
+		{"outline","Outline opacity (%)",95,0,100},
+	}
+	local previous = type(prefs.boostHelperV1)=="table" and prefs.boostHelperV1 or {}
+	local options = {}
+	for _,spec in fields do
+		local key,_,default,lo,hi = table.unpack(spec)
+		if default == nil then continue end
+		local value = previous[key]
+		if type(value) ~= type(default) or value ~= value then value = default end
+		options[key] = lo and math.clamp(math.round(value),lo,hi) or value
+	end
+	local w,panels,connection,session
+	local B = {}
+	api.boost = B
+	local alerts,rows,last = {},{},{}
+	local scroll,live,details,summary
+	local demoRows={}
+	local historyDirty,lastStar=true,nil
+	local pink = Color3.fromRGB(255,130,201)
+	local function icon(p,id,x,y,size)
+		local img=w:box(p,x,y,size,size,nil,nil,nil,"ImageLabel")
+		img.Image="rbxassetid://"..id
+		img.ScaleType=Enum.ScaleType.Fit
+		if id=="79506050397237" then img.ImageColor3=pink end
+	end
+	local function resize()
+		if not panels then return end
+		local count=options.lines
+		local height=122+22*count
+		panels.scorch:SetHeight(height)
+		scroll.Size=UDim2.fromOffset(187,22*(count+(options.summary and 0 or 1)))
+		summary.Position=UDim2.fromOffset(12,height-27)
+		for i=1,count-2 do
+			if not demoRows[i] then
+				local y=144+22*i
+				local p=panels.scorch.preview
+				demoRows[i]={
+					w:label(p,"#"..(21+i),15,y,55,20,"Caption"),
+					w:label(p,({"68.1T","77.8T","134T"})[(i-1)%3+1],74,y,100,20,"Caption","Text","Right"),
+				}
+			end
+		end
+		for i,row in demoRows do
+			for _,label in row do label.Visible=i<=count-2 end
+		end
+	end
+	local function setup()
+		if panels then return end
+		panels=api.BoostPanels()
+		local p=panels.scorch.live
+		icon(p,"5101329167",12,10,24)
+		w:label(p,"Scorch Star Logs",43,7,163,30,"Body","Text")
+		w:box(p,12,42,186,1,nil,"Muted",0.65)
+		live=w:label(p,"Waiting for star",12,46,188,24,"Body","Accent")
+		details=w:label(p,"",12,70,188,20,"Caption")
+		scroll=w:Scroll(p,12,94,187,44,0)
+		summary=w:label(p,"",12,139,188,22,"Caption")
+		resize()
+		for key,id in {scorchAlert="5101329167",bloomAlert="79506050397237"} do
+			local root=panels[key].live
+			icon(root,id,14,15,42)
+			alerts[key]={
+				main=w:label(root,"",68,6,180,34,"NumericValue","Accent"),
+				sub=w:label(root,"",69,38,180,24,"Caption","Text"),
+			}
+		end
+	end
+	local function notify(key,title,sub,test)
+		if w.dead or w.editingHud or not test and not (options.enabled and options.notifications) then return end
+		setup()
+		local alert=alerts[key]
+		alert.main.Text,alert.sub.Text=title,sub
+		panels[key]:ShowFor(key=="bloomAlert" and options.pinkDuration or options.duration)
+	end
+	local function honey(v)
+		if not v then return "—" end
+		return (v>0 and "+" or "")..api.env.format(v)
+	end
+	local function render()
+		if not panels then return end
+		local show=options.enabled and options.tracker and options.logs
+		if panels.scorch.visible~=show then panels.scorch:SetVisible(show) end
+		if not show then return end
+		local r=session.open
+		local info=session.data.live or {}
+		local counters=info.counters or {}
+		if r then
+			live.Text="#"..r.id.."   "..honey(r.honeyDelta)
+			details.Text=string.format("%.1fs   ·   %s   ·   Full %.1fs",r.seconds,r.lastRaw or "?",r.fullSeconds)
+		else
+			live.Text=not info.field and "Waiting for field" or info.active==nil and "Waiting for HUD" or "Next Scorch"
+			details.Text="Star "..(counters.scorch or "?").."/30   ·   X "..(counters.x or "?").."/25"
+		end
+		local stars=session.data.stars
+		-- Only the active readout changes on ordinary samples.
+		if not historyDirty and lastStar==stars[#stars] then return end
+		local total,best,n,count=0,nil,0,0
+		for i=#stars,1,-1 do
+			local star=stars[i]
+			if count>=options.history then break end
+			if star.complete then
+				total+=star.honeyDelta
+				best=math.max(best or -math.huge,star.honeyDelta)
+				n+=1
+			elseif not options.partial then continue end
+			count+=1
+			if not rows[count] then
+				local y=(count-1)*22
+				rows[count]={w:label(scroll,"",0,y,74,22,"Caption"),w:label(scroll,"",74,y,104,22,"Caption","Text","Right")}
+			end
+			local row=rows[count]
+			row[1].Text="#"..star.id..(star.complete and "" or " *")
+			row[2].Text=honey(star.honeyDelta)
+		end
+		for i,row in rows do
+			row[1].Visible=i<=count
+			row[2].Visible=i<=count
+		end
+		if scroll.CanvasSize.Y.Offset~=count*22 then scroll.CanvasSize=UDim2.fromOffset(0,count*22) end
+		summary.Visible=options.summary
+		summary.Text=n>0 and ("Avg "..api.env.format(total/n).."   Best "..api.env.format(best)) or "No complete stars"
+		lastStar,historyDirty=stars[#stars],false
+	end
+	local function sample()
+		local A=env.analytics
+		if not session then
+			session=A.new()
+			session.hudOnly=true
+		end
+		local old=session.open
+		local frame=A.read(true)
+		A.step(session,frame)
+		local current=session.open
+		if old~=current then
+			if old and old.reason=="ended" and options.finish and (old.complete or options.partial) then
+				notify("scorchAlert","Scorch #"..old.id,honey(old.honeyDelta)..(old.complete and "  ·  "..string.format("%.1fs",old.seconds) or "  ·  Partial"))
+			end
+			if current and not current.partialStart and options.start then
+				notify("scorchAlert","Scorch #"..current.id,current.field)
+			end
+		end
+		render()
+	end
+
+	-- Both folders can be replaced on a map refresh. Index only PetalPart children
+	-- and inspect the small set of live blooms for late or recolored petals.
+	local particles,added,removed,folder
+	local flying,seen,lights={},{},{}
+	local function detach()
+		if added then added:Disconnect() removed:Disconnect() end
+		added,removed,particles=nil,nil,nil
+		table.clear(flying)
+	end
+	local function clearPink()
+		detach()
+		for _,obj in lights do obj:Destroy() end
+		if folder then folder:Destroy() folder=nil end
+		table.clear(lights)
+		table.clear(seen)
+		table.clear(last)
+	end
+	local function watch(root)
+		if particles==root then return end
+		detach()
+		particles=root
+		if not root then return end
+		local function insert(item)
+			if item.Name=="PetalPart" and item:IsA("BasePart") then flying[item]=true end
+		end
+		added=root.ChildAdded:Connect(insert)
+		removed=root.ChildRemoved:Connect(function(item) flying[item]=nil end)
+		for _,item in root:GetChildren() do insert(item) end
+	end
+	local function isPink(part)
+		return part:IsA("BasePart") and part.Color:ToHex():lower()=="ff82c9"
+	end
+	local function scan()
+		local world=env.world
+		local current=options.field and env.field()
+		local happenings=world:FindFirstChild("Happenings")
+		local plants=happenings and happenings:FindFirstChild("PoppablePlants")
+		watch(world:FindFirstChild("Particles"))
+		local now,active,targets=env.clock(),{},{}
+		local hits={}
+		local function add(item,part,kind,highlight)
+			local field=env.fieldAt(part.Position)
+			if options.field and (not current or current~=field) then return end
+			active[item]=true
+			if not seen[item] and options[kind] then hits[kind]=field and field.Name or "Nearby" end
+			if highlight and not w.editingHud then targets[item]=true end
+		end
+		if plants then
+			for _,plant in plants:GetChildren() do
+				local stem=plant:FindFirstChild("Stem",true)
+				if not stem or not stem:IsA("BasePart") then continue end
+				for _,part in plant:GetDescendants() do
+					if part.Name=="Petal" and isPink(part) then
+						add(plant,stem,"bloomAlert",options.plants)
+						break
+					end
+				end
+			end
+		end
+		for part in flying do
+			if part.Parent==particles and isPink(part) then
+				add(part,part,"petalAlert",options.petals)
+			end
+		end
+		seen=active
+		-- A bloom and its first petal may arrive together. Keep both events in a single toast.
+		if hits.bloomAlert and hits.petalAlert and hits.bloomAlert==hits.petalAlert
+			and (not last.bloomAlert or now-last.bloomAlert>=options.cooldown)
+			and (not last.petalAlert or now-last.petalAlert>=options.cooldown) then
+			last.bloomAlert,last.petalAlert=now,now
+			notify("bloomAlert","Pink Bloom","Petal  ·  "..hits.bloomAlert)
+		end
+		for _,key in {"bloomAlert","petalAlert"} do
+			if hits[key] and (not last[key] or now-last[key]>=options.cooldown) then
+				last[key]=now
+				notify("bloomAlert",key=="bloomAlert" and "Pink Bloom" or "Pink Petal",hits[key])
+				break
+			end
+		end
+		local count=0
+		for item,light in lights do
+			if not targets[item] or light.Parent~=folder then
+				light:Destroy()
+				lights[item]=nil
+			else count+=1 end
+		end
+		for item in targets do
+			local light=lights[item]
+			if not light then
+				if count>=24 then continue end
+				if not folder then
+					folder=Instance.new("Folder")
+					folder.Name="KartaBloomHighlights"
+					folder.Parent=world
+				end
+				light=Instance.new("Highlight")
+				light.Adornee=item
+				light.FillColor=pink
+				light.OutlineColor=Color3.fromRGB(255,221,246)
+				light.Parent=folder
+				lights[item]=light
+				count+=1
+			end
+			light.FillTransparency=1-options.fill/100
+			light.OutlineTransparency=1-options.outline/100
+			light.DepthMode=options.through and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
+		end
+	end
+
+	local function safe(fn,key)
+		local ok,err=pcall(fn)
+		if not ok then
+			if key=="pinkError" then
+				clearPink()
+			elseif live then
+				live.Text,details.Text="Waiting for HUD","Scorch data unavailable"
+			end
+		end
+		if not ok and not B[key] then warn("Boost Helper · "..key.." · "..tostring(err)) end
+		B[key]=not ok or nil
+	end
+	local elapsed=0
+	local function tick(dt)
+		if w.dead or not options.enabled then return end
+		elapsed+=dt
+		if elapsed<0.2 then return end
+		elapsed=0
+		if options.tracker then safe(sample,"scorchError") end
+		if options.pink then safe(scan,"pinkError") end
+	end
+	local function sync()
+		if not options.enabled or not options.pink then clearPink() end
+		if not options.enabled or not options.tracker then
+			-- Preserve completed rows across pauses. Never bridge a disabled interval.
+			if session and session.last then
+				local nextSession=env.analytics.new()
+				nextSession.hudOnly=true
+				nextSession.data.stars=session.data.stars
+				nextSession.serial=session.serial
+				session=nextSession
+			end
+		end
+		local running=options.enabled and (options.tracker or options.pink)
+		if running then
+			setup()
+			if not connection then connection=env.heartbeat:Connect(tick) end
+		elseif connection then
+			connection:Disconnect()
+			connection=nil
+		end
+		if panels then
+			if not options.enabled or not options.notifications or not options.tracker or not (options.start or options.finish) then panels.scorchAlert:SetVisible(false) end
+			if not options.enabled or not options.notifications or not options.pink or not (options.bloomAlert or options.petalAlert) then panels.bloomAlert:SetVisible(false) end
+			if not options.enabled or not options.tracker or not options.logs then panels.scorch:SetVisible(false) end
+		end
+		elapsed=0.2
+	end
+	function B.start()
+		if w then return end
+		w=api.window
+		local shutdown=w.shutdown
+		function w:shutdown()
+			if connection then connection:Disconnect() connection=nil end
+			clearPink()
+			if shutdown then shutdown(self) end
+		end
+		sync()
+	end
+	local function set(key,value)
+		if options[key]==value then return end
+		options[key]=value
+		historyDirty=true
+		prefs.boostHelperV1=table.clone(options)
+		if key=="lines" or key=="summary" then resize() end
+		store.queue("ui")
+		sync()
+	end
+	function api.BoostPage(app,v)
+		local outer=app:Scroll(v.host,0,0,v.width,v.height,0)
+		local width=v.width-10
+		local two=width>=600
+		local col=two and math.floor((width-12)/2) or width
+		local gap=two and col+12 or 0
+		local y=0
+		local function button(text,x,top,size,fn,primary)
+			app:Action(outer,text,x,top,size,fn,primary,38)
+		end
+		button("Configure Positions",0,0,two and col or width,function()
+			setup()
+			app:ConfigurePositions()
+		end,true)
+		local half=math.floor((col-8)/2)
+		button("Test alerts",gap,two and 0 or 46,half,function()
+			notify("scorchAlert","Scorch #21","Test  ·  +162T",true)
+			notify("bloomAlert","Pink Bloom","Test  ·  Pepper Patch",true)
+		end)
+		button("Clear logs",gap+half+8,two and 0 or 46,half,function()
+			if session then table.clear(session.data.stars) historyDirty=true render() end
+		end)
+		y=two and 46 or 92
+		local description=app:label(outer,"Works during Stop Everything. Honey is the balance change during a star. * Partial stars are excluded from averages.",4,y,width-8,two and 50 or 88,"Description")
+		description.TextWrapped=true
+		y+=two and 56 or 94
+		local top=y
+		local left=0
+		local endLeft=0
+		for _,spec in fields do
+			local key,name,default,lo,hi=table.unpack(spec)
+			if not name then
+				if two and key=="Pink Bloom Helper" then
+					endLeft=y
+					left,y=gap,top
+				end
+				app:label(outer,key,left+6,y,col-12,42,"SectionTitle","Accent")
+				y+=42
+				continue
+			end
+			local function get() return options[key] end
+			local function update(value) set(key,value) end
+			local panel=app:glass(outer,left,y,col,lo and 76 or 48,12,"Panel","Panel",0.14)
+			app:label(panel,name,12,0,col-84,lo and 38 or 48,"Description","Text")
+			if lo then
+				local label=app:label(panel,tostring(get()),col-63,0,48,38,"Body","Accent","Right")
+				app:Slider(panel,20,52,col-40,lo,hi,1,get,function(value)
+					update(value)
+					label.Text=tostring(get())
+				end)
+				y+=82
+			else
+				app:Toggle(panel,col-62,11,get,update)
+				y+=54
+			end
+		end
+		outer.CanvasSize=UDim2.fromOffset(0,math.max(endLeft,y)+12)
+	end
+end
