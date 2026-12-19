@@ -1,0 +1,71 @@
+"use strict";
+
+// Shared by the local file viewer and Node tests. No game or network dependencies.
+const Scorch = (() => {
+  const numeric = Number.isFinite;
+  const sum = values => values.reduce((a,b) => a+b, 0);
+
+  function median(values) {
+    if (!values.length) return null;
+    const sorted = [...values].sort((a,b) => a-b);
+    const i = Math.floor(sorted.length/2);
+    return sorted.length % 2 ? sorted[i] : (sorted[i-1]+sorted[i])/2;
+  }
+
+  function normalize(record, live) {
+    const r = record ?? {};
+    const seconds = numeric(r.seconds) && r.seconds >= 0 ? r.seconds : null;
+    const duration = v => numeric(v) && v >= 0 && seconds !== null && v <= seconds ? v : null;
+    let status = "complete";
+    if (live) status = "current";
+    else if (!seconds) status = "invalid";
+    else if (r.gaps !== undefined && r.gaps !== 0) status = "gap";
+    else if (r.complete !== true || r.partialStart || (r.reason && r.reason !== "ended")) status = "partial";
+    return {
+      id: Number.isSafeInteger(r.id) ? r.id : null,
+      field: typeof r.field === "string" && r.field.trim() ? r.field : null,
+      status, seconds,
+      fullSeconds: duration(r.fullSeconds),
+      precision10Seconds: duration(r.precision10Seconds),
+      bearSeconds: duration(r.bearSeconds),
+      stackPeak: Number.isInteger(r.stackPeak) && r.stackPeak >= 1 && r.stackPeak <= 250 ? r.stackPeak : null,
+      xOffset: numeric(r.xOffset) ? r.xOffset : null,
+      honeyDelta: numeric(r.honeyDelta) ? r.honeyDelta : null
+    };
+  }
+
+  function parse(data) {
+    if (data?.version !== 1) throw Error("Ожидается Scorch JSON версии 1");
+    // Empty Luau tables can serialize as {}.
+    const stars = data.stars;
+    const empty = stars && typeof stars === "object" && !Object.keys(stars).length;
+    if (!Array.isArray(stars) && !empty) throw Error("Отсутствует массив stars");
+    const rows = empty ? [] : stars.map(r => normalize(r,false));
+    if (data.current != null) rows.push(normalize(data.current,true));
+    return rows;
+  }
+
+  function summarize(rows) {
+    const complete = rows.filter(r => r.status === "complete");
+    const seconds = sum(complete.map(r => r.seconds));
+    function coverage(key) {
+      const known = complete.filter(r => numeric(r[key]));
+      const observed = sum(known.map(r => r.seconds));
+      const active = sum(known.map(r => r[key]));
+      return {observed, active, percent: observed ? 100*active/observed : null};
+    }
+    const offsets = complete.map(r => r.xOffset).filter(numeric);
+    const peaks = complete.map(r => r.stackPeak).filter(numeric);
+    return {
+      total: rows.length, complete: complete.length, seconds,
+      full: coverage("fullSeconds"), precision: coverage("precision10Seconds"), bear: coverage("bearSeconds"),
+      medianSeconds: median(complete.map(r => r.seconds)),
+      medianPeak: median(peaks), peaks: peaks.length,
+      lineup: {samples: offsets.length, median: median(offsets), medianAbsolute: median(offsets.map(Math.abs))},
+      honeyDelta: seconds && complete.every(r => numeric(r.honeyDelta))
+        ? sum(complete.map(r => r.honeyDelta)) : null
+    };
+  }
+  return {parse,summarize};
+})();
+if (typeof module !== "undefined") module.exports = Scorch;

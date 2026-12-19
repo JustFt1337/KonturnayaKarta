@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'">
+<title>KARTA · Scorch</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:5vw;max-width:1300px;background:#14151b;color:#f8f3ec;font:16px/1.5 system-ui}
+strong{color:#ff967b;letter-spacing:.14em}h1{font-size:clamp(28px,5vw,52px);margin:.3em 0}
+p,small,th{color:#c0c1ce}label,select,button{display:inline-block;background:#ff967b;color:#201517;font:inherit;font-weight:600;padding:10px 16px;border:0;border-radius:8px;cursor:pointer;margin:4px 6px 4px 0}
+select,button{background:#333541;color:white;max-width:100%}input{max-width:100%}
+article{margin:24px 0;padding:20px;background:#20212a;border-radius:14px;overflow:auto}
+h2{margin:0;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}
+td,th{text-align:right;padding:10px;border-bottom:1px solid #393944}td:first-child,th:first-child{text-align:left}
+progress{accent-color:#ff967b;width:min(240px,100%);display:block;height:14px}
+summary{cursor:pointer}div{overflow:auto}#errors{white-space:pre-line;color:#ffad98}
+</style>
+<strong>KARTA / RED BOOSTING</strong>
+<h1>Сравнение замеров Scorch</h1>
+<p>Выберите один или несколько файлов Scorch JSON. Данные остаются в браузере.</p>
+<label>Замеры <input id="files" type="file" accept=".json,.txt" multiple></label>
+<select id="field" aria-label="Поле" disabled></select>
+<button id="save" disabled>Сохранить отчёт JSON</button>
+<p id="errors" role="alert"></p>
+<main></main>
+<p>В сводке учитываются только полные звёзды. Доли рассчитаны по времени с известными показаниями. Δ мёда отражает изменение баланса внутри звёзд. Доход за всю сессию по этим данным определить нельзя.</p>
+<script src="analytics.js"></script>
+<script src="viewer.js"></script>
+</html>
