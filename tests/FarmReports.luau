@@ -19,7 +19,7 @@ function HttpService:GenerateGUID() self.serial+=1 return string.format("%032x",
 function HttpService:JSONEncode(data)
 	local raw=json(data)
 	docs[raw]=data
-	for _,k in ipairs({"stars","rows","events"}) do raw=raw:gsub('"'..k..'":{}','"'..k..'":[]') end
+	for _,k in ipairs({"stars","rows","events","preciseTrace","targetList","crosshairColors"}) do raw=raw:gsub('"'..k..'":{}','"'..k..'":[]') end
 	docs[raw]=data
 	return raw
 end
