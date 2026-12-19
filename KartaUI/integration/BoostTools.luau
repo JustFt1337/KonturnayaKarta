@@ -48,7 +48,7 @@ function Tools.new(env,o,w,h,notify)
 	local function pick()
 		selected={}
 		for _,item in items do if o[item[1]] then table.insert(selected,item[1]) end end
-		if summary and summary.Parent then summary.Text="Selected ("..#selected.."/5)  "..table.concat(selected,", ") end
+		if summary and summary.Parent then summary.Text="Selected ("..#selected.."/7)  "..table.concat(selected,", ") end
 	end
 	local slots={}
 	local bar=h.hotbar.live
@@ -61,10 +61,11 @@ function Tools.new(env,o,w,h,notify)
 	T.stop=stop
 	halt=w:Action(bar,"OFF",4,6,60,function() stop() end,false,36)
 	local function start()
+		if armed or busy then return end
 		pick()
 		if not o.enabled or not o.hotbar then stop("Enable Boost Helper and hotbar") return end
-		if #selected==0 or #selected>5 then stop("Choose 1–5 items") return end
-		if armed or busy or w.dead or w.editingHud then return end
+		if #selected==0 or #selected>7 then stop("Choose 1–7 items") return end
+		if w.dead or w.editingHud or w.gui.Enabled==false then return end
 		local c,f=env.manual()
 		if not c or not f then stop("Stop Everything + stand in a field") return end
 		armed,character,field=true,c,f
@@ -74,26 +75,76 @@ function Tools.new(env,o,w,h,notify)
 	end
 	T.start=start
 	local function valid()
-		if not armed or w.dead or w.editingHud or not o.enabled or not o.hotbar then return false end
+		if not armed or w.dead or w.gui.Enabled==false or w.editingHud or not o.enabled or not o.hotbar then return false end
 		local c,f=env.manual()
 		return c==character and f==field
 	end
-	local function run()
-		if armed and not valid() then stop("Session ended") end
-		halt.Text=armed and "STOP" or "OFF"
-		if #selected==0 or #selected>5 then return end
-		local now=env.time()
-		local counts,times,order,confirmed=env.inventory()
-		confirmed=confirmed or {}
+	-- Use the same screen coordinates for both ScreenGuis, including top inset.
+	-- The game can rebuild the slot frames after a resize or character change.
+	local function dock(order)
+		local root=env.gameBar and env.gameBar()
+		local frames,auto,rank={},{},{}
+		for i,k in order do if type(i)=="number" and k~="nil" then rank[k]=i end end
+		if root then
+			for _,v in root:GetChildren() do
+				if v.Name=="ProtoSlot" and v:IsA("GuiObject") and v.AbsoluteSize.X>0 then table.insert(frames,v) end
+			end
+			table.sort(frames,function(a,b) return a.AbsolutePosition.X<b.AbsolutePosition.X end)
+			for i,v in frames do
+				local tile=v:FindFirstChild("ProtoTile")
+				local holder=tile and tile:FindFirstChild("AutoButton")
+				local label=holder and holder:FindFirstChild("AutoButton")
+				if label and holder.Visible and order[i] and label.Text:upper():match("AUTO:%s*ON") then
+					auto[order[i]]=true
+				end
+			end
+		end
+		local panel=h.hotbar
+		local first=frames[1]
+		local align=o.slotOrder and first and #frames<=7 and (w.editingHud or #selected>0)
+		if align and not w.editingHud then
+			for _,k in selected do if not frames[rank[k]] then align=false break end end
+		end
 		if o.slotOrder then
-			local rank={}
-			for i,name in order do rank[name]=i end
 			table.sort(selected,function(a,b)
 				local x,y=rank[a] or 99,rank[b] or 99
 				if x==y then return a<b end
 				return x<y
 			end)
 		end
+		local layer=panel.frame.Parent
+		if first and root.Visible and layer then
+			local size=layer.AbsoluteSize
+			local pitch=frames[2] and frames[2].AbsolutePosition.X-first.AbsolutePosition.X or 78
+			local scale=math.min(size.X/panel.width,size.Y/panel.height,align and pitch/78 or 1)
+			if scale>0 then
+				local start=first.AbsolutePosition-layer.AbsolutePosition
+				local x=align and start.X+first.AbsoluteSize.X/2-109*scale or (size.X-panel.width*scale)/2
+				local y=start.Y-panel.height*scale-5
+				panel.zoom.Scale=scale
+				panel.frame.Position=UDim2.fromOffset(math.clamp(x,0,math.max(0,size.X-panel.width*scale)),math.max(0,y))
+			end
+		elseif env.gameBar then
+			panel.frame.Position=UDim2.fromOffset(panel.x,panel.y)
+			panel.zoom.Scale=math.min(1,layer.AbsoluteSize.X/panel.width,layer.AbsoluteSize.Y/panel.height)
+		end
+		for i,k in selected do
+			if slots[i] and not w.editingHud then slots[i].root.Position=UDim2.fromOffset(70+((align and rank[k] or i)-1)*78,2) end
+		end
+		return auto
+	end
+	function T.preview()
+		if env.gameBar then dock({}) end
+	end
+	local frame
+	local function run()
+		if armed and not valid() then stop("Session ended") end
+		halt.Text=armed and "STOP" or "OFF"
+		if #selected==0 or #selected>7 then dock({}) return end
+		local now=env.time()
+		local counts,times,order,confirmed=env.inventory(selected)
+		confirmed=confirmed or {}
+		local automatic=dock(order)
 		local ready={}
 		local exhausted=true
 		local pct=env.percent()
@@ -122,12 +173,13 @@ function Tools.new(env,o,w,h,notify)
 				if armed then stop("Unconfirmed: "..k) end
 				pending[k]=nil
 				text="Check"
+			elseif automatic[k] then text="Auto"
 			elseif n<=o[k.."Keep"] then text="Keep"
 			elseif armed and (attempts[k] or 0)>=o[k.."Limit"] then text="Limit"
 			elseif wait>0 then text=math.ceil(wait).."s"
 			elseif o[k.."Bag"]>0 and (not pct or pct<o[k.."Bag"]) then text="Bag"
 			else
-				if o[k.."Star"] and active==nil then active=env.analytics.read(true).active==true end
+				if o[k.."Star"] and active==nil then active=(frame or env.analytics.read(true)).active==true end
 				if o[k.."Star"] and not active then text="Star"
 				else text="Ready" ready[i]=true end
 			end
@@ -162,7 +214,7 @@ function Tools.new(env,o,w,h,notify)
 	local hint=w:label(h.lineup.live,"",10,67,200,26,"Caption","Text","Center")
 	local near=false
 	local function lineup()
-		local c=env.charges()
+		local c=frame and frame.counters or env.charges()
 		local a,b=c.scorch,c.x
 		local function display(n,max)
 			if not n then return "—" end
@@ -202,9 +254,9 @@ function Tools.new(env,o,w,h,notify)
 			high=true
 			if o.bagAlert then notify("bagAlert",title.Text,percent.Text.."  ·  Backpack") end
 		elseif p<o.bagWarn-3 then high=false end
-		if not o.bagRate then return end
+		if not o.bagRate then table.clear(history) return end
 		table.insert(history,{p=p,t=t})
-		while #history>1 and t-history[1].t>o.bagWindow do table.remove(history,1) end
+		while #history>1 and (#history>55 or t-history[1].t>o.bagWindow) do table.remove(history,1) end
 		local dt=t-history[1].t
 		if dt<0.4 then return end
 		local rate=(p-history[1].p)/dt
@@ -212,7 +264,7 @@ function Tools.new(env,o,w,h,notify)
 		if rate>0 and p<100 then speed.Text..=string.format("   ~%.1fs to full",(100-p)/rate) end
 	end
 	local empty=w:label(bar,"",73,3,375,42,"Caption","Text")
-	for i=1,5 do
+	for i=1,7 do
 		local p=w:box(bar,70+(i-1)*78,2,78,44)
 		slots[i]={root=p,images={},timer=w:label(p,"",31,0,47,23,"Caption","Accent"),count=w:label(p,"",31,21,47,22,"Caption","Text")}
 	end
@@ -225,15 +277,20 @@ function Tools.new(env,o,w,h,notify)
 		if not (o.enabled and o.notifications and o.overfill and o.bagAlert) then h.bagAlert:SetVisible(false) end
 		if not o.enabled or not o.overfill then history,high={},false end
 		if not o.enabled or not o.lineup then near=false end
-		local ok=#selected>0 and #selected<=5
-		empty.Text=ok and "" or "Choose 1–5 items in Boost Helper"
+		if not o.enabled or not o.hotbar then stop() end
+		local ok=#selected>0 and #selected<=7
+		empty.Text=ok and "" or "Choose 1–7 items in Boost Helper"
 		for i,slot in slots do slot.root.Visible=ok and i<=#selected end
 		halt.Text=armed and "STOP" or "OFF"
 	end
-	function T.tick(safe)
+	function T.tick(safe,sample)
+		frame=sample
 		if o.lineup then safe(lineup,"lineError") end
 		if o.overfill then safe(overfill,"bagError") end
-		if o.hotbar and not busy then
+		if w.editingHud then
+			if armed then stop() end
+			safe(T.preview,"dockError")
+		elseif o.hotbar and not busy then
 			busy=true
 			local ok,err=pcall(run)
 			busy=false
@@ -246,7 +303,7 @@ function Tools.new(env,o,w,h,notify)
 		w:Action(parent,"Start macros",0,y,col,start,true)
 		w:Action(parent,"Stop macros",col+8,y,col,function() stop() end)
 		status=w:label(parent,armed and "Running in "..field.Name or "Stopped",6,y+40,width-12,30,"Body","Accent")
-		local info=w:label(parent,"Choose 1–5 items. Start in a field with Stop Everything on. Ready items are used immediately. Editing settings stops macros.",6,y+72,width-12,74,"Description")
+		local info=w:label(parent,"Choose 1–7 items. Start in a field with Stop Everything on. Ready items are used immediately. Editing settings stops macros.",6,y+72,width-12,74,"Description")
 		info.TextWrapped=true
 		summary=w:label(parent,"",6,y+148,width-12,58,"Caption","Text")
 		summary.TextWrapped=true

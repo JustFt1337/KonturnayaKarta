@@ -89,7 +89,7 @@ return function(api, env)
 		scroll=w:Scroll(p,12,94,187,44,0)
 		summary=w:label(p,"",12,139,188,22,"Caption")
 		resize()
-		for key,id in {bagAlert="1952681863",lineAlert="5101327864",smileyAlert="5877939956",scorchAlert="5101329167",bloomAlert="79506050397237"} do
+		for key,id in {bagAlert="3012679515",lineAlert="5101327864",smileyAlert="5877939956",scorchAlert="5101329167",bloomAlert="79506050397237"} do
 			local root=panels[key].live
 			icon(root,id,14,15,42)
 			alerts[key]={
@@ -154,6 +154,7 @@ return function(api, env)
 		summary.Text=n>0 and ("Avg "..api.env.format(total/n).."   Best "..api.env.format(best)) or "No complete stars"
 		lastStar,historyDirty=stars[#stars],false
 	end
+	local frame
 	local function sample()
 		local A=env.analytics
 		if not session then
@@ -161,7 +162,7 @@ return function(api, env)
 			session.hudOnly=true
 		end
 		local old=session.open
-		local frame=A.read(true)
+		frame=A.read(true)
 		A.step(session,frame)
 		local current=session.open
 		if old~=current then
@@ -208,11 +209,15 @@ return function(api, env)
 		return part:IsA("BasePart") and part.Color:ToHex():lower()=="ff82c9"
 	end
 	local function scan()
+		if not (options.plants or options.petals or options.notifications and (options.bloomAlert or options.petalAlert)) then
+			if particles or folder then clearPink() end
+			return
+		end
 		local world=env.world
 		local current=options.field and env.field()
 		local happenings=world:FindFirstChild("Happenings")
 		local plants=happenings and happenings:FindFirstChild("PoppablePlants")
-		watch(world:FindFirstChild("Particles"))
+		watch((options.petals or options.notifications and options.petalAlert) and world:FindFirstChild("Particles") or nil)
 		local now,active,targets=env.clock(),{},{}
 		local hits={}
 		local function add(item,part,kind,highlight)
@@ -222,7 +227,7 @@ return function(api, env)
 			if not seen[item] and options[kind] then hits[kind]=field and field.Name or "Nearby" end
 			if highlight and not w.editingHud then targets[item]=true end
 		end
-		if plants then
+		if plants and (options.plants or options.notifications and options.bloomAlert) then
 			for _,plant in plants:GetChildren() do
 				local stem=plant:FindFirstChild("Stem",true)
 				if not stem or not stem:IsA("BasePart") then continue end
@@ -296,16 +301,18 @@ return function(api, env)
 		if not ok and not B[key] then warn("Boost Helper · "..key.." · "..tostring(err)) end
 		B[key]=not ok or nil
 	end
+	local testTimer
 	local elapsed=0
 	local function tick(dt)
 		if w.dead or not options.enabled then return end
 		elapsed+=dt
 		if elapsed<0.2 then return end
 		elapsed=0
+		frame=nil
 		if options.tracker then safe(sample,"scorchError") end
 		if options.pink then safe(scan,"pinkError") end
 		if extra then extra.tick(safe) end
-		if tools then tools.tick(safe) end
+		if tools then tools.tick(safe,frame) end
 	end
 	local function ensureTools()
 		if not tools then
@@ -357,6 +364,7 @@ return function(api, env)
 		w=api.window
 		local shutdown=w.shutdown
 		function w:shutdown()
+			if testTimer then task.cancel(testTimer) testTimer=nil end
 			if connection then connection:Disconnect() connection=nil end
 			clearPink()
 			B.disarm()
@@ -390,10 +398,17 @@ return function(api, env)
 			if extra then extra.resize() end
 			B.disarm()
 			app:ConfigurePositions()
+			if tools then tools.preview() end
 		end,true)
 		local half=math.floor((col-8)/2)
 		button("Test alerts",gap,two and 0 or 46,half,function()
 			if env.tools then
+				if testTimer then task.cancel(testTimer) end
+				w.hudLayer.ZIndex=6
+				testTimer=task.delay(math.max(options.duration,options.smileDuration or 0,options.toolDuration,options.pinkDuration),function()
+					testTimer=nil
+					if not w.dead then w.hudLayer.ZIndex=1 end
+				end)
 				notify("bagAlert","Near full","Test  ·  92%",true)
 				notify("lineAlert","Both near ready","Test  ·  28/30  ·  24/25",true)
 			end
@@ -414,10 +429,13 @@ return function(api, env)
 		local top=y
 		local left=0
 		local endLeft=0
-		local function shortcut(name,start,x,row)
+		local headings={}
+		local function shortcut(name,key,x,row)
 			local a=math.floor((width-12)/3)
 			app:Action(outer,name,(a+6)*x,nav+(row or 0),a,function()
-				outer.CanvasPosition=Vector2.new(0,math.max(0,start-6))
+				local heading=headings[key]
+				local target=outer.CanvasPosition.Y+heading.AbsolutePosition.Y-outer.AbsolutePosition.Y
+				outer.CanvasPosition=Vector2.new(0,math.max(0,target-6))
 			end,false,36)
 		end
 		for index,spec in fields do
@@ -428,19 +446,19 @@ return function(api, env)
 					left,y=0,math.max(endLeft,y)+8
 					top=y
 				end
-				if key=="Lineup HUD" then shortcut("Lineup",y,0,46) end
-				if key=="Overfill Helper" then shortcut("Overfill",two and top or y,1,46) end
-				if key=="Macro Hotbar" then shortcut("Macros",y,2,46) end
-				if key=="Token Overlay" then shortcut("Tokens",y,0) end
-				if key=="Smiley Tracker" then shortcut("Smiley",y,1) end
+				if key=="Lineup HUD" then shortcut("Lineup",key,0,46) end
+				if key=="Overfill Helper" then shortcut("Overfill",key,1,46) end
+				if key=="Macro Hotbar" then shortcut("Macros",key,2,46) end
+				if key=="Token Overlay" then shortcut("Tokens",key,0) end
+				if key=="Smiley Tracker" then shortcut("Smiley",key,1) end
 				if two and (key=="Pink Bloom Helper" or key=="Token types" or key=="Buff Overlay" or key=="Overfill Helper") then
 					endLeft=y
 					left,y=gap,top
 				end
 				if key=="Buff Overlay" then
-					shortcut("Buffs",y,2)
+					shortcut("Buffs",key,2)
 				end
-				app:label(outer,key,left+6,y,col-12,42,"SectionTitle","Accent")
+				headings[key]=app:label(outer,key,left+6,y,col-12,42,"SectionTitle","Accent")
 				y+=42
 				continue
 			end

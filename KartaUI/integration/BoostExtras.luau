@@ -165,9 +165,9 @@ function Extra.new(api,env,o,w,h,notify)
 	end
 
 	-- The two token systems use different clocks. Never start a lifetime at first sight.
-	local function timeLeft(row)
+	local function timeLeft(row,now)
 		if not row.expires then return end
-		local now=env.time(row.dupe)
+		now=now or env.time(row.dupe)
 		-- An unknown clock domain cannot establish a deadline.
 		if now and math.abs(row.expires-now)<600 then return row.expires-now end
 	end
@@ -244,7 +244,7 @@ function Extra.new(api,env,o,w,h,notify)
 		if e.source~=source then e.source=source dirty=true end
 	end
 
-	local boards,parts,roots={},{},{}
+	local boards,parts,roots,locations={},{},{},{}
 	local function drop(part)
 		local b=boards[part]
 		if b then b.gui:Destroy() boards[part]=nil end
@@ -255,7 +255,7 @@ function Extra.new(api,env,o,w,h,notify)
 		if old then
 			old.add:Disconnect()
 			old.remove:Disconnect()
-			for part,v in parts do if v==index then drop(part) parts[part]=nil end end
+			for part,v in parts do if v==index then drop(part) parts[part]=nil locations[part]=nil end end
 			roots[index]=nil
 		end
 		if root then
@@ -263,7 +263,7 @@ function Extra.new(api,env,o,w,h,notify)
 				if part:IsA("BasePart") then parts[part]=index end
 			end
 			roots[index]={root=root,add=root.ChildAdded:Connect(add),remove=root.ChildRemoved:Connect(function(part)
-				if parts[part]==index then parts[part]=nil drop(part) end
+				if parts[part]==index then parts[part]=nil locations[part]=nil drop(part) end
 			end)}
 			for _,part in root:GetChildren() do add(part) end
 		end
@@ -293,6 +293,11 @@ function Extra.new(api,env,o,w,h,notify)
 		boards[part]=b
 		return b
 	end
+	-- Bin by horizontal position. Check neighbouring cells at boundaries, then
+	-- keep the exact distance and ambiguity checks for stacked tokens.
+	local function cell(x,z)
+		return x*65536+z
+	end
 	local function match(part,dupe,id,spatial)
 		local key=not dupe and part:GetAttribute("CollectibleID")
 		if key then
@@ -300,11 +305,21 @@ function Extra.new(api,env,o,w,h,notify)
 			if r and r.id==id then return r end
 			return
 		end
+		local index=spatial[id]
+		if not index then return end
 		local found
-		for _,r in spatial[id] or {} do
-			if r.dupe==dupe and (r.pos-part.Position).Magnitude<0.5 then
-				if found then return end
-				found=r
+		local p=part.Position
+		local z=p.Z or 0
+		for x=math.floor(p.X-0.5),math.floor(p.X+0.5) do
+			for y=math.floor(z-0.5),math.floor(z+0.5) do
+				local bucket=index[cell(x,y)]
+				if not bucket then continue end
+				for _,r in bucket do
+					if r.dupe==dupe and (r.pos-p).Magnitude<0.5 then
+						if found then return end
+						found=r
+					end
+				end
 			end
 		end
 		return found
@@ -315,19 +330,25 @@ function Extra.new(api,env,o,w,h,notify)
 		track(2,o.tokens and o.dupes and camera and camera:FindFirstChild("DupedTokens") or nil)
 		local now=env.clock()
 		local spatial={}
+		local clocks={}
+		local origin=o.tokens and not w.editingHud and w.gui.Enabled and env.position()
 		for key,r in records do
-			local left=timeLeft(r)
+			if r.expires and not clocks[r.dupe] then clocks[r.dupe]=env.time(r.dupe) end
+			local left=timeLeft(r,clocks[r.dupe])
+			r.left=left
 			if r.dead and now-r.dead>2 or left and left< -3 or now-r.created>300 then
 				records[key]=nil
-			elseif o.tokens and typeof(r.pos)=="Vector3" then
+			elseif origin and typeof(r.pos)=="Vector3" then
 				spatial[r.id]=spatial[r.id] or {}
-				table.insert(spatial[r.id],r)
+				local index=spatial[r.id]
+				local key=cell(math.floor(r.pos.X),math.floor(r.pos.Z or 0))
+				if not index[key] then index[key]={} end
+				table.insert(index[key],r)
 			end
 		end
-		local origin=o.tokens and not w.editingHud and w.gui.Enabled and env.position()
 		local field=origin and o.tokenField and env.field()
 		local candidates,shown={},{}
-		if origin then
+		if origin and (field or not o.tokenField) then
 			for part,index in parts do
 				local decal=part:FindFirstChild("FrontDecal")
 				local id=decal and asset(decal.Texture)
@@ -337,20 +358,30 @@ function Extra.new(api,env,o,w,h,notify)
 				local pos=part.Position
 				local distance=(origin-pos).Magnitude
 				if distance>o.radius then continue end
-				if o.tokenField and (not field or env.fieldAt(pos)~=field) then continue end
-				local r=match(part,dupe,id,spatial)
-				local left=r and timeLeft(r)
-				if r and r.dead or left and left<=0 then continue end
 				table.insert(candidates,{part=part,id=id,name=name,distance=distance,dupe=dupe,
-					left=left,priority=id==smile and 0 or dupe and 1 or 2,decal=decal})
+					priority=id==smile and 0 or dupe and 1 or 2,decal=decal})
 			end
 		end
 		table.sort(candidates,function(a,b)
 			if a.priority~=b.priority then return a.priority<b.priority end
 			return a.distance<b.distance
 		end)
-		for i,r in candidates do
-			if i>o.limit then break end
+		local count=0
+		for _,r in candidates do
+			if count>=o.limit then break end
+			local row=match(r.part,r.dupe,r.id,spatial)
+			if row and (row.dead or row.left and row.left<=0) then continue end
+			r.left=row and row.left
+			if field then
+				local pos=r.part.Position
+				local cached=locations[r.part]
+				if not cached or cached.pos~=pos or now-cached.t>2 then
+					cached={pos=pos,t=now,field=env.fieldAt(pos)}
+					locations[r.part]=cached
+				end
+				if field~=cached.field then continue end
+			end
+			count+=1
 			shown[r.part]=true
 			local b=boards[r.part] or board(r.part)
 			local size=o.size
@@ -508,12 +539,13 @@ function Extra.new(api,env,o,w,h,notify)
 		if not enabled or not o.tokens or not o.normal then track(1,nil) end
 		if not enabled or not o.tokens or not o.dupes then track(2,nil) end
 		if not enabled or not (o.smile or o.tokens) then table.clear(records) end
-		if enabled then listen() else
+		if enabled and (o.tokens or o.smile or o.buffs) then listen() else
 			for k in connections do bind(k,nil) end
 		end
 		e.resize()
 	end
 	function e.tick(safe)
+		if not (o.tokens or o.smile or o.buffs) then return end
 		safe(listen,"feedError")
 		if o.tokens or o.smile then safe(drawTokens,"tokensError") end
 		if o.smile then safe(refreshLog,"smileyError") end

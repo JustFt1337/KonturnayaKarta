@@ -44,7 +44,7 @@ return function(api, logger)
 		notice("smileyAlert","Smiley alert",smiley,0.65,"+22.85T","#60   ·   Total 176.1T")
 		notice("scorchAlert","Scorch alert",scorch,0.79,"Scorch #21","+162T   ·   Peak 10K")
 		notice("lineAlert","Lineup alert","5101327864",0.36,"Both near ready","28/30  ·  24/25")
-		notice("bagAlert","Bag alert","1952681863",0.50,"Near full","92%  ·  Backpack")
+		notice("bagAlert","Bag alert","3012679515",0.50,"Near full","92%  ·  Backpack")
 		local function pair(id,name,y,rows)
 			add(id,name,0.025,y,220,98,function(p)
 				for i,row in rows do
@@ -63,14 +63,20 @@ return function(api, logger)
 			w:box(p,14,43,170,6,3,"Inactive")
 			w:box(p,14,43,148,6,3,"Accent")
 		end)
-		add("hotbar","Macro Hotbar",0.5,0.87,464,48,function(p)
+		add("hotbar","Macro Hotbar",0.5,0.84,620,48,function(p)
 			w:label(p,"STOP",10,6,58,36,"Caption","Accent")
-			for i,row in {{"2314214749","4.2s"},{"1838129169","ON"},{"1952681863","8.1s"}} do
-				local x = 78+(i-1)*80
+			for i,row in {{"2314214749","4.2s"},{"1838129169","ON"},{"3012679515","8.1s"}} do
+				local x = 72+(i-1)*78
 				icon(p,row[1],x,6,26)
 				w:label(p,row[2],x+30,1,45,36,"Caption","Text")
 			end
 		end,true)
+		-- Stay behind the menu, console, restore button and popovers.
+		-- Configure Positions hides those surfaces itself.
+		if w.root and w.root.Parent then
+			w.hudLayer.ZIndex=1
+			w.root.Parent.ZIndex=2
+		end
 		local prefs = store and store.prefs
 		w:LoadOverlayLayout(prefs and prefs.boostHudV1,function(layout)
 			if prefs then

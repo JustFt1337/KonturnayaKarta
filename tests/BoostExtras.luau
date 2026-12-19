@@ -55,7 +55,7 @@ do
 		item.Parent=true
 		return item
 	end
-	local smile=token(20,"5877939956")
+	local smile=token(20.1,"5877939956")
 	local normal=token(8,"1472256444","abc")
 	local orphan=token(2,"2000457501")
 	currentCamera.DupedTokens=root({smile})
@@ -85,10 +85,15 @@ do
 		tick()
 		assert(not api.boost.tokensError and not api.boost.feedError and not api.boost.smileyError and not api.boost.buffsError)
 	end
-	fire("DupedTokenCreate",{ID=9,Pos=smile.Position,Icon="5877939956",EndTime=108})
+	fire("DupedTokenCreate",{ID=9,Pos=vector(19.9),Icon="5877939956",EndTime=108})
 	fire("CollectibleEvent","SpawnMany",{{ID="abc",Icon="1472256444",SpawnTime=100098,Dur=12}})
 	step()
-	assert(state.stop and board(smile) and contains(board(smile),"8.0s"))
+	assert(state.stop and board(smile) and contains(board(smile),"8.0s"),"match across spatial cells")
+	fire("DupedTokenCreate",{ID=10,Pos=vector(20.2),Icon="5877939956",EndTime=103})
+	step()
+	assert(board(smile) and not contains(board(smile),"8.0s") and not contains(board(smile),"3.0s"),"ambiguous timer")
+	fire("DupedTokenCreate",{ID=10,Pos=vector(40),Icon="5877939956",EndTime=103})
+	step()
 	assert(contains(board(normal),"10.0s") and board(orphan))
 	assert(contains(h.buffs.live,"30.0s") and contains(h.buffs.live,"10/10 · +20% super-crit chance"))
 	assert(contains(h.buffs.live,"Pink Petal") and contains(h.buffs.live,"Red Petal"))

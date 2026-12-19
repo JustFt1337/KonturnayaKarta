@@ -101,6 +101,28 @@ do
 	stock["Micro-Converter"]=3
 	pulse(20)
 	assert(#sent==4,"field change must disarm")
+	-- Native slot auto-use wins even when the player disables visual sorting.
+	local label={Text="  AUTO: ON  "}
+	local holder={Visible=true,FindFirstChild=function() return label end}
+	local tile={FindFirstChild=function() return holder end}
+	local slot={Name="ProtoSlot",IsA=function() return true end,AbsoluteSize={X=68},FindFirstChild=function() return tile end}
+	local gameBar={Visible=false,GetChildren=function() return {slot} end}
+	env.gameBar=function() return gameBar end
+	h.hotbar.frame.Parent.AbsoluteSize={X=1280,Y=720}
+	env.inventory=function() return stock,times,{"Micro-Converter"},confirmed end
+	o.slotOrder=false
+	t.start()
+	pulse()
+	assert(#sent==4 and contains(h.hotbar.live,"Auto"),"native auto must block duplicates")
+	label.Text="AUTO: OFF"
+	w.gui.Enabled=false
+	pulse()
+	w.gui.Enabled=true
+	pulse()
+	assert(#sent==4,"hidden screen must disarm")
+	t.start()
+	pulse()
+	assert(#sent==5)
 	o.enabled=false
 	t.sync()
 	assert(not h.lineup.visible and not h.bag.visible and not h.hotbar.visible)
@@ -124,4 +146,39 @@ do
 	slider(0)
 	assert(o["Purple PotionDelay"]==600)
 	print("Boost Tools: lineup, capacity, ETA, manual arm, delayed confirmation, limits, reserve, thresholds and disarm passed")
+end
+
+-- The actual release guard and inventory adapter, without live remotes.
+do
+	local state={stop=true}
+	local owner=false
+	local threads={Get=function(_,name) assert(name=="Autofarm") return owner end}
+	local human={Health=100}
+	local character={FindFirstChild=function() return {Position=1} end,FindFirstChildOfClass=function() return human end}
+	local localPlayer={Character=character}
+	local function getFieldAt() return "Rose" end
+	local cache={Materials={["Jelly Beans"]=500}}
+	local data={Eggs={JellyBeans=4,["Micro-Converter"]=3},Settings={PlayerActivesBar={"Jelly Beans"}},PlayerActiveTimes={["Jelly Beans"]=490}}
+	local gameApi={Cache=function() return data end,Event=function() error("unexpected dispatch") end}
+	local adapter={
+-- MANUAL BRIDGE
+	}
+	assert(adapter.manual()==character)
+	for _,flag in {"disconnect","retroOwner","serverHopActive","convertRun"} do
+		state[flag]=true
+		assert(not adapter.manual(),flag)
+		state[flag]=nil
+	end
+	owner=true
+	assert(not adapter.manual())
+	owner=false
+	human.Health=0
+	assert(not adapter.manual())
+	human.Health=100
+	state.stop=nil
+	assert(not adapter.manual() and not adapter.use("Stinger"))
+	local counts,times,order,confirmed=adapter.inventory({"Micro-Converter","Jelly Beans","Coconut"})
+	assert(counts["Jelly Beans"]==4 and counts["Micro-Converter"]==3 and counts.Coconut==0)
+	assert(order[1]=="Jelly Beans" and times["Jelly Beans"]==500 and confirmed["Jelly Beans"]==490)
+	print("Boost release: manual ownership, competing activity, character health, snapshot and clock separation passed")
 end
