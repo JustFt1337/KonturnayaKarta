@@ -100,7 +100,7 @@ local function drain()
 	while coroutine.status(co)~="dead" do assert(coroutine.resume(co)) end
 end
 drain()
-assert(R.sent==2)
+assert(R.sent==2 and #R.session.outcomes==86 and R.session.outcomeDrops==0)
 online=false
 R.stop("disconnect","Lost connection (Error Code: 277) private untrusted text")
 assert(R.pending==1 and not R.session)
@@ -111,7 +111,7 @@ assert(R.sent==3 and not next(fs))
 local kinds={}
 for _,raw in pairs(received) do
     assert(raw:find('"source":"MAIN"'))
-	assert(not raw:find("private untrusted"))
+	assert(not raw:find("private untrusted") and raw:find('"outcomeDrops":0'))
 	local kind=raw:match('"kind":"(%w+)"')
 	kinds[kind]=true
 	if kind=="disconnect" then assert(raw:find('"disconnectCode":277') and raw:find('"priorRows":%[%[')) end

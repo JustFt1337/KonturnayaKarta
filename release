@@ -9479,11 +9479,14 @@ function threads:Cancel(id)
 	local worker = self.list[id]
 	if not worker then return end
 	self.list[id] = nil
-	if self.retire then self.retire(worker) end
+	if self.retire then
+		if self.closed then pcall(self.retire,worker) else self.retire(worker) end
+	end
 	if worker ~= coroutine.running() then pcall(task.cancel, worker) end
 end
 
 function threads:Launch(id, delay, callback, ...)
+	if self.closed then return end
 	self:Cancel(id)
 	-- Publish before spawn, which may run to completion synchronously.
 	local worker = coroutine.create(function(...)
@@ -9519,6 +9522,7 @@ function threads:CancelAll()
 end
 
 function connections:Add(id, connection)
+	if self.closed then pcall(function() connection:Disconnect() end) return end
 	local old = self.list[id]
 	if old == connection then return end
 	self.list[id] = connection
@@ -15813,6 +15817,7 @@ end
 
 		if cfg.misc.autorejoin2 and not state.rbcTransfer and not state.serverHopTransfer and not state.serverHopActive then
 			task.wait(3)
+			if threads.closed or not cfg or not cfg.misc.autorejoin2 then return end
 			TeleportService:TeleportCancel()
 			TeleportService:Teleport(game.PlaceId, localPlayer)
 		end
@@ -15825,6 +15830,7 @@ end
 		if state.serverHopActive then return end
 		if not cfg.misc.autorejoin2 then return end
 		task.wait(3)
+		if threads.closed or not state then return end
 		if state.rbcTransfer or state.serverHopTransfer or state.serverHopActive or not cfg.misc.autorejoin2 then return end
 		TeleportService:TeleportCancel()
 		TeleportService:Teleport(game.PlaceId, localPlayer)
@@ -55535,6 +55541,7 @@ do
 			local function elapsed(s) return round(os.clock()-s.start) end
 			local function newSlice(s)
 				s.rows,s.events,s.stars,s.outcomes={},{},{},{}
+				s.outcomeDrops,s.returnCounts,s.carryReturns=0,{0,0,0,0,0},0
 				s.blessing,s.lastBlessing,s.xTrace={},nil,{}
 				s.since=os.clock()
 				s.precise,s.other,s.changes,s.peak,s.gap,s.frames,s.frame=0,0,0,0,0,0,0
@@ -55547,7 +55554,9 @@ do
 				s.precise+=1
 				s.lastPrecise=os.clock()
 				if measurement then
+					measurement.reportRun,measurement.reportSlice=s.run,s.key
 					measurement.farmEvent={elapsed(s),action,-1,0}
+					if #s.outcomes>=100 then s.outcomeDrops+=1 end
 					ring(s.outcomes,measurement.farmEvent,100)
 				end
 				ring(s.events,{elapsed(s),action,s.speed or -1,s.ping or -1},160)
@@ -55637,9 +55646,9 @@ do
 				end
 				stars=wire(stars)
 				return encode({kind=kind,run=s.run,at=os.time(),rows=s.rows,events=s.events,stars=stars,
-					meta={source="MAIN",build=3,xTrace=s.xTrace,blessing=s.blessing,from=round(s.since-s.start),to=elapsed(s),startClock=s.start,errors=d.errors or 0,
+					meta={source="MAIN",build=4,terminalStop=s.terminalStop,xTrace=s.xTrace,blessing=s.blessing,from=round(s.since-s.start),to=elapsed(s),startClock=s.start,errors=d.errors or 0,
 					samples=d.samples or 0,maxSampleMs=d.maxSampleMs,totalSampleMs=d.totalSampleMs,
-					context=s.context,outcomes=s.outcomes,priorRows=kind=="disconnect" and s.tail or nil,
+					context=s.context,outcomes=s.outcomes,outcomeDrops=s.outcomeDrops,returnCounts=s.returnCounts,carryReturns=s.carryReturns,priorRows=kind=="disconnect" and s.tail or nil,
 					readErrors=s.errors,disconnectCode=s.code,category=s.category,errorType=s.errorType,
 					autoRejoin=cfg.misc and bit(cfg.misc.autorejoin2),lastPreciseAge=s.lastPrecise and round(os.clock()-s.lastPrecise),
 					memoryMb=s.memory,sessionHoneyDelta=localPlayer.CoreStats.Honey.Value-s.honey,
@@ -55731,11 +55740,13 @@ do
 					or type(report.meta)~="table" or type(report.rows)~="table" or type(report.stars)~="table"
 					or type(report.events)~="table" then return "invalid local report" end
 				local prefs,err=kk.farmPost(dir,"diagnostic-permissions",{schema=1})
+				if threads.closed then return "stopped" end
 				if not prefs then return err or "offline" end
 				if not prefs.diagnostics then return "Enable profile diagnostics" end
 				local parts=R.parts(raw)
 				if #parts>48 then return "oversize" end
 				for i,part in ipairs(parts) do
+					if threads.closed then return "stopped" end
 					local ack,why=kk.farmPost(dir,"incidents",{schema=2,rev=prefs.rev,id=key,index=i,count=#parts,farm=part})
 					if not ack or ack.id~=key then return why or "no receipt" end
 					if i==#parts then
@@ -55786,14 +55797,14 @@ do
 				end
 			end
 			function R.sendOne(dir)
-				if R.sending then return end
+				if threads.closed or R.sending then return end
 				R.sending=true
 				local ok=pcall(sendOne,dir)
 				R.sending=false
 				if not ok then R.status="delivery error" end
 			end
 			function R.start()
-				if R.session then return end
+				if threads.closed or R.session then return end
 				local dir=kk.farmDirectory()
 				if not dir then return end
 				if not R.dir then
@@ -55824,7 +55835,7 @@ do
 					local last=t
 					while R.session==s do
 						if not pcall(R.sample,s) then s.errors+=1 end
-						if os.clock()-s.since>=300 or #s.stars>=20 then
+						if os.clock()-s.since>=300 or #s.stars>=20 or #s.outcomes>=96 then
 							if not pcall(flush,s,"interval") then s.errors+=1 end
 						elseif os.clock()-last>=15 then
 							if not pcall(checkpoint,s) then R.storage="checkpoint unavailable" end
@@ -55844,7 +55855,7 @@ do
 						local code=getService("GuiService"):GetErrorType()
 						if code and code.Name:match("^[%w_]+$") then s.errorType=code.Name end
 					end)
-					s.category=msg:find("kick",1,true) and "kick mentioned" or msg:find("connection",1,true) and "connection" or "unknown"
+					s.category=msg:find("server error. please rejoin",1,true) and "server requested rejoin" or msg:find("kick",1,true) and "kick mentioned" or msg:find("connection",1,true) and "connection" or "unknown"
 					s.code=tonumber(msg:match("error code%s*:?%s*(%d%d%d)") or msg:match("од ошибки%s*:?%s*(%d%d%d)")
 						or msg:match("%((%d%d%d)%)") or "")
 				end
@@ -55852,7 +55863,7 @@ do
 				A.stop()
 				R.session=nil
 				flush(s,kind)
-				if kind=="disconnect" or kind=="stop" then
+				if not threads.closed and (kind=="disconnect" or kind=="stop") then
 					task.spawn(function() pcall(R.sendOne,s.dir) end)
 				end
 			end
@@ -57798,6 +57809,13 @@ do
 			if event then
 				event[3]=math.round((os.clock()-start)*1000)
 				event[4]=ok and 1 or (result=="return" and 2 or 3)
+				local activeReport=state and state.farmReports and state.farmReports.session
+				local counts=activeReport and activeReport.returnCounts
+				if counts and activeReport.run==measurement.reportRun then
+					if measurement.reportSlice~=activeReport.key then activeReport.carryReturns+=1 end
+					local index=not ok and (result=="return" and 4 or 5) or (result==nil and 1 or result==false and 2 or 3)
+					counts[index]+=1
+				end
 			end
 			if trace and trace == state.farmTrace then
 				local kind = measurement.kind or "Selection"
@@ -71560,7 +71578,7 @@ end
 			end,
 			isBlocked = function() return state.stop == true or state.disconnect == true end,
 			blockedReason = function()
-				if state.stop then return "Stop Everything is active" end
+				if state.stop then return "Pause Autofarm is active" end
 				return "Waiting for disconnect handling"
 			end,
 			scanEvent = scanServerHopEvent,
@@ -71700,51 +71718,70 @@ end
 	end
 end
 
-ScreenGui.Destroying:Connect(function()
-	if state.farmReports and state.farmReports.session then pcall(state.farmReports.stop,"unload") end
-	if state.closeRetro then state.closeRetro() end
-	if state.serverHop then state.serverHop:shutdown() end
-	state.serverHopTeleportFlow = nil
-		if tracked and tracked.closeWorld then tracked.closeWorld() end
-	if tracked and tracked.closeSprouts then tracked.closeSprouts() end
-	if state.clearAbilityWindows then state.clearAbilityWindows() end
-	if state.clearLobs then state.clearLobs() end
-	if state.closePuffForecast then state.closePuffForecast() end
-	if ui and ui.services then ui.services.destroy() end
-	stopMovement()
-	connections:CancelAll()
-	threads:CancelAll()
-
-	for k in pairs(tokenFilter.list) do
-		restorefunction(k)
+-- BEGIN TERMINAL STOP
+do
+	local closing=false
+	local function terminate()
+		if closing then return end
+		closing=true
+		threads.closed,connections.closed=true,true
+		state.stop=true
+		local issues={}
+		local function clean(name,fn,...)
+			if fn and not pcall(fn,...) then table.insert(issues,name) end
+		end
+		-- No new tasks, reconnects or uploads once terminal shutdown starts.
+		clean("disconnect",connections.CancelAll,connections)
+		clean("cancel",threads.CancelAll,threads)
+		clean("movement",stopMovement)
+		if state.farmReports and state.farmReports.session then
+			state.farmReports.session.terminalStop=true
+			clean("report",state.farmReports.stop,"unload")
+		end
+		clean("retro",state.closeRetro)
+		if state.serverHop then clean("hop",function() state.serverHop:shutdown() end) end
+		state.serverHopTeleportFlow=nil
+		if tracked then
+			clean("world",tracked.closeWorld)
+			if tracked.closeSprouts then clean("sprouts",function() tracked.closeSprouts() end) end
+		end
+		clean("abilities",state.clearAbilityWindows)
+		clean("lobs",state.clearLobs)
+		clean("forecast",state.closePuffForecast)
+		if ui and ui.services then clean("services",ui.services.destroy) end
+		for k in pairs(tokenFilter.list) do clean("restore",restorefunction,k) end
+		for _,part in pairs(uiParts) do clean("part",function() part:Destroy() end) end
+		if state.platform then clean("platform",function() state.platform:Destroy() end) end
+		if #issues>0 then warn("KK shutdown: "..table.concat(issues,", ")) end
 	end
-
-	for _, uiPart in pairs(uiParts) do
-		uiPart:Destroy()
+	state.shutdownKK=function()
+		if closing then return end
+		terminate()
+		if ui and ui.window then pcall(ui.window.Destroy,ui.window) end
+		if ScreenGui.Parent then ScreenGui:Destroy() end
 	end
-
-	if state.platform then
-		state.platform:Destroy()
-	end
-
-	monsterSpawners = nil
-	inventory = nil
-	gameApi = nil
-	buffs = nil
-	tracked = nil
-	cfg = nil
-	state = nil
-	toyUse = nil
-	pathNodes = nil
-	pathLinks = nil
-	cannonLinks = nil
-	jumpLinks = nil
-	handlers = nil
-	ui = nil
-	logger = nil
-	mobileToggleButton = nil
-	_G.atlas = nil
-end)
+	ScreenGui.Destroying:Connect(function()
+		terminate()
+		-- END TERMINAL STOP
+		monsterSpawners = nil
+		inventory = nil
+		gameApi = nil
+		buffs = nil
+		tracked = nil
+		cfg = nil
+		state = nil
+		toyUse = nil
+		pathNodes = nil
+		pathLinks = nil
+		cannonLinks = nil
+		jumpLinks = nil
+		handlers = nil
+		ui = nil
+		logger = nil
+		mobileToggleButton = nil
+		if _G.atlas==ScreenGui then _G.atlas=nil end
+	end)
+end
 
 connections:Add("robloxmenu", getService("GuiService").MenuOpened:Connect(function()
 	ScreenGui.Enabled = false
@@ -72104,7 +72141,7 @@ local Home = controls.home.AddFolder("Overview")
 		end
 	end)
 
-	controls["Stop Everything"] = Home.AddSwitch("Stop Everything", function(stop)
+	controls["Pause Autofarm"] = Home.AddSwitch("Pause Autofarm", function(stop)
 		if not stop or not threads:Get("Autofarm") then
 			if not stop then
 				for _, amuletName in ipairs({ "Moon Amulet", "Star Amulet", "Mutations", "Royal Jelly", "Gifted Basic" }) do
@@ -72112,7 +72149,7 @@ local Home = controls.home.AddFolder("Overview")
 						continue
 					end
 					ui.Notify("Warning", "Auto " .. amuletName .. " is still running")
-					controls["Stop Everything"].Set(true)
+					controls["Pause Autofarm"].Set(true)
 					return
 				end
 
@@ -72129,6 +72166,9 @@ local Home = controls.home.AddFolder("Overview")
 		if stop and state.releaseRetro then state.releaseRetro() end
 	end)
 
+	-- Terminal shutdown. Internal tools only use the reversible pause switch.
+	Home.AddButton("Stop Everything", state.shutdownKK)
+	Home.AddLabel("Stops all KK tasks and closes KK. Run KK again to restart.")
 	Home.Toggle(true)
 end
 
@@ -74454,7 +74494,7 @@ which bees and get all 3 targets if
 					if not enabled and threads:Get("Auto Moon Amulet") then
 						threads:Cancel("Auto Moon Amulet")
 						stopMovement()
-						controls["Stop Everything"].Set(false)
+						controls["Pause Autofarm"].Set(false)
 					end
 				else
 					for _, otherName in ipairs({ "Star Amulet", "Mutations", "Royal Jelly", "Gifted Basic" }) do
@@ -74467,7 +74507,7 @@ which bees and get all 3 targets if
 					end
 
 					threads:Add("Auto Moon Amulet", autoMoonAmulet)
-					controls["Stop Everything"].Set(true)
+					controls["Pause Autofarm"].Set(true)
 				end
 			end, nil, nil, { Tween = true, Tooltip = "This will stop after finding an amulet\nto replace" })
 
@@ -74479,7 +74519,7 @@ which bees and get all 3 targets if
 					if not enabled and threads:Get("Auto Star Amulet") then
 						threads:Cancel("Auto Star Amulet")
 						stopMovement()
-						controls["Stop Everything"].Set(false)
+						controls["Pause Autofarm"].Set(false)
 					end
 				else
 					for _, otherName in ipairs({ "Moon Amulet", "Mutations", "Royal Jelly", "Gifted Basic" }) do
@@ -74492,7 +74532,7 @@ which bees and get all 3 targets if
 					end
 
 					threads:Add("Auto Star Amulet", autoStarAmulet)
-					controls["Stop Everything"].Set(true)
+					controls["Pause Autofarm"].Set(true)
 				end
 			end, nil, nil, { Cannon = true, Tooltip = "This will stop after finding an amulet\nto replace" })
 
@@ -74547,7 +74587,7 @@ which bees and get all 3 targets if
 						if not enabled and threads:Get("Auto Royal Jelly") then
 							threads:Cancel("Auto Royal Jelly")
 							stopMovement()
-							controls["Stop Everything"].Set(false)
+							controls["Pause Autofarm"].Set(false)
 						end
 					else
 						for _, otherName in ipairs({ "Moon Amulet", "Star Amulet", "Mutations", "Gifted Basic" }) do
@@ -74560,7 +74600,7 @@ which bees and get all 3 targets if
 						end
 
 						threads:Add("Auto Royal Jelly", autoRoyalJelly)
-						controls["Stop Everything"].Set(true)
+						controls["Pause Autofarm"].Set(true)
 					end
 				end, nil, nil, { Bee = true })
 
@@ -74573,7 +74613,7 @@ which bees and get all 3 targets if
 						if not enabled and threads:Get("Auto Gifted Basic") then
 							threads:Cancel("Auto Gifted Basic")
 							stopMovement()
-							controls["Stop Everything"].Set(false)
+							controls["Pause Autofarm"].Set(false)
 						end
 					else
 						for _, otherName in ipairs({ "Moon Amulet", "Star Amulet", "Mutations", "Royal Jelly" }) do
@@ -74586,7 +74626,7 @@ which bees and get all 3 targets if
 						end
 
 						threads:Add("Auto Gifted Basic", autoGiftedBasic)
-						controls["Stop Everything"].Set(true)
+						controls["Pause Autofarm"].Set(true)
 					end
 				end, nil, nil, { Bee = true })
 
@@ -74595,7 +74635,7 @@ which bees and get all 3 targets if
 						if not enabled and threads:Get("Auto Mutations") then
 							threads:Cancel("Auto Mutations")
 							stopMovement()
-							controls["Stop Everything"].Set(false)
+							controls["Pause Autofarm"].Set(false)
 						end
 					else
 						for _, otherName in ipairs({ "Moon Amulet", "Star Amulet", "Royal Jelly", "Gifted Basic" }) do
@@ -74608,7 +74648,7 @@ which bees and get all 3 targets if
 						end
 
 						threads:Add("Auto Mutations", autoMutations)
-						controls["Stop Everything"].Set(true)
+						controls["Pause Autofarm"].Set(true)
 					end
 				end, nil, nil, { Bee = true })
 
