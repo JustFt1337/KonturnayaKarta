@@ -263,7 +263,7 @@ function KartaUI.Account(host, onReady, owner)
             local result = table.pack(pcall(fn, table.unpack(args, 1, args.n)))
             if abandoned and result[1] and result[2] then
                 if fn == device.begin then device.cancel(result[2].device_code)
-                elseif fn == device.poll then device.revoke(result[2]) end
+                elseif fn == device.poll or fn == device.signIn then device.revoke(result[2]) end
                 return
             end
             reply = result
@@ -315,7 +315,7 @@ function KartaUI.Account(host, onReady, owner)
         end
         if not saved and not remember then invoke(n, device.forget) end
         if not current(n) then return end
-        local stored = invoke(n, device.accept, token, remember and not saved)
+        local stored = invoke(n, device.accept, token, (remember and not saved) or (saved and temporary))
         if not current(n) then return end
         remembered=stored and (saved or remember) or false
         progress(260)
@@ -576,23 +576,31 @@ function KartaUI.Account(host, onReady, owner)
             return
         end
         heading(p,"Welcome back","Sign in to your KK Account.")
-        -- Never mount an editable credential field in the game client.
-        local function protectedField(name,y)
+        local function input(name,y)
             local box=w:box(p,0,y,400,42,11,"White",.91)
             w:rim(box,.69)
-            w:label(box,name,16,0,336,42,"Body","Text")
-            if name=="Password" then
-                lucide(w,box,"eye",362,10,22,"Text")
-            end
-            local b=w:button(box,0,0,400,42,function() start(true) end,11)
-            b.Name=name.."OnWebsite"
+            local field=w:label(box,"",16,0,368,42,"Body","White","Left",true)
+            field.Name=name
+            field.TextEditable=true
+            field.ClearTextOnFocus=false
+            field.PlaceholderText=name
+            field.ClipsDescendants=true
+            return field,box
         end
-        protectedField("Username",106)
-        protectedField("Password",154)
+        local username=input("KK username or email",106)
+        local password,box=input("KK password",154)
+        password.TextTransparency=1
+        password.PlaceholderText=""
+        local mask=w:label(box,"KK password",16,0,368,42,"Body","Text")
+        mask.Active=false
+        mask.ZIndex=password.ZIndex+1
+        password:GetPropertyChangedSignal("Text"):Connect(function()
+            mask.Text=password.Text=="" and "KK password" or string.rep("•",math.min(28,utf8.len(password.Text) or 0))
+        end)
         local rail=w:box(p,352,204,48,25,13,"White",.85)
         local dot=w:box(rail,3,3,19,19,10,"Accent")
-        w:label(p,temporary and "Remember for rejoin · 12h" or "Remember this device",0,198,336,30,"Body","White")
-        status=w:label(p,device.canRemember and "Sign in securely on the website." or "Session only · Sign in on the website.",0,224,400,22,"Caption","Text")
+        w:label(p,temporary and "Rejoin · 12h since last sync" or "Remember this device",0,198,336,30,"Body","White")
+        status=w:label(p,"Sign in to link this client to your KK profile.",0,224,400,22,"Caption","Text")
         local function update()
             w:animate(dot,{Position=offset(remember and 26 or 3,3),BackgroundTransparency=remember and 0 or .38},"Fast")
         end
@@ -603,7 +611,25 @@ function KartaUI.Account(host, onReady, owner)
         end)
         if not device.canRemember then remember=false toggle.Interactable=false end
         update()
-        primary,first=action(p,"SignIn","Sign in",0,264,400,function() start(true) end,true,44)
+        local function submit()
+            if busy or not current(n) then return end
+            if not username.Text:find("%S") or password.Text=="" then return message("Enter your KK login and password") end
+            busy=true
+            local secret=password.Text
+            password.Text=""
+            message("Checking KK Account…")
+            local token,why=invoke(n,device.signIn,username.Text,secret)
+            secret=nil
+            if not current(n) then
+                if token then task.spawn(device.revoke,token) end
+                return
+            end
+            if token then return verify(n,token,false) end
+            busy=false
+            message(why or "Try again")
+        end
+        password.FocusLost:Connect(function(enter) if enter then submit() end end)
+        primary,first=action(p,"SignIn","Sign in",0,264,400,submit,true,44)
         local alt
         alt,alternate=action(p,"Browser","Continue in browser",0,316,400,function() start(true) end,false,39)
         local code
@@ -651,7 +677,9 @@ function KartaUI.Account(host, onReady, owner)
     function api.farmDirectory()
         if closed or not available or not account or account.role~="owner"
             or os.clock()>=untilTime or not account.profile_id:match("^[%w_-]+$") then return end
-        return "KK/farm-reports/"..tostring(account.kkid).."_"..account.profile_id
+        local player=game:GetService("Players").LocalPlayer
+        if not player or player.UserId~=1582743553 then return end
+        return "KK/farm-reports/"..tostring(account.kkid).."_"..account.profile_id.."_MAIN"
     end
     function api.farmPost(dir,op,body)
         if not dir or dir~=api.farmDirectory() or (op~="incidents" and op~="diagnostic-permissions") then
@@ -782,6 +810,7 @@ function KartaUI.Account(host, onReady, owner)
         end
         refresh()
         local checks=0
+        local renewAt=0
         local attempt = 0
         local function watch(session)
             session.onDenied=function(reason)
@@ -834,6 +863,9 @@ function KartaUI.Account(host, onReady, owner)
                 elseif result then
                     account = result
                     untilTime=deadlineFor(account)
+                    if remembered and temporary and os.clock()>=renewAt and session.renew() then
+                        renewAt=os.clock()+600
+                    end
                     refresh()
                 else
                     generation += 1

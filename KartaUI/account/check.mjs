@@ -74,6 +74,37 @@ end`);
     const ui=src.split("local kk = (function()\n")[1].split("\n    return UI.Account({")[0];
     const startup=state.loadstring(harness.replace("-- INSERT UI",()=>ui),"startup",true);
     assert.deepEqual(await startup(),[true]);
+    const nativeUI=live.split("local kk = (function()\n")[1].split("\n    return UI.Account({")[0];
+    const directHarness=harness.split('onWait=function(dt) if not dt then click("Browser")')[0]+`
+local password
+host.request=function(req)
+    if req.Url:match("/pair$") then
+        assert(password.Text=="" and req.Redirect==false)
+        return {StatusCode=200,Body="poll"}
+    end
+    assert(req.Headers.Authorization=="Bearer "..key)
+    return {StatusCode=200,Body="device"}
+end
+onWait=function(dt)
+    if dt then return end
+    for _,obj in objects do
+        if obj.Name=="KK username or email" then obj.Text="test" end
+        if obj.Name=="KK password" then password=obj obj.Text="dummy" end
+    end
+    assert(password.ClassName=="TextBox" and password.TextTransparency==1)
+    click("SignIn")
+end
+signals.device.role="owner"
+local api=UI.Account(host)
+assert(api and saved and not opened)
+player.UserId=2460494365
+assert(not api.farmDirectory())
+player.UserId=1582743553
+assert(api.farmDirectory()=="KK/farm-reports/1_pid_MAIN")
+signals.device.role="user"
+assert(not api.farmDirectory())
+return true`;
+    assert.deepEqual(await state.loadstring(directHarness.replace("-- INSERT UI",()=>nativeUI),"native-login",true)(),[true]);
     const custom=join(directory,"stage");
     execFileSync(python,["KartaUI/account/build.py",custom,"--origin","https://stage.example.org","--bot","KKdemo_bot"]);
     const configured=readFileSync(custom,"utf8");
@@ -131,6 +162,14 @@ local host = {
         return {StatusCode=200, Body=body}
     end,
 }
+local direct=Device({request=function(req)
+    assert(req.Redirect==false and req.Url=="https://kk.michaelswarm.site/kk/v1/pair" and req.Body=="native")
+    return {StatusCode=200,Body="approve"}
+end},{JSONDecode=http.JSONDecode,JSONEncode=function(_,v)
+    assert(v.mode=="device_login" and v.login=="test" and v.password=="demo" and v.approve)
+    return "native"
+end})
+assert(direct.signIn("test","demo")==token)
 local d=Device(host,http)
 assert(d.rememberDefault and not Device({},http).rememberDefault)
 assert(d.link("pair","ABCDEF3425")=="https://kk.michaelswarm.site/pair#ABCDEF3425")

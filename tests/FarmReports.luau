@@ -110,6 +110,7 @@ drain()
 assert(R.sent==3 and not next(fs))
 local kinds={}
 for _,raw in pairs(received) do
+    assert(raw:find('"source":"MAIN"'))
 	assert(not raw:find("private untrusted"))
 	local kind=raw:match('"kind":"(%w+)"')
 	kinds[kind]=true

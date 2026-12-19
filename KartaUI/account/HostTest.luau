@@ -6,7 +6,7 @@ local function signal()
         Once=function(self,f) self.fn=f end}
 end
 local function make(class)
-    local obj={ClassName=class, AbsoluteSize={X=390,Y=844}, Interactable=true,
+    local obj={ClassName=class, ZIndex=1, AbsoluteSize={X=390,Y=844}, Interactable=true,
         GetPropertyChangedSignal=signal, Destroy=function(self) self.Parent=nil end}
     for _,name in string.split("InputBegan Destroying MouseEnter MouseLeave MouseButton1Down MouseButton1Up SelectionGained SelectionLost Activated Focused FocusLost"," ") do
         obj[name]=signal()
@@ -77,7 +77,7 @@ local host={open=function(url) opened=url end,
         else assert(req.Headers.Authorization=="Bearer "..key) end
         return {StatusCode=200,Body=body}
     end}
-onWait=function(dt) if not dt then click("SignIn") end end
+onWait=function(dt) if not dt then click("Browser") end end
 assert(UI.Account(host) and saved and starts==1 and opened:match("/pair#ABCDEF2345$"))
 onWait=function() error("valid saved session showed login") end
 assert(UI.Account(host) and starts==1)
@@ -88,7 +88,7 @@ saved=nil
 local phase=0
 onWait=function(dt)
     phase+=1
-    if phase==1 then click("SignIn") else click(phase==2 and "Back" or "Cancel") end
+    if phase==1 then click("Browser") else click(phase==2 and "Back" or "Cancel") end
 end
 assert(not UI.Account(host) and not saved and cancels==1)
 -- Reconstruct the client twice; keep only the host's teleport and file state.
@@ -116,7 +116,7 @@ do
     local before=starts
     host.vault=fresh()
     waits=0
-    onWait=function(dt) if not dt then click("SignIn") end end
+    onWait=function(dt) if not dt then click("Browser") end end
     assert(UI.Account(host) and starts==before+1)
     assert(fresh().read(site)==site.."|"..key)
     for _,v in pairs(files) do assert(not v:find(key,1,true)) end
@@ -141,6 +141,11 @@ do
     onWait=function(dt) assert(not dt) click("Cancel") end
     assert(not UI.Account(host) and not fresh().read(site) and not next(files))
     assert(fresh().save(site.."|"..key,site))
+    for i=1,40 do
+        clock+=3600
+        assert(fresh().read(site)==site.."|"..key)
+        assert(fresh().save(site.."|"..key,site))
+    end
     clock+=43200
     assert(not fresh().read(site) and not next(files))
     assert(fresh().save(site.."|"..key,site))
@@ -158,7 +163,7 @@ end
 waits=0
 host.vault=nil
 local transport=host.request
-onWait=function(dt) if not dt then click("SignIn") end end
+onWait=function(dt) if not dt then click("Browser") end end
 local api=assert(UI.Account(host))
 onWait=function(dt) if not dt then click("Continue") end end
 local buttons, labels={},{}
@@ -221,7 +226,7 @@ buttons["Sign in again"]()
 assert(window.root.Parent.Visible and not request("Statistics","access"))
 signals.device.profile_id="other"
 local phaseLogin=0
-onWait=function(dt) if not dt then phaseLogin+=1 click(phaseLogin==1 and "SignIn" or "Continue") end end
+onWait=function(dt) if not dt then phaseLogin+=1 click(phaseLogin==1 and "Browser" or "Continue") end end
 buttons["Sign in again"]()
 assert(request("Statistics","access").profile_id=="other" and not saved)
 host.request=function() return {StatusCode=401,Body="missing"} end
@@ -229,7 +234,7 @@ timers[120]()
 assert(not request("Statistics","access"))
 host.request=transport
 local phaseLogin=0
-onWait=function(dt) if not dt then phaseLogin+=1 click(phaseLogin==1 and "SignIn" or "Continue") end end
+onWait=function(dt) if not dt then phaseLogin+=1 click(phaseLogin==1 and "Browser" or "Continue") end end
 buttons["Sign in again"]()
 assert(request("Statistics","access"))
 signals.denial={error="license_revoked"}
@@ -250,7 +255,7 @@ host.request=function() error("offline") end
 phase=0
 onWait=function()
     phase+=1
-    if phase==1 then click("SignIn") else click("Cancel") end
+    if phase==1 then click("Browser") else click("Cancel") end
 end
 assert(not UI.Account(host) and not saved and phase==2)
 assert(tweenCount>0)

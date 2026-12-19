@@ -1,5 +1,4 @@
--- The browser receives a comparison code only. No account password, cookies or
--- exchange secrets cross this adapter. Host exceptions never reach the logger.
+-- Native sign-in uses the fixed KK origin. Never log request bodies or host errors.
 return function(host, http)
     local self = {}
     local bearer
@@ -28,6 +27,8 @@ return function(host, http)
         device_expired="Session expired · sign in again",
         device="Session expired or revoked · sign in again",
         unauthorized="Sign in required",
+        invalid_credentials="Check KK login and password",
+        select_profile="Use browser to create or choose a profile",
     }
     local function codeOK(code)
         return type(code) == "string" and #code == 10 and code:match("^[A-Z2-7]+$") ~= nil
@@ -86,6 +87,7 @@ return function(host, http)
             local parsed, result = pcall(http.JSONDecode, http, response.Body)
             if parsed and type(result) == "table" then body = result end
         end
+        if status == 409 and path=="pair" then return nil,messages.select_profile,"select_profile" end
         if status == 204 then return {} end
         if status == 401 then
             local code = errorCode(body and body.error) or "device"
@@ -129,6 +131,14 @@ return function(host, http)
             -- Legacy A5 vault records were issued only for this exact origin.
             if site=="https://kk.michaelswarm.site" and valid(value) then return value end
         end
+    end
+    function self.signIn(login,password)
+        if site~="https://kk.michaelswarm.site" then return nil,messages.transport end
+        local result,why=post("pair",{mode="device_login",login=login,password=password,approve=true})
+        if not result then return nil,why end
+        if valid(result.token) then return result.token end
+        if result.device_code then self.cancel(result.device_code) end
+        return nil,"Use browser · server update required"
     end
     function self.begin()
         local result, message, code = post("pair")
@@ -229,6 +239,13 @@ return function(host, http)
         if persist and self.canRemember then
             local ok, saved = pcall(vault.save, site.."|"..token, site)
             return ok and saved ~= false
+        end
+        return true
+    end
+    function self.renew()
+        if bearer and self.canRemember and vault.temporary then
+            local ok,saved=pcall(vault.save,site.."|"..bearer,site)
+            return ok and saved~=false
         end
         return true
     end

@@ -1,4 +1,5 @@
 -- Production sampler with a deterministic clock and mock Roblox instances.
+local tracked={precise2={{Position={X=1,Y=0,Z=0}}},marks={}}
 local state, buffs, threads = {}, {}, {}
 local function child(self, key) return self[key] end
 local function folder(children)
@@ -9,7 +10,7 @@ local function tile(id, raw)
 		Icon={Image=id,Visible=true,ImageTransparency=0},Text={Visible=true,Text=raw}}}
 end
 local function part(name,x)
-	return {Name=name, Position={X=x,Y=0,Z=0},IsA=function(_,kind) return kind=="BasePart" end,FindFirstChild=child}
+	return {Name=name, Size={X=12,Z=12}, Position={X=x,Y=0,Z=0},IsA=function(_,kind) return kind=="BasePart" end,FindFirstChild=child}
 end
 local field={Name="Pepper",Size=setmetatable({},{__mul=function() return {X=30,Z=30} end}),
 	CFrame={PointToObjectSpace=function(_,p) return p end}}
@@ -66,6 +67,7 @@ tick(0.05)
 sc.BG.Text.Text="23/30"
 tick(0.1)
 first.xAt=0.1
+x.BG.Text.Text="0/25"
 tick(0.25,"0")
 dupes[1]=smile
 flames[1]=nil
@@ -83,6 +85,9 @@ local r=A.saved.stars[1]
 assert(r.complete and r.peak==10000 and r.honeyDelta==250 and r.preCounters.scorch==23)
 assert(#r.chargeHistory==3 and r.chargeHistory[2].counters.scorch==22)
 assert(r.xOffset==-0.15 and r.to6000==0.25 and r.to10000==0.75 and r.legacyMismatch==2 and r.unknownScore==1)
+assert(r.xResetOffset==0 and r.objects.PreciseTarget.seen==1)
+assert(r.markSeconds[2]==0.75 and r.ringSeconds==0.75)
+assert(#r.bins==1 and r.bins[1][3]==250 and r.bins[1][5]==1 and r.bins[1][13]==3)
 assert(r.distance==4 and r.fullSeconds==0.5 and r.bearSeconds==0.5 and r.precision10Seconds==r.seconds)
 assert(r.objects.Flame.seen==1 and r.objects.Flame.measured==0)
 assert(r.objects.Smiley.meanAge==0.25 and r.objects.Smiley.measured==1 and r.objects.Smiley.totalAge==0.25)
