@@ -809,6 +809,21 @@ function KartaUI.Account(host, onReady, owner)
             labels["Last contact"].Text = "Last contact   ·   " .. date(account.seen)
         end
         refresh()
+        -- BEGIN W26
+        local http=game:GetService("HttpService")
+        local pid=account.profile_id
+        local scope=tostring(account.kkid).."_"..pid.."_"..tostring(player.UserId)
+        local journal=Journal({read=readfile,write=writefile,delete=delfile,time=os.time,
+            encode=function(v) return http:JSONEncode(v) end,
+            decode=function(v) return http:JSONDecode(v) end},scope)
+        Telemetry.attach(tab,player,http,function(feature)
+            if closed or ui.window.dead then return nil,true end
+            if disconnected or not account or account.profile_id~=pid or os.clock()>=untilTime then return nil end
+            if not available then return nil,false,true end
+            if table.find(account.license.features,feature or "stats") then return device end
+            return nil
+        end,ui.readOverview,journal,ui)
+        -- END W26
         local checks=0
         local renewAt=0
         local attempt = 0
