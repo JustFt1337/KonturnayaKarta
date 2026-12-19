@@ -162,14 +162,27 @@ local host = {
         return {StatusCode=200, Body=body}
     end,
 }
+local identity={roblox="123",username="Bee",display="Bee",kind="Desktop",name="KARTA Desktop"}
 local direct=Device({request=function(req)
     assert(req.Redirect==false and req.Url=="https://kk.michaelswarm.site/kk/v1/pair" and req.Body=="native")
     return {StatusCode=200,Body="approve"}
 end},{JSONDecode=http.JSONDecode,JSONEncode=function(_,v)
     assert(v.mode=="device_login" and v.login=="test" and v.password=="demo" and v.approve)
+    assert(v.roblox=="123" and v.username=="Bee" and v.display=="Bee" and v.kind=="Desktop" and v.name=="KARTA Desktop")
     return "native"
-end})
+end},identity)
 assert(direct.signIn("test","demo")==token)
+data.account.roblox="123"
+local hintHost={request=function(req)
+    assert(req.Url:match("/kk/v1/device$") and req.Headers.Authorization=="Bearer "..token)
+    return {StatusCode=200,Body="account"}
+end}
+local hinted=Device(hintHost,http,identity)
+assert(hinted.check(token).kkid==1)
+data.account.roblox="456"
+local wrongProfile,_,wrongProfileCode,wrongProfileDenied=hinted.check(token)
+assert(not wrongProfile and wrongProfileCode=="profile" and wrongProfileDenied)
+data.account.roblox=nil
 local d=Device(host,http)
 assert(d.rememberDefault and not Device({},http).rememberDefault)
 assert(d.link("pair","ABCDEF3425")=="https://kk.michaelswarm.site/pair#ABCDEF3425")

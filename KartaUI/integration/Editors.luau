@@ -540,6 +540,7 @@ function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
 		["Mushroom Field"]="fd8965", ["Pumpkin Patch"]="ff983e", ["Sunflower Field"]="ffcd47",
 		["Pineapple Patch"]="facc67", ["Dandelion Field"]="ffecad", ["Coconut Field"]="edbc91",
 		["Spider Field"]="c3c4ea", ["Mountain Top Field"]="b6dafe",
+		["Hub Field"]="ff8a3d",
 	}
 	local function add(x,top,a,h)
 		local b=w:box(parent,x,top,a,h,13,"White",0.975)
