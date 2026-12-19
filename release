@@ -9060,6 +9060,7 @@ local K = (function()
 		state.rotation, state.badge, state.combofield, state.combococonut = nil, nil, nil, nil
 		if state.cancelWalk then state.cancelWalk() end
 		if state.clearAbilityWindows then state.clearAbilityWindows() end
+		if state.clearPreciseColor then state.clearPreciseColor() end
 		if state.clearLobs then state.clearLobs() end
 		if state.closePuffForecast then state.closePuffForecast() end
 		state.fullBag = nil
@@ -14433,10 +14434,14 @@ end
 -- BEGIN LOCAL FX TRACKING
 local function syncLocalFXTracking()
     return pcall(function()
-        local target = require(ReplicatedStorage.LocalFX).ClientRun
         local tracking = cfg.autofarm.trackprecise or cfg.rbc.trackmobs
-        local wire = tracking or cfg.autofarm.autoxflame
+        local wire = cfg.rbc.trackmobs or cfg.autofarm.autoxflame
+        state.preciseColor = cfg.autofarm.trackprecise == true or nil
+        if state.syncPreciseColor then state.syncPreciseColor() end
+        state.precise = tracking and true or nil
         if wire then
+            local target = require(ReplicatedStorage.LocalFX).ClientRun
+            state.localFXTarget = target
             if not isfunctionhooked(target) then
                 local original
                 original = hookfunction(target, newcclosure(function(...)
@@ -14445,19 +14450,19 @@ local function syncLocalFXTracking()
                     if effectName and state.observeLocalFX then
                         state.observeLocalFX(effectName, effectData)
                     end
-                    if not effectName or not effectData or not tracked or tokenFilter:LocalFX(effectName, effectData) then
+                    if effectName == "__Batch" or not effectName or not effectData or not tracked or tokenFilter:LocalFX(effectName, effectData) then
                         return original(...)
                     end
                 end))
                 tokenFilter.list[target] = true
             end
-            state.precise = tracking and true or nil
         else
-            if isfunctionhooked(target) then
+            local target = state.localFXTarget
+            if target and isfunctionhooked(target) then
                 restorefunction(target)
                 tokenFilter.list[target] = nil
             end
-            state.precise = nil
+            state.localFXTarget = nil
         end
     end)
 end
@@ -15064,6 +15069,8 @@ end
 		precise = {},
 		precise2 = {},
 		precisegroup = {},
+		preciseTouches = {},
+		preciseCasts = {},
 		precisemark = {},
 		puffshrooms = {},
 		puppyball = {},
@@ -51759,6 +51766,28 @@ do
 		LocalFX = function(owner, effectName, effectData)
 			-- Visual settings no longer activate the shared FX suppression / tracking path.
 			local legacySuppression = false
+			if effectName == "__Batch" then
+				if type(effectData) == "table" then
+					for _, entry in ipairs(effectData) do
+						if type(entry) == "table" and type(entry[1]) == "string" then
+							tokenFilter:LocalFX(entry[1], entry[2])
+						end
+					end
+				end
+				return true
+			end
+			if type(effectData) ~= "table" or not tracked then
+				return true
+			end
+			tracked.precise2 = tracked.precise2 or {}
+			tracked.precisegroup = tracked.precisegroup or {}
+			if state and state.preciseColor
+				and (effectName == "LocalTargetPracticeBeam" or effectName == "Precise Shot" or effectName == "PrecisionPopUp") then
+				return true
+			end
+			if effectName == "Precise Shot" or effectName == "PrecisionPopUp" then
+				return true
+			end
 			if effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "Make" or effectData.Player ~= localPlayer then
 				if effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "Touch" then
 					if not ((effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "TurnPurple") and (effectName ~= "PrecisionPopUp" or effectData.Player ~= localPlayer) or legacySuppression) then
@@ -51895,12 +51924,56 @@ do
 						end
 					end
 				else
-					local preciseEntry = tracked.precise2[effectData.ID]
-
-					if preciseEntry then
-						preciseEntry.Touched = true
+					local id = effectData.ID
+					if id ~= nil then
+						local feid = effectData.FEID
+						local preciseEntry = tracked.precise2[id]
+						if preciseEntry and (feid == nil or preciseEntry.FEID == nil or preciseEntry.FEID == feid) then
+							-- Keep the newest matching record.
+						else
+							preciseEntry = nil
+							for _, item in pairs(tracked.precise2) do
+								if item.ID == id and (feid == nil or item.FEID == nil or item.FEID == feid) then
+									preciseEntry = item
+									break
+								end
+							end
+						end
+						if preciseEntry then
+							preciseEntry.Touched = true
+						else
+							-- The game may report the touch before the Make event.
+							-- Keep it briefly and apply it when the matching target is made.
+							local now = os.clock()
+							local duration = tonumber(effectData.Dur)
+							if not duration or duration ~= duration or duration < 0 then
+								duration = 2.5
+							end
+							local pending = tracked.preciseTouches
+							if not pending then
+								pending = {}
+								tracked.preciseTouches = pending
+							end
+							local list = pending[id]
+							if not list then
+								list = {}
+								pending[id] = list
+							end
+							local record = { FEID = feid, UntilTime = now + duration }
+							list[#list + 1] = record
+							if #list > 4 then table.remove(list, 1) end
+							threadCount += 1
+							threads:Launch(threadCount, duration, function()
+								if not tracked then return end
+								local touches = tracked.preciseTouches and tracked.preciseTouches[id]
+								if not touches then return end
+								for index = #touches, 1, -1 do
+									if touches[index] == record then table.remove(touches, index) end
+								end
+								if #touches == 0 then tracked.preciseTouches[id] = nil end
+							end)
+						end
 					end
-
 					if not legacySuppression then
 						return true
 					end
@@ -51908,18 +51981,158 @@ do
 			else
 				-- BEGIN PRECISE EXPIRY
 				local id = effectData.ID
-				local entry = { Name = true, ID = id, Position = effectData.Pos, Mark = effectData.Mark }
-				tracked.precise2[id] = entry
-				tracked.precisegroup[id] = effectData.FEID
-				threadCount += 1
-
-				threads:Launch(threadCount, 2.5, function()
-					if tracked and tracked.precise2[id] == entry then
+				if id ~= nil then
+					local now = os.clock()
+					local feid = effectData.FEID
+					local duration = tonumber(effectData.Dur)
+					if not duration or duration ~= duration or duration < 0 then
+						duration = 2.5
+					end
+					local raw = tracked.precise2[id]
+					local entry = nil
+					if raw and (feid == nil or raw.FEID == nil or raw.FEID == feid) then
+						-- A repeated Make for the same target must keep its Touched state.
+						entry = raw
+					elseif feid ~= nil then
+						for _, item in pairs(tracked.precise2) do
+							if item.ID == id and item.FEID == feid then
+								entry = item
+								break
+							end
+						end
+					end
+					if entry and entry ~= raw then
+						-- The same object was moved aside by an ID conflict. Promote it back
+						-- to the wire ID and preserve the record that currently owns the ID.
+						if raw then
+							tracked.preciseKeySerial = (tracked.preciseKeySerial or 0) + 1
+							local otherKey = "__precise_old:" .. tostring(id) .. ":" .. tracked.preciseKeySerial
+							while tracked.precise2[otherKey] ~= nil or tracked.precisegroup[otherKey] ~= nil do
+								tracked.preciseKeySerial += 1
+								otherKey = "__precise_old:" .. tostring(id) .. ":" .. tracked.preciseKeySerial
+							end
+							local rawGroup = tracked.precisegroup[id]
+							tracked.precise2[id] = nil
+							tracked.precisegroup[id] = nil
+							tracked.precise2[otherKey] = raw
+							tracked.precisegroup[otherKey] = rawGroup
+							raw.Key = otherKey
+						end
+						local previousKey = entry.Key or id
+						local group = tracked.precisegroup[previousKey]
+						tracked.precise2[previousKey] = nil
+						tracked.precisegroup[previousKey] = nil
+						tracked.precise2[id] = entry
+						tracked.precisegroup[id] = group
+						entry.Key = id
+					elseif not entry and raw then
+						-- The wire ID now belongs to another bee/cast. Preserve the old object
+						-- under its own key so its history and timer remain independent.
+						tracked.preciseKeySerial = (tracked.preciseKeySerial or 0) + 1
+						local oldKey = "__precise_old:" .. tostring(id) .. ":" .. tracked.preciseKeySerial
+						while tracked.precise2[oldKey] ~= nil or tracked.precisegroup[oldKey] ~= nil do
+							tracked.preciseKeySerial += 1
+							oldKey = "__precise_old:" .. tostring(id) .. ":" .. tracked.preciseKeySerial
+						end
+						local rawGroup = tracked.precisegroup[id]
 						tracked.precise2[id] = nil
 						tracked.precisegroup[id] = nil
+						tracked.precise2[oldKey] = raw
+						tracked.precisegroup[oldKey] = rawGroup
+						raw.Key = oldKey
+						raw = nil
 					end
-				end)
+					if not entry then
+						entry = {
+							Name = true,
+							ID = id,
+							FEID = feid,
+							Key = id,
+							Position = effectData.Pos,
+							Mark = effectData.Mark,
+							Created = now,
+						}
+						tracked.precise2[id] = entry
+						-- A group belongs to one ability cast, not just to the bee.
+						local casts = tracked.preciseCasts
+						if not casts then
+							casts = {}
+							tracked.preciseCasts = casts
+						end
+						local castCount = 0
+						for _ in pairs(casts) do castCount += 1 end
+						if castCount > 128 then
+							for key, value in pairs(casts) do
+								if type(value) == "table" and now - (value.Last or value.First or 0) > 10 then
+									casts[key] = nil
+								end
+							end
+						end
+						local cast = feid ~= nil and casts[feid] or nil
+						local groupKey = nil
+						if cast and not cast.Complete and cast.Count < 3 and now - cast.First <= 1.2 then
+							cast.Count += 1
+							cast.Last = now
+							if cast.Count >= 3 then cast.Complete = true end
+							groupKey = cast.Key
+						else
+							if feid ~= nil then
+								local used = false
+								for _, item in pairs(tracked.precise2) do
+									if item ~= entry and tracked.precisegroup[item.Key or item.ID] == feid then
+										used = true
+										break
+									end
+								end
+								if not used then groupKey = feid end
+							end
+							if groupKey == nil then
+								tracked.preciseKeySerial = (tracked.preciseKeySerial or 0) + 1
+								groupKey = "__precise_cast:" .. tostring(feid) .. ":" .. tracked.preciseKeySerial
+							end
+							if feid ~= nil then
+								casts[feid] = { Key = groupKey, Count = 1, First = now, Last = now, Complete = false }
+							end
+						end
+						tracked.precisegroup[id] = groupKey
+						entry.Group = groupKey
+					else
+						if effectData.Pos ~= nil then entry.Position = effectData.Pos end
+						entry.Mark = effectData.Mark
+						if feid ~= nil then entry.FEID = feid end
+					end
+					-- Apply a touch that arrived before this Make.
+					local pending = tracked.preciseTouches
+					if pending and pending[id] then
+						local list = pending[id]
+						for index = #list, 1, -1 do
+							local touch = list[index]
+							if not touch or not touch.UntilTime or touch.UntilTime < now then
+								table.remove(list, index)
+							elseif touch.FEID == nil or feid == nil or touch.FEID == feid then
+								entry.Touched = true
+								table.remove(list, index)
+								break
+							end
+						end
+						if #list == 0 then pending[id] = nil end
+					end
+					entry.Version = (entry.Version or 0) + 1
+					local version = entry.Version
+					threadCount += 1
+
+					threads:Launch(threadCount, duration, function()
+						if tracked and tracked.precise2[entry.Key] == entry and entry.Version == version then
+							tracked.precise2[entry.Key] = nil
+							tracked.precisegroup[entry.Key] = nil
+						end
+					end)
+				end
 				-- END PRECISE EXPIRY
+				-- Keep the game's visual Make effect unless visual suppression is actually enabled.
+				if not legacySuppression then
+					return true
+				end
 			end
 		end,
 		ClientCall = function(callName, callArg)
@@ -55073,7 +55286,7 @@ do
 						.." · Convert "..status(state.convertRun).." · Dig held "..status(state.stopdig)},
 					{"Configured / running","Autofarm "..status(af.enabled).." / "..status(threads:Get("Autofarm"))
 						.." · Dig "..status(af.autodig).." / "..status(threads:Get("autodig"))
-						.."\nTrack Precise "..status(af.trackprecise).." · Observer "..status(state.precise).." · Events "..status(next(tracked.precise2))
+						.."\nTrack Precise "..status(af.trackprecise).." · Colour "..status(state.preciseColor).." · Observer "..status(state.precise).." · Targets "..status(next(tracked.precise2))
 						.."\nSmiley "..status(af.farmsmiley).." · Dupe source "..status(tracked.dupesLive and tracked.dupesLive())
 						.." · X-Flame window "..status(state.xflameActive())},
 					{"Elapsed including waits (nested)",table.concat(rows,"\n")},
@@ -55539,12 +55752,118 @@ do
 				s.since=os.clock()
 				s.precise,s.other,s.changes,s.peak,s.gap,s.frames,s.frame=0,0,0,0,0,0,0
 			end
+			local function localFXHooked()
+				local target = state and state.localFXTarget
+				if not target or type(isfunctionhooked) ~= "function" then return false end
+				local ok, result = pcall(isfunctionhooked, target)
+				return ok and result and true or false
+			end
+			local function preciseCounts()
+				local counts = { total=0,open=0,mark=0,touched=0,purple=0,gone=0,event=0,color=0,groups=0 }
+				local records = tracked and tracked.precise2 or {}
+				local groups = tracked and tracked.precisegroup or {}
+				local seenGroups = {}
+				for key, item in pairs(records) do
+					counts.total += 1
+					local color = type(item) == "table" and item.Part ~= nil
+					if color then counts.color += 1 else counts.event += 1 end
+					if type(item) == "table" then
+						if item.Mark then counts.mark += 1 end
+						if item.Touched then counts.touched += 1 end
+						if item.Purple then counts.purple += 1 end
+						if item.Gone then counts.gone += 1 end
+						if color then
+							if not item.Gone and not item.Touched and not item.Purple then counts.open += 1 end
+						elseif not item.Gone and not item.Touched then
+							counts.open += 1
+						end
+						local group = groups[item.Key or key]
+						if group ~= nil and not seenGroups[group] then
+							seenGroups[group] = true
+							counts.groups += 1
+						end
+					end
+				end
+				return counts
+			end
+			local function preciseSnapshot(limit)
+				local list = {}
+				local records = tracked and tracked.precise2 or {}
+				local now = os.clock()
+				for _, item in pairs(records) do
+					if type(item) == "table" then
+						local pos = item.Position
+						local seen = item.SeenAt or item.Created
+						table.insert(list, {
+							item.Part and 1 or 0,
+							item.Mark and 1 or 0,
+							item.Touched and 1 or 0,
+							item.Purple and 1 or 0,
+							item.Gone and 1 or 0,
+							pos and round(pos.X) or -1,
+							pos and round(pos.Y) or -1,
+							pos and round(pos.Z) or -1,
+							seen and round((now - seen) * 1000) or -1,
+						})
+					end
+				end
+				table.sort(list, function(a, b)
+					local aa = a[9] < 0 and math.huge or a[9]
+					local bb = b[9] < 0 and math.huge or b[9]
+					return aa < bb
+				end)
+				while #list > limit do table.remove(list, #list) end
+				return list
+			end
+			local function preciseColorSamples(limit)
+				local samples, seen = {}, {}
+				if not (tracked and type(tracked.particles) == "function") then return samples end
+				local ok, parts = pcall(tracked.particles, "precise")
+				if not ok or type(parts) ~= "table" then return samples end
+				for part in pairs(parts) do
+					local color, size = part.Color, part.Size
+					if color and color.R and color.G and color.B then
+						local r = math.round(color.R * 255)
+						local g = math.round(color.G * 255)
+						local b = math.round(color.B * 255)
+						local key = tostring(r) .. "," .. tostring(g) .. "," .. tostring(b)
+						if not seen[key] then
+							seen[key] = true
+							samples[#samples + 1] = {r, g, b, size and round(size.X) or -1}
+							if #samples >= limit then break end
+						end
+					end
+				end
+				return samples
+			end
+			local function preciseSummary(session)
+				local af, cv = cfg.autofarm or {}, cfg.convert or {}
+				return {
+					source = state and state.preciseColor and "color" or state and state.precise and "event" or "live_objects",
+					observer = bit(state and state.precise),
+					color = bit(state and state.preciseColor),
+					hook = bit(localFXHooked()),
+					hookTarget = "LocalFX.ClientRun",
+					trackmobs = bit(cfg.rbc and cfg.rbc.trackmobs),
+					autoxflame = bit(af.autoxflame),
+					trackprecise = bit(af.trackprecise),
+					farmprecise = bit(af.farmprecise),
+					farmprecisemark = bit(af.farmprecisemark),
+					standInPrecise = bit(cv.standInPrecise),
+					standInPreciseAt = cv.standInPreciseAt ~= nil and round(cv.standInPreciseAt) or -1,
+					targets = preciseCounts(),
+					lastAction = session and session.lastPreciseAction or -1,
+					targetList = preciseSnapshot(16),
+					crosshairColors = preciseColorSamples(8),
+				}
+			end
 			function R.action(kind,measurement)
 				local s=R.session
 				if not s or type(kind)~="string" then return end
 				if not kind:find("Precise",1,true) then s.other+=1 return end
 				local action=kind:find("Purple") and 2 or kind:find("Convert") and 3 or kind:find("All") and 4 or 1
 				s.precise+=1
+				s.lastPreciseAction=action
 				s.lastPrecise=os.clock()
 				if measurement then
 					measurement.farmEvent={elapsed(s),action,-1,0}
@@ -55601,6 +55920,18 @@ do
 					bit(state.precise),bit(state.convertRun),bit(state.rbcTransfer),bit(state.serverHopActive),
 					bit(af.autoxflame),bit(af.autoscorchingstar)}
 				ring(s.context,extra,90)
+				local pc = preciseCounts()
+				ring(s.preciseTail, {
+					elapsed(s),bit(state.preciseColor),bit(state.precise),bit(localFXHooked()),
+					pc.total,pc.open,pc.mark,pc.touched,pc.purple,pc.gone,pc.color,pc.event,pc.groups,
+					s.lastPreciseAction or -1,
+					s.lastPrecise and round((t-s.lastPrecise)*1000) or -1,
+					bit(state.stop),bit(state.convertRun),
+					bit(state.xflameActive and state.xflameActive()),
+					bit(cfg.convert and cfg.convert.standInPrecise),
+					bit(cfg.rbc and cfg.rbc.trackmobs),
+					bit(af.autoxflame),
+				},120)
 				if not s.lastBlessing or t-s.lastBlessing>=30 then
 					local buff=buffs and buffs.PuffBlessing
 					local stack=buff and tonumber(buff.Text.Text:match("%d+"))
@@ -55637,14 +55968,15 @@ do
 				end
 				stars=wire(stars)
 				return encode({kind=kind,run=s.run,at=os.time(),rows=s.rows,events=s.events,stars=stars,
-					meta={source="MAIN",build=3,xTrace=s.xTrace,blessing=s.blessing,from=round(s.since-s.start),to=elapsed(s),startClock=s.start,errors=d.errors or 0,
+					meta={source="MAIN",build=4,xTrace=s.xTrace,blessing=s.blessing,from=round(s.since-s.start),to=elapsed(s),startClock=s.start,errors=d.errors or 0,
 					samples=d.samples or 0,maxSampleMs=d.maxSampleMs,totalSampleMs=d.totalSampleMs,
 					context=s.context,outcomes=s.outcomes,priorRows=kind=="disconnect" and s.tail or nil,
 					readErrors=s.errors,disconnectCode=s.code,category=s.category,errorType=s.errorType,
 					autoRejoin=cfg.misc and bit(cfg.misc.autorejoin2),lastPreciseAge=s.lastPrecise and round(os.clock()-s.lastPrecise),
 					memoryMb=s.memory,sessionHoneyDelta=localPlayer.CoreStats.Honey.Value-s.honey,
 					preciseSinceRow=s.precise,otherSinceRow=s.other,walkSpeed=s.speed,ping=s.ping,
-					activeStar=current and current.id,field=d.live and wire(d.live.field)}})
+					activeStar=current and current.id,field=d.live and wire(d.live.field),
+					precise=preciseSummary(s),preciseTrace=s.preciseTail}})
 			end
 			local function write(path,raw)
 				K.writeFarmReport(path,raw)
@@ -55816,7 +56148,7 @@ do
 				if R.dir~=dir then return end
 				A.start()
 				local t=os.clock()
-				local s={start=t,previous=t,lastRow=t,run=id(),key=id(),slot=0,dir=dir,errors=0,tail={},context={},honey=localPlayer.CoreStats.Honey.Value}
+				local s={start=t,previous=t,lastRow=t,run=id(),key=id(),slot=0,dir=dir,errors=0,tail={},context={},preciseTail={},honey=localPlayer.CoreStats.Honey.Value}
 				R.session=s
 				newSlice(s)
 				flush(s,"start")
@@ -56169,6 +56501,9 @@ do
 					for _, entry in ipairs(effectData) do
 						if type(entry) == "table" and type(entry[1]) == "string" then
 							state.observeLocalFX(entry[1], entry[2])
+							if entry[1] ~= "__Batch" and tokenFilter and tokenFilter.LocalFX then
+								tokenFilter:LocalFX(entry[1], entry[2])
+							end
 						end
 					end
 					return
@@ -56195,6 +56530,177 @@ do
 			end
 		end
 		-- END FARM ABILITY WINDOWS
+		-- BEGIN PRECISE COLOR
+		do
+			-- Crosshair parts in workspace.Particles are part of the replicated
+			-- scene, so reading them does not require hooking LocalFX.ClientRun.
+			-- Colours are the game's own target states (measured live in AtlasX):
+			-- brown = your untouched target, violet = Precise Mark target,
+			-- green = touched, blue/purple = group turned purple for the shot.
+			local COLORS = {
+				idle = {144 / 255, 119 / 255, 87 / 255},
+				mark = {119 / 255, 85 / 255, 255 / 255},
+				touched = {17 / 255, 134 / 255, 19 / 255},
+				purple = {90 / 255, 61 / 255, 255 / 255},
+			}
+			local TOLERANCE = 0.12
+			local GROUP_SIZE = 3
+			local GROUP_WINDOW = 1.2
+			local GROUP_KEEP = 12
+			local SCAN_INTERVAL = 0.05
+			local GONE_TTL = 2.5
+
+			local function colorKind(part)
+				local color = part.Color
+				if not color or not color.R or not color.G or not color.B then return nil end
+				for kind, ref in pairs(COLORS) do
+					if math.abs(color.R - ref[1]) + math.abs(color.G - ref[2]) + math.abs(color.B - ref[3]) < TOLERANCE then
+						return kind
+					end
+				end
+			end
+
+			local world, gone, groups, groupOf = {}, {}, {}, {}
+			local groupSerial, lastScan = 0, -math.huge
+
+			local function clearGroupMember(part, group)
+				if not group then return end
+				for index = #group.Members, 1, -1 do
+					if group.Members[index] == part then table.remove(group.Members, index) end
+				end
+				if #group.Members == 0 then group.Closed = true end
+			end
+
+			local function removeRecord(record)
+				local part = record.Key
+				if tracked.precise2[part] == record then tracked.precise2[part] = nil end
+				if tracked.precisegroup[part] == record.Group then tracked.precisegroup[part] = nil end
+				clearGroupMember(part, record.GroupRef)
+				if groupOf[part] == record.GroupRef then groupOf[part] = nil end
+				world[part] = nil
+				gone[record] = nil
+			end
+
+			local function retire(part, now)
+				local record = world[part]
+				if not record then return end
+				world[part] = nil
+				record.Gone = true
+				gone[record] = now + GONE_TTL
+			end
+
+			local function newGroup(now)
+				groupSerial += 1
+				local group = {
+					Key = "__precise_color_group:" .. groupSerial,
+					Members = {},
+					Count = 0,
+					First = now,
+					Last = now,
+					Closed = false,
+				}
+				groups[#groups + 1] = group
+				while #groups > GROUP_KEEP do table.remove(groups, 1) end
+				return group
+			end
+
+			local function groupFor(part, now)
+				local group = groups[#groups]
+				if not group or group.Closed or group.Count >= GROUP_SIZE or now - group.Last > GROUP_WINDOW then
+					group = newGroup(now)
+				end
+				group.Count += 1
+				group.Last = now
+				group.Members[#group.Members + 1] = part
+				groupOf[part] = group
+				return group
+			end
+
+			function state.updatePreciseWorld()
+				if not (cfg and cfg.autofarm and cfg.autofarm.trackprecise and state.preciseColor) then return end
+				local now = os.clock()
+				if now - lastScan < SCAN_INTERVAL then return end
+				lastScan = now
+				for record, expires in pairs(gone) do
+					if now >= expires then removeRecord(record) end
+				end
+				local seen = {}
+				local parts = tracked.particles("precise")
+				for part in pairs(parts) do
+					local color, size = part.Color, part.Size
+					if color and color.R and color.G and color.B and size and size.X and part.Parent then
+						local kind = colorKind(part)
+						if kind and size.X >= 1 then
+							seen[part] = true
+							local record = world[part]
+							if not record then
+								local group = groupFor(part, now)
+								record = {
+									Name = true,
+									ID = part,
+									Key = part,
+									Part = part,
+									Position = part.Position,
+									SeenAt = now,
+									Mark = kind == "mark",
+									Touched = kind == "touched",
+									Purple = kind == "purple",
+									Group = group.Key,
+									GroupRef = group,
+								}
+								world[part] = record
+								tracked.precise2[part] = record
+								tracked.precisegroup[part] = group.Key
+							else
+								record.Position = part.Position
+								if kind == "mark" then record.Mark = true end
+								if kind == "touched" then record.Touched = true end
+								if kind == "purple" then record.Purple = true end
+							end
+						else
+							retire(part, now)
+						end
+					else
+						retire(part, now)
+					end
+				end
+				for part in pairs(world) do
+					if not seen[part] then retire(part, now) end
+				end
+			end
+
+			local function clearWorld()
+				for part in pairs(world) do removeRecord(world[part]) end
+				for record in pairs(gone) do removeRecord(record) end
+				table.clear(groups)
+				table.clear(groupOf)
+				groupSerial, lastScan = 0, -math.huge
+			end
+
+			function state.syncPreciseColor()
+				local enabled = cfg and cfg.autofarm and cfg.autofarm.trackprecise == true
+				if enabled then
+					state.preciseColor = true
+					for key, record in pairs(tracked.precise2) do
+						if type(record) ~= "table" or not record.Part then
+							tracked.precise2[key] = nil
+							tracked.precisegroup[key] = nil
+						end
+					end
+					if not connections:Get("preciseColor") then
+						connections:Add("preciseColor", RunService.Heartbeat:Connect(function()
+							if state.preciseColor then pcall(state.updatePreciseWorld) end
+						end))
+					end
+				else
+					state.preciseColor = nil
+					connections:Cancel("preciseColor")
+					clearWorld()
+				end
+			end
+			state.clearPreciseColor = clearWorld
+		end
+		-- END PRECISE COLOR
 		-- BEGIN TOKEN INDEX
 		do
 			local buckets, reverse, outside, empty = {}, {}, {}, table.freeze({})
@@ -56635,7 +57141,9 @@ do
 					local purple = preciseMarkActive and not scorchingStarAura and not standInPrecise
 					-- Populate avoidance before scoring any path, independent of pairs order.
 					-- A shared observer can be active for RBC without any Precise events.
-					if not (autofarm.trackprecise and state.precise and next(tracked.precise2)) then
+					local useRecords = autofarm.trackprecise and state.precise
+						and ((state.preciseColor and type(state.updatePreciseWorld) == "function") or next(tracked.precise2) ~= nil)
+					if not useRecords then
 						local marks = tracked.particles("precise")
 						if purple then
 							for item in pairs(marks) do
@@ -56660,6 +57168,7 @@ do
 							end
 						end
 					else
+						if state.updatePreciseWorld then state.updatePreciseWorld() end
 						local groups = {}
 						if purple then
 							for id, item in pairs(tracked.precise2) do
@@ -56673,7 +57182,7 @@ do
 							end
 							for id, item in pairs(tracked.precise2) do
 								local group = groups[tracked.precisegroup[id]]
-								if not item.Touched and not touchedMarks[item] and not (group and
+								if not item.Touched and not touchedMarks[item] and not item.Gone and not (group and
 									(group.collect or item.Mark and group.count == 3)) then
 									opts.avoid = opts.avoid or {}
 									opts.avoid[item] = 7
@@ -56682,7 +57191,7 @@ do
 						end
 						for id, item in pairs(tracked.precise2) do
 							preciseCount += 1
-							if item.Touched or touchedMarks[item] then continue end
+							if item.Touched or touchedMarks[item] or item.Gone then continue end
 							local group = groups[tracked.precisegroup[id]]
 							precise2Kind = standInPrecise and "Precise2Convert"
 								or not purple and "Precise2"
@@ -57326,6 +57835,11 @@ do
 			if not path then
 				logger.warn("No path to precise found")
 				touchedMarks[preciseMark] = true
+
+				task.delay(3, function()
+					touchedMarks[preciseMark] = nil
+				end)
+
 				return true
 			end
 
@@ -57430,7 +57944,7 @@ do
 			local avoid = options.avoid
 
 			for _, preciseMark in pairs(tracked.precise2) do
-				if not preciseMark.Mark and not preciseMark.Touched and not touchedMarks[preciseMark] then
+				if not preciseMark.Mark and not preciseMark.Touched and not touchedMarks[preciseMark] and not preciseMark.Gone then
 					avoid[preciseMark.Position] = 10
 				end
 			end
@@ -57444,6 +57958,11 @@ do
 			if not path then
 				logger.warn("No path to precise found")
 				touchedMarks[mark] = true
+
+				task.delay(3, function()
+					touchedMarks[mark] = nil
+				end)
+
 				return true
 			end
 
@@ -57459,7 +57978,7 @@ do
 					end
 
 					if (options.rbc or options.rbcPrep) and state.rbc.Escape() then return true end
-					if not tracked.precise2[mark.ID] or os.clock() - now > 4 then
+					if tracked.precise2[mark.Key or mark.ID] ~= mark or os.clock() - now > 4 then
 						touchedMarks[mark] = true
 
 						task.delay(3, function()
@@ -57499,7 +58018,7 @@ do
 						getHumanoid():MoveTo(v134.v.Position)
 					end
 
-					while not (not tracked.precise2[v134.v.ID] or not (not not (distanceTo(v134.v.Position, true) > 6) and os.clock() - now2 < 4)) do
+					while not (tracked.precise2[v134.v.Key or v134.v.ID] ~= v134.v or not (not not (distanceTo(v134.v.Position, true) > 6) and os.clock() - now2 < 4)) do
 						RunService.Heartbeat:Wait()
 						if (options.rbc or options.rbcPrep) and state.rbc.Escape() then return true end
 					end
@@ -57517,7 +58036,7 @@ do
 					for _, candidate in pairs(tracked.precise2) do
 						totalCount += 1
 
-						if not candidate.Touched and not touchedMarks[candidate] and not ((not options.ignorefield or getFieldAt(candidate.Position)) and not (not options.ignorefield and getFieldAt(candidate.Position) == currentField) or not (not options.avoid or not isPathClear(candidate.Position, options.avoid))) then
+						if not candidate.Touched and not touchedMarks[candidate] and not candidate.Gone and not ((not options.ignorefield or getFieldAt(candidate.Position)) and not (not options.ignorefield and getFieldAt(candidate.Position) == currentField) or not (not options.avoid or not isPathClear(candidate.Position, options.avoid))) then
 							matchCount += 1
 							local distance = distanceTo(candidate.Position, true)
 
@@ -57534,7 +58053,7 @@ do
 				end
 			end
 
-			while not (not tracked.precise2[v134.v.ID] or not (os.clock() - now2 < 4)) do
+			while not (tracked.precise2[v134.v.Key or v134.v.ID] ~= v134.v or not (os.clock() - now2 < 4)) do
 				RunService.Heartbeat:Wait()
 				if (options.rbc or options.rbcPrep) and state.rbc.Escape() then return true end
 			end
@@ -57651,9 +58170,9 @@ do
 			local character = localPlayer.Character
 			while cfg.autofarm.precisemarkstand and not buffs["Scorching Star Aura"] and os.clock() < deadline do
 				if item.Name == true then
-					if tracked.precise2[item.ID] ~= item then return end
+					if tracked.precise2[item.Key or item.ID] ~= item then return end
 					for _, other in pairs(tracked.precise2) do
-						if other ~= item and not other.Touched and not touchedMarks[other] then return end
+						if other ~= item and not other.Touched and not touchedMarks[other] and not other.Gone then return end
 					end
 				else
 					local marks = tracked.particles("precise")
@@ -71708,6 +72227,7 @@ ScreenGui.Destroying:Connect(function()
 		if tracked and tracked.closeWorld then tracked.closeWorld() end
 	if tracked and tracked.closeSprouts then tracked.closeSprouts() end
 	if state.clearAbilityWindows then state.clearAbilityWindows() end
+	if state.clearPreciseColor then state.clearPreciseColor() end
 	if state.clearLobs then state.clearLobs() end
 	if state.closePuffForecast then state.closePuffForecast() end
 	if ui and ui.services then ui.services.destroy() end
@@ -72620,13 +73140,12 @@ do
 					local ok, result = state.syncLocalFXTracking()
 					if not ok then
 						if applying then error(result, 0) end
-						ui.Notify("Track Precise", "Failed to hook function:\n" .. tostring(result))
+						ui.Notify("Track Precise", "Failed to start tracking:\n" .. tostring(result))
 					end
 				end, "autofarm", "trackprecise", {
-					Hook = true,
-					Tooltip = [[This will detect which targets are from
-which bees and get all 3 targets if
-2 were hit by mistake while getting mark]],
+					Tooltip = [[Detects Precise targets from the game's
+Crosshair parts by colour (no LocalFX hook) and
+gets all 3 targets if 2 were hit by mistake while getting mark]],
 				})
 
 				farmFolder.AddSlider("Minimum Time Left To Farm Precise (secs)", nil, 0, 60, "autofarm", "precisemin", { Left = true })

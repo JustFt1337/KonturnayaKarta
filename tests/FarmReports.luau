@@ -67,6 +67,7 @@ local localPlayer={Character={FindFirstChild=function() return root end,FindFirs
 local cfg={vars={walkspeedenabled=true,walkspeed=45,walkspeed2=1.5},autofarm={enabled=true,farmprecise=true},convert={}}
 local state={precisionSnapshot=function() return {stacks=10,remaining=30} end}
 -- INSERT ANALYTICS
+local tracked={precise2={sample={Part={},Position={X=1,Y=2,Z=3},Mark=true,Group="sample",SeenAt=now}},precisegroup={sample="sample"}}
 -- INSERT REPORTS
 local R,A=state.farmReports,state.scorchAnalytics
 function A.read()
@@ -114,7 +115,10 @@ for _,raw in pairs(received) do
 	assert(not raw:find("private untrusted"))
 	local kind=raw:match('"kind":"(%w+)"')
 	kinds[kind]=true
-	if kind=="disconnect" then assert(raw:find('"disconnectCode":277') and raw:find('"priorRows":%[%[')) end
+	if kind=="disconnect" then
+		assert(raw:find('"disconnectCode":277') and raw:find('"priorRows":%[%['))
+		assert(raw:find('"build":4') and raw:find('"precise":{') and raw:find('"preciseTrace":%[%[') and raw:find('"targetList":%[%['))
+	end
 	if kind=="interval" then assert(raw:find('"xTrace":%[%[%[') and raw:find(",-2,25%]")) assert(#raw>9000 and raw:find('"peak":6500')) end
 	-- OUTPUT PACKETS
 end

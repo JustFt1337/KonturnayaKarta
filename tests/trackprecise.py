@@ -1,0 +1,75 @@
+"""Run the production LocalFX precise handler and the batch observer."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+source = (root / "release").read_text(encoding="utf-8")
+luau = sys.argv[1] if len(sys.argv) > 1 else "luau"
+
+start = source.index("\t\tLocalFX = function(owner, effectName, effectData)")
+end = source.index("\n\t\tClientCall = function(callName, callArg)", start)
+handler = source[start:end]
+assert handler.count("LocalFX = function") == 1
+
+spec = (root / "tests/TrackPrecise.luau").read_text(encoding="utf-8")
+marker = "-- INSERT LOCALFX\n"
+assert spec.count(marker) == 1
+spec = spec.replace(marker, handler + "\n")
+
+abilities = source[
+    source.index("-- BEGIN FARM ABILITY WINDOWS\n"):source.index("-- END FARM ABILITY WINDOWS")
+]
+observer = f"""
+local calls = {{}}
+local state = {{ability={{}},farmEpoch=1}}
+local buffs = {{}}
+local cfg = {{autofarm={{autoxflame=true}},convert={{}},rbc={{}}}}
+local localPlayer = {{Character={{}}}}
+local tokenFilter = {{LocalFX=function(_,name,data)
+	calls[#calls+1] = {{name,data}}
+end}}
+{abilities}
+state.observeLocalFX("__Batch", {{
+	{{"LocalTargetPracticeBeam",{{Action="Make",Player=localPlayer,ID=1,FEID=2}}}},
+	{{"__Batch",{{{{"LocalTargetPracticeBeam",{{Action="Touch",ID=1}}}}}}}},
+}})
+assert(#calls == 2, "batch must reach tokenFilter once per event")
+assert(calls[1][1] == "LocalTargetPracticeBeam" and calls[1][2].Action == "Make")
+assert(calls[2][1] == "LocalTargetPracticeBeam" and calls[2][2].Action == "Touch")
+local window = state.ability
+cfg.autofarm.autoxflame = true
+cfg.autofarm.trackprecise = true
+state.observeLocalFX("__Batch", {{{{"X-Flame",{{Action="Use"}}}}}})
+assert(window.xflameUntil > 0, "batch X-Flame must still open the window")
+print("Track Precise observer batch dispatch passed")
+"""
+
+color = source[
+    source.index("-- BEGIN PRECISE COLOR\n"):source.index("-- END PRECISE COLOR")
+]
+color_spec = (root / "tests/PreciseColor.luau").read_text(encoding="utf-8")
+color_spec = color_spec.replace("-- INSERT COLOR\n", color + "\n")
+
+with tempfile.TemporaryDirectory() as tmp:
+    directory = Path(tmp)
+    for name, text in (
+        ("TrackPrecise.luau", spec),
+        ("TrackPreciseObserver.luau", observer),
+        ("PreciseColor.luau", color_spec),
+    ):
+        path = directory / name
+        path.write_text(text, encoding="utf-8")
+        subprocess.run([luau, str(path)], check=True, timeout=30)
+
+# 7. The failed-path branches must release their touchedMarks entries too.
+for name in ("dodgePrecise", "dodgeMarks"):
+    start = source.index(f"local function {name}(")
+    end = source.index("\n\t\tlocal function ", start + 1)
+    body = source[start:end]
+    issue = body.index("\t\t\tif not path then")
+    branch = body[issue:issue + 260]
+    assert "touchedMarks[" in branch and "task.delay(3" in branch, f"{name} failed-path leak"
+
+print("Track Precise regression tests passed")

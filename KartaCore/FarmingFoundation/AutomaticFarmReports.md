@@ -1,5 +1,12 @@
 # Длительный замер фарма · JustFt
 
+## Замер · build 4
+
+Добавлены поля для разбора Track Precise, цветового трекера и LocalFX-hook; остальные поля build 3 сохранены.
+
+- `meta.precise` — состояние Precise на момент отправки файла. `source`: `color` (включён цветовой Track Precise), `event` (работает событийный наблюдатель без цветового режима) или `live_objects` (обычный обход Crosshair/объектов). Флаги `observer`, `color`, `hook` — 1/0. `hookTarget` — `LocalFX.ClientRun`; `hook` означает, что наш сохранённый target сейчас реально hooked, но не доказывает, какая именно функция его поставила. `trackmobs`, `autoxflame`, `trackprecise`, `farmprecise`, `farmprecisemark`, `standInPrecise` и `standInPreciseAt` — состояние соответствующих настроек. `targets` — текущие счётчики записей Precise: `total`, `open`, `mark`, `touched`, `purple`, `gone`, `event`, `color`, `groups` (группы считаются по текущим записям). Для цветовых записей `open` исключает `touched`, `purple` и `gone`; для событийных — `touched` и `gone`. `lastAction` — код последнего выбранного Precise-действия (те же 1–4, что в `events`, −1 — не было). `targetList` — до 16 текущих записей: `[color, mark, touched, purple, gone, x, y, z, ageMs]`; координаты округлены, `color` = 1 для цветовой записи, 0 для событийной. Возраст считается от первого наблюдения/создания, −1 — неизвестен. `crosshairColors` — до 8 уникальных текущих цветов Crosshair в виде `[r, g, b, sizeX]` (0–255), для калибровки цвета в оригинальной игре; это наблюдение, а не эталон состояния. `targetList`/`targets` — снимок состояния, а не подтверждение касания или выстрела.
+- `meta.preciseTrace` — кольцо до 120 отсчётов примерно раз в секунду, общее для интервалов запуска (не сбрасывается при отправке). Строка: `[секунда, colorMode, observer, hookInstalled, total, open, mark, touched, purple, gone, colorRecords, eventRecords, groups, lastAction, lastPreciseAgeMs, stop, convertRun, xflameWindow, standInPrecise, trackmobs, autoXFlame]`. Флаги — 1/0; `-1` — неизвестное/отсутствующее числовое значение. `lastPreciseAgeMs` — возраст последнего выбора Precise в миллисекундах. `preciseTrace` следует сравнивать с `rows` по времени и полю; записи `Gone` ещё 2,5 с остаются в счётчиках, но не выбираются.
+
 ## Замер · build 3
 
 Прежние поля сохранены. Для воспроизводимости не смешивай модель Michael Swarm и результаты оригинальной игры.

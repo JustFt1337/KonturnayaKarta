@@ -221,13 +221,13 @@ local function restorefunction(f) hooked[f] = nil end
 local tokenFilter = {list={},LocalFX=function() end}
 local syncLocalFXTracking = ${localFXTracking}
 cfg.autofarm.trackprecise = true
-assert(syncLocalFXTracking() and isfunctionhooked(clientRun) and tokenFilter.list[clientRun] and state.precise)
+assert(syncLocalFXTracking() and not isfunctionhooked(clientRun) and tokenFilter.list[clientRun] == nil and state.precise and state.preciseColor)
 cfg.rbc.trackmobs = true
-assert(syncLocalFXTracking() and isfunctionhooked(clientRun))
+assert(syncLocalFXTracking() and isfunctionhooked(clientRun) and tokenFilter.list[clientRun] and state.precise)
 cfg.autofarm.trackprecise = false
-assert(syncLocalFXTracking() and isfunctionhooked(clientRun), "the other module keeps the hook")
+assert(syncLocalFXTracking() and isfunctionhooked(clientRun) and state.precise and not state.preciseColor, "the other module keeps the hook")
 cfg.rbc.trackmobs = false
-assert(syncLocalFXTracking() and not isfunctionhooked(clientRun) and tokenFilter.list[clientRun] == nil and state.precise == nil)
+assert(syncLocalFXTracking() and not isfunctionhooked(clientRun) and tokenFilter.list[clientRun] == nil and state.precise == nil and state.preciseColor == nil)
 
 local applyAutoSprinkler = ${autoSprinkler}
 local Farming
