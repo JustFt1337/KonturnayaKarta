@@ -70,7 +70,7 @@ local state={precisionSnapshot=function() return {stacks=10,remaining=30} end}
 -- INSERT REPORTS
 local R,A=state.farmReports,state.scorchAnalytics
 function A.read()
-	return {character=true,t=now,field="Pepper Patch",active=now%60>=30,counters={scorchRaw="25/30",scorch=25},
+	return {character=true,t=now,field="Pepper Patch",active=now%60>=30,counters={scorchRaw="25/30",scorch=25,xRaw="hidden"},
 		raw="6.5K",honey=now*100,precision=10,x=0,z=0,objects={Smiley={},Crosshair={},Flame={}}}
 end
 local function tick()
@@ -115,7 +115,7 @@ for _,raw in pairs(received) do
 	local kind=raw:match('"kind":"(%w+)"')
 	kinds[kind]=true
 	if kind=="disconnect" then assert(raw:find('"disconnectCode":277') and raw:find('"priorRows":%[%[')) end
-	if kind=="interval" then assert(#raw>9000 and raw:find('"peak":6500')) end
+	if kind=="interval" then assert(raw:find('"xTrace":%[%[%[') and raw:find(",-2,25%]")) assert(#raw>9000 and raw:find('"peak":6500')) end
 	-- OUTPUT PACKETS
 end
 assert(kinds.start and kinds.interval and kinds.disconnect)

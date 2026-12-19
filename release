@@ -55198,11 +55198,19 @@ do
 				s.last,s.character,s.field=f.t,f.character,f.field
 				if not f.character or not f.field or f.active==nil then
 					close(s,"unavailable")
+					s.charge,s.resetAt=nil,nil
 					s.seen,s.idle,s.pre,s.xAt,s.changes={},nil,nil,nil,nil
 					return
 				end
 				local charge=f.counters.x
 				if charge then
+					if s.open and s.charge and charge<s.charge then
+						local drops=s.open.xDrops or {}
+						s.open.xDrops=drops
+						if #drops<64 then
+							table.insert(drops,{math.round(1000*(f.t-s.open.start)),s.charge,charge,math.round(1000*(f.t-s.chargeAt))})
+						end
+					end
 					if s.charge and s.charge>=22 and charge<=3 and f.t-s.chargeAt<=3 then s.resetAt=f.t end
 					s.charge,s.chargeAt=charge,f.t
 				end
@@ -55264,7 +55272,7 @@ do
 						local bucket=math.floor((p.t-r.start)/5)
 						local b=r.bins[#r.bins]
 						if not b or b[1]~=bucket then
-							b={bucket,0,0,0,0,0,0,0,0,0,0,0,0,0}
+							b={bucket,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-1,-1,0,0,0}
 							if #r.bins<100 then table.insert(r.bins,b) end
 						end
 						b[2]+=math.round(dt*1000)
@@ -55276,6 +55284,17 @@ do
 						b[12]+=g.visual
 						b[13]+=g.targets
 						b[14]+=g.estimated
+						if g.flameKnown then
+							b[15]+=g.near11
+							b[16]+=math.min(20,g.near11)
+						end
+						if p.stack then
+							if b[17]<0 then b[17]=p.stack end
+							b[18]=p.stack
+							b[19]+=1
+						end
+						if p.charge~=nil then b[20]+=1 end
+						if p.hiddenX then b[21]+=1 end
 					end
 					if p.full then r.fullSeconds+=dt end
 					if p.precision==10 then r.precision10Seconds+=dt end
@@ -55283,6 +55302,19 @@ do
 					r.distance+=math.sqrt((p.x-f.x)^2+(p.z-f.z)^2)
 				end
 				local score=A.score(f.raw)
+				-- Keep the replica model separate from observed UI units.
+				local stack=score and score>=1 and score<=250 and f.raw:match("^%s*[xX]%s*%d+%s*$") and score or nil
+				if stack then
+					r.stackSamples=(r.stackSamples or 0)+1
+					if stack>(r.stackPeak or 0) then
+						r.stackPeak=stack
+						r.studioHeatMin=math.ceil((stack-1)*10000/249)
+						r.studioHeatMax=stack<250 and math.ceil(stack*10000/249)-1 or nil
+					end
+					if stack>=150 and not r.toX150 then r.toX150=r.seconds end
+					if stack>=151 and not r.toX151 then r.toX151=r.seconds end
+					if stack==250 and not r.toX250 then r.toX250=r.seconds end
+				end
 				r.lastRaw=f.raw
 				if score then
 					if not r.peak or score>r.peak then r.peak,r.peakRaw=score,f.raw end
@@ -55294,7 +55326,7 @@ do
 					r.unknownExample=f.raw
 				end
 				objects(s,f,r)
-				s.previous={t=f.t,honey=f.honey,geo=f.geo,full=f.full,precision=f.precision,bear=f.bear,x=f.x,z=f.z}
+				s.previous={t=f.t,stack=stack,charge=charge,hiddenX=f.counters.xRaw=="hidden",honey=f.honey,geo=f.geo,full=f.full,precision=f.precision,bear=f.bear,x=f.x,z=f.z}
 			end
 			-- Observe the visible world without starting or changing farm trackers.
 			local bearIds={["1472425802"]=true,["1472580249"]=true,["1472532912"]=true,
@@ -55305,12 +55337,13 @@ do
 			end
 			local function readObjects(field,pos)
 				local out={}
-				local geo={near6=0,near12=0,rings=0,marks=0,estimated=0,unknown=0,targets=0,visual=0}
+				local geo={near6=0,near11=0,near12=0,rings=0,marks=0,estimated=0,unknown=0,targets=0,visual=0}
 				local function inside(kind,item,part,point,radius)
 					local dx,dz=point.X-pos.X,point.Z-pos.Z
 					local sq=dx*dx+dz*dz
 					if kind=="Flame" then
 						if sq<=36 then geo.near6+=1 end
+						if sq<=121 then geo.near11+=1 end
 						if sq<=144 then geo.near12+=1 end
 					elseif kind=="AreaRing" or kind=="PreciseMark" then
 						if not radius or radius<=0 then
@@ -55449,7 +55482,9 @@ do
 				local lines={
 					"Last charge: Scorch "..(c.scorchRaw or "?").." | X "..(c.xRaw or "?"),
 					string.format("Honey Δ %.0f | %.2fs | %s",r.honeyDelta,r.seconds,r.field),
-					"Peak "..tostring(r.peak or "?").." | 6k "..fmt(r.to6000).."s | 10k "..fmt(r.to10000).."s",
+					"Peak raw "..tostring(r.peakRaw or "?").." | x150 "..fmt(r.toX150).."s | x250 "..fmt(r.toX250).."s",
+					"Studio model only: "..(r.studioHeatMin and (tostring(r.studioHeatMin)..(r.studioHeatMax and ("–"..r.studioHeatMax) or "+")) or "unknown"),
+					"X reset candidate "..fmt(r.xResetOffset).."s | observed drops "..tostring(r.xDrops and #r.xDrops or 0),
 					"Pre observed "..fmt(r.preObserved).."s | X offset "..fmt(r.xOffset).."s",
 					"Full "..fmt(r.fullSeconds).."s | Bear "..fmt(r.bearSeconds).."s | XZ "..fmt(r.distance),
 					"Precision x10 "..(r.seconds>0 and fmt(100*r.precision10Seconds/r.seconds) or "?").."%",
@@ -55500,7 +55535,7 @@ do
 			local function elapsed(s) return round(os.clock()-s.start) end
 			local function newSlice(s)
 				s.rows,s.events,s.stars,s.outcomes={},{},{},{}
-				s.blessing,s.lastBlessing={},nil
+				s.blessing,s.lastBlessing,s.xTrace={},nil,{}
 				s.since=os.clock()
 				s.precise,s.other,s.changes,s.peak,s.gap,s.frames,s.frame=0,0,0,0,0,0,0
 			end
@@ -55543,6 +55578,14 @@ do
 				local af,v=cfg.autofarm,cfg.vars
 				local snap=state.precisionSnapshot()
 				local live=A.saved and A.saved.live
+				local charge=live and live.counters
+				local x=charge and (charge.x or (charge.xRaw=="hidden" and -2 or -1)) or -1
+				local block=s.xTrace[#s.xTrace]
+				if not block or #block>=100 then
+					block={}
+					table.insert(s.xTrace,block)
+				end
+				table.insert(block,{elapsed(s),x,charge and charge.scorch or -1})
 				ring(s.rows,{elapsed(s),bit(af.enabled),bit(af.farmprecise),bit(af.farmprecisemark),
 					bit(af.trackprecise),bit(v.walkspeedenabled),bit(v.walkdynamic),round(v.walkspeed),
 					round(v.walkspeed2),speed,horizontal,s.ping,round(s.gap*1000),snap and snap.stacks or -1,
@@ -55594,7 +55637,7 @@ do
 				end
 				stars=wire(stars)
 				return encode({kind=kind,run=s.run,at=os.time(),rows=s.rows,events=s.events,stars=stars,
-					meta={source="MAIN",build=2,blessing=s.blessing,from=round(s.since-s.start),to=elapsed(s),startClock=s.start,errors=d.errors or 0,
+					meta={source="MAIN",build=3,xTrace=s.xTrace,blessing=s.blessing,from=round(s.since-s.start),to=elapsed(s),startClock=s.start,errors=d.errors or 0,
 					samples=d.samples or 0,maxSampleMs=d.maxSampleMs,totalSampleMs=d.totalSampleMs,
 					context=s.context,outcomes=s.outcomes,priorRows=kind=="disconnect" and s.tail or nil,
 					readErrors=s.errors,disconnectCode=s.code,category=s.category,errorType=s.errorType,
