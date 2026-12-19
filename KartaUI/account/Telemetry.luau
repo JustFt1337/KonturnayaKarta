@@ -69,7 +69,7 @@ local function engine(read,guid,collect,encode,journal,wall)
     local run,rev,sid,start,nextSample,flush,nextSend,seq,active,observedAt
     local bases
     local last,checked,sizes,bytes
-    local saved=journal and journal.load()
+    local saved
     local epoch,nextWrite,resuming,marker,latestT,recheck
     local function persist(now)
         if not (journal and sid and e.history) then return end
@@ -83,6 +83,8 @@ local function engine(read,guid,collect,encode,journal,wall)
         if journal then journal.clear() end
     end
     function e.resume(now)
+        if not journal then return end
+        saved=journal.load()
         if saved then
             e.configure(now,true,true,saved.bag,true)
             e.optIn=saved.native
@@ -175,12 +177,16 @@ local function engine(read,guid,collect,encode,journal,wall)
                 if saved.rev==rev and e.history and saved.bag==e.bag and (not saved.native or e.native)
                     and wall()>=saved.epoch then
                     run,resuming=saved.run,saved
-                else e.erase() end
+                else e.erase() e.stop("History consent changed") return end
                 saved=nil
             end
         elseif request.op=="sessions" then
             if type(response.sid)~="string" or #response.sid~=32 or response.rev~=rev then e.stop("Invalid session") return end
             sid=response.sid
+            if resuming and sid~=resuming.sid and (#resuming.queue>0 or #resuming.points>0) then
+                e.stop("Different device · previous queue retained · clear to start over")
+                return
+            end
             if resuming and sid==resuming.sid then
                 local d=resuming
                 resuming=nil
@@ -422,7 +428,8 @@ local function attach(tab,player,http,access,collect,journal,ui)
         e.activity=ui.readActivity
         ui.markTelemetry=function(kind) e.mark(kind,os.clock()) end
     end
-    e.resume(os.clock())
+    local previousDevice=access()
+    if previousDevice then e.resume(os.clock()) end
     local status,settings,latest=f.AddLabel(""),f.AddLabel(""),f.AddLabel("")
     local pollen,capacity,sampled=f.AddLabel(""),f.AddLabel(""),f.AddLabel("")
     local diagnosticsStatus=f.AddLabel("")
@@ -462,6 +469,11 @@ local function attach(tab,player,http,access,collect,journal,ui)
     local function cycle()
         local device,closed,paused=access()
         if closed then stop() return end
+        if device and device~=previousDevice and journal then
+            e.stop()
+            e.resume(os.clock())
+        end
+        if not paused then previousDevice=device end
         local diag,_,diagPaused=access("diagnostics")
         reports.check(os.clock(),diag,diagPaused)
         if not device and not paused and e.enabled then e.stop("Access unavailable")

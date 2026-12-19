@@ -52,6 +52,12 @@ assert(replay and replay.body.seq==1 and replay.body.points[1].honey=="123456789
 e.finish(4,replay,{ack=1,duplicate=true})
 local d=journal().load()
 assert(d.seq>=1 and (not d.queue[1] or d.queue[1].body.seq>1))
+-- Re-enter the same UI after a renewed device grant without reloading the VM.
+e.stop()
+e.resume(0)
+assert(e.enabled)
+connect(e)
+assert(e.close().sid==id)
 local replacement=client()
 replacement.resume(0)
 replacement.finish(0,replacement.tick(0),{rev=2,stats=false})

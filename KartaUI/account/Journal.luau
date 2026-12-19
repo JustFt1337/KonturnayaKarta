@@ -26,6 +26,7 @@ return function(io,scope)
         for i=0,1 do pcall(io.delete,prefix..i) end
     end
     function j.load()
+        generation=0
         local newest
         for i=0,1 do
             local ok,d=pcall(read,prefix..i)
