@@ -70,10 +70,10 @@ local function engine(read,guid,collect,encode,journal,wall)
     local bases
     local last,checked,sizes,bytes
     local saved=journal and journal.load()
-    local epoch,nextWrite,resuming,marker
+    local epoch,nextWrite,resuming,marker,latestT,recheck
     local function persist(now)
         if not (journal and sid and e.history) then return end
-        local ok=pcall(journal.save,{run=run,sid=sid,rev=rev,epoch=epoch,seq=seq,
+        local ok=pcall(journal.save,{run=run,sid=sid,rev=rev,epoch=epoch,seq=seq,latestT=latestT,
             bag=e.bag,native=e.optIn,points=points,queue=queue,sizes=sizes,bytes=bytes})
         if not ok then e.warning="History cache unavailable" end
         nextWrite=now+15
@@ -92,16 +92,18 @@ local function engine(read,guid,collect,encode,journal,wall)
         if not (sid and e.history and kind) then return end
         local t=math.floor(now-start)
         if #points==0 or (t>points[#points].t and t-points[1].t<=120 and #points<24) then
-            table.insert(points,{t=t})
+            table.insert(points,observe(read,e.bag,t))
         end
         if points[#points].t~=t then return end
+        latestT=t
         points[#points].event=kind
-        flush=now
+        flush,nextSample=now,math.max(nextSample,now+1)
         persist(now)
     end
     function e.stop(reason)
         resuming,marker,epoch,nextWrite=nil,nil,nil,nil
         bases={}
+        recheck,e.rechecking=nil,nil
         e.native,last,checked=false,{},{}
         sizes,bytes,e.warning={},0,nil
         e.optIn=false
@@ -138,11 +140,19 @@ local function engine(read,guid,collect,encode,journal,wall)
             head.retried=true
             head.body=table.clone(head.body)
             head.body.sync=frame(head.values,{},encode)
+            persist(now)
             nextSend=now+2
             e.state="Refreshing baseline"
             return
         end
         if not response then
+            if journal and sid and (problem=="rejected" or problem=="restart") then
+                if request.op=="batches" and not e.rechecking then
+                    e.rechecking=true
+                    recheck=now
+                    return
+                end
+            end
             if problem~="network" and problem~="rate" and problem~="server" and problem~="busy" then
                 local messages={lab_off="Telemetry lab unavailable",restart="Session changed · restart",
                     rejected="Check consent and sign in again"}
@@ -157,6 +167,8 @@ local function engine(read,guid,collect,encode,journal,wall)
         if request.op=="permissions" then
             if response.stats~=true or type(response.rev)~="number" or (e.history and not response.history)
                 or (e.bag and not response.bag) then e.erase() e.stop("Check website consent") return end
+            if rev and rev~=response.rev then e.erase() e.stop("Consent changed") return end
+            recheck=now+300
             e.native=e.history and e.optIn and response.inventory==true and collect~=nil
             rev=response.rev
             if saved then
@@ -175,12 +187,13 @@ local function engine(read,guid,collect,encode,journal,wall)
                 epoch,seq,points,queue,sizes,bytes=d.epoch,d.seq,d.points,d.queue,d.sizes,d.bytes
                 start=now-(wall()-epoch)
                 e.pending=#queue
-                local tail=points[#points]
-                nextSample=math.max(now,start+(tail and tail.t or 0)+1)
+                latestT=d.latestT or 0
+                nextSample=math.max(now,start+latestT+1)
                 flush,nextSend,nextWrite,marker=now,now,now,"reconnect"
                 e.state="Restored"
                 return
             end
+            latestT=0
             epoch=wall and wall()
             -- Capture the origin here. Waiting for the next tick loses t=0
             -- and makes session net unknowable for the entire run.
@@ -195,6 +208,7 @@ local function engine(read,guid,collect,encode,journal,wall)
             for kind,value in pairs(head.values) do bases[kind]=value end
             bytes-=table.remove(sizes,1)
             e.pending=#queue
+            e.rechecking=nil
             e.last=now
             persist(now)
             e.state="Connected"
@@ -217,6 +231,7 @@ local function engine(read,guid,collect,encode,journal,wall)
                     if ok then p.phase,p.buffs=phase,levels end
                 end
                 if marker then p.event=marker marker=nil end
+                latestT=p.t
                 table.insert(points,p)
                 if nextWrite and now>=nextWrite then persist(now) end
             end
@@ -229,49 +244,52 @@ local function engine(read,guid,collect,encode,journal,wall)
                     nextSample=now+5
                 else e.stop("Queue full · cleared") return end
             else
-            seq+=1
-            local packet={schema=1,rev=rev,sid=sid,seq=seq,points=points}
-            local size=4096 -- upper budget for points + envelope
-            local extra={}
-            if e.native then
-                local ok,result,warning=pcall(collect,not last.gear or seq%3==0,decimal)
-                e.warning=warning
-                if not ok then e.warning="Snapshot read failed" end
-                if not e.enabled or sid~=packet.sid then return end
-                if ok and type(result)=="table" then
-                    for _,kind in ipairs({"overview","gear","stock"}) do
-                        if result[kind] then
-                            local valid,raw=pcall(encode,result[kind])
-                            local limit=kind=="overview" and 4096 or kind=="gear" and 65536 or 49152
-                            if not valid or #raw>limit then
-                                e.warning=kind.." encoding/size limit"
-                            elseif (last[kind]~=raw or now-(checked[kind] or 0)>=300) then
-                                size+=#raw
-                                local full=not checked[kind] or now-checked[kind]>=300
-                                extra[kind]={items=result[kind],t=points[#points].t,full=full}
-                                last[kind]=raw
-                                if full then checked[kind]=now end
+                seq+=1
+                local packet={schema=1,rev=rev,sid=sid,seq=seq,points=points}
+                local size=4096
+                if journal then
+                    size=math.max(size,#encode(packet)+512)
+                end
+                local extra={}
+                if e.native then
+                    local ok,result,warning=pcall(collect,not last.gear or seq%3==0,decimal)
+                    e.warning=warning
+                    if not ok then e.warning="Snapshot read failed" end
+                    if not e.enabled or sid~=packet.sid then return end
+                    if ok and type(result)=="table" then
+                        for _,kind in ipairs({"overview","gear","stock"}) do
+                            if result[kind] then
+                                local valid,raw=pcall(encode,result[kind])
+                                local limit=kind=="overview" and 4096 or kind=="gear" and 65536 or 49152
+                                if not valid or #raw>limit then
+                                    e.warning=kind.." encoding/size limit"
+                                elseif (last[kind]~=raw or now-(checked[kind] or 0)>=300) then
+                                    size+=#raw
+                                    local full=not checked[kind] or now-checked[kind]>=300
+                                    extra[kind]={items=result[kind],t=points[#points].t,full=full}
+                                    last[kind]=raw
+                                    if full then checked[kind]=now end
+                                end
                             end
                         end
                     end
                 end
-            end
-            if bytes+size>2097152 then
-                if not journal then e.stop("Queue byte limit · cleared") return end
-                extra,size={},4096
-                last,checked={},{}
-                e.warning="Snapshot deferred · cache limit"
-            end
-            bytes+=size
-            table.insert(sizes,size)
-            table.insert(queue,{body=packet,values=extra})
-            points,flush={},now+55+math.random()*10
-            e.pending=#queue
-            persist(now)
+                if bytes+size>1572864 then
+                    if not journal then e.stop("Queue byte limit · cleared") return end
+                    extra,size={},#encode(packet)+512
+                    last,checked={},{}
+                    e.warning="Snapshot deferred · cache limit"
+                end
+                bytes+=size
+                table.insert(sizes,size)
+                table.insert(queue,{body=packet,values=extra})
+                points,flush={},now+55+math.random()*10
+                e.pending=#queue
+                persist(now)
             end
         end
         if active or now<nextSend then return end
-        if not rev then active={op="permissions",body={schema=1}}
+        if not rev or (journal and recheck and now>=recheck) then active={op="permissions",body={schema=1}}
         elseif not sid then active={op="sessions",body={schema=1,rev=rev,run=run,bag=e.bag,history=e.history}}
         elseif queue[1] then
             local head=queue[1]
@@ -280,7 +298,7 @@ local function engine(read,guid,collect,encode,journal,wall)
                 if not ok then e.stop("Snapshot encoding failed") return end
                 head.body.sync=sync
             end
-            if not head.saved then persist(now) head.saved=true end
+            if head.body.sync and not head.saved then persist(now) head.saved=true end
             active={op="batches",body=head.body}
         else return end
         active.sent=now

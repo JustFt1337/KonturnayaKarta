@@ -26,7 +26,7 @@ now+=46*3600
 assert(not journal().load())
 local function client()
     return T.new(function() return "12345678901234567890123" end,
-        function() return string.rep("a",32) end,nil,nil,journal(),io.time)
+        function() return string.rep("a",32) end,nil,function() return "{}" end,journal(),io.time)
 end
 local id=string.rep("b",32)
 local function connect(e)
@@ -40,8 +40,8 @@ end
 local e=client()
 e.configure(0,true,true,false,true)
 connect(e)
-for i=4,64 do e.tick(i) end
-local pending=e.tick(70) or e.tick(82)
+local pending
+for i=4,70 do pending=e.tick(i) if pending then break end end
 assert(pending and pending.body.seq==1)
 now+=185
 e=client()
