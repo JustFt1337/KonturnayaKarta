@@ -14,7 +14,7 @@ def replace(source, anchor, value):
     return source.replace(anchor, value)
 
 
-def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
+def build(origin="https://review.invalid", bot="KK_review_bot", preview=False, statistics=False):
     parsed = urlsplit(origin)
     if not (
         re.fullmatch(r"https://[a-z0-9.-]+(?::[0-9]{1,5})?", origin)
@@ -74,6 +74,13 @@ def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
         last = view.index("            repeat\n", first)
         view = view[:first] + view[last:]
     helpers = "local Device = (function()\n" + device + "\nend)()\n" + summary + "\n"
+    if statistics:
+        source = replace(source, 'state.disconnect = true\n', 'if state.markTelemetry and not state.serverHopActive and not state.serverHopTransfer and not state.rbcTransfer and type(kickMessage)=="string" and kickMessage:find("%S") then pcall(state.markTelemetry,"disconnect") end\n\t\tstate.disconnect = true\n')
+        for name in ("Journal","Telemetry"):
+            helpers += "local "+name+" = (function()\n"+(HERE/(name+".luau")).read_text()+"\nend)()\n"
+        source = replace(source,"kk.attach(ui)\n",(HERE/"Overview.luau").read_text()+"kk.attach(ui)\n")
+    else:
+        view = view[:view.index("        -- BEGIN W26")] + view[view.index("        -- END W26")+len("        -- END W26\n"):]
     # The standalone Studio entry also calls the profile renderer. Keep the
     # production helpers private to the account installer.
     if preview:
@@ -125,8 +132,9 @@ if __name__ == "__main__":
     parser.add_argument("--origin", default="https://review.invalid")
     parser.add_argument("--bot", default="KK_review_bot")
     parser.add_argument("--preview", action="store_true")
+    parser.add_argument("--statistics", action="store_true")
     args = parser.parse_args()
-    content = build(args.origin, args.bot, args.preview)
+    content = build(args.origin, args.bot, args.preview, args.statistics)
     if args.output.suffix in (".rbxmx", ".rbxlx"):
         if not args.preview:
             parser.error("Studio models support only the offline preview")
