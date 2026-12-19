@@ -134,7 +134,13 @@ return function(host, http, identity)
     end
     function self.signIn(login,password)
         if site~="https://kk.michaelswarm.site" then return nil,messages.transport end
-        local result,why=post("pair",{mode="device_login",login=login,password=password,approve=true})
+        local request={mode="device_login",login=login,password=password,approve=true}
+        if identity then
+            for _,key in ipairs({"roblox","username","display","kind","name"}) do
+                if identity[key]~=nil then request[key]=identity[key] end
+            end
+        end
+        local result,why=post("pair",request)
         if not result then return nil,why end
         if valid(result.token) then return result.token end
         if result.device_code then self.cancel(result.device_code) end
