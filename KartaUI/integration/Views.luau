@@ -121,6 +121,7 @@ function V.extend(api)
 			v.rows[id] = w:Setting(p, id, x, (w.mobile and 300 or 0) + (j - 1) * 48, a - x)
 		end
 	end)
+	if api.BoostPage then add(1, "Boost Helper", api.BoostPage) end
 end
 function V.attach(api)
 	local app, R, appearance = api.window, api.registry, api.appearance

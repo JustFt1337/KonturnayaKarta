@@ -85,7 +85,7 @@ function Core.new(themes, options, motion)
 	local sizes=setmetatable({}, {__mode="k"})
 	local scale=1
 	local function applySize(label,base,secondary)
-		label.TextSize=math.max(base,math.ceil((secondary and 12 or 13)/scale))
+		label.TextSize=if w.hudLayer and label:IsDescendantOf(w.hudLayer) then base else math.max(base,math.ceil((secondary and 12 or 13)/scale))
 	end
 	function w:setTextSize(label,base,secondary)
 		sizes[label]=secondary and -base or base
@@ -181,7 +181,7 @@ function Core.new(themes, options, motion)
 		end
 	end)
 	w:listen(Input.InputBegan, function(input, handled)
-		if input.UserInputType ~= Enum.UserInputType.Keyboard then
+		if w.editingHud or input.UserInputType ~= Enum.UserInputType.Keyboard then
 			return
 		end
 		local key = input.KeyCode

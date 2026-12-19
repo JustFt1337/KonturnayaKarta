@@ -36,6 +36,13 @@ assert ":Tooltip(" not in console
 assert source.index('Debug.AddSwitch("Auto Rejoin"') < source.index('debug_.AddFolder("Diagnostics")')
 with tempfile.TemporaryDirectory() as tmp:
     if "--soak" not in sys.argv:
+        hud = (root / "KartaUI/src/Hud.luau").read_text(encoding="utf-8")
+        boost = host.split("-- BEGIN BOOST HUD", 1)[1].split("-- END BOOST HUD", 1)[0]
+        assert (root / "KartaUI/dist/KartaUI.luau").read_text(encoding="utf-8").strip() in source
+        spec_hud = (root / "tests/Hud.luau").read_text(encoding="utf-8")
+        path = Path(tmp) / "hud.luau"
+        path.write_text(spec_hud.replace("-- HUD SOURCE", hud).replace("-- BOOST SOURCE", boost), encoding="utf-8")
+        subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
         checks = (root / "tests/Console.luau").read_text(encoding="utf-8")
         path = Path(tmp) / "console.luau"
         path.write_text(checks.replace("-- CONSOLE SOURCE",console), encoding="utf-8")

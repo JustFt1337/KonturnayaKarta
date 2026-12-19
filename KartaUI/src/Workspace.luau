@@ -553,6 +553,7 @@ return function(w, make, o)
 		end
 	end)
 	w:listen(input.InputBegan, function(key, handled)
+		if w.editingHud then return end
 		if key.KeyCode == Enum.KeyCode.Escape then
 			w:Close()
 			return

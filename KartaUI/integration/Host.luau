@@ -1,5 +1,96 @@
 -- App host. All data services come from release, no profile IO in the renderer.
 return function(api, logger)
+	-- BEGIN BOOST HUD
+	-- Mock data is isolated from the live frames, analytics and item scheduler.
+	function api.BoostPanels()
+		if api.boostPanels then return api.boostPanels end
+		local w,store = api.window,api.env.store
+		local panels = {}
+		local scorch,smiley,petal = "5101329167","5877939956","79506050397237"
+		local function icon(p,id,x,y,size)
+			local img = w:box(p,x,y,size,size,nil,nil,nil,"ImageLabel")
+			img.ScaleType = Enum.ScaleType.Fit
+			img.Image = "rbxassetid://"..id
+			if id == petal then img.ImageColor3 = Color3.fromHex("ff82c9") end
+		end
+		local function add(id,name,x,y,a,b,preview,fixed,alert)
+			panels[id] = w:CreateOverlay({
+				Id="boost."..id, Title=name, Width=a, Height=b, Preview=preview, Fixed=fixed, Alert=alert,
+				Layout={x=x,y=y,opacity=0.84},
+			})
+		end
+		local function log(id,name,image,y,first,values)
+			add(id,name,0.975,y,210,166,function(p)
+				icon(p,image,12,10,24)
+				w:label(p,name,43,7,163,30,"Body","Text")
+				w:box(p,12,42,186,1,nil,"Muted",0.65)
+				for i,value in values do
+					local row = 48+(i-1)*27
+					w:label(p,"#"..(first+i-1),15,row,55,26,"Caption")
+					w:label(p,value,74,row,100,26,"Body",i==#values and "Accent" or "Text","Right")
+				end
+			end)
+		end
+		log("scorch","Scorch Star Logs",scorch,0.61,18,{"34.9T","67.1T","105T","162T"})
+		log("smiley","Smiley Logs",smiley,0.20,57,{"+493.8B","+8.15T","+3.71T","+22.85T"})
+		local function notice(id,name,image,y,headline,detail)
+			add(id,name,0.5,y,252,72,function(p)
+				icon(p,image,14,15,42)
+				w:label(p,headline,68,6,175,34,"NumericValue","Accent")
+				w:label(p,detail,69,38,152,24,"Caption","Text")
+			end,false,true)
+		end
+		notice("bloomAlert","Bloom alert",petal,0.21,"Pink Bloom","Pepper Patch")
+		notice("smileyAlert","Smiley alert",smiley,0.65,"+22.85T","#60   ·   Total 176.1T")
+		notice("scorchAlert","Scorch alert",scorch,0.79,"Scorch #21","+162T   ·   Peak 10K")
+		local function pair(id,name,y,rows)
+			add(id,name,0.025,y,220,98,function(p)
+				for i,row in rows do
+					local offset = 9+(i-1)*40
+					icon(p,row[1],12,offset+4,30)
+					w:label(p,row[2],50,offset,96,38,"Caption","Text")
+					w:label(p,row[3],140,offset,57,38,"Caption","Accent","Right")
+				end
+			end)
+		end
+		pair("buffs","Buffs",0.21,{{"8172818074","Precision ×10","18.6s"},{"1442859163","Red Boost","×10"}})
+		pair("lineup","Lineup",0.70,{{"5101327864","Scorch","24/30"},{"2594637519","X-Flame","21/25"}})
+		add("bag","Backpack",0.025,0.46,220,66,function(p)
+			w:label(p,"Backpack",14,5,120,32,"Body")
+			w:label(p,"87%",135,5,52,32,"Body","Accent","Right")
+			w:box(p,14,43,170,6,3,"Inactive")
+			w:box(p,14,43,148,6,3,"Accent")
+		end)
+		add("hotbar","Hotbar",0.5,0.985,246,38,function(p)
+			for i,row in {{"2314214749","4.2s"},{"1838129169","ON"},{"1952681863","8.1s"}} do
+				local x = 8+(i-1)*80
+				icon(p,row[1],x,6,26)
+				w:label(p,row[2],x+30,1,45,36,"Caption","Text")
+			end
+		end,true)
+		local prefs = store and store.prefs
+		w:LoadOverlayLayout(prefs and prefs.boostHudV1,function(layout)
+			if prefs then
+				prefs.boostHudV1 = layout
+				store.queue("ui")
+			end
+		end)
+		api.boostPanels = panels
+		return panels
+	end
+	function api.BoostPage(w,v)
+		local width = v.width
+		local panel = w:glass(v.host,0,0,width,242,17,"Panel","Panel",0.12)
+		w:label(panel,"Boost Helper",18,10,width-36,40,"SectionTitle")
+		local hint = w:label(panel,"Arrange sample panels and alerts over the game. Drag to move or use the corner to resize. Fill changes background opacity.",18,50,width-36,92,"Description")
+		hint.TextWrapped = true
+		w:Action(panel,"Configure Positions",18,151,math.min(236,width-36),function()
+			api.BoostPanels()
+			w:ConfigurePositions()
+		end,true,42)
+		w:label(panel,"Preview only   ·   Hotbar stays fixed",18,198,width-36,34,"Caption")
+	end
+	-- END BOOST HUD
 	-- BEGIN LOCAL CONSOLE
 	local logs, rows = {}, {}
 	local panel, scroll, layout, activity, counter, followButton
