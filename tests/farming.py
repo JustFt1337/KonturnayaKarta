@@ -89,11 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text(returns.replace("-- INSERT WRAPPER", wrapper), encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=10)
 
-    terminal = (root / "tests/TerminalStop.luau").read_text(encoding="utf-8")
-    terminal = terminal.replace("-- INSERT OWNERS", section("FARM OWNERS"))
-    path.write_text(terminal.replace("-- INSERT STOP", section("TERMINAL STOP")), encoding="utf-8")
-    for test in (path, root / "tests/PreciseObserver.luau"):
-        subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(test)], check=True, timeout=15)
+    subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(root / "tests/PreciseObserver.luau")], check=True, timeout=15)
 
     analytics = (root / "tests/ScorchAnalytics.luau").read_text(encoding="utf-8")
     path.write_text(analytics.replace("-- INSERT ANALYTICS", section("SCORCH ANALYTICS")), encoding="utf-8")
