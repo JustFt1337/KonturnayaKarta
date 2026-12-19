@@ -8,6 +8,7 @@ test("viewer keeps valid sessions, filters fields and exports the selected rows"
   let download;
   class Element {
     children = [];
+    style = {};
     value = "";
     textContent = "";
     append(child) { this.children.push(child); }
@@ -22,7 +23,7 @@ test("viewer keeps valid sessions, filters fields and exports the selected rows"
     createElement: () => new Element()
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"viewer.js"),"utf8"), {
-    Scorch: require("./analytics.js"), document, Option: Element, Blob,
+    Reports: require("./reports.js"), Scorch: require("./analytics.js"), document, Option: Element, Blob,
     URL: {createObjectURL: blob => blob}, setTimeout() {}
   });
   const file = {name:"a.json",text:async () => JSON.stringify({version:1,stars:[
@@ -40,4 +41,10 @@ test("viewer keeps valid sessions, filters fields and exports the selected rows"
   assert.equal(report.sessions.length,2);
   assert.equal(report.sessions[0].rows.length,1);
   assert.equal(report.sessions[0].summary.full.percent,20);
+  elements["#metric"].value = "xOffset";
+  elements["#metric"].onchange();
+  elements["#csv"].onclick();
+  const csv = await download.text();
+  assert.match(csv,/Pepper Patch/);
+  assert.doesNotMatch(csv,/Rose/);
 });
