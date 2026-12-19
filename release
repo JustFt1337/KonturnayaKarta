@@ -6117,6 +6117,7 @@ local cfg = {
 	detected = {
 		autoRetro = false,
 		hideRetro = false,
+		hubfield = false,
 		retroBloxiade = true,
 		retroCola = true,
 		retroBurger = true,
@@ -9596,6 +9597,7 @@ end
 
 local ScreenGui = Instance.new("ScreenGui")
 local mobileToggleButton, controls, currentField, position, currentFieldName, vector, availableFields, setField, getFieldAt, isPathClear
+local HUB_FIELD_NAME = "Hub Field"
 local randomFieldPosition, updateAvailableFields, tracked, watchBalloons, watchClouds, watchDupedTokens, watchStations, watchAlerts, watchFlames, watchFlowers
 local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor, tokenFilter
 
@@ -10824,6 +10826,7 @@ function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
 		["Mushroom Field"]="fd8965", ["Pumpkin Patch"]="ff983e", ["Sunflower Field"]="ffcd47",
 		["Pineapple Patch"]="facc67", ["Dandelion Field"]="ffecad", ["Coconut Field"]="edbc91",
 		["Spider Field"]="c3c4ea", ["Mountain Top Field"]="b6dafe",
+		["Hub Field"]="ff8a3d",
 	}
 	local function add(x,top,a,h)
 		local b=w:box(parent,x,top,a,h,13,"White",0.975)
@@ -14080,6 +14083,7 @@ end)()
 		["Mountain Top Field"] = "rbxassetid://2908769086",
 		["Coconut Field"] = "rbxassetid://2908769010",
 		["Pepper Patch"] = "rbxassetid://3835712489",
+		["Hub Field"] = "rbxassetid://107187190",
 		None = "rbxassetid://10747384394",
 	}
 
@@ -14654,7 +14658,8 @@ end
 		local slots = {}
 		for i = 1, (misc.farmmultiplefields and 3 or 1) do
 			local name = settings["field"..i]
-			if name and name ~= "" and name ~= "None" and workspace.FlowerZones:FindFirstChild(name) then
+			if name and name ~= "" and name ~= "None" and workspace.FlowerZones:FindFirstChild(name)
+				and (name ~= HUB_FIELD_NAME or cfg.detected.hubfield) then
 				table.insert(slots, {name=name, index=i})
 			end
 		end
@@ -72252,6 +72257,294 @@ end
 	end
 	-- END SERVER HOP
 
+	-- BEGIN HUB FIELD ADAPTER
+	-- Hub Field is out of the normal map. Keep its own flower cells and
+	-- teleports, while the main loop still owns tokens, conversion, events,
+	-- sprinklers and field priorities.
+	local hubField = {
+		field = nil,
+		flower = nil,
+		grid = nil,
+		target = nil,
+		manual = false,
+		lastSnap = os.clock(),
+		lastTargetChange = os.clock(),
+		lastDig = 0,
+		lastJump = 0,
+		lastSwitch = 0,
+		lastWalkTo = nil,
+		flowers = {},
+	}
+	local HUB_CENTER = Vector3.new(0, 0.565756321, -10000)
+	local HUB_SWITCH_INTERVAL = 1.0
+	local HUB_STOMP_HEIGHT = 2.0
+	local HUB_DIG_DELAY = 0.14
+	local HUB_DIG_WINDOW = 0.04
+	local HUB_TARGET_SETTLE = 0.18
+	local HUB_DIG_COOLDOWN = 0.68
+	local HUB_JUMP_INTERVAL = 0.15
+
+	local function hubInField(pos)
+		return pos and math.sqrt(pos.X * pos.X + (pos.Z + 10000) ^ 2) <= 300
+			and math.abs(pos.Y - HUB_CENTER.Y) <= 40
+	end
+
+	local function hubPositionOf(instance)
+		if instance:IsA("BasePart") then return instance.Position end
+		local ok, pivot = pcall(function() return instance:GetPivot().Position end)
+		return ok and pivot or nil
+	end
+
+	local function hubRegisterFlower(instance)
+		if not instance then return end
+		local x, y = instance.Name:match("^FP%d+%-(%d+)%-(%d+)$")
+		x, y = tonumber(x), tonumber(y)
+		if not x or not y then return end
+		local pos = hubPositionOf(instance)
+		if not hubInField(pos) then return end
+		hubField.flowers[x .. "_" .. y] = {instance = instance, pos = pos}
+	end
+
+	local hubFlowersFolder = workspace:FindFirstChild("Flowers")
+	if hubFlowersFolder then
+		for _, child in ipairs(hubFlowersFolder:GetChildren()) do
+			hubRegisterFlower(child)
+		end
+		connections:Add("hubFieldFlowers", hubFlowersFolder.ChildAdded:Connect(function(desc)
+			task.delay(0.1, function()
+				if state then hubRegisterFlower(desc) end
+			end)
+		end))
+	end
+
+	local function hubGridAllowed(x, y)
+		if x < 5 or x > 25 or y < 5 or y > 25 then return false end
+		local dx, dy = x - 15, y - 15
+		return math.sqrt(dx * dx + dy * dy) <= 10
+	end
+
+	local function hubPickFlower(nearX, nearY)
+		local candidates = {}
+		local function add(x, y, data)
+			if not hubGridAllowed(x, y) then return end
+			if nearX and nearY then
+				local dx, dy = x - nearX, y - nearY
+				if math.abs(dx) > 3 or math.abs(dy) > 3 or (dx == 0 and dy == 0) then return end
+			end
+			table.insert(candidates, {key = x .. "_" .. y, data = data})
+		end
+		for key, data in pairs(hubField.flowers) do
+			local x, y = key:match("^(%d+)_(%d+)$")
+			x, y = tonumber(x), tonumber(y)
+			if x and y then add(x, y, data) end
+		end
+		if #candidates == 0 and nearX and nearY then
+			for key, data in pairs(hubField.flowers) do
+				local x, y = key:match("^(%d+)_(%d+)$")
+				x, y = tonumber(x), tonumber(y)
+				if x and y then add(x, y, data) end
+			end
+		end
+		if #candidates == 0 then return nil end
+		local chosen = candidates[math.random(1, #candidates)]
+		hubField.grid = chosen.key
+		hubField.flower = chosen.data.instance
+		hubField.manual = false
+		local pos = chosen.data.pos
+		hubField.target = CFrame.new(pos.X, pos.Y + HUB_STOMP_HEIGHT, pos.Z)
+		hubField.lastTargetChange = os.clock()
+		local hum = getHumanoid()
+		if hum then
+			pcall(function() hum.WalkToPoint = hubField.target.Position end)
+			hubField.lastWalkTo = hubField.target.Position
+		end
+		return chosen
+	end
+
+	local function hubActive()
+		return cfg and cfg.detected and cfg.detected.hubfield == true
+			and cfg.autofarm and cfg.autofarm.enabled == true
+			and currentFieldName == HUB_FIELD_NAME
+			and workspace.FlowerZones:FindFirstChild(HUB_FIELD_NAME) ~= nil
+			and state and not state.stop and not state.convertRun and not state.retroOwner
+			and not state.retroRequested and not state.serverHopActive and not state.fasttween and not state.stopfasttween
+			and threads and threads:Get("Autofarm") ~= nil
+	end
+	state.hubActive = hubActive
+
+	local function hubUseManual(pos)
+		if not pos or not hubField then return end
+		local targetPos = pos + Vector3.new(0, HUB_STOMP_HEIGHT, 0)
+		local changed = not hubField.target
+			or (hubField.target.Position - targetPos).Magnitude > 0.5
+		hubField.manual = true
+		hubField.flower = nil
+		if changed then
+			hubField.target = CFrame.new(targetPos)
+			hubField.lastTargetChange = os.clock()
+		end
+		local hum = getHumanoid()
+		if hum then pcall(function() hum.WalkToPoint = targetPos end) end
+		hubField.lastWalkTo = targetPos
+		local root = getRootPart()
+		if root then root.CFrame = hubField.target end
+	end
+
+	local function hubAdoptWalk()
+		local hum = getHumanoid()
+		if not hum then return end
+		local walk = hum.WalkToPoint
+		if typeof(walk) ~= "Vector3" then return end
+		local last = hubField.lastWalkTo
+		if walk.Magnitude > 0 and (not last or (walk - last).Magnitude > 0.5) then
+			hubField.lastWalkTo = walk
+			local targetPos = walk + Vector3.new(0, HUB_STOMP_HEIGHT, 0)
+			if not hubField.target or (hubField.target.Position - targetPos).Magnitude > 0.5 then
+				hubField.manual = true
+				hubField.flower = nil
+				hubField.target = CFrame.new(targetPos)
+				hubField.lastTargetChange = os.clock()
+			end
+		end
+	end
+
+	local function hubApply()
+		if not hubActive() then return end
+		local root = getRootPart()
+		if not root then return end
+		if hubField.field ~= currentField then
+			hubField.field = currentField
+			hubField.target = nil
+			hubField.flower = nil
+			hubField.manual = false
+			hubField.lastWalkTo = nil
+			hubField.lastSwitch = 0
+		end
+		hubAdoptWalk()
+		local target = hubField.target
+		if not target then return end
+		if (root.Position - target.Position).Magnitude > 1000 then
+			hubField.lastSnap = os.clock()
+		end
+		root.CFrame = target
+	end
+
+	local function hubEnter()
+		if not hubActive() then return end
+		if hubField.field ~= currentField then
+			hubField.field = currentField
+			hubField.target = nil
+			hubField.flower = nil
+			hubField.manual = false
+			hubField.lastWalkTo = nil
+			hubField.lastSwitch = 0
+		end
+		if not hubField.target then
+			hubPickFlower(nil, nil)
+			hubField.lastSwitch = os.clock()
+		end
+		local root = getRootPart()
+		if root and hubField.target then root.CFrame = hubField.target end
+	end
+
+	local function hubEnsureFlower(now)
+		if not hubActive() or hubField.manual then return end
+		if not hubField.flower or not hubField.flower.Parent
+			or now - hubField.lastSwitch >= HUB_SWITCH_INTERVAL then
+			local nearX, nearY
+			if hubField.grid then
+				nearX, nearY = hubField.grid:match("^(%d+)_(%d+)$")
+				nearX, nearY = tonumber(nearX), tonumber(nearY)
+			end
+			hubPickFlower(nearX, nearY)
+			hubField.lastSwitch = now
+		end
+	end
+
+	connections:Add("hubFieldStep", RunService.Heartbeat:Connect(function()
+		if not hubActive() then return end
+		local now = os.clock()
+		hubEnsureFlower(now)
+		hubApply()
+		if hubField.manual then return end
+		if now - hubField.lastJump >= HUB_JUMP_INTERVAL then
+			hubField.lastJump = now
+			local hum = getHumanoid()
+			if hum then
+				pcall(function()
+					hum.Jump = true
+					hum:ChangeState(Enum.HumanoidStateType.Jumping)
+				end)
+			end
+		end
+		if now - hubField.lastDig >= HUB_DIG_COOLDOWN then
+			local age = now - hubField.lastSnap
+			if not state.stopdig and age >= HUB_DIG_DELAY and age <= HUB_DIG_DELAY + HUB_DIG_WINDOW
+				and now - hubField.lastTargetChange >= HUB_TARGET_SETTLE then
+				hubField.lastDig = now
+				secureCall(gameApi.LocalCollect)
+			end
+		end
+	end))
+	connections:Add("hubFieldStepped", RunService.Stepped:Connect(function()
+		if hubActive() then hubApply() end
+	end))
+	connections:Add("hubFieldRender", RunService.RenderStepped:Connect(function()
+		if hubActive() then hubApply() end
+	end))
+
+	local hubOriginalWalkTo = walkTo
+	walkTo = function(target, ...)
+		if hubActive() then
+			state.walkVersion = (state.walkVersion or 0) + 1
+			hubUseManual(target)
+			return
+		end
+		return hubOriginalWalkTo(target, ...)
+	end
+	local hubOriginalGoTo = goTo
+	goTo = function(target, label, gentle)
+		if hubActive() then
+			hubUseManual(target)
+			return
+		end
+		return hubOriginalGoTo(target, label, gentle)
+	end
+	local hubOriginalTweenTo = tweenTo
+	tweenTo = function(target, gentle, skipCaveCheck, approach)
+		if hubActive() then
+			hubUseManual(target)
+			return
+		end
+		return hubOriginalTweenTo(target, gentle, skipCaveCheck, approach)
+	end
+	local hubOriginalGoToField = goToField
+	goToField = function(roundTools)
+		if hubActive() then
+			hubEnter()
+			return
+		end
+		return hubOriginalGoToField(roundTools)
+	end
+	local hubOriginalFarmStep = farmStep
+	farmStep = function(options)
+		if hubActive() then
+			local wasManual = hubField.manual
+			local result = collectTarget(options)
+			if hubActive() then
+				if wasManual or hubField.manual then
+					hubPickFlower(nil, nil)
+					hubField.lastSwitch = os.clock()
+				else
+					hubEnsureFlower(os.clock())
+				end
+			end
+			return result
+		end
+		return hubOriginalFarmStep(options)
+	end
+	-- END HUB FIELD ADAPTER
+
 	autofarmLoop = function()
 		while RunService.Heartbeat:Wait() do
 			if state.convertRun then continue end
@@ -72927,10 +73220,12 @@ do
 					controls["Field Interval"].SetVisible(#farmFields()>1)
 					if drawCards then drawCards() else Farming.Refresh() end
 				end
+				state.syncFarmFields=syncCards
 				local function editField(index,value)
 					local fields=farmFields()
 					if value then
-						if not availableFields[value] or table.find(fields,value) or index>#fields+1 or index>3 then return end
+						local allowed=availableFields[value] or (value==HUB_FIELD_NAME and cfg.detected.hubfield)
+						if not allowed or table.find(fields,value) or index>#fields+1 or index>3 then return end
 						fields[index]=value
 					else
 						if #fields<2 or index>#fields then return end
@@ -72952,6 +73247,10 @@ do
 						if allowed and (fields[index]==name or not table.find(fields,name)) then
 							table.insert(items,{name=name,image=ui.env.image("field",name)})
 						end
+					end
+					if cfg.detected.hubfield and workspace.FlowerZones:FindFirstChild(HUB_FIELD_NAME)
+						and (fields[index]==HUB_FIELD_NAME or not table.find(fields,HUB_FIELD_NAME)) then
+						table.insert(items,{name=HUB_FIELD_NAME,image=ui.env.image("field",HUB_FIELD_NAME)})
 					end
 					table.sort(items,function(a,b) return a.name<b.name end)
 					ui.window:Choose(items,function(item) editField(index,item.name) end,
@@ -73022,7 +73321,8 @@ do
 					if n and not threads:Get("autodig") then
 						threads:Add("autodig", function()
 							while RunService.Heartbeat:Wait() do
-								if not state.stop and not state.retroOwner and not state.stopdig and not state.serverHopActive then
+								if not state.stop and not state.retroOwner and not state.stopdig and not state.serverHopActive
+									and not (state.hubActive and state.hubActive()) then
 									secureCall(gameApi.LocalCollect)
 									task.wait(0.1)
 								end
@@ -76572,6 +76872,20 @@ Are you sure you want to enable it?]])
 				antiLagFolder.AddButton("Enable Recommended", enableRecommended, 180)
 				antiLagFolder.Toggle(true, true)
 				detectedFolder.AddLabel("Use this at your own risk")
+				detectedFolder.AddSwitch("Farm Hub Field", function(enabled)
+					if not enabled then
+						local fields={}
+						for i=1,3 do
+							local name=cfg.autofarm["field"..i]
+							if name and name~=HUB_FIELD_NAME and name~="None" then table.insert(fields,name) end
+						end
+						if #fields==0 then fields[1]="Dandelion Field" end
+						for i=1,3 do cfg.autofarm["field"..i]=fields[i] or "None" end
+						cfg.misc.farmmultiplefields=#fields>1
+					end
+					if state.syncFarmFields then state.syncFarmFields() end
+					saveConfig()
+				end,"detected","hubfield",{Tooltip="Adds Hub Field to the main field cards only. Enable it, then choose Hub Field as a normal farm field."})
 				local now2 = nil
 
 				local function flyTo(target, trackedCategory)
