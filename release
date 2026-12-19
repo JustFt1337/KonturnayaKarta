@@ -55946,7 +55946,7 @@ do
 			local function encode(v)
 				-- Some hosts encode empty Luau arrays as {}.
 				local raw=HttpService:JSONEncode(v)
-				for _,key in ipairs({"stars","rows","events"}) do
+				for _,key in ipairs({"stars","rows","events","preciseTrace","targetList","crosshairColors"}) do
 					raw=raw:gsub('"'..key..'"%s*:%s*{}','"'..key..'":[]')
 				end
 				return raw
