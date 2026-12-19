@@ -4,7 +4,21 @@ function KartaUI.Account(host, onReady, owner)
     local player = game:GetService("Players").LocalPlayer
     local parent = player and player:WaitForChild("PlayerGui", 10)
     if not parent then return nil end
-    local device = Device(host, game:GetService("HttpService"))
+    local identity
+    if player and player.UserId and player.UserId > 0 and not host.preview then
+        local input = game:GetService("UserInputService")
+        local kind = input.TouchEnabled and not input.KeyboardEnabled and "Touch"
+            or input.KeyboardEnabled and "Desktop"
+            or input.GamepadEnabled and "Gamepad" or "Roblox"
+        identity = {
+            roblox = tostring(player.UserId), username = player.Name,
+            display = player.DisplayName, kind = kind, name = "KARTA " .. kind,
+        }
+    end
+    local device = Device(host, game:GetService("HttpService"), identity)
+    if not identity and not host.preview then
+        device.canRemember, device.rememberDefault = false, false
+    end
     local roleNames={owner="Owner",admin="Admin",moderator="Moderator",user="Member"}
     local function roleName(value)
         return roleNames[value] or (type(value)=="string" and #value>0
@@ -293,7 +307,7 @@ function KartaUI.Account(host, onReady, owner)
         end
         -- Brief network outages after a transfer must not turn into a manual
         -- pairing prompt. Always stop on an explicit denial or expired grant.
-        if saved and temporary then
+        if saved then
             for _,seconds in ipairs({2,4,8,15,30,60,60,60}) do
                 if data or denied or not (code=="network" or code=="server" or code=="rate"
                     or code==nil and reason=="Connection timed out") then break end
@@ -315,7 +329,7 @@ function KartaUI.Account(host, onReady, owner)
         end
         if not saved and not remember then invoke(n, device.forget) end
         if not current(n) then return end
-        local stored = invoke(n, device.accept, token, (remember and not saved) or (saved and temporary))
+        local stored = invoke(n, device.accept, token, remember and not saved)
         if not current(n) then return end
         remembered=stored and (saved or remember) or false
         progress(260)
@@ -343,7 +357,7 @@ function KartaUI.Account(host, onReady, owner)
         readyBar=w:box(track,0,0,0,10,5,"Accent")
         w:animate(readyBar,{Size=offset(174,10)},"Normal")
         local _,go=action(p,"Continue","Continue",0,380,400,function() proceed=true end,true)
-        center(p,stored and (saved or remember) and (temporary and "Rejoin enabled for this Roblox session." or "This device is remembered.") or "This session is not saved on this device.",437,30,"Caption","Muted")
+        center(p,stored and (saved or remember) and "This device is remembered." or "This session is not saved on this device.",437,30,"Caption","Muted")
         greetingEnds=os.clock()+w:duration("Exit")+w:duration("Entrance")
         account=data
     end
@@ -599,7 +613,7 @@ function KartaUI.Account(host, onReady, owner)
         end)
         local rail=w:box(p,352,204,48,25,13,"White",.85)
         local dot=w:box(rail,3,3,19,19,10,"Accent")
-        w:label(p,temporary and "Rejoin · 12h since last sync" or "Remember this device",0,198,336,30,"Body","White")
+        w:label(p,"Remember this device",0,198,336,30,"Body","White")
         status=w:label(p,"Sign in to link this client to your KK profile.",0,224,400,22,"Caption","Text")
         local function update()
             w:animate(dot,{Position=offset(remember and 26 or 3,3),BackgroundTransparency=remember and 0 or .38},"Fast")
@@ -767,10 +781,15 @@ function KartaUI.Account(host, onReady, owner)
     function api.attach(ui)
         assert(not attached, "Account already attached")
         attached = true
-        local tab = ui.AddTab("KK Account")
+        -- The live host exposes its Settings and Debug tabs. Keep the account
+        -- summary inside Settings; device actions are diagnostics and live in
+        -- Debug. The old standalone KK Account tab is intentionally gone.
+        local hostControls = ui.controls
+        local tab = hostControls and hostControls.config or ui.AddTab("Settings")
+        local debugTab = hostControls and hostControls.debug or tab
         ui.accountConnection = api.connection
         local profile = tab.AddFolder("Profile")
-        local f = tab.AddFolder("Connection")
+        local f = debugTab.AddFolder("Connection")
         local busy, disconnected = false, false
         local function date(seconds)
             return seconds and os.date("!%Y-%m-%d %H:%M UTC", seconds) or "—"
@@ -961,7 +980,7 @@ function KartaUI.Account(host, onReady, owner)
             a.role,a.badges=roleName(account.role),account.badges or {}
             renderProfile(view,v,a,function(route)
                 visit(route=="account" and "Open website" or "Open Telegram",route)
-            end,signOut,remembered and (temporary and "Rejoin enabled" or "Remembered") or "Session only",available and os.clock()<untilTime)
+            end,signOut,remembered and "Remembered" or "Session only",available and os.clock()<untilTime)
         end
     end
     return api

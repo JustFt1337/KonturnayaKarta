@@ -10,9 +10,10 @@ end
 local kk = (function()
 local accountOrigin = "https://kk.michaelswarm.site"
 local makeRejoinVault = (function()
--- Temporary KK device storage for a single running client. The private file
--- and the in-memory teleport setting are independently random shares. Neither
--- alone is a credential. Only the original HTTPS device endpoint validates it.
+-- Persistent KK device storage. Both random shares live in private local
+-- files, so a rejoin after a new Roblox launch can restore the device until
+-- the grant expires or the device is revoked on the website. Neither share
+-- alone is a credential; only the original HTTPS endpoint validates the pair.
 return function(io, origin, scope)
     if type(scope)~="string" or not scope:match("^%d+_%d+$") then return end
     for _,name in ipairs({"read","write","delete","get","set","random","time","guid"}) do
@@ -47,7 +48,7 @@ return function(io, origin, scope)
         local id,untilTime,share=setting:match("^([0-9a-f]+):(%d+):([0-9a-f]+)$")
         if id and #id==32 and #share==94 then return id,tonumber(untilTime),share end
     end
-    local storage={temporary=true}
+    local storage={temporary=false}
     function storage.clear(site)
         assert(site==origin)
         local id=parse()
@@ -60,7 +61,7 @@ return function(io, origin, scope)
         local id,expiry,first=parse()
         if not id then return end
         local ok,record=pcall(io.read,file(id))
-        if ok and type(record)=="string" and expiry>io.time() and expiry<=io.time()+43200 then
+        if ok and type(record)=="string" then
             local bound,untilTime,second=record:match("^([^|]+)|(%d+)|([0-9a-f]+)$")
             if bound==site and tonumber(untilTime)==expiry and second and #second==94 then
                 local result=mix(unhex(first),unhex(second))
@@ -76,7 +77,9 @@ return function(io, origin, scope)
         local pad=random()
         local id=io.guid()
         assert(#id==32 and id:match("^[0-9a-f]+$"))
-        local expiry=io.time()+43200
+        -- No local 12-hour expiry. The server's device grant owns revocation
+        -- and expiry; the website can invalidate the device at any time.
+        local expiry=0
         local record=site.."|"..expiry.."|"..hex(pad)
         local previous=parse()
         local ok=pcall(function()
@@ -105,7 +108,6 @@ local function clientVault()
             and os.clock()<deadline do task.wait(0.1) end
         local player=players.LocalPlayer
         if not player or player.UserId<=0 or game.GameId<=0 then return end
-        local teleport=game:GetService("TeleportService")
         local http=game:GetService("HttpService")
         local crypto=crypt
         if not crypto or type(crypto.generatebytes)~="function" then return end
@@ -114,8 +116,17 @@ local function clientVault()
             read=readfile, write=writefile, delete=delfile, time=os.time,
             random=crypto.generatebytes,
             decode=crypto.base64decode or (crypto.base64 and crypto.base64.decode) or base64_decode,
-            get=function(k) return teleport:GetTeleportSetting(k) end,
-            set=function(k,v) teleport:SetTeleportSetting(k,v) end,
+            -- Both shares are private files now. The transient TeleportService
+            -- setting was what limited rejoin to the current Roblox process.
+            get=function(k)
+                local ok,value=pcall(readfile,k)
+                return ok and value or nil
+            end,
+            set=function(k,v)
+                if v=="" then pcall(delfile,k) return end
+                local ok=pcall(writefile,k,v)
+                if not ok then error("device storage write failed") end
+            end,
             guid=function() return (http:GenerateGUID(false):lower():gsub("-","")) end,
         }
         local vault=makeRejoinVault(io,accountOrigin,scope)
@@ -4430,7 +4441,7 @@ end
 UI.InstallAccount(function(KartaUI, Core, Themes, GlassMaterial, Typography, Icons, Motion)
 local Device = (function()
 -- Native sign-in uses the fixed KK origin. Never log request bodies or host errors.
-return function(host, http)
+return function(host, http, identity)
     local self = {}
     local bearer
     local site = "https://kk.michaelswarm.site"
@@ -4572,7 +4583,9 @@ return function(host, http)
         return nil,"Use browser · server update required"
     end
     function self.begin()
-        local result, message, code = post("pair")
+        -- The Roblox account is only a profile-selection hint. The browser still
+        -- confirms the comparison code and chooses or creates the matching profile.
+        local result, message, code = post("pair", identity)
         if not result then return nil, message, code end
         if type(result.device_code)=="string" and #result.device_code==43 and codeOK(result.user_code)
             and type(result.expires_in)=="number" and result.expires_in>0 and result.expires_in<=600 then return result end
@@ -4599,6 +4612,9 @@ return function(host, http)
             or data.state~="active" or data.license.status~="active" or type(data.profile)~="string"
             or type(data.license.features)~="table" then
             return nil, "Check access in your account", "invalid", false
+        end
+        if identity and data.roblox~=identity.roblox then
+            return nil, "Roblox profile changed", "profile", true
         end
         local function unsigned(x)
             return type(x)=="number" and x>=0 and x%1==0 and x<253402300800
@@ -4752,7 +4768,21 @@ function KartaUI.Account(host, onReady, owner)
     local player = game:GetService("Players").LocalPlayer
     local parent = player and player:WaitForChild("PlayerGui", 10)
     if not parent then return nil end
-    local device = Device(host, game:GetService("HttpService"))
+    local identity
+    if player and player.UserId and player.UserId > 0 and not host.preview then
+        local input = game:GetService("UserInputService")
+        local kind = input.TouchEnabled and not input.KeyboardEnabled and "Touch"
+            or input.KeyboardEnabled and "Desktop"
+            or input.GamepadEnabled and "Gamepad" or "Roblox"
+        identity = {
+            roblox = tostring(player.UserId), username = player.Name,
+            display = player.DisplayName, kind = kind, name = "KARTA " .. kind,
+        }
+    end
+    local device = Device(host, game:GetService("HttpService"), identity)
+    if not identity and not host.preview then
+        device.canRemember, device.rememberDefault = false, false
+    end
     local roleNames={owner="Owner",admin="Admin",moderator="Moderator",user="Member"}
     local function roleName(value)
         return roleNames[value] or (type(value)=="string" and #value>0
@@ -5041,7 +5071,7 @@ function KartaUI.Account(host, onReady, owner)
         end
         -- Brief network outages after a transfer must not turn into a manual
         -- pairing prompt. Always stop on an explicit denial or expired grant.
-        if saved and temporary then
+        if saved then
             for _,seconds in ipairs({2,4,8,15,30,60,60,60}) do
                 if data or denied or not (code=="network" or code=="server" or code=="rate"
                     or code==nil and reason=="Connection timed out") then break end
@@ -5063,7 +5093,7 @@ function KartaUI.Account(host, onReady, owner)
         end
         if not saved and not remember then invoke(n, device.forget) end
         if not current(n) then return end
-        local stored = invoke(n, device.accept, token, (remember and not saved) or (saved and temporary))
+        local stored = invoke(n, device.accept, token, remember and not saved)
         if not current(n) then return end
         remembered=stored and (saved or remember) or false
         progress(260)
@@ -5091,7 +5121,7 @@ function KartaUI.Account(host, onReady, owner)
         readyBar=w:box(track,0,0,0,10,5,"Accent")
         w:animate(readyBar,{Size=offset(174,10)},"Normal")
         local _,go=action(p,"Continue","Continue",0,380,400,function() proceed=true end,true)
-        center(p,stored and (saved or remember) and (temporary and "Rejoin enabled for this Roblox session." or "This device is remembered.") or "This session is not saved on this device.",437,30,"Caption","Muted")
+        center(p,stored and (saved or remember) and "This device is remembered." or "This session is not saved on this device.",437,30,"Caption","Muted")
         greetingEnds=os.clock()+w:duration("Exit")+w:duration("Entrance")
         account=data
     end
@@ -5341,7 +5371,7 @@ function KartaUI.Account(host, onReady, owner)
         end)
         local rail=w:box(p,352,204,48,25,13,"White",.85)
         local dot=w:box(rail,3,3,19,19,10,"Accent")
-        w:label(p,temporary and "Rejoin · 12h since last sync" or "Remember this device",0,198,336,30,"Body","White")
+        w:label(p,"Remember this device",0,198,336,30,"Body","White")
         status=w:label(p,"Sign in to link this client to your KK profile.",0,224,400,22,"Caption","Text")
         local function update()
             w:animate(dot,{Position=offset(remember and 26 or 3,3),BackgroundTransparency=remember and 0 or .38},"Fast")
@@ -5509,10 +5539,15 @@ function KartaUI.Account(host, onReady, owner)
     function api.attach(ui)
         assert(not attached, "Account already attached")
         attached = true
-        local tab = ui.AddTab("KK Account")
+        -- The live host exposes its Settings and Debug tabs. Keep the account
+        -- summary inside Settings; device actions are diagnostics and live in
+        -- Debug. The old standalone KK Account tab is intentionally gone.
+        local hostControls = ui.controls
+        local tab = hostControls and hostControls.config or ui.AddTab("Settings")
+        local debugTab = hostControls and hostControls.debug or tab
         ui.accountConnection = api.connection
         local profile = tab.AddFolder("Profile")
-        local f = tab.AddFolder("Connection")
+        local f = debugTab.AddFolder("Connection")
         local busy, disconnected = false, false
         local function date(seconds)
             return seconds and os.date("!%Y-%m-%d %H:%M UTC", seconds) or "—"
@@ -5703,7 +5738,7 @@ function KartaUI.Account(host, onReady, owner)
             a.role,a.badges=roleName(account.role),account.badges or {}
             renderProfile(view,v,a,function(route)
                 visit(route=="account" and "Open website" or "Open Telegram",route)
-            end,signOut,remembered and (temporary and "Rejoin enabled" or "Remembered") or "Session only",available and os.clock()<untilTime)
+            end,signOut,remembered and "Remembered" or "Session only",available and os.clock()<untilTime)
         end
     end
     return api
@@ -11510,7 +11545,7 @@ function E.profiles(api,K,state,history)
 		local ok,message=pcall(fn)
 		busy=false
 		history.record(label,original or "Session",not ok and "Operation failed" or nil)
-		if not ok then api.Notify("Config",tostring(message)) return end
+		if not ok then api.Notify("Settings",tostring(message)) return end
 		if w.popup~=layer then return end
 		confirm=nil
 		if message then w:Notify(message) end
@@ -14597,7 +14632,7 @@ end
 		rbc = ui.AddTab("RBC", nil, true),
 		stats = ui.AddTab("Stats", nil, true),
 		webhook = ui.AddTab("Dashboard", nil, true),
-		config = ui.AddTab("Config", nil, true),
+		config = ui.AddTab("Settings", nil, true),
 		debug = ui.AddTab("Debug", nil, true),
 	}
 
@@ -77499,6 +77534,7 @@ Are you sure you want to enable it?]])
 				Diagnostics.AddButton("Profile Error History", function()
 					ui.editors.profileHistory(ui, true)
 				end)
+ui.controls = controls
 K.text = {
 	["Amount To Plant"] = function() return cfg.sprouts.amount or "" end,
 	["Enter craft quantity"] = function() return cfg.autoBlender.count end,
