@@ -1,0 +1,529 @@
+-- Passive client observations only. No movement, collection or item use.
+local smile="5877939956"
+local bears={"1472425802","1472580249","1472532912","2032949183","1472491940","1489734171","1837410537"}
+local tokens={
+	[smile]="Smiley",["8173559749"]="Target Practice",["2000457501"]="Inspire",
+	["1472256444"]="Baby Love",["1629547638"]="Link",["1442859163"]="Red Boost",
+	["1629649299"]="Focus",["253828517"]="Melody",["4519549299"]="Inferno",
+}
+for _,id in bears do tokens[id]="Bear Morph" end
+local buffs={
+	{"Precision","8172818074",60,10,"Super-crit chance"},
+	{"Precise Mark","8173559749",nil,3,"Crit + super-crit chance"},
+	{"Red Boost","1442859163",15,10,"Red pollen"},
+	{"Red Petal","79506050397237",10,100,"Red pollen · preservation","f92222"},
+	{"Pink Petal","79506050397237",10,100,"Bee gather · preservation","ff82c9"},
+	{"Field Corruption",smile,nil,1000,"Dupe pollen + conversion"},
+	{"Dark Heat","4097473201",nil,100,"Super-crit power · red IC","e30000"},
+	{"Flame Heat","4097473201",nil,nil,"Red pollen · conversion","fadb09"},
+	{"Focus","1629649299",nil,nil,"Critical chance"},
+	{"Baby Love","1472256444",30,nil,"×2 pollen · +50% luck"},
+	{"Inspire","2000457501",5,50,"Pollen bonus"},
+	{"Bear Morph",bears[1],nil,nil,"Morph · pollen bonus"},
+	{"Honey Mark","2499514197",nil,3,"Links + production rate"},
+	{"Coconut Combo","17362698291",nil,nil,"Instant conversion"},
+	{"Haste","65867881",nil,nil,"Movement speed"},
+	{"Melody","253828517",nil,nil,"Critical power"},
+}
+local byName={}
+for _,d in buffs do byName[d[1]]=d end
+local function asset(value)
+	return tostring(value or ""):match("%d+")
+end
+local function positive(v)
+	local n=tonumber(v)
+	if n and n>0 and n<math.huge then return n end
+end
+local function isSmile(source)
+	local s=tostring(source):lower():gsub("%s+","")
+	return s=="smiletoken" or s=="smiley" or s=="smileytoken"
+end
+local Extra={}
+function Extra.settings(fields)
+	local function add(...) table.insert(fields,{...}) end
+	add("Token Overlay")
+	add("tokens","Token icons",false)
+	add("normal","Regular tokens",true)
+	add("dupes","Duplicated tokens",true)
+	add("tokenField","Current field only",true)
+	add("front","Through objects",true)
+	add("timers","Expiry timers",true)
+	add("distance","Distance in studs",false)
+	add("tokenNames","Token names",false)
+	add("radius","View distance",80,10,200)
+	add("size","Icon size",42,22,86)
+	add("lift","Height in studs",3,0,12)
+	add("limit","Maximum icons",16,1,48)
+	add("alpha","Icon opacity (%)",96,20,100)
+	add("urgent","Urgent below (s)",3,1,10)
+	add("Token types")
+	for _,name in {"Smiley","Target Practice","Bear Morph","Inspire","Baby Love","Link","Red Boost","Focus","Melody","Inferno"} do
+		add("token"..name,name,name~="Focus" and name~="Melody" and name~="Inferno")
+	end
+	add("Smiley Tracker")
+	add("smile","Track Smiley",true)
+	add("smileLog","Show Smiley logs",true)
+	add("smilePopup","Payout alerts",true)
+	add("alertSource","Use alert text only",false)
+	add("smileDuration","Alert duration (s)",3,1,10)
+	add("smileRows","Visible payouts",4,2,16)
+	add("smileLimit","History limit",30,1,100)
+	add("smileStats","Average and best",true)
+	add("smileMin","Alert minimum (B)",0,0,1000)
+	add("Buff Overlay")
+	add("buffs","Show active buffs",true)
+	add("effects","Effect descriptions",true)
+	add("buffTime","Time remaining",true)
+	add("buffBar","Progress bars",true)
+	add("buffSort","Expiring first",true)
+	add("buffRows","Visible buffs",5,1,12)
+	add("buffLow","Urgent below (s)",5,1,20)
+	add("Buff types")
+	for _,d in buffs do add("buff"..d[1],d[1],true) end
+end
+
+function Extra.new(api,env,o,w,h,notify)
+	local e={}
+	local world=env.world
+	local money=api.env.format
+	local records,active,connections={},{},{}
+	local history,labels={},{}
+	local count,total,best,activations=0,0,0,0
+	local dirty=true
+	local function text(p,s,x,y,a,height,theme,align)
+		return w:label(p,s,x,y,a,height,"Caption",theme or "Text",align)
+	end
+	local function image(p,x,y,size)
+		local img=w:box(p,x,y,size,size,nil,nil,nil,"ImageLabel")
+		img.ScaleType=Enum.ScaleType.Fit
+		return img
+	end
+	local log=h.smiley.live
+	image(log,12,10,24).Image="rbxassetid://"..smile
+	w:label(log,"Smiley Logs",43,7,158,30,"Body")
+	local tally=text(log,"",12,38,188,21,"Accent")
+	local caption=text(log,"",12,59,188,20,"Muted")
+	local list=w:Scroll(log,12,84,187,88,0)
+	local footer=text(log,"",12,175,187,22,"Muted")
+	local function refreshLog()
+		if not dirty then return end
+		dirty=false
+		tally.Text=string.format("%d payouts  ·  %s",count,money(total))
+		caption.Text=string.format("%d activated  ·  %s",activations,e.source or "waiting")
+		local n=math.min(o.smileLimit,#history)
+		for i=1,n do
+			local r=history[#history+1-i]
+			local y=(i-1)*22
+			if not labels[i] then
+				labels[i]={text(list,"",0,y,72,22,"Muted"),text(list,"",70,y,106,22,"Text","Right")}
+			end
+			labels[i][1].Text="#"..r.id
+			labels[i][2].Text="+"..money(r.amount)
+		end
+		for i,row in labels do row[1].Visible=i<=n row[2].Visible=i<=n end
+		list.CanvasSize=UDim2.fromOffset(0,n*22)
+		footer.Visible=o.smileStats
+		footer.Text=count>0 and "Avg "..money(total/count).."   Best "..money(best) or "Awaiting Smile Token"
+	end
+	function e.clear()
+		table.clear(history)
+		count,total,best,activations=0,0,0,0
+		dirty=true
+		h.smileyAlert:SetVisible(false)
+		refreshLog()
+	end
+	local function payout(amount)
+		amount=positive(amount)
+		if not amount or not o.smile or not o.enabled then return end
+		count+=1
+		total+=amount
+		best=math.max(best,amount)
+		if #history>=100 then table.remove(history,1) end
+		table.insert(history,{id=count,amount=amount})
+		dirty=true
+		if o.smilePopup and amount>=o.smileMin*1e9 then
+			notify("smileyAlert","+"..money(amount),"#"..count.."  ·  Total "..money(total))
+		end
+	end
+	local function pack(p)
+		if type(p)=="table" and (p.Category or p.C)=="Honey"
+			and (isSmile(p.Source or p.S) or isSmile(p.VisibleSource or p.V)) then
+			payout(p.Amount or p.A)
+		end
+	end
+	local function receive(action,p)
+		if action=="Give" then pack(p)
+		elseif action=="GiveBatch" and type(p)=="table" then
+			for _,entry in ipairs(p) do pack(entry) end
+		end
+	end
+	local function alert(label)
+		if not label:IsA("TextLabel") then return end
+		local s=label.Text:gsub("<[^>]*>","")
+		local amount,source=s:match("^%s*%+([%d, ]+)%s+Honey%s+%(from ([^%)]+)%)%s*$")
+		if amount and isSmile(source) then payout((amount:gsub("[, ]",""))) end
+	end
+
+	-- The two token systems use different clocks. Never start a lifetime at first sight.
+	local function timeLeft(row)
+		if not row.expires then return end
+		local now=env.time(row.dupe)
+		-- An unknown clock domain cannot establish a deadline.
+		if now and math.abs(row.expires-now)<600 then return row.expires-now end
+	end
+	local function spawn(p,dupe)
+		if type(p)~="table" or p.ID==nil then return end
+		local id=asset(p.Icon)
+		if not tokens[id] or type(p.ID)~="string" and type(p.ID)~="number" then return end
+		local endAt=positive(p.EndTime)
+		if not endAt and positive(p.SpawnTime) and positive(p.Dur) then endAt=p.SpawnTime+p.Dur end
+		records[(dupe and "d" or "n")..p.ID]={id=id,dupe=dupe,pos=p.Pos,expires=endAt,
+			created=env.clock(),smile=p.IsSmileToken==true or id==smile}
+	end
+	local function retire(id,dupe,collected)
+		if type(id)=="table" then id=id.ID end
+		if type(id)~="string" and type(id)~="number" then return end
+		local row=records[(dupe and "d" or "n")..id]
+		if not row or row.dead then return end
+		row.dead=env.clock()
+		if dupe and row.smile and collected==true and o.smile then activations+=1 dirty=true end
+	end
+	local function collectible(action,data)
+		if type(action)~="string" then return end
+		local function one(p)
+			if action=="Spawn" or action=="SpawnMany" then spawn(p,false)
+			elseif action=="Collect" or action=="CollectMany" or action=="Destroy" or action=="DestroyMany" then retire(p,false) end
+		end
+		if action:sub(-4)=="Many" and type(data)=="table" then
+			for _,p in ipairs(data) do one(p) end
+		else one(data) end
+	end
+	local function buffEvent(action,name,start,dur,combo)
+		if action=="RemoveAll" or action=="RemoveLostOnDeath" then table.clear(active) return end
+		if not byName[name] and not (type(name)=="string" and name:find("Bear Morph",1,true)) then return end
+		if action=="Apply" or action=="Continue" then
+			active[name]={dur=positive(dur),start=positive(start),combo=positive(combo)}
+		elseif action=="Remove" then active[name]=nil
+		elseif active[name] then
+			if action=="ChangeStartTime" then active[name].start=positive(start)
+			elseif action=="ChangeCombo" then
+				active[name].start=env.time(false)
+				active[name].combo=positive(combo)
+			end
+		end
+	end
+	local function bind(key,signal,fn)
+		local old=connections[key]
+		if old and old.signal==signal then return end
+		if old then old.link:Disconnect() connections[key]=nil end
+		if signal then
+			local entry={signal=signal}
+			connections[key]=entry
+			entry.link=signal:Connect(function(...)
+				if connections[key]~=entry or w.dead or not o.enabled then return end
+				local ok,err=pcall(env.dispatch,fn,...)
+				if not ok and not entry.failed then warn("Boost Helper · "..key.." · "..tostring(err)) entry.failed=true end
+			end)
+		end
+	end
+	local function listen()
+		local function remote(key,on,fn)
+			local signal=on and env.signal(key) or nil
+			bind(key,signal,fn)
+			return signal
+		end
+		local dup=o.smile or o.tokens and o.dupes
+		remote("DupedTokenCreate",dup,function(p) spawn(p,true) end)
+		remote("DupedTokenDestroy",dup,function(id,got) retire(id,true,got) end)
+		remote("CollectibleEvent",o.tokens and o.normal,collectible)
+		remote("ServerBuffEvent",o.buffs,buffEvent)
+		local packages=remote("ServerItemPackEvent",o.smile and not o.alertSource,receive)
+		local alerts=o.smile and not packages and env.alerts() or nil
+		bind("alerts",alerts and alerts.ChildAdded,alert)
+		local source=packages and "events" or alerts and "alerts" or "no feed"
+		if e.source~=source then e.source=source dirty=true end
+	end
+
+	local boards,parts,roots={},{},{}
+	local function drop(part)
+		local b=boards[part]
+		if b then b.gui:Destroy() boards[part]=nil end
+	end
+	local function track(index,root)
+		local old=roots[index]
+		if old and old.root==root then return end
+		if old then
+			old.add:Disconnect()
+			old.remove:Disconnect()
+			for part,v in parts do if v==index then drop(part) parts[part]=nil end end
+			roots[index]=nil
+		end
+		if root then
+			local function add(part)
+				if part:IsA("BasePart") then parts[part]=index end
+			end
+			roots[index]={root=root,add=root.ChildAdded:Connect(add),remove=root.ChildRemoved:Connect(function(part)
+				if parts[part]==index then parts[part]=nil drop(part) end
+			end)}
+			for _,part in root:GetChildren() do add(part) end
+		end
+	end
+	local function board(part)
+		local gui=Instance.new("BillboardGui")
+		gui.Name="KartaToken"
+		gui.Adornee=part
+		gui.LightInfluence=0
+		gui.ClipsDescendants=false
+		local disk=w:box(gui,0,0,1,1,100,"Panel",0.12)
+		disk.AnchorPoint=Vector2.new(0.5,0.5)
+		disk.Position=UDim2.fromScale(0.5,0.5)
+		local ring=w:rim(disk,0.15)
+		ring.Thickness=2
+		local img=image(disk,0,0,1)
+		img.Size=UDim2.fromScale(0.82,0.82)
+		img.Position=UDim2.fromScale(0.09,0.09)
+		local badge=w:box(gui,0,0,1,1,9,"Panel",0.05)
+		badge.AnchorPoint=Vector2.new(0.5,0)
+		local timer=text(badge,"",0,0,1,20,"Text","Center")
+		timer.Size=UDim2.fromScale(1,1)
+		local name=text(gui,"",0,0,144,20,"Text","Center")
+		name.TextStrokeTransparency=0.2
+		gui.Parent=env.playerGui
+		local b={gui=gui,disk=disk,img=img,badge=badge,timer=timer,name=name,ring=ring}
+		boards[part]=b
+		return b
+	end
+	local function match(part,dupe,id,spatial)
+		local key=not dupe and part:GetAttribute("CollectibleID")
+		if key then
+			local r=records["n"..key]
+			if r and r.id==id then return r end
+			return
+		end
+		local found
+		for _,r in spatial[id] or {} do
+			if r.dupe==dupe and (r.pos-part.Position).Magnitude<0.5 then
+				if found then return end
+				found=r
+			end
+		end
+		return found
+	end
+	local function drawTokens()
+		local camera=o.tokens and env.camera()
+		track(1,o.tokens and o.normal and world:FindFirstChild("Collectibles") or nil)
+		track(2,o.tokens and o.dupes and camera and camera:FindFirstChild("DupedTokens") or nil)
+		local now=env.clock()
+		local spatial={}
+		for key,r in records do
+			local left=timeLeft(r)
+			if r.dead and now-r.dead>2 or left and left< -3 or now-r.created>300 then
+				records[key]=nil
+			elseif o.tokens and typeof(r.pos)=="Vector3" then
+				spatial[r.id]=spatial[r.id] or {}
+				table.insert(spatial[r.id],r)
+			end
+		end
+		local origin=o.tokens and not w.editingHud and w.gui.Enabled and env.position()
+		local field=origin and o.tokenField and env.field()
+		local candidates,shown={},{}
+		if origin then
+			for part,index in parts do
+				local decal=part:FindFirstChild("FrontDecal")
+				local id=decal and asset(decal.Texture)
+				local name=tokens[id]
+				if not name or not o["token"..name] or not part.Parent then continue end
+				local dupe=index==2
+				local pos=part.Position
+				local distance=(origin-pos).Magnitude
+				if distance>o.radius then continue end
+				if o.tokenField and (not field or env.fieldAt(pos)~=field) then continue end
+				local r=match(part,dupe,id,spatial)
+				local left=r and timeLeft(r)
+				if r and r.dead or left and left<=0 then continue end
+				table.insert(candidates,{part=part,id=id,name=name,distance=distance,dupe=dupe,
+					left=left,priority=id==smile and 0 or dupe and 1 or 2,decal=decal})
+			end
+		end
+		table.sort(candidates,function(a,b)
+			if a.priority~=b.priority then return a.priority<b.priority end
+			return a.distance<b.distance
+		end)
+		for i,r in candidates do
+			if i>o.limit then break end
+			shown[r.part]=true
+			local b=boards[r.part] or board(r.part)
+			local size=o.size
+			b.gui.AlwaysOnTop=o.front
+			b.gui.Size=UDim2.fromOffset(144,size+44)
+			b.gui.StudsOffsetWorldSpace=Vector3.new(0,o.lift,0)
+			b.disk.Size=UDim2.fromOffset(size,size)
+			b.img.Image="rbxassetid://"..r.id
+			b.img.ImageColor3=r.decal.Color3
+			b.img.ImageTransparency=1-o.alpha/100
+			b.disk.BackgroundTransparency=1-0.88*o.alpha/100
+			b.ring.Color=r.dupe and w.colors.Accent or w.colors.Text
+			b.name.Visible=o.tokenNames
+			b.name.Text=(r.dupe and "Dupe · " or "")..r.name
+			local visible=o.timers and r.left
+			local time=visible and string.format("%.1fs",r.left) or ""
+			local dist=o.distance and tostring(math.round(r.distance)) or ""
+			b.badge.Visible=time~="" or dist~=""
+			b.badge.Position=UDim2.new(0.5,0,0,size+21)
+			b.badge.Size=UDim2.fromOffset(time~="" and dist~="" and 104 or 60,21)
+			b.timer.Text=time..(time~="" and dist~="" and " · " or "")..dist
+			b.timer.TextColor3=visible and r.left<=o.urgent and Color3.fromRGB(255,118,105) or w.colors.Text
+		end
+		for part in boards do if not shown[part] then drop(part) end end
+	end
+
+	local buffRows={}
+	local buffList=w:Scroll(h.buffs.live,0,6,220,86,0)
+	local demoBuffs,demoPayments={},{}
+	local function demos()
+		local n=math.max(0,o.buffRows-2)
+		for i=1,n do
+			if not demoBuffs[i] then
+				local d=buffs[i+2]
+				local p=w:box(h.buffs.preview,0,92+(i-1)*40,220,40)
+				local img=image(p,12,4,30)
+				img.Image="rbxassetid://"..d[2]
+				if d[6] then img.ImageColor3=Color3.fromHex(d[6]) end
+				text(p,d[1],49,0,145,38)
+				demoBuffs[i]=p
+			end
+		end
+		for i,p in demoBuffs do p.Visible=i<=n end
+		for i=1,o.smileRows-4 do
+			if not demoPayments[i] then
+				demoPayments[i]=text(h.smiley.preview,"#"..(60+i).."      +3.71T",16,162+(i-1)*22,156,22)
+			end
+		end
+		for i,p in demoPayments do p.Visible=i<=o.smileRows-4 end
+	end
+	local function definition(id,icon)
+		if table.find(bears,id) then return byName["Bear Morph"] end
+		for _,d in buffs do
+			if id==d[2] and (not d[6] or icon.ImageColor3:ToHex():lower()==d[6]) then return d end
+		end
+	end
+	local function readBuffs()
+		local out={}
+		local grid=env.grid()
+		if not grid or not grid.Parent or not grid.Visible then return out end
+		local now=env.time(false)
+		for _,tile in grid:GetChildren() do
+			local bg=tile:FindFirstChild("BG")
+			local icon=bg and bg:FindFirstChild("Icon")
+			if not icon or not tile.Visible or not bg.Visible or not icon.Visible or icon.ImageTransparency>=1 then continue end
+			local id=asset(icon.Image)
+			local d=definition(id,icon)
+			if not d or not o["buff"..d[1]] then continue end
+			local label=bg:FindFirstChild("Text")
+			local raw=label and label.Visible and label.Text or ""
+			local bar=bg:FindFirstChild("Bar")
+			local fraction=bar and bar.Visible and math.clamp(bar.Size.Y.Scale,0,1) or nil
+			local a=active[d[1]]
+			if d[1]=="Bear Morph" then
+				for name,data in active do
+					if name:find("Bear Morph",1,true) and env.bearId(name)==id then a=data break end
+				end
+			end
+			local seconds
+			if a and a.start and a.dur and now then
+				local left=a.start+a.dur-now
+				if left>0 and left<=a.dur+1 then seconds=left end
+			end
+			if not seconds and fraction and (a and a.dur or d[3]) then seconds=fraction*(a and a.dur or d[3]) end
+			if seconds and not fraction and a and a.dur then fraction=math.clamp(seconds/a.dur,0,1) end
+			local stacks=tonumber(raw:match("^[xX]?(%d+)$")) or a and a.combo
+			if not stacks and raw=="" and label and label.Visible and d[4] then stacks=1 end
+			local value=raw
+			if stacks and not raw:find("%%") then
+				value=d[4] and stacks.."/"..d[4] or "×"..stacks
+			end
+			local effect=d[5]
+			if stacks and d[1]=="Precision" then effect="+"..(2*stacks).."% super-crit chance"
+			elseif stacks and d[1]=="Precise Mark" then effect="+"..(7*stacks).."% crit + super-crit" end
+			table.insert(out,{rank=table.find(buffs,d),name=d[1],icon=icon.Image,tint=icon.ImageColor3,
+				value=value,effect=effect,left=seconds,fraction=fraction})
+		end
+		table.sort(out,function(a,b)
+			if o.buffSort and a.left~=b.left then return (a.left or math.huge)<(b.left or math.huge) end
+			return a.rank<b.rank
+		end)
+		return out
+	end
+	local function drawBuffs()
+		local panel=h.buffs
+		local values=o.buffs and readBuffs() or {}
+		local n=math.min(#values,o.buffRows)
+		local height=o.effects and 58 or 40
+		if panel.visible~=(n>0) then panel:SetVisible(n>0) end
+		if not w.editingHud then
+			panel:SetHeight(math.max(98,12+height*(n>0 and n or o.buffRows)))
+		end
+		buffList.Size=UDim2.fromOffset(220,math.max(1,n*height))
+		buffList.CanvasSize=UDim2.fromOffset(0,#values*height)
+		for i=1,#values do
+			local v=values[i]
+			if not buffRows[i] then
+				local p=w:box(buffList,0,0,220,58)
+				buffRows[i]={p=p,img=image(p,9,4,26),name=text(p,"",40,0,112,30),
+					time=text(p,"",145,0,66,30,"Accent","Right"),desc=text(p,"",10,26,202,22,"Muted"),
+					bar=w:box(p,10,50,200,3,2,"Accent")}
+			end
+			local row=buffRows[i]
+			row.p.Visible=true
+			row.p.Position=UDim2.fromOffset(0,(i-1)*height)
+			row.img.Image,row.img.ImageColor3=v.icon,v.tint
+			local showTime=o.buffTime and v.left
+			row.name.Size=UDim2.fromOffset((showTime or v.value~="") and 111 or 168,30)
+			row.name.Text=v.name
+			row.time.Text=showTime and string.format("%.1fs",v.left) or v.value
+			row.time.TextColor3=showTime and v.left<=o.buffLow and Color3.fromRGB(255,123,101) or w.colors.Accent
+			row.desc.Visible=o.effects
+			row.desc.Text=(showTime and v.value~="" and v.value.." · " or "")..v.effect
+			if showTime and not o.effects then row.name.Text=v.name.." "..v.value end
+			row.bar.Visible=o.buffBar and v.fraction~=nil
+			row.bar.Position=UDim2.fromOffset(10,height-7)
+			row.bar.Size=UDim2.fromOffset(math.round(200*(v.fraction or 0)),3)
+		end
+		for i=#values+1,#buffRows do buffRows[i].p.Visible=false end
+	end
+	function e.resize()
+		local height=math.max(166,90+o.smileRows*22+(o.smileStats and 24 or 0))
+		h.smiley:SetHeight(height)
+		h.buffs:SetHeight(math.max(98,12+(o.effects and 58 or 40)*o.buffRows))
+		demos()
+		list.Size=UDim2.fromOffset(187,o.smileRows*22)
+		footer.Position=UDim2.fromOffset(12,height-26)
+		dirty=true
+	end
+	function e.sync()
+		local enabled=o.enabled
+		h.smiley:SetVisible(enabled and o.smile and o.smileLog)
+		if not enabled or not o.smile or not o.smilePopup or not o.notifications then h.smileyAlert:SetVisible(false) end
+		if not enabled or not o.buffs then h.buffs:SetVisible(false) table.clear(active) end
+		if not enabled or not o.tokens or not o.normal then track(1,nil) end
+		if not enabled or not o.tokens or not o.dupes then track(2,nil) end
+		if not enabled or not (o.smile or o.tokens) then table.clear(records) end
+		if enabled then listen() else
+			for k in connections do bind(k,nil) end
+		end
+		e.resize()
+	end
+	function e.tick(safe)
+		safe(listen,"feedError")
+		if o.tokens or o.smile then safe(drawTokens,"tokensError") end
+		if o.smile then safe(refreshLog,"smileyError") end
+		if o.buffs then safe(drawBuffs,"buffsError") end
+	end
+	function e.destroy()
+		track(1,nil)
+		track(2,nil)
+		for k in connections do bind(k,nil) end
+	end
+	return e
+end
+return Extra

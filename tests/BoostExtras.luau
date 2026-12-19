@@ -1,0 +1,148 @@
+-- Uses the same HUD, Scorch and mock scene as BoostHelper.luau.
+do
+	local signals={}
+	local feed=true
+	local currentCamera={}
+	local guiRoot=node("Folder")
+	local gameAlerts=root({})
+	local clock=100
+	local function vector(x)
+		return setmetatable({X=x},{__sub=function(a,b) return {Magnitude=math.abs(a.X-b.X)} end})
+	end
+	local Vector3={new=point}
+	local function typeof(x)
+		return type(x)=="table" and x.X and "Vector3" or type(x)
+	end
+	local function signalFor(k)
+		if not feed and k=="ServerItemPackEvent" then return end
+		if not signals[k] then signals[k]=signal() end
+		return signals[k]
+	end
+	local function fire(k,...)
+		assert(signals[k] and signals[k].fn,k)
+		signals[k].fn(...)
+	end
+	local buffsGrid=folder({})
+	local tiles={}
+	function buffsGrid:GetChildren() return tiles end
+	local extras=(function()
+-- EXTRAS SOURCE
+	end)()
+	gui.Enabled=true
+	w.colors={Accent=1,Text=2}
+	function w:rim(p) return node("UIStroke",p) end
+	local newInstance=Instance.new
+	function Instance.new(kind)
+		local x=newInstance(kind)
+		x.children={}
+		return x
+	end
+	env.extras=extras
+	env.camera=function() return currentCamera end
+	env.bearId=function() return nil end
+	env.time=function(dupe) return clock+(dupe and 0 or 100000) end
+	env.position=function() return vector(0) end
+	env.signal=signalFor
+	env.playerGui=guiRoot
+	env.alerts=function() return gameAlerts end
+	env.dispatch=function(fn,...) fn(...) end
+	env.grid=function() return buffsGrid end
+	local function token(x,id,key)
+		local item=part("C",x)
+		item.Position=vector(x)
+		item.FrontDecal={Texture="rbxassetid://"..id,Color3=1}
+		item.GetAttribute=function() return key end
+		item.Parent=true
+		return item
+	end
+	local smile=token(20,"5877939956")
+	local normal=token(8,"1472256444","abc")
+	local orphan=token(2,"2000457501")
+	currentCamera.DupedTokens=root({smile})
+	currentCamera.FindFirstChild=child
+	workspace.Collectibles=root({normal,orphan})
+	local function board(obj)
+		for _,b in created do
+			if b.Parent==guiRoot and b.Adornee==obj then return b end
+		end
+	end
+	local function tileFor(id,text,hex)
+		local t=tile(id,text)
+		t.BG.Icon.ImageColor3=color(hex or "FFFFFF")
+		t.BG.Bar={Visible=true,Size={Y={Scale=0.5}}}
+		table.insert(tiles,t)
+		return t
+	end
+	local precision=tileFor("8172818074","x10")
+	local pink=tileFor("79506050397237","x90","FF82C9")
+	local red=tileFor("79506050397237","x60","F92222")
+	tileFor("79506050397237","x99","0000FF")
+	store.prefs.boostHelperV1={enabled=true,tokens=true,tracker=false,pink=false,limit=3}
+	install(api,env)
+	api.boost.start()
+	api.BoostPage(w,{host=gui,width=340})
+	local function step()
+		tick()
+		assert(not api.boost.tokensError and not api.boost.feedError and not api.boost.smileyError and not api.boost.buffsError)
+	end
+	fire("DupedTokenCreate",{ID=9,Pos=smile.Position,Icon="5877939956",EndTime=108})
+	fire("CollectibleEvent","SpawnMany",{{ID="abc",Icon="1472256444",SpawnTime=100098,Dur=12}})
+	step()
+	assert(state.stop and board(smile) and contains(board(smile),"8.0s"))
+	assert(contains(board(normal),"10.0s") and board(orphan))
+	assert(contains(h.buffs.live,"30.0s") and contains(h.buffs.live,"10/10 · +20% super-crit chance"))
+	assert(contains(h.buffs.live,"Pink Petal") and contains(h.buffs.live,"Red Petal"))
+	fire("ServerBuffEvent","Apply","Precision",90+100000,50,10)
+	step()
+	assert(contains(h.buffs.live,"40.0s"))
+	controls["Pink Petal"](false)
+	precision.Visible=false
+	step()
+	assert(not contains(h.buffs.live,"Pink Petal") and not contains(h.buffs.live,"Precision"))
+	assert(contains(h.buffs.live,"Red Petal"))
+	controls["Maximum icons"](1)
+	step()
+	assert(board(smile) and not board(normal))
+	controls["Maximum icons"](3)
+	fire("DupedTokenDestroy",9,true)
+	fire("DupedTokenDestroy",9,true)
+	fire("CollectibleEvent","Collect",{ID="abc"})
+	fire("ServerItemPackEvent","GiveBatch",{{Category="Honey",Source="Smile Token",Amount=1200},
+		{C="Honey",V="Smiley",A=301},{C="Pollen",S="Smile Token",A=1500},{C="Honey",S="Token Link",A=54321}})
+	step()
+	assert(not board(normal) and not board(smile))
+	assert(contains(h.smiley.live,"2 payouts  ·  1501") and contains(h.smiley.live,"1 activated  ·  events"))
+	assert(contains(h.smileyAlert.live,"+301") and not gameAlerts.ChildAdded.fn)
+	fire("CollectibleEvent","Spawn",{ID="abc",Icon="1472256444",SpawnTime=100098,Dur=3})
+	step()
+	assert(board(normal) and contains(board(normal),"1.0s"))
+	clock=102
+	step()
+	assert(not board(normal))
+	local old=currentCamera.DupedTokens
+	currentCamera={FindFirstChild=child,DupedTokens=root({})}
+	step()
+	assert(not old.ChildAdded.fn)
+	feed=false
+	step()
+	assert(not signals.ServerItemPackEvent.fn and gameAlerts.ChildAdded.fn)
+	local function message(s)
+		gameAlerts.ChildAdded.fn({IsA=function() return true end,Text=s})
+	end
+	message("+1,001 Honey (from Smile Token)")
+	message("+99 Honey (from Star Saw)")
+	step()
+	assert(contains(h.smiley.live,"3 payouts  ·  2502"))
+	assert(w:ConfigurePositions())
+	step()
+	assert(not board(orphan))
+	w:FinishPositions(false)
+	step()
+	assert(board(orphan))
+	buttons["Clear logs"]()
+	assert(contains(h.smiley.live,"0 payouts  ·  0"))
+	controls["Enable Boost Helper"](false)
+	assert(not heartbeat.fn and not gameAlerts.ChildAdded.fn and not board(orphan))
+	for _,s in signals do assert(not s.fn) end
+	print("Boost Extras: both token clocks, filters, Smiley attribution, fallback, buffs, editor and teardown passed")
+end

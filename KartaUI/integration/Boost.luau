@@ -29,6 +29,9 @@ return function(api, env)
 		{"fill","Highlight fill (%)",32,0,100},
 		{"outline","Outline opacity (%)",95,0,100},
 	}
+	local divider=#fields
+	if env.extras then env.extras.settings(fields) end
+	local extra
 	local previous = type(prefs.boostHelperV1)=="table" and prefs.boostHelperV1 or {}
 	local options = {}
 	for _,spec in fields do
@@ -85,7 +88,7 @@ return function(api, env)
 		scroll=w:Scroll(p,12,94,187,44,0)
 		summary=w:label(p,"",12,139,188,22,"Caption")
 		resize()
-		for key,id in {scorchAlert="5101329167",bloomAlert="79506050397237"} do
+		for key,id in {smileyAlert="5877939956",scorchAlert="5101329167",bloomAlert="79506050397237"} do
 			local root=panels[key].live
 			icon(root,id,14,15,42)
 			alerts[key]={
@@ -99,7 +102,7 @@ return function(api, env)
 		setup()
 		local alert=alerts[key]
 		alert.main.Text,alert.sub.Text=title,sub
-		panels[key]:ShowFor(key=="bloomAlert" and options.pinkDuration or options.duration)
+		panels[key]:ShowFor(key=="smileyAlert" and options.smileDuration or key=="bloomAlert" and options.pinkDuration or options.duration)
 	end
 	local function honey(v)
 		if not v then return "—" end
@@ -285,7 +288,7 @@ return function(api, env)
 		if not ok then
 			if key=="pinkError" then
 				clearPink()
-			elseif live then
+			elseif key=="scorchError" and live then
 				live.Text,details.Text="Waiting for HUD","Scorch data unavailable"
 			end
 		end
@@ -300,6 +303,7 @@ return function(api, env)
 		elapsed=0
 		if options.tracker then safe(sample,"scorchError") end
 		if options.pink then safe(scan,"pinkError") end
+		if extra then extra.tick(safe) end
 	end
 	local function sync()
 		if not options.enabled or not options.pink then clearPink() end
@@ -313,7 +317,13 @@ return function(api, env)
 				session=nextSession
 			end
 		end
-		local running=options.enabled and (options.tracker or options.pink)
+		local extended=options.tokens or options.buffs or options.smile
+		local running=options.enabled and (options.tracker or options.pink or extended)
+		if options.enabled and extended and not extra then
+			setup()
+			extra=env.extras.new(api,env,options,w,panels,notify)
+		end
+		if extra then extra.sync() end
 		if running then
 			setup()
 			if not connection then connection=env.heartbeat:Connect(tick) end
@@ -335,6 +345,7 @@ return function(api, env)
 		function w:shutdown()
 			if connection then connection:Disconnect() connection=nil end
 			clearPink()
+			if extra then extra.destroy() end
 			if shutdown then shutdown(self) end
 		end
 		sync()
@@ -360,29 +371,49 @@ return function(api, env)
 		end
 		button("Configure Positions",0,0,two and col or width,function()
 			setup()
+			if extra then extra.resize() end
 			app:ConfigurePositions()
 		end,true)
 		local half=math.floor((col-8)/2)
 		button("Test alerts",gap,two and 0 or 46,half,function()
+			notify("smileyAlert","+22.85T","Test  ·  #60",true)
 			notify("scorchAlert","Scorch #21","Test  ·  +162T",true)
 			notify("bloomAlert","Pink Bloom","Test  ·  Pepper Patch",true)
 		end)
 		button("Clear logs",gap+half+8,two and 0 or 46,half,function()
+			if extra then extra.clear() end
 			if session then table.clear(session.data.stars) historyDirty=true render() end
 		end)
 		y=two and 46 or 92
 		local description=app:label(outer,"Works during Stop Everything. Honey is the balance change during a star. * Partial stars are excluded from averages.",4,y,width-8,two and 50 or 88,"Description")
 		description.TextWrapped=true
 		y+=two and 56 or 94
+		local nav=y
+		if env.extras then y+=46 end
 		local top=y
 		local left=0
 		local endLeft=0
-		for _,spec in fields do
+		local function shortcut(name,start,x)
+			local a=math.floor((width-12)/3)
+			app:Action(outer,name,(a+6)*x,nav,a,function()
+				outer.CanvasPosition=Vector2.new(0,math.max(0,start-6))
+			end,false,36)
+		end
+		for index,spec in fields do
 			local key,name,default,lo,hi=table.unpack(spec)
 			if not name then
-				if two and key=="Pink Bloom Helper" then
+				if index==divider+1 or key=="Smiley Tracker" then
+					left,y=0,math.max(endLeft,y)+8
+					top=y
+				end
+				if key=="Token Overlay" then shortcut("Tokens",y,0) end
+				if key=="Smiley Tracker" then shortcut("Smiley",y,1) end
+				if two and (key=="Pink Bloom Helper" or key=="Token types" or key=="Buff Overlay") then
 					endLeft=y
 					left,y=gap,top
+				end
+				if key=="Buff Overlay" then
+					shortcut("Buffs",y,2)
 				end
 				app:label(outer,key,left+6,y,col-12,42,"SectionTitle","Accent")
 				y+=42

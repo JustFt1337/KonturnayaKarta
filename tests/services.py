@@ -49,6 +49,10 @@ with tempfile.TemporaryDirectory() as tmp:
         analytics = source.split("-- BEGIN SCORCH ANALYTICS")[1].split("-- END SCORCH ANALYTICS")[0]
         shell = spec_hud.split("local main,console,launcher")[0].replace("-- HUD SOURCE", hud).replace("-- BOOST SOURCE", boost)
         test = (root / "tests/BoostHelper.luau").read_text(encoding="utf-8").replace("-- LIVE SOURCE", live)
+        extras = (root / "KartaUI/integration/BoostExtras.luau").read_text(encoding="utf-8")
+        assert source.count(extras.strip()) == 1
+        extra_test = (root / "tests/BoostExtras.luau").read_text(encoding="utf-8")
+        test += "\n" + extra_test.replace("-- EXTRAS SOURCE", extras)
         path = Path(tmp) / "boost.luau"
         path.write_text(shell + fixtures + analytics + test, encoding="utf-8")
         subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
