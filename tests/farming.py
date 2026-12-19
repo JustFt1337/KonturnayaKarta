@@ -41,7 +41,10 @@ assert 'setField(bestCandidate.field, "Boosters")' in src
 assert src.count('Predict Puffshroom Spawns (Experimental)') == 1
 assert "Generation" not in section("FARM PUFF FORECAST")
 assert "Generation" not in (root / "KartaCore/studio/PuffForecast.luau").read_text(encoding="utf-8")
-assert "state.observeLocalFX(effectName, effectData)" in section("LOCAL FX TRACKING")
+local_fx_tracking = section("LOCAL FX TRACKING")
+assert "hookfunction" not in local_fx_tracking
+assert "state.syncFlightFeed" in local_fx_tracking
+assert "state.syncAbilityFeed" in local_fx_tracking
 assert "state.observeLocalFX" in section("FARM ABILITY WINDOWS")
 assert 'local smile = farmFolder.AddSwitch("Farm Smiley Tokens"' in src
 assert 'local child = { ParentSwitch = smile }' in src

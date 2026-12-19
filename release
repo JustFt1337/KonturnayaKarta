@@ -14435,35 +14435,18 @@ end
 local function syncLocalFXTracking()
     return pcall(function()
         local tracking = cfg.autofarm.trackprecise or cfg.rbc.trackmobs
-        local wire = cfg.rbc.trackmobs or cfg.autofarm.autoxflame
         state.preciseColor = cfg.autofarm.trackprecise == true or nil
         if state.syncPreciseColor then state.syncPreciseColor() end
         state.precise = tracking and true or nil
-        if wire then
-            local target = require(ReplicatedStorage.LocalFX).ClientRun
-            state.localFXTarget = target
-            if not isfunctionhooked(target) then
-                local original
-                original = hookfunction(target, newcclosure(function(...)
-                    local O = { ... }
-                    local effectName, effectData = O[1], O[2]
-                    if effectName and state.observeLocalFX then
-                        state.observeLocalFX(effectName, effectData)
-                    end
-                    if effectName == "__Batch" or not effectName or not effectData or not tracked or tokenFilter:LocalFX(effectName, effectData) then
-                        return original(...)
-                    end
-                end))
-                tokenFilter.list[target] = true
-            end
-        else
-            local target = state.localFXTarget
-            if target and isfunctionhooked(target) then
-                restorefunction(target)
-                tokenFilter.list[target] = nil
-            end
-            state.localFXTarget = nil
+        -- Restore a LocalFX.ClientRun hook left by an older Karta build.
+        local target = state.localFXTarget
+        if target and type(isfunctionhooked) == "function" and isfunctionhooked(target) then
+            restorefunction(target)
+            tokenFilter.list[target] = nil
         end
+        state.localFXTarget = nil
+        if state.syncFlightFeed then state.syncFlightFeed() end
+        if state.syncAbilityFeed then state.syncAbilityFeed() end
     end)
 end
 state.syncLocalFXTracking = syncLocalFXTracking
@@ -55844,6 +55827,8 @@ do
 					color = bit(state and state.preciseColor),
 					hook = bit(localFXHooked()),
 					hookTarget = "LocalFX.ClientRun",
+					localFXFeed = bit(state and state.flightFeed),
+					abilityFeed = bit(state and state.abilityFeed),
 					trackmobs = bit(cfg.rbc and cfg.rbc.trackmobs),
 					autoxflame = bit(af.autoxflame),
 					trackprecise = bit(af.trackprecise),
@@ -55855,6 +55840,10 @@ do
 					lastAction = session and session.lastPreciseAction or -1,
 					targetList = preciseSnapshot(16),
 					crosshairColors = preciseColorSamples(8),
+					xflameUses = session and session.xflameUses or 0,
+					xflameRemoves = session and session.xflameRemoves or 0,
+					xflameLastUseAgeMs = session and session.xflameLastUse and round((os.clock()-session.xflameLastUse)*1000) or -1,
+					xflameWindow = bit(state and state.xflameActive and state.xflameActive()),
 				}
 			end
 			function R.action(kind,measurement)
@@ -55968,7 +55957,7 @@ do
 				end
 				stars=wire(stars)
 				return encode({kind=kind,run=s.run,at=os.time(),rows=s.rows,events=s.events,stars=stars,
-					meta={source="MAIN",build=4,xTrace=s.xTrace,blessing=s.blessing,from=round(s.since-s.start),to=elapsed(s),startClock=s.start,errors=d.errors or 0,
+					meta={source="MAIN",build=5,xTrace=s.xTrace,blessing=s.blessing,from=round(s.since-s.start),to=elapsed(s),startClock=s.start,errors=d.errors or 0,
 					samples=d.samples or 0,maxSampleMs=d.maxSampleMs,totalSampleMs=d.totalSampleMs,
 					context=s.context,outcomes=s.outcomes,priorRows=kind=="disconnect" and s.tail or nil,
 					readErrors=s.errors,disconnectCode=s.code,category=s.category,errorType=s.errorType,
@@ -56358,7 +56347,12 @@ do
 					for _,pair in ipairs(data) do
 						if type(pair)=="table" then emit(pair[1],pair[2]) end
 					end
-				elseif name=="Lob" then
+					return
+				end
+				if type(name)~="string" then return end
+				if state.observeLocalFX then state.observeLocalFX(name,data) end
+				if tokenFilter and tokenFilter.LocalFX then tokenFilter:LocalFX(name,data) end
+				if name=="Lob" then
 					state.observeLob(data)
 				elseif name=="PuffshroomSporeThrow" and state.puffSporeEffect then
 					state.puffSporeEffect(data)
@@ -56387,7 +56381,7 @@ do
 						state.lobs=newLobs(path,state.lobNames)
 					elseif notify then ui.Notify("Lobs","LobPath unavailable. Collection paused.") end
 				elseif not cfg.autofarm.farmlobs then state.clearLobs() end
-				if not cfg.autofarm.farmlobs and not cfg.puffshrooms.predict then
+				if not cfg.autofarm.farmlobs and not cfg.puffshrooms.predict and not cfg.rbc.trackmobs then
 					connections:Cancel("flightFX")
 					state.flightFeed=nil
 					return
@@ -56406,7 +56400,7 @@ do
 				local function receive(...)
 					local name,data=...
 					if not state or not cfg then return end
-					if name=="__Batch" or name=="Lob" or name=="PuffshroomSporeThrow" then
+					if type(name)=="string" then
 						emit(name,data)
 					elseif loaded then
 						local args=decoder.UnpackArgs(...)
@@ -56461,12 +56455,21 @@ do
 				end
 				return window.xflameEpoch == state.farmEpoch and window.xflameCharacter == localPlayer.Character
 			end
-			-- The only accepted source is an explicit ability payload. The authorized
-			-- LocalFX observer forwards it when the environment provides one.
+			-- The normal PlayerAbilityEvent client connection forwards explicit
+			-- ability payloads (X-Flame Use/Remove/Update) without hooking a function.
 			function state.applyAbilityPayload(payload)
 				if type(payload) ~= "table" then return end
 				local x = payload["X-Flame"]
 				if type(x) ~= "table" then return end
+				local report = state.farmReports and state.farmReports.session
+				if x.Action == "Use" then
+					if report then
+						report.xflameUses = (report.xflameUses or 0) + 1
+						report.xflameLastUse = os.clock()
+					end
+				elseif x.Action == "Remove" then
+					if report then report.xflameRemoves = (report.xflameRemoves or 0) + 1 end
+				end
 				if x.Action == "Use" then
 					local analytics = state.scorchAnalytics
 					if analytics and analytics.session then analytics.session.xAt = os.clock() end
@@ -56520,6 +56523,43 @@ do
 				if effectName == "PuffshroomSporeThrow" and state.puffSporeEffect and not state.flightFeed then
 					state.puffSporeEffect(effectData)
 				end
+			end
+			function state.syncAbilityFeed(notify)
+				if not cfg.autofarm.autoxflame then
+					connections:Cancel("abilityFX")
+					state.abilityFeed = nil
+					return
+				end
+				if connections:Get("abilityFX") then return end
+				local events = ReplicatedStorage:FindFirstChild("Events")
+				local ability = events and events:FindFirstChild("PlayerAbilityEvent")
+				if not ability or not ability:IsA("RemoteEvent") then
+					if notify then ui.Notify("X-Flame tracking", "PlayerAbilityEvent unavailable.") end
+					return
+				end
+				local shared = ReplicatedStorage:FindFirstChild("Shared")
+				local network = shared and shared:FindFirstChild("Network")
+				local codec = network and network:FindFirstChild("RemotePayloadCodec")
+				local loaded, decoder = pcall(require, codec)
+				local function receive(...)
+					if not state or not cfg then return end
+					local packed = { ... }
+					local payload
+					if type(packed[1]) == "table" then
+						payload = packed[1]
+					elseif loaded then
+						local ok, args = pcall(decoder.UnpackArgs, ...)
+						if ok and type(args) == "table" then
+							payload = type(args[1]) == "table" and args[1] or args
+						end
+					end
+					if type(payload) == "table" then state.applyAbilityPayload(payload) end
+				end
+				connections:Add("abilityFX", ability.OnClientEvent:Connect(function(...)
+					local ok, err = pcall(receive, ...)
+					if not ok and state then state.abilityError = tostring(err) end
+				end))
+				state.abilityFeed = true
 			end
 			function state.precisionMaintainTarget(opts)
 				if opts.rbc or opts.rbcPrep or opts.precisionPrep or opts.loot then return end
@@ -73030,7 +73070,7 @@ do
 				pass.AddSwitch("Auto Line Up X-Flame", function(on)
 					if not on and state.clearAbilityWindows then state.clearAbilityWindows() end
 					state.syncLocalFXTracking()
-				end, "autofarm", "autoxflame", { Tooltip = "The 12 s line-up window opens only when the authorized LocalFX stream delivers an X-Flame Use event." })
+				end, "autofarm", "autoxflame", { Tooltip = "The 12 s line-up window opens when the PlayerAbilityEvent stream delivers an X-Flame Use event." })
 				pass.AddSlider("Minimum Scorching Tokens To Line Up", nil, 0, 29, "autofarm", "xflametokens", { Left = true, Tooltip = "0 keeps X-Flame only. Otherwise require this charge or an active Scorching Star Aura." })
 				passive("Gummy Star")
 				pass.AddSwitch("Auto Gummy Star", nil, "autofarm", "autogummystar")
@@ -75284,11 +75324,10 @@ gets all 3 targets if 2 were hit by mistake while getting mark]],
 					local ok, result = state.syncLocalFXTracking()
 					if not ok then
 						if applying then error(result, 0) end
-						ui.Notify("Track Mobs", "Failed to hook function:\n" .. tostring(result))
+						ui.Notify("Track Mobs", "Failed to start tracking:\n" .. tostring(result))
 					end
 				end, "rbc", "trackmobs", {
-					Hook = true,
-					Tooltip = "Use mob movement predictions when choosing where to dodge.",
+					Tooltip = "Use LocalFX event stream (no hook) for mob movement predictions when choosing where to dodge.",
 				})
 
 				rbcFolder.Group("Debug")

@@ -1,5 +1,15 @@
 # Длительный замер фарма · JustFt
 
+## Замер · build 5
+
+LocalFX.ClientRun больше не хукается. `precise.hook` оставлен только как проверка старого хука и должен быть `0`. Добавлены:
+
+- `meta.precise.localFXFeed` — 1, если активно обычное подключение `LocalFX.OnClientEvent:Connect` (Lob/Puff/Track Mobs/другие LocalFX-наблюдатели);
+- `meta.precise.abilityFeed` — 1, если активно обычное подключение `PlayerAbilityEvent.OnClientEvent:Connect` для X-Flame;
+- `meta.precise.xflameUses`, `xflameRemoves`, `xflameLastUseAgeMs`, `xflameWindow` — счётчики и последнее окно X-Flame в текущем запуске. В оригинальной игре `X-Flame Use` приходит через `PlayerAbilityEvent`, а отрисовка 29 огней — через `LocalFX` `LocalFlames {A="N", T=8, PID=localPlayer.UserId}` в `workspace.PlayerFlames`.
+
+Остальные поля build 4 сохранены.
+
 ## Замер · build 4
 
 Добавлены поля для разбора Track Precise, цветового трекера и LocalFX-hook; остальные поля build 3 сохранены.
