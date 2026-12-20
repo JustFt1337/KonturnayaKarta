@@ -117,7 +117,7 @@ for _,raw in pairs(received) do
 	kinds[kind]=true
 	if kind=="disconnect" then
 		assert(raw:find('"disconnectCode":277') and raw:find('"priorRows":%[%['))
-		assert(raw:find('"build":6') and raw:find('"precise":{') and raw:find('"preciseTrace":%[%[') and raw:find('"targetList":%[%['))
+		assert(raw:find('"build":7') and raw:find('"precise":{') and raw:find('"preciseTrace":%[%[') and raw:find('"targetList":%[%['))
 		assert(raw:find('"localFXFeed":') and raw:find('"abilityFeed":') and raw:find('"xflameUses":'))
 		assert(raw:find('"preciseSpeedBonus":') and raw:find('"preciseRefresh":') and raw:find('"preciseLog":'))
 	end

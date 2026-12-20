@@ -55888,7 +55888,8 @@ do
 					precisePace = bit(af.precisepace),
 					preciseRefresh = round(af.preciserefresh or 0),
 					preciseSpeedBonus = round(cfg.vars and cfg.vars.precisespeedbonus or 0),
-					preciseSpeedGuard = bit(state and state.preciseSpeedGuardUntil and os.clock() < state.preciseSpeedGuardUntil),
+					preciseSpeedGuard = bit(state and state.preciseChase and (tonumber(cfg.vars and cfg.vars.precisespeedbonus) or 0) < 100
+						and os.clock() - (state.preciseChase.at or 0) < 15),
 					standInPrecise = bit(cv.standInPrecise),
 					standInPreciseAt = cv.standInPreciseAt ~= nil and round(cv.standInPreciseAt) or -1,
 					targets = preciseCounts(),
@@ -56018,7 +56019,7 @@ do
 				end
 				stars=wire(stars)
 				return encode({kind=kind,run=s.run,at=os.time(),rows=s.rows,events=s.events,stars=stars,
-					meta={source="MAIN",build=6,xTrace=s.xTrace,blessing=s.blessing,from=round(s.since-s.start),to=elapsed(s),startClock=s.start,errors=d.errors or 0,
+					meta={source="MAIN",build=7,xTrace=s.xTrace,blessing=s.blessing,from=round(s.since-s.start),to=elapsed(s),startClock=s.start,errors=d.errors or 0,
 					samples=d.samples or 0,maxSampleMs=d.maxSampleMs,totalSampleMs=d.totalSampleMs,
 					context=s.context,outcomes=s.outcomes,priorRows=kind=="disconnect" and s.tail or nil,
 					readErrors=s.errors,disconnectCode=s.code,category=s.category,errorType=s.errorType,
@@ -56904,9 +56905,8 @@ do
 			function state.preciseSpeedCap()
 				local bonus = math.clamp(tonumber(cfg.vars and cfg.vars.precisespeedbonus) or 0, 0, 100)
 				if bonus >= 100 then return end
-				local now = os.clock()
-				if state.preciseAround() then state.preciseSpeedGuardUntil = now + 2 end
-				if now >= (state.preciseSpeedGuardUntil or 0) then return end
+				local chase = state.preciseChase
+				if not chase or not chase.at or os.clock() - chase.at > 15 then return end
 				local game = state.gameSpeed()
 				if type(game) == "number" and game > 0 then
 					return game * (1 + bonus / 100)
@@ -56945,16 +56945,20 @@ do
 
 			function state.startPreciseChase(kind, target)
 				local session = state.farmReports and state.farmReports.session
-				if not session or not target or not target.Position then return end
+				if not target or not target.Position then return end
 				local root = type(getRootPart) == "function" and getRootPart() or nil
 				if not root or not root.Position then return end
 				local dx = target.Position.X - root.Position.X
 				local dz = target.Position.Z - root.Position.Z
+				local game = state.gameSpeed() or -1
+				local bonus = math.clamp(tonumber(cfg.vars and cfg.vars.precisespeedbonus) or 0, 0, 100)
+				local limit = game > 0 and bonus < 100 and game * (1 + bonus / 100) or -1
 				local chase = {
 					kind = tostring(kind),
 					at = os.clock(),
 					distance = math.sqrt(dx * dx + dz * dz),
-					game = state.gameSpeed() or -1,
+					game = game,
+					limit = limit,
 					maxVelocity = 0,
 					session = session,
 				}
@@ -56978,7 +56982,8 @@ do
 				local distance = chase.distance or -1
 				local implied = distance >= 0 and seconds > 0 and distance / seconds or -1
 				local game = chase.game or -1
-				local above = game > 0 and (chase.maxVelocity or 0) > game * 1.05
+				local limit = chase.limit or -1
+				local above = limit > 0 and (chase.maxVelocity or 0) > limit * 1.05
 				local entry = {
 					kind = chase.kind,
 					distance = math.round(distance * 100) / 100,
@@ -56986,6 +56991,7 @@ do
 					implied = math.round(implied * 100) / 100,
 					velocity = math.round((chase.maxVelocity or 0) * 100) / 100,
 					game = math.round(game * 100) / 100,
+					limit = math.round(limit * 100) / 100,
 					above = above and 1 or 0,
 				}
 				session.preciseLog = session.preciseLog or {}
@@ -57374,7 +57380,7 @@ do
 
 			local function precise(opts)
 				local autofarm = cfg.autofarm
-				if state.preciseRefreshSkip and state.preciseRefreshSkip(opts) then return end
+				local refreshSkip = state.preciseRefreshSkip and state.preciseRefreshSkip(opts) or false
 				local preciseCount = 0
 				local bestPrecise = nil
 				local scorchingStarAura = autofarm.autoscorchingstar and state.liveScorchingAura(buffs["Scorching Star Aura"])
@@ -57422,6 +57428,7 @@ do
 								local distance = distanceTo(item.Position,true)
 								if not bestPrecise or distance < bestPrecise.d then
 									local kind = standInPrecise and "Precise Convert" or purple and "Precise Purple" or "Precise"
+									if refreshSkip and kind == "Precise" then continue end
 									bestPrecise = {name=kind,d=distance,v=item}
 								end
 							end
@@ -57469,6 +57476,7 @@ do
 								or not purple and "Precise2"
 								or group and group.collect and "Precise2All"
 								or group and group.count == 3 and item.Mark and "Precise2Purple"
+							if refreshSkip and precise2Kind == "Precise2" then continue end
 							if precise2Kind and eligible(opts,item.Position) then
 								precise2Distance = distanceTo(item.Position,true)
 								if not bestPrecise or precise2Distance < bestPrecise.d then
@@ -58100,8 +58108,8 @@ do
 			local avoid = options.avoid
 
 			for k in pairs(tracked.particles("precise")) do
-				if k.BrickColor.Name == "Red flip/flop" then
-					avoid[k] = 10
+				if k ~= preciseMark and (k.BrickColor.Name == "Red flip/flop" or not touchedMarks[k]) then
+					avoid[k] = math.max(avoid[k] or 0, 10)
 				end
 			end
 
@@ -58128,7 +58136,7 @@ do
 				end
 				getHumanoid():MoveTo(waypoint.Position)
 
-				while distanceTo(waypoint.Position, true) > 6 do
+				while distanceTo(waypoint.Position, true) > 2 do
 					if not RunService.Heartbeat:Wait() then
 						break
 					end
@@ -58223,8 +58231,8 @@ do
 			local avoid = options.avoid
 
 			for _, preciseMark in pairs(tracked.precise2) do
-				if not preciseMark.Mark and not preciseMark.Touched and not touchedMarks[preciseMark] and not preciseMark.Gone then
-					avoid[preciseMark.Position] = 10
+				if preciseMark ~= mark and not preciseMark.Touched and not touchedMarks[preciseMark] and not preciseMark.Gone then
+					avoid[preciseMark.Position] = math.max(avoid[preciseMark.Position] or 0, 10)
 				end
 			end
 
@@ -58251,7 +58259,7 @@ do
 				end
 				getHumanoid():MoveTo(waypoint.Position)
 
-				while distanceTo(waypoint.Position, true) > 6 do
+				while distanceTo(waypoint.Position, true) > 2 do
 					if not RunService.Heartbeat:Wait() then
 						break
 					end
@@ -58547,7 +58555,12 @@ do
 			end
 
 			if targetKind == "Precise2" or targetKind == "Precise2All" then
-				local done = collectObject(targetObject, nil, 6, nil, nil, nil, nil, true, interrupt)
+				local done
+				if targetKind == "Precise2All" then
+					done = dodgeMarks(targetObject, options)
+				else
+					done = collectObject(targetObject, nil, 6, nil, nil, nil, nil, true, interrupt)
+				end
 				state.finishPreciseChase(preciseChase)
 				if done then holdPrecise(targetObject,options) end
 				return done
@@ -73730,7 +73743,9 @@ do
 				farmFolder.AddSwitch("Pace Precise Targets", nil, "autofarm", "precisepace", {
 					Tooltip = "Wait before running to a Precise target so distance / time stays within the game's own walk speed.",
 				})
-				farmFolder.AddSlider("Precise Refresh (secs)", nil, 0, 60, "autofarm", "preciserefresh", { Left = true })
+				farmFolder.AddSlider("Precise Refresh (secs)", nil, 0, 60, "autofarm", "preciserefresh", { Left = true,
+					Tooltip = "Skip ordinary Precise targets while Precision x10 has more than this many seconds left. Precise Mark targets, Convert and Finish Groups remain eligible.",
+				})
 
 				farmFolder.AddSwitch("Track Precise", function(_, _, applying)
 					local ok, result = state.syncLocalFXTracking()
@@ -76165,7 +76180,7 @@ gets all 3 targets if 2 were hit by mistake while getting mark]],
 				walkSpeedSlider = Movement.AddSlider("Walk Speed", nil, 30, 90, "vars", "walkspeed", { Left = true })
 				multiplierSlider = Movement.AddSlider("Walk Speed Multiplier", nil, 1, 2, "vars", "walkspeed2", { Left = true, Decimal = true })
 				Movement.AddSlider("Precise Speed Limit", nil, 0, 100, "vars", "precisespeedbonus", { Left = true,
-					Tooltip = "While one of your Precise targets is up, cap walk speed to the game's own speed plus this much. 100% disables the cap.",
+					Tooltip = "While Karta is actively chasing a Precise target, cap walk speed to the game's own speed plus this much. 100% disables the cap.",
 				})
 
 				tweenSpeedSlider = Movement.AddSlider("Tween Speed", function()

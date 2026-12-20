@@ -1193,6 +1193,31 @@ do
 		end
 		do
 			local oldPrecise, oldMark, oldTrack = af.farmprecise, af.farmprecisemark, af.trackprecise
+			local oldRefresh, oldMin = af.preciserefresh, af.precisemin
+			local oldPrecision, oldState, oldRecords, oldGroups, oldLock = buffs.Precision, state.precise, tracked.precise2, tracked.precisegroup, state.preciseGroupLock
+			local oldStand = cfg.convert.standInPrecise
+			local function target(id, mark)
+				return {Name=true,ID=id,Mark=mark,Position=point(id,A)}
+			end
+			af.farmprecise, af.farmprecisemark, af.trackprecise = true, true, true
+			af.preciserefresh, af.precisemin = 30, 30
+			state.precise = true
+			cfg.convert.standInPrecise = false
+			buffs.Precision = {Text={Text="x10"},Percent={Size={Y={Scale=1}}}}
+			tracked.precise2 = {target(1,true),target(2,true),target(3,true)}
+			tracked.precisegroup = {11,11,11}
+			state.preciseGroupLock = nil
+			assert(pickTarget({nowait=true}) == "Precise2Purple")
+			tracked.precise2[1].Mark, tracked.precise2[2].Mark, tracked.precise2[3].Mark = false, false, false
+			local kind = pickTarget({nowait=true})
+			assert(kind ~= "Precise2" and kind ~= "Precise")
+			af.farmprecise, af.farmprecisemark, af.trackprecise = oldPrecise, oldMark, oldTrack
+			af.preciserefresh, af.precisemin = oldRefresh, oldMin
+			buffs.Precision, state.precise, tracked.precise2, tracked.precisegroup, state.preciseGroupLock = oldPrecision, oldState, oldRecords, oldGroups, oldLock
+			cfg.convert.standInPrecise = oldStand
+		end
+		do
+			local oldPrecise, oldMark, oldTrack = af.farmprecise, af.farmprecisemark, af.trackprecise
 			local oldGroup, oldRefresh = af.precisegroup, af.preciserefresh
 			local oldState, oldRecords, oldGroups, oldLock = state.precise, tracked.precise2, tracked.precisegroup, state.preciseGroupLock
 			local function record(id, group)
@@ -1215,14 +1240,16 @@ do
 		end
 		do
 			local oldVars, oldBonus = cfg.vars, cfg.vars and cfg.vars.precisespeedbonus
-			local oldGuard = state.preciseSpeedGuardUntil
+			local oldChase = state.preciseChase
 			local oldCache = gameApi.Cache
 			local mark = folder("Crosshair")
 			mark.Color, mark.Size = {R=144/255,G=119/255,B=87/255}, {X=2}
 			put(workspace.Particles,mark)
 			gameApi.Cache = function() return {PlayerMovespeed={_=33}} end
 			cfg.vars = {precisespeedbonus=0}
-			state.preciseSpeedGuardUntil = nil
+			state.preciseChase = nil
+			assert(state.preciseSpeedCap()==nil, "a visible target must not slow unrelated farming")
+			state.preciseChase = {at=now}
 			local cap = state.preciseSpeedCap()
 			assert(cap and math.abs(cap-33)<0.01)
 			cfg.vars.precisespeedbonus = 10
@@ -1230,7 +1257,7 @@ do
 			cfg.vars.precisespeedbonus = 100
 			assert(state.preciseSpeedCap()==nil)
 			cfg.vars = oldVars
-			state.preciseSpeedGuardUntil = oldGuard
+			state.preciseChase = oldChase
 			gameApi.Cache = oldCache
 			take(workspace.Particles,mark)
 		end
