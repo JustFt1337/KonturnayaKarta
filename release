@@ -5834,6 +5834,7 @@ local cfg = {
 		walkspeed = 45,
 		walkdynamic = false,
 		walkspeed2 = 1.5,
+		precisespeedbonus = 0,
 		movement = "Walk",
 		tweenspeed = 6,
 		jumpshortcuts = false,
@@ -5896,6 +5897,9 @@ local cfg = {
 		farmprecise = true,
 		farmprecisemark = true,
 		precisemarkstand = false,
+		precisegroup = true,
+		precisepace = false,
+		preciserefresh = 30,
 		trackprecise = false,
 		precisemin = 30,
 		farmpuppyball = true,
@@ -55880,6 +55884,11 @@ do
 					trackprecise = bit(af.trackprecise),
 					farmprecise = bit(af.farmprecise),
 					farmprecisemark = bit(af.farmprecisemark),
+					preciseGroup = bit(af.precisegroup),
+					precisePace = bit(af.precisepace),
+					preciseRefresh = round(af.preciserefresh or 0),
+					preciseSpeedBonus = round(cfg.vars and cfg.vars.precisespeedbonus or 0),
+					preciseSpeedGuard = bit(state and state.preciseSpeedGuardUntil and os.clock() < state.preciseSpeedGuardUntil),
 					standInPrecise = bit(cv.standInPrecise),
 					standInPreciseAt = cv.standInPreciseAt ~= nil and round(cv.standInPreciseAt) or -1,
 					targets = preciseCounts(),
@@ -55890,6 +55899,11 @@ do
 					xflameRemoves = session and session.xflameRemoves or 0,
 					xflameLastUseAgeMs = session and session.xflameLastUse and round((os.clock()-session.xflameLastUse)*1000) or -1,
 					xflameWindow = bit(state and state.xflameActive and state.xflameActive()),
+					preciseChases = session and session.preciseChases or 0,
+					preciseAboveGame = session and session.preciseAboveGame or 0,
+					preciseMaxImplied = session and session.preciseMaxImplied or 0,
+					preciseMaxVelocity = session and session.preciseMaxVelocity or 0,
+					preciseLog = session and session.preciseLog or {},
 				}
 			end
 			function R.action(kind,measurement)
@@ -55921,6 +55935,7 @@ do
 				local vel=root and root.AssemblyLinearVelocity
 				local speed=round(hum and hum.WalkSpeed)
 				local horizontal=vel and round(math.sqrt(vel.X^2+vel.Z^2)) or -1
+				if state and type(state.notePreciseChaseSpeed)=="function" then state.notePreciseChaseSpeed(horizontal) end
 				if s.speed and speed~=s.speed then s.changes+=1 end
 				s.speed=speed
 				s.peak=math.max(s.peak,horizontal)
@@ -55981,7 +55996,7 @@ do
 			local function encode(v)
 				-- Some hosts encode empty Luau arrays as {}.
 				local raw=HttpService:JSONEncode(v)
-				for _,key in ipairs({"stars","rows","events","preciseTrace","targetList","crosshairColors"}) do
+				for _,key in ipairs({"stars","rows","events","preciseTrace","targetList","crosshairColors","preciseLog"}) do
 					raw=raw:gsub('"'..key..'"%s*:%s*{}','"'..key..'":[]')
 				end
 				return raw
@@ -56003,7 +56018,7 @@ do
 				end
 				stars=wire(stars)
 				return encode({kind=kind,run=s.run,at=os.time(),rows=s.rows,events=s.events,stars=stars,
-					meta={source="MAIN",build=5,xTrace=s.xTrace,blessing=s.blessing,from=round(s.since-s.start),to=elapsed(s),startClock=s.start,errors=d.errors or 0,
+					meta={source="MAIN",build=6,xTrace=s.xTrace,blessing=s.blessing,from=round(s.since-s.start),to=elapsed(s),startClock=s.start,errors=d.errors or 0,
 					samples=d.samples or 0,maxSampleMs=d.maxSampleMs,totalSampleMs=d.totalSampleMs,
 					context=s.context,outcomes=s.outcomes,priorRows=kind=="disconnect" and s.tail or nil,
 					readErrors=s.errors,disconnectCode=s.code,category=s.category,errorType=s.errorType,
@@ -56183,7 +56198,7 @@ do
 				if R.dir~=dir then return end
 				A.start()
 				local t=os.clock()
-				local s={start=t,previous=t,lastRow=t,run=id(),key=id(),slot=0,dir=dir,errors=0,tail={},context={},preciseTail={},honey=localPlayer.CoreStats.Honey.Value}
+				local s={start=t,previous=t,lastRow=t,run=id(),key=id(),slot=0,dir=dir,errors=0,tail={},context={},preciseTail={},preciseLog={},preciseChases=0,preciseAboveGame=0,preciseMaxImplied=0,preciseMaxVelocity=0,honey=localPlayer.CoreStats.Honey.Value}
 				R.session=s
 				newSlice(s)
 				flush(s,"start")
@@ -56226,6 +56241,12 @@ do
 		end
 		-- END FARM REPORTS
 -- BEGIN FARM PRECISION
+		state.preciseColors = {
+			idle = {144 / 255, 119 / 255, 87 / 255},
+			mark = {119 / 255, 85 / 255, 255 / 255},
+			touched = {17 / 255, 134 / 255, 19 / 255},
+			purple = {90 / 255, 61 / 255, 255 / 255},
+		}
 		function state.canUsePreciseMark(opts, autofarm, precision)
 			if opts.precisionPrep or not autofarm.farmprecisemark or not precision or not precision.Text or not precision.Percent or precision.Text.Text ~= "x10" then
 				return false
@@ -56623,7 +56644,7 @@ do
 			-- Colours are the game's own target states (measured live in AtlasX):
 			-- brown = your untouched target, violet = Precise Mark target,
 			-- green = touched, blue/purple = group turned purple for the shot.
-			local COLORS = {
+			local COLORS = state.preciseColors or {
 				idle = {144 / 255, 119 / 255, 87 / 255},
 				mark = {119 / 255, 85 / 255, 255 / 255},
 				touched = {17 / 255, 134 / 255, 19 / 255},
@@ -56846,6 +56867,156 @@ do
 		-- END TOKEN INDEX
 		-- BEGIN FARM ENGINE
 		do
+			function state.gameSpeed()
+				if type(gameApi) ~= "table" or not gameApi.Cache then return end
+				local ok, modifiers = pcall(function()
+					return gameApi:Cache({ "ModifierCaches", "Value" })
+				end)
+				if not ok or type(modifiers) ~= "table" then return end
+				local move = modifiers.PlayerMovespeed
+				if type(move) == "table" and type(move._) == "number" and move._ > 0 then return move._ end
+			end
+
+			local aroundAt, aroundHit = -math.huge, false
+			function state.preciseAround()
+				local now = os.clock()
+				if now - aroundAt < 0.1 then return aroundHit end
+				aroundAt, aroundHit = now, false
+				if type(tracked) ~= "table" or type(tracked.particles) ~= "function" then return false end
+				local ok, parts = pcall(tracked.particles, "precise")
+				if not ok or type(parts) ~= "table" then return false end
+				local colors = state.preciseColors or {}
+				for part in pairs(parts) do
+					local color, size = part.Color, part.Size
+					if color and color.R and color.G and color.B and size and size.X and size.X >= 1 and part.Parent then
+						for _, ref in pairs(colors) do
+							if math.abs(color.R - ref[1]) + math.abs(color.G - ref[2]) + math.abs(color.B - ref[3]) < 0.12 then
+								aroundHit = true
+								break
+							end
+						end
+					end
+					if aroundHit then break end
+				end
+				return aroundHit
+			end
+
+			function state.preciseSpeedCap()
+				local bonus = math.clamp(tonumber(cfg.vars and cfg.vars.precisespeedbonus) or 0, 0, 100)
+				if bonus >= 100 then return end
+				local now = os.clock()
+				if state.preciseAround() then state.preciseSpeedGuardUntil = now + 2 end
+				if now >= (state.preciseSpeedGuardUntil or 0) then return end
+				local game = state.gameSpeed()
+				if type(game) == "number" and game > 0 then
+					return game * (1 + bonus / 100)
+				end
+			end
+
+			function state.preciseRefreshSkip(opts)
+				if opts and (opts.rbc or opts.rbcPrep or opts.precisionPrep or opts.loot) then return false end
+				local af = cfg.autofarm or {}
+				if not (af.farmprecise or af.farmprecisemark) then return false end
+				local threshold = math.clamp(tonumber(af.preciserefresh) or 30, 0, 60)
+				if threshold >= 60 then return false end
+				local cv = cfg.convert or {}
+				local stats = localPlayer and localPlayer.CoreStats
+				if cv.standInPrecise and stats and stats.Capacity and stats.Capacity.Value > 0
+					and stats.Pollen.Value / stats.Capacity.Value * 100 >= (tonumber(cv.standInPreciseAt) or 100) then
+					return false
+				end
+				local function precisionState()
+					return state.precisionSnapshot and state.precisionSnapshot()
+				end
+				local snap = precisionState()
+				return snap ~= nil and snap.stacks == 10 and snap.remaining ~= nil and snap.remaining > threshold
+			end
+
+			function state.preciseGroupOpen(key)
+				if key == nil or type(tracked) ~= "table" or type(tracked.precise2) ~= "table" then return false end
+				for id, item in pairs(tracked.precise2) do
+					if type(item) == "table" and tracked.precisegroup[id] == key
+						and not item.Gone and not item.Touched and not touchedMarks[item] then
+						return true
+					end
+				end
+				return false
+			end
+
+			function state.startPreciseChase(kind, target)
+				local session = state.farmReports and state.farmReports.session
+				if not session or not target or not target.Position then return end
+				local root = type(getRootPart) == "function" and getRootPart() or nil
+				if not root or not root.Position then return end
+				local dx = target.Position.X - root.Position.X
+				local dz = target.Position.Z - root.Position.Z
+				local chase = {
+					kind = tostring(kind),
+					at = os.clock(),
+					distance = math.sqrt(dx * dx + dz * dz),
+					game = state.gameSpeed() or -1,
+					maxVelocity = 0,
+					session = session,
+				}
+				state.preciseChase = chase
+				return chase
+			end
+
+			function state.notePreciseChaseSpeed(speed)
+				local chase = state.preciseChase
+				if chase and type(speed) == "number" and speed == speed then
+					chase.maxVelocity = math.max(chase.maxVelocity or 0, speed)
+				end
+			end
+
+			function state.finishPreciseChase(chase)
+				if not chase then return end
+				if state.preciseChase == chase then state.preciseChase = nil end
+				local session = chase.session
+				if not session then return end
+				local seconds = os.clock() - chase.at
+				local distance = chase.distance or -1
+				local implied = distance >= 0 and seconds > 0 and distance / seconds or -1
+				local game = chase.game or -1
+				local above = game > 0 and (chase.maxVelocity or 0) > game * 1.05
+				local entry = {
+					kind = chase.kind,
+					distance = math.round(distance * 100) / 100,
+					seconds = math.round(seconds * 100) / 100,
+					implied = math.round(implied * 100) / 100,
+					velocity = math.round((chase.maxVelocity or 0) * 100) / 100,
+					game = math.round(game * 100) / 100,
+					above = above and 1 or 0,
+				}
+				session.preciseLog = session.preciseLog or {}
+				table.insert(session.preciseLog, entry)
+				if #session.preciseLog > 12 then table.remove(session.preciseLog, 1) end
+				session.preciseChases = (session.preciseChases or 0) + 1
+				if above then session.preciseAboveGame = (session.preciseAboveGame or 0) + 1 end
+				session.preciseMaxImplied = math.max(session.preciseMaxImplied or 0, implied)
+				session.preciseMaxVelocity = math.max(session.preciseMaxVelocity or 0, chase.maxVelocity or 0)
+			end
+
+			function state.pacePreciseTarget(target)
+				if not (cfg.autofarm.precisepace and target and target.Position) then return end
+				local root = type(getRootPart) == "function" and getRootPart() or nil
+				local hum = type(getHumanoid) == "function" and getHumanoid() or nil
+				if not root or not root.Position or not hum then return end
+				local game = state.gameSpeed()
+				local running = hum.WalkSpeed
+				if not game or game <= 0 or not running or running <= game then return end
+				local dx = target.Position.X - root.Position.X
+				local dz = target.Position.Z - root.Position.Z
+				local distance = math.sqrt(dx * dx + dz * dz)
+				if distance <= 0 then return end
+				local deadline = os.clock() + math.max(0, distance / game - distance / running)
+				while os.clock() < deadline do
+					if state.stop then return end
+					state.checkFarmPass()
+					task.wait(0.03)
+				end
+			end
+
 			function state.outsideLineup(opts,pos)
 				if not opts.xflame or not opts.range then return false end
 				local dx,dz = opts.origin.X-pos.X,opts.origin.Z-pos.Z
@@ -57203,12 +57374,14 @@ do
 
 			local function precise(opts)
 				local autofarm = cfg.autofarm
+				if state.preciseRefreshSkip and state.preciseRefreshSkip(opts) then return end
 				local preciseCount = 0
 				local bestPrecise = nil
 				local scorchingStarAura = autofarm.autoscorchingstar and state.liveScorchingAura(buffs["Scorching Star Aura"])
 				local standInPrecise = not opts.precisionPrep and cfg.convert.standInPrecise and localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100 >= cfg.convert.standInPreciseAt
 				local precision, preciseMarkActive, preciseMarkCount
 				local precise2Kind, precise2Distance
+				local lockable, lockKey = false, nil
 				if opts.precisionPrep or not (not standInPrecise and not autofarm.farmprecise and not autofarm.farmprecisemark) then
 					precision = buffs.Precision
 					preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)
@@ -57255,6 +57428,17 @@ do
 						end
 					else
 						if state.updatePreciseWorld then state.updatePreciseWorld() end
+						lockable = cfg.autofarm.precisegroup and not (opts.precisionPrep or opts.rbc or opts.rbcPrep)
+						if lockable then
+							local lock = state.preciseGroupLock
+							if lock then
+								if os.clock() - (lock.At or 0) > 5 or not state.preciseGroupOpen(lock.Group) then
+									state.preciseGroupLock = nil
+								else
+									lockKey = lock.Group
+								end
+							end
+						end
 						local groups = {}
 						if purple then
 							for id, item in pairs(tracked.precise2) do
@@ -57278,7 +57462,9 @@ do
 						for id, item in pairs(tracked.precise2) do
 							preciseCount += 1
 							if item.Touched or touchedMarks[item] or item.Gone then continue end
-							local group = groups[tracked.precisegroup[id]]
+							local groupId = tracked.precisegroup[id]
+							if lockKey ~= nil and groupId ~= lockKey then continue end
+							local group = groups[groupId]
 							precise2Kind = standInPrecise and "Precise2Convert"
 								or not purple and "Precise2"
 								or group and group.collect and "Precise2All"
@@ -57294,6 +57480,13 @@ do
 				end
 				if bestPrecise and (bestPrecise.name == "Precise" or bestPrecise.name == "Precise2"
 					or bestPrecise.name == "Precise2All" or preciseCount > 2) then
+					if lockable and type(bestPrecise.v) == "table" then
+						local item = bestPrecise.v
+						local groupKey = tracked.precisegroup[item.Key or item.ID] or item.Group
+						if groupKey ~= nil then
+							state.preciseGroupLock = { Group = groupKey, At = os.clock() }
+						end
+					end
 					return bestPrecise.name,bestPrecise.v
 				end
 			end
@@ -58292,6 +58485,11 @@ do
 			state.targetStage = targetKind or "Idle"
 			if state.farmReports and state.farmReports.session then state.farmReports.action(targetKind,measurement) end
 			if measurement then measurement.kind = state.targetStage end
+			local preciseChase
+			if targetKind and targetKind:find("Precise", 1, true) then
+				preciseChase = state.startPreciseChase(targetKind, targetObject)
+				state.pacePreciseTarget(targetObject)
+			end
 			if targetKind == "Token" then
 				return collectToken(targetObject,options)
 			end
@@ -58318,29 +58516,39 @@ do
 			end
 
 			if targetKind == "Precise Convert" then
-				return followPrecise(targetObject, options)
+				local done = followPrecise(targetObject, options)
+				state.finishPreciseChase(preciseChase)
+				return done
 			end
 
 			if targetKind == "Precise Purple" then
-				return dodgePrecise(targetObject, options)
+				local done = dodgePrecise(targetObject, options)
+				state.finishPreciseChase(preciseChase)
+				return done
 			end
 
 			if targetKind == "Precise" then
 				local done = collectObject(targetObject, "precise", 6, nil, nil, nil, nil, nil, interrupt)
+				state.finishPreciseChase(preciseChase)
 				if done then holdPrecise(targetObject,options) end
 				return done
 			end
 
 			if targetKind == "Precise2Convert" then
-				return followMarks(targetObject, options)
+				local done = followMarks(targetObject, options)
+				state.finishPreciseChase(preciseChase)
+				return done
 			end
 
 			if targetKind == "Precise2Purple" then
-				return dodgeMarks(targetObject, options)
+				local done = dodgeMarks(targetObject, options)
+				state.finishPreciseChase(preciseChase)
+				return done
 			end
 
 			if targetKind == "Precise2" or targetKind == "Precise2All" then
 				local done = collectObject(targetObject, nil, 6, nil, nil, nil, nil, true, interrupt)
+				state.finishPreciseChase(preciseChase)
 				if done then holdPrecise(targetObject,options) end
 				return done
 			end
@@ -73516,6 +73724,13 @@ do
 					watchStations(n)
 				end, "autofarm", "farmprecisemark")
 				farmFolder.AddSwitch("Stand In Mark To Build Scorching Boost Tokens", nil, "autofarm", "precisemarkstand")
+				farmFolder.AddSwitch("Finish Precise Groups", nil, "autofarm", "precisegroup", {
+					Tooltip = "Once a Precise target is chosen, finish the other targets of the same group (up to 5 s) before choosing another group.",
+				})
+				farmFolder.AddSwitch("Pace Precise Targets", nil, "autofarm", "precisepace", {
+					Tooltip = "Wait before running to a Precise target so distance / time stays within the game's own walk speed.",
+				})
+				farmFolder.AddSlider("Precise Refresh (secs)", nil, 0, 60, "autofarm", "preciserefresh", { Left = true })
 
 				farmFolder.AddSwitch("Track Precise", function(_, _, applying)
 					local ok, result = state.syncLocalFXTracking()
@@ -75914,29 +76129,24 @@ gets all 3 targets if 2 were hit by mistake while getting mark]],
 					else
 						threads:Add("walkspeed", function()
 							while task.wait(0.1) do
+								local target
 								if not cfg.vars.walkdynamic then
-									local walkspeed = cfg.vars.walkspeed
-
-									if getHumanoid().WalkSpeed < walkspeed then
-										local walkspeed2 = cfg.vars.walkspeed
-										getHumanoid().WalkSpeed = walkspeed2
-										continue
+									target = cfg.vars.walkspeed
+								else
+									local modifiers = gameApi:Cache({ "ModifierCaches", "Value" })
+									if not (not modifiers or not modifiers.PlayerMovespeed or not modifiers.PlayerMovespeed._) then
+										target = modifiers.PlayerMovespeed._ * cfg.vars.walkspeed2
+										if cfg.vars.walkspeed < target then
+											target = cfg.vars.walkspeed
+										end
 									end
 								end
-
-								if cfg.vars.walkdynamic then
-									local modifiers = gameApi:Cache({ "ModifierCaches", "Value" })
-
-									if not (not modifiers or not modifiers.PlayerMovespeed or not modifiers.PlayerMovespeed._) then
-										local walkSpeed = modifiers.PlayerMovespeed._ * cfg.vars.walkspeed2
-
-										if cfg.vars.walkspeed < walkSpeed then
-											walkSpeed = cfg.vars.walkspeed
-										end
-
-										if getHumanoid().WalkSpeed < walkSpeed then
-											getHumanoid().WalkSpeed = walkSpeed
-										end
+								if target then
+									local cap = state.preciseSpeedCap and state.preciseSpeedCap()
+									if cap and target > cap then target = cap end
+									local humanoid = getHumanoid()
+									if humanoid and (humanoid.WalkSpeed < target or cap and humanoid.WalkSpeed > target) then
+										humanoid.WalkSpeed = target
 									end
 								end
 							end
@@ -75954,6 +76164,9 @@ gets all 3 targets if 2 were hit by mistake while getting mark]],
 
 				walkSpeedSlider = Movement.AddSlider("Walk Speed", nil, 30, 90, "vars", "walkspeed", { Left = true })
 				multiplierSlider = Movement.AddSlider("Walk Speed Multiplier", nil, 1, 2, "vars", "walkspeed2", { Left = true, Decimal = true })
+				Movement.AddSlider("Precise Speed Limit", nil, 0, 100, "vars", "precisespeedbonus", { Left = true,
+					Tooltip = "While one of your Precise targets is up, cap walk speed to the game's own speed plus this much. 100% disables the cap.",
+				})
 
 				tweenSpeedSlider = Movement.AddSlider("Tween Speed", function()
 					if threads:Get("Autofarm") then

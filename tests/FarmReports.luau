@@ -19,7 +19,7 @@ function HttpService:GenerateGUID() self.serial+=1 return string.format("%032x",
 function HttpService:JSONEncode(data)
 	local raw=json(data)
 	docs[raw]=data
-	for _,k in ipairs({"stars","rows","events","preciseTrace","targetList","crosshairColors"}) do raw=raw:gsub('"'..k..'":{}','"'..k..'":[]') end
+	for _,k in ipairs({"stars","rows","events","preciseTrace","targetList","crosshairColors","preciseLog"}) do raw=raw:gsub('"'..k..'":{}','"'..k..'":[]') end
 	docs[raw]=data
 	return raw
 end
@@ -117,8 +117,9 @@ for _,raw in pairs(received) do
 	kinds[kind]=true
 	if kind=="disconnect" then
 		assert(raw:find('"disconnectCode":277') and raw:find('"priorRows":%[%['))
-		assert(raw:find('"build":5') and raw:find('"precise":{') and raw:find('"preciseTrace":%[%[') and raw:find('"targetList":%[%['))
+		assert(raw:find('"build":6') and raw:find('"precise":{') and raw:find('"preciseTrace":%[%[') and raw:find('"targetList":%[%['))
 		assert(raw:find('"localFXFeed":') and raw:find('"abilityFeed":') and raw:find('"xflameUses":'))
+		assert(raw:find('"preciseSpeedBonus":') and raw:find('"preciseRefresh":') and raw:find('"preciseLog":'))
 	end
 	if kind=="interval" then assert(raw:find('"xTrace":%[%[%[') and raw:find(",-2,25%]")) assert(#raw>9000 and raw:find('"peak":6500')) end
 	-- OUTPUT PACKETS

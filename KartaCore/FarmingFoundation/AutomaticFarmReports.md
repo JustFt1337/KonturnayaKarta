@@ -1,5 +1,16 @@
 # Длительный замер фарма · JustFt
 
+## Замер · build 6
+
+Добавлены диагностика скорости подхода к Precise и состояние защитных настроек. Остальные поля build 5 сохранены.
+
+- `meta.precise.preciseSpeedBonus` — текущий бонус `vars.precisespeedbonus` (0–100%); `preciseSpeedGuard` — 1, если ограничение скорости сейчас активно;
+- `preciseGroup`, `precisePace`, `preciseRefresh` — состояние `Finish Precise Groups`, `Pace Precise Targets` и `Precise Refresh` (последний — секунды);
+- `preciseChases` — число завершённых Precise-забегов в текущем запуске; `preciseAboveGame` — сколько из них имели максимальную горизонтальную скорость выше игровой более чем на 5%; `preciseMaxImplied`, `preciseMaxVelocity` — максимумы implied- и фактической скорости;
+- `preciseLog` — до 12 последних забегов, по объекту на забег: `kind`, `distance` (studs), `seconds`, `implied` (studs/s), `velocity` (максимальная горизонтальная за период), `game` (игровая скорость на старте), `above` (1/0). Запись создаётся при старте выбора Precise-цели и завершается после подхода/дойда; пустой массив кодируется как `[]`.
+
+Скорость подхода измеряется только для Precise-действий; `preciseLog` — диагностика, а не подтверждение причины кика. Ограничение скорости рассчитывается от игровой скорости (PlayerMovespeed), а не от `vars.walkspeed` пользователя.
+
 ## Замер · build 5
 
 LocalFX.ClientRun больше не хукается. `precise.hook` оставлен только как проверка старого хука и должен быть `0`. Добавлены:

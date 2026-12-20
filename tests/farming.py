@@ -27,6 +27,10 @@ assert src.index("findMeteor, tokenFilter\n") < src.index("local function syncLo
 assert src.count("local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor, tokenFilter") == 1
 assert "pickBoostedField, tokenFilter" not in src
 assert 'Minimum Time Left To Farm Precise (secs)", nil, 0, 60, "autofarm", "precisemin"' in src
+assert 'Finish Precise Groups' in src and '"autofarm", "precisegroup"' in src
+assert 'Pace Precise Targets' in src and '"autofarm", "precisepace"' in src
+assert 'Precise Refresh (secs)' in src and '"autofarm", "preciserefresh"' in src
+assert 'Precise Speed Limit' in src and '"vars", "precisespeedbonus"' in src
 assert src.count("preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)") == 1
 assert 'local minimum = cfg.rbc.precisemin' in src
 assert 'Minimum Scorching Tokens To Line Up", nil, 0, 29, "autofarm", "xflametokens"' in src

@@ -1131,7 +1131,7 @@ do
 		tracked.precise[mark]=nil
 		do
 			state.precise,af.trackprecise = true,false
-			af.farmprecisemark = true
+			af.farmprecisemark,af.preciserefresh = true,60
 			bar.Text.Text, buffs.Precision = "x10",bar
 			local function target(id, purple)
 				return {Name=true,ID=id,Mark=purple,Position=point(id,A)}
@@ -1167,6 +1167,89 @@ do
 			af.autoxflame, buffs.Precision = false, nil
 			state.precise,af.farmprecisemark,af.trackprecise = nil,false,false
 			tracked.precise2,tracked.precisegroup = {},{}
+			af.preciserefresh = nil
+		end
+		do
+			local oldPrecise, oldMark, oldRefresh = af.farmprecise, af.farmprecisemark, af.preciserefresh
+			local oldPrecision, oldStats = buffs.Precision, localPlayer.CoreStats
+			local oldStand, oldStandAt = cfg.convert.standInPrecise, cfg.convert.standInPreciseAt
+			af.farmprecise, af.farmprecisemark, af.preciserefresh = true, true, 30
+			buffs.Precision = {Text={Text="x10"},Percent={Size={Y={Scale=1}}}}
+			assert(state.preciseRefreshSkip({}))
+			assert(not state.preciseRefreshSkip({precisionPrep=true}))
+			af.preciserefresh = 60
+			assert(not state.preciseRefreshSkip({}))
+			af.preciserefresh, cfg.convert.standInPrecise, cfg.convert.standInPreciseAt = 30, true, 75
+			localPlayer.CoreStats = {Pollen={Value=75},Capacity={Value=100}}
+			assert(not state.preciseRefreshSkip({}))
+			localPlayer.CoreStats = {Pollen={Value=74},Capacity={Value=100}}
+			assert(state.preciseRefreshSkip({}))
+			buffs.Precision.Percent.Size.Y.Scale = 0.4
+			assert(not state.preciseRefreshSkip({}))
+			buffs.Precision.Percent.Size.Y.Scale = 1
+			af.farmprecise, af.farmprecisemark, af.preciserefresh = oldPrecise, oldMark, oldRefresh
+			buffs.Precision, localPlayer.CoreStats = oldPrecision, oldStats
+			cfg.convert.standInPrecise, cfg.convert.standInPreciseAt = oldStand, oldStandAt
+		end
+		do
+			local oldPrecise, oldMark, oldTrack = af.farmprecise, af.farmprecisemark, af.trackprecise
+			local oldGroup, oldRefresh = af.precisegroup, af.preciserefresh
+			local oldState, oldRecords, oldGroups, oldLock = state.precise, tracked.precise2, tracked.precisegroup, state.preciseGroupLock
+			local function record(id, group)
+				return {Name=true,ID=id,Group=group,Position=point(id,A)}
+			end
+			af.farmprecise, af.farmprecisemark, af.trackprecise = true, false, true
+			af.precisegroup, af.preciserefresh = true, 60
+			state.precise = true
+			tracked.precise2 = {record(1,11),record(2,22)}
+			tracked.precisegroup = {11,22}
+			state.preciseGroupLock = {Group=11,At=now}
+			local kind, item = pickTarget({nowait=true})
+			assert(kind=="Precise2" and item.Group==11)
+			state.preciseGroupLock = {Group=22,At=now}
+			kind, item = pickTarget({nowait=true})
+			assert(kind=="Precise2" and item.Group==22)
+			af.farmprecise, af.farmprecisemark, af.trackprecise = oldPrecise, oldMark, oldTrack
+			af.precisegroup, af.preciserefresh = oldGroup, oldRefresh
+			state.precise, tracked.precise2, tracked.precisegroup, state.preciseGroupLock = oldState, oldRecords, oldGroups, oldLock
+		end
+		do
+			local oldVars, oldBonus = cfg.vars, cfg.vars and cfg.vars.precisespeedbonus
+			local oldGuard = state.preciseSpeedGuardUntil
+			local oldCache = gameApi.Cache
+			local mark = folder("Crosshair")
+			mark.Color, mark.Size = {R=144/255,G=119/255,B=87/255}, {X=2}
+			put(workspace.Particles,mark)
+			gameApi.Cache = function() return {PlayerMovespeed={_=33}} end
+			cfg.vars = {precisespeedbonus=0}
+			state.preciseSpeedGuardUntil = nil
+			local cap = state.preciseSpeedCap()
+			assert(cap and math.abs(cap-33)<0.01)
+			cfg.vars.precisespeedbonus = 10
+			assert(math.abs(state.preciseSpeedCap()-36.3)<0.01)
+			cfg.vars.precisespeedbonus = 100
+			assert(state.preciseSpeedCap()==nil)
+			cfg.vars = oldVars
+			state.preciseSpeedGuardUntil = oldGuard
+			gameApi.Cache = oldCache
+			take(workspace.Particles,mark)
+		end
+		do
+			local oldReports = state.farmReports
+			local oldBody = body.Position
+			body.Position = point(0,A)
+			local session = {preciseLog={}}
+			state.farmReports = {session=session}
+			local target = {Position=point(10,A)}
+			local chase = state.startPreciseChase("Precise",target)
+			now += 2
+			state.notePreciseChaseSpeed(40)
+			state.finishPreciseChase(chase)
+			assert(session.preciseChases==1 and #session.preciseLog==1)
+			assert(session.preciseLog[1].distance==10 and session.preciseLog[1].seconds==2)
+			assert(session.preciseLog[1].implied==5 and session.preciseLog[1].velocity==40)
+			state.farmReports = oldReports
+			body.Position = oldBody
 		end
 		af.farmprecise,af.farmshowers = false,false
 		local combo = {Name=true,Points=5,Position=point(5,A)}
