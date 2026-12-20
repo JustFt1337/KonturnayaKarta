@@ -78107,8 +78107,8 @@ function Tools.new(env,o,w,h,notify,persist)
 		if not k then return end
 		local locked=custom(k)
 		local on=armed and running[k]==true
-		slot.lamp.BackgroundTransparency=on and 0 or 0.82
-		slot.label.TextColor3=on and w.colors.Panel or w.colors.Text
+		slot.lamp.BackgroundTransparency=on and 0.6 or 0.82
+		slot.label.TextColor3=w.colors.Text
 		slot.label.Text=on and "ON" or "OFF"
 		slot.edit.Visible=not locked
 		slot.link.Visible=locked
