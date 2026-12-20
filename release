@@ -5945,6 +5945,7 @@ local cfg = {
 		ignorehoneytokens = false,
 		farmposenabled = false,
 		farmposition = false,
+		tokenhold = 0.3,
 		prioritytokens = false,
 		dupedtokens = false,
 		farmbadges = false,
@@ -56440,7 +56441,7 @@ do
 						return detected.fastlobtween and detected.fastloballowed and detected.fastloballowed[name]==true
 					end
 					local function selectLob(now,root,speed,af,detected,allowed)
-						local best,bestBoost,bestOrder,bestTime
+						local best,bestTier,bestDeadline,bestBoost,bestOrder,bestTime
 						local reach=math.max(0,path.Reach()-1)
 						for id,item in pairs(live) do
 							if now>=item.deadline then live[id]=nil continue end
@@ -56485,8 +56486,19 @@ do
 							end
 							if not chosen then continue end
 							local at=item.start+chosenT
-							if not best or boost<bestBoost or boost==bestBoost and (rank<bestOrder or rank==bestOrder and at<bestTime) then
-								best,bestBoost,bestOrder,bestTime=item,boost,rank,at
+							-- Starred Lobs always jump ahead of ordinary ones. Within a
+							-- priority tier, select the one whose catch window closes
+							-- first so a cluster can be cleared in order without losing
+							-- the later Lobs. Star/lob ranks only break deadline ties.
+							local tier=if boost<512 then 0 else 1
+							local better=not best
+								or tier<bestTier
+								or tier==bestTier and item.deadline~=bestDeadline and item.deadline<bestDeadline
+								or tier==bestTier and item.deadline==bestDeadline and boost<bestBoost
+								or tier==bestTier and item.deadline==bestDeadline and boost==bestBoost
+									and (rank<bestOrder or rank==bestOrder and at<bestTime)
+							if better then
+								best,bestTier,bestDeadline,bestBoost,bestOrder,bestTime=item,tier,item.deadline,boost,rank,at
 								item.Position,item.fast=chosen,useFast
 								item.catchAt=at
 								item.targetT=chosenT
@@ -57780,10 +57792,11 @@ do
 					if item.fast and lobs.fast(item.name,cfg.detected) then
 						-- Fast Lob Tween must not arrive at the start of the arc.
 						-- Schedule the short tween so it lands at the final catch
-						-- point just before the Lob reaches its landing time.
+						-- point well before the catch window closes; the last
+						-- few server ticks can otherwise miss a catch.
 						local catchAt=item.catchAt or (item.start+item.flight.TimeFloor)
 						local duration=(point-root.Position).Magnitude/400
-						local departAt=catchAt-duration-0.05
+						local departAt=catchAt-duration-0.3
 						while workspace:GetServerTimeNow()<departAt and valid() do
 							state.checkFarmPass()
 							if opts.checkPuff then opts.checkPuff() end
@@ -58553,10 +58566,57 @@ do
 			return true
 		end
 
+		local function tokenIconId(token)
+			local icon
+			if token.Name == true then
+				icon = token.Icon
+			else
+				local decal = token:FindFirstChild("FrontDecal")
+				icon = decal and decal.Texture
+			end
+			return type(icon) == "string" and icon:match("%d+") or nil, icon
+		end
+		local function tokenStillPresent(token)
+			if token.Name == true then
+				return tracked.tokens[token] ~= nil or tracked.tokenlink[token] ~= nil
+			end
+			return token.Parent ~= nil
+		end
+		local function priorityToken(token)
+			local id, icon = tokenIconId(token)
+			if token.Name == true then
+				if token.Rainbow or tracked.tokenlink[token] then return true end
+			elseif token:FindFirstChild("Spots") then
+				return true
+			end
+			if id == "1629547638" then return true end
+			return id ~= nil and tokenPriority.autofarm ~= nil and tokenPriority.autofarm[id] == true
+		end
+		local function holdPriorityToken(token, options)
+			local seconds = math.clamp(tonumber(cfg.autofarm.tokenhold) or 0, 0, 2)
+			if seconds <= 0 or not priorityToken(token) then return end
+			if not tokenStillPresent(token) then return "gone" end
+			local humanoid, root = getHumanoid(), getRootPart()
+			if not humanoid or not root then return end
+			humanoid:MoveTo(root.Position)
+			local untilClock = os.clock() + seconds
+			while os.clock() < untilClock do
+				if options.rbc and state.rbc.TakeShower() then return "abort" end
+				if (options.rbc or options.rbcPrep) and state.rbc.Escape() then return "abort" end
+				if options.showerPrep and not state.rbc.NeedTokens(options.showerPrep) then return "abort" end
+				local alive = RunService.Heartbeat:Wait()
+				if not alive or not tokenStillPresent(token) then return "gone" end
+				state.checkFarmPass()
+				if options.checkPuff then options.checkPuff() end
+				humanoid:MoveTo(root.Position)
+			end
+			return "timeout"
+		end
 		local function collectToken(token,options)
 			getHumanoid():MoveTo(token.Position)
 			local deadline = os.clock() + 1 + distanceTo(token.Position, true) / getHumanoid().WalkSpeed
 			local now = os.clock()
+			local reached = false
 
 			while true do
 				if options.rbc and state.rbc.TakeShower() then return true end
@@ -58565,11 +58625,20 @@ do
 				local alive = RunService.Heartbeat:Wait()
 				state.checkFarmPass()
 				if options.checkPuff then options.checkPuff() end
-				if not alive or not ((token.Name == true or token.Parent) and not (distanceTo(token.Position) > 200)) then
+				if not alive or not tokenStillPresent(token) or distanceTo(token.Position) > 200 then
 					return
-				elseif not (not (distanceTo(token.Position, true) < 4) and not (deadline < os.clock()) and not (os.clock() - now > 4)) then
+				end
+				if distanceTo(token.Position, true) < 4 then
+					reached = true
 					break
 				end
+				if deadline < os.clock() or os.clock() - now > 4 then break end
+			end
+
+			if reached then
+				local hold = holdPriorityToken(token, options)
+				if hold == "gone" or hold == "abort" then return true end
+				if not tokenStillPresent(token) then return true end
 			end
 
 			tracked.deferTarget(token)
@@ -82461,6 +82530,9 @@ gets all 3 targets if 2 were hit by mistake while getting mark]],
 
 				farmFolder.Group("Token Priorities")
 				farmFolder.AddLabel("★ puts tokens, allowed dupes and matching Lobs ahead of ordinary actions. Drag ≡ onto an icon to group. ↑ moves to first.")
+				farmFolder.AddSlider("Priority Token Hold (secs)", nil, 0, 2, "autofarm", "tokenhold", { Left = true, Decimal = true,
+					Tooltip = "After reaching a starred/priority token, stand on it for up to this many seconds while waiting for it to register. 0 disables. Useful for testing faster movement.",
+				})
 				farmFolder.AddSwitch("Ignore Honey Tokens", nil, "autofarm", "ignorehoneytokens")
 				pos.AddSwitch("Farm Near Position", nil, "autofarm", "farmposenabled")
 				pos.AddDropdown("Field Position", { "Left", "Right", "Center" }, nil, nil, "autofarm", "farmposition")
@@ -82578,7 +82650,7 @@ gets all 3 targets if 2 were hit by mistake while getting mark]],
 				end,true)
 				farmFolder.Group("Lobs",true)
 				farmFolder.AddSwitch("Farm Lobs",function(on) state.syncFlightFeed(on) end,"autofarm","farmlobs",
-					{Tooltip="Intercept descending lobs on the current field. Starred abilities come first."})
+					{Tooltip="Intercept descending lobs on the current field. Starred abilities come first; within a priority tier the earliest-expiring Lob is chosen."})
 				farmFolder.Inline(function(parent,y,width,view,redraw)
 					return ui.editors.rankList(ui,parent,y,width,state.lobNames,cfg.autofarm.lobRanks,state.lobIcons,
 						function(refresh)if refresh then redraw() end end,{title="Lob order"})
@@ -84884,7 +84956,7 @@ gets all 3 targets if 2 were hit by mistake while getting mark]],
 						multiplierSlider.SetVisible(n)
 						Movement.Refresh()
 					end
-				end, "vars", "walkdynamic")
+				end, "vars", "walkdynamic", { Tooltip = "Sets the desired walk speed from the cached PlayerMovespeed stat and the multiplier. Token Speed Limit still clamps the final speed." })
 
 				walkSpeedSlider = Movement.AddSlider("Walk Speed", nil, 30, 90, "vars", "walkspeed", { Left = true })
 				multiplierSlider = Movement.AddSlider("Walk Speed Multiplier", nil, 1, 2, "vars", "walkspeed2", { Left = true, Decimal = true })
