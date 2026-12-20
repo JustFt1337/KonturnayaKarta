@@ -70,13 +70,8 @@ return function(api, logger)
 			w:box(p,14,43,170,6,3,"Inactive")
 			w:box(p,14,43,148,6,3,"Accent")
 		end)
-		add("hotbar","Macro Hotbar",0.5,0.82,620,64,function(p)
-			w:label(p,"STOP",10,14,58,36,"Caption","Accent")
-			for i,row in {{"2314214749","4.2s"},{"1838129169","ON"},{"3012679515","8.1s"}} do
-				local x = 72+(i-1)*78
-				icon(p,row[1],x+20,4,34)
-				w:label(p,row[2],x,38,74,22,"Caption","Text","Center")
-			end
+		add("hotbar","Macro controls",0.5,0.98,60,26,function(p)
+			w:label(p,"Macros",0,0,60,26,"Caption","Accent","Center")
 		end,true)
 		-- Stay behind the menu, console, restore button and popovers.
 		-- Configure Positions hides those surfaces itself.

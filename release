@@ -14228,13 +14228,8 @@ return function(api, logger)
 			w:box(p,14,43,170,6,3,"Inactive")
 			w:box(p,14,43,148,6,3,"Accent")
 		end)
-		add("hotbar","Macro Hotbar",0.5,0.82,620,64,function(p)
-			w:label(p,"STOP",10,14,58,36,"Caption","Accent")
-			for i,row in {{"2314214749","4.2s"},{"1838129169","ON"},{"3012679515","8.1s"}} do
-				local x = 72+(i-1)*78
-				icon(p,row[1],x+20,4,34)
-				w:label(p,row[2],x,38,74,22,"Caption","Text","Center")
-			end
+		add("hotbar","Macro controls",0.5,0.98,60,26,function(p)
+			w:label(p,"Macros",0,0,60,26,"Caption","Accent","Center")
 		end,true)
 		-- Stay behind the menu, console, restore button and popovers.
 		-- Configure Positions hides those surfaces itself.
@@ -77771,10 +77766,14 @@ return function(api, env)
 		if extra then extra.tick(safe) end
 		if tools then tools.tick(safe,frame) end
 	end
+	local function persist()
+		prefs.boostHelperV1=table.clone(options)
+		store.queue("ui")
+	end
 	local function ensureTools()
 		if not tools then
 			setup()
-			tools=env.tools.new(env,options,w,panels,notify)
+			tools=env.tools.new(env,options,w,panels,notify,persist)
 		end
 	end
 	function B.disarm()
@@ -77835,9 +77834,8 @@ return function(api, env)
 		B.disarm()
 		options[key]=value
 		historyDirty=true
-		prefs.boostHelperV1=table.clone(options)
 		if key=="lines" or key=="summary" or key=="smileRows" then resize() end
-		store.queue("ui")
+		persist()
 		sync()
 	end
 	function api.BoostPage(app,v)
@@ -77961,6 +77959,8 @@ local items={
 	{"Enzymes",600,600,0,1},{"Glue",600,600,0,1},{"Tropical Drink",600,600,0,1},
 	{"Purple Potion",600,600,0,1},
 }
+local lookup={}
+for i,item in items do lookup[item[1]]=i end
 local function rules(item)
 	local k=item[1]
 	return {
@@ -77980,24 +77980,32 @@ function Tools.settings(fields)
 		{"Overfill Helper"},{"overfill","Show backpack",true},{"bagRate","Fill speed and ETA",true},
 		{"bagWindow","Sample window (s)",3,1,10},{"bagWarn","Warning at (%)",90,50,100},
 		{"bagAlert","Notify on threshold",true},{"toolDuration","Helper alerts (s)",3,1,10},
-		{"Macro Hotbar"},{"hotbar","Show selected items",false},{"stock","Show stock",true},
-		{"slotOrder","Follow game slot order",true},{"spacing","Gap between items (0.1s)",5,2,30},
+		{"Macro Hotbar"},{"hotbar","Inline macro controls",false},
+		{"spacing","Gap between items (0.1s)",5,2,30},
 	} do table.insert(fields,spec) end
 	for _,item in items do
 		for _,spec in rules(item) do spec.custom=true table.insert(fields,spec) end
 	end
 end
 
-function Tools.new(env,o,w,h,notify)
+function Tools.new(env,o,w,h,notify,persist)
 	local T={}
 	local armed,character,field,selected=false,nil,nil,{}
 	local attempts,last,pending={},{},{}
 	local cursor,nextUse,busy=1,0,false
-	local status,summary
+	local status,summary,choose,refreshEditor
+	local running={}
+	local inline={}
+	local icons={}
+	for _,item in items do
+		local asset=w.assets and w.assets.manifest["item/"..item[1]]
+		if asset and asset.id then icons[asset.id:match("%d+")]=item[1] end
+	end
 	local function message(s)
 		if status and status.Parent then status.Text=s end
 	end
 	local function pick()
+		if armed then return end
 		selected={}
 		for _,item in items do if o[item[1]] then table.insert(selected,item[1]) end end
 		if summary and summary.Parent then summary.Text="Selected ("..#selected.."/7)  "..table.concat(selected,", ") end
@@ -78005,23 +78013,56 @@ function Tools.new(env,o,w,h,notify)
 	local slots={}
 	local bar=h.hotbar.live
 	local halt
+	local hint=w:label(bar,"",0,-25,245,23,"Caption","Accent")
+	hint.Visible=false
+	local untilTime=0
+	local function explain(reason)
+		hint.Text=reason
+		hint.Visible=true
+		untilTime=env.clock()+3
+	end
+	local function settings(k)
+		local requested=lookup[k]
+		for tab,page in w.pages do
+			for index,section in page.sections do
+				if section.name=="Boost Helper" then
+					if w.minimized then w:Minimize(false) end
+					w:Show(tab,index)
+					task.defer(function()
+						if not w.dead and choose then choose(requested) end
+					end)
+					return
+				end
+			end
+		end
+	end
 	local function stop(reason)
 		armed,character,field=false,nil,nil
-		halt.Text="OFF"
+		table.clear(running)
+		table.clear(inline)
+		if reason then explain(reason) end
+		halt.Text="Setup"
 		message(reason or "Stopped")
+		pick()
 	end
 	T.stop=stop
-	halt=w:Action(bar,"OFF",4,14,60,function() stop() end,false,36)
-	local function start()
+	halt=w:Action(bar,"Setup",0,0,60,function()
+		if armed then stop() else settings(nil) end
+	end,false,26)
+	local function start(single)
 		if armed or busy then return end
 		pick()
+		if single then selected={single} end
 		if not o.enabled or not o.hotbar then stop("Enable Boost Helper and hotbar") return end
 		if #selected==0 or #selected>7 then stop("Choose 1–7 items") return end
 		if w.dead or w.editingHud or w.gui.Enabled==false then return end
 		local c,f=env.manual()
 		if not c or not f then stop("Stop Everything + stand in a field") return end
 		armed,character,field=true,c,f
+		hint.Visible=false
+		if single then inline[single]=true end
 		attempts,cursor={},1
+		for _,k in selected do running[k]=true end
 		halt.Text="STOP"
 		message("Running in "..f.Name)
 	end
@@ -78031,88 +78072,178 @@ function Tools.new(env,o,w,h,notify)
 		local c,f=env.manual()
 		return c==character and f==field
 	end
-	-- Use the same screen coordinates for both ScreenGuis, including top inset.
-	-- The game can rebuild the slot frames after a resize or character change.
+	-- Inline switches affect this session only. The saved batch is independent.
+	local function toggle(k)
+		if not lookup[k] or w.editingHud or w.dead or not o.enabled or not o.hotbar then return end
+		if not armed then start(k) return end
+		if not valid() then stop() return end
+		if running[k] then
+			running[k],inline[k]=nil,nil
+			table.remove(selected,table.find(selected,k))
+			if #selected==0 then stop() end
+		elseif #selected<7 then
+			table.insert(selected,k)
+			running[k],inline[k]=true,true
+		else
+			explain("Seven items already active")
+		end
+	end
+	local function custom(k)
+		return o[k.."Star"] or o[k.."Bag"]>0
+	end
+	local function editDelay(k,raw)
+		if not lookup[k] or custom(k) then return end
+		local rule=rules(items[lookup[k]])[2]
+		local value=tonumber(raw:match("^%s*(%d+)%s*[sS]?%s*$"))
+		if not value then return end
+		value=math.clamp(value,rule[4],rule[5])
+		if value==o[rule[1]] then return end
+		o[rule[1]]=value
+		if persist then persist() end
+		if refreshEditor then refreshEditor() end
+	end
+	local function paint(slot)
+		local k=slot.key
+		if not k then return end
+		local locked=custom(k)
+		local on=armed and running[k]==true
+		slot.lamp.BackgroundTransparency=on and 0 or 0.82
+		slot.label.TextColor3=on and w.colors.Panel or w.colors.Text
+		slot.label.Text=on and "ON" or "OFF"
+		slot.edit.Visible=not locked
+		slot.link.Visible=locked
+		slot.custom.Visible=locked
+		if not slot.focus then slot.edit.Text=o[k.."Delay"].."s" end
+	end
+	local function makeSlot(i)
+		local p=w:box(bar,0,0,70,25,7,"Panel",0)
+		p.Name="MacroSlot"..i
+		p.Active=true
+		local slot={root=p}
+		slot.lamp=w:box(p,2,2,25,21,6,"Accent",0.82)
+		slot.label=w:label(p,"OFF",4,4,21,17,"Caption","Text","Center")
+		slot.label.TextScaled=true
+		local edit=w:label(p,"",29,4,38,17,"Caption","Text","Center",true)
+		slot.edit=edit
+		edit.TextScaled=true
+		edit.ClearTextOnFocus=false
+		local link=w:label(p,"Custom",29,5,39,15,"Caption","Accent","Center")
+		link.TextScaled=true
+		slot.link=w:button(p,28,0,42,25,function() if slot.key then settings(slot.key) end end,6)
+		slot.link.Visible=false
+		slot.custom=link
+		w:button(p,0,0,28,25,function()
+			if not slot.key then return end
+			toggle(slot.key)
+			paint(slot)
+		end,6)
+		edit.Focused:Connect(function()
+			slot.focus=slot.key
+			if slot.focus then edit.Text=tostring(o[slot.focus.."Delay"]) end
+		end)
+		edit.FocusLost:Connect(function()
+			local k=slot.focus
+			slot.focus=nil
+			if k and k==slot.key and o.enabled and o.hotbar and not w.editingHud and not w.dead then
+				editDelay(k,edit.Text)
+			end
+			paint(slot)
+		end)
+		slots[i]=slot
+		return slot
+	end
+	local function hide(slot)
+		slot.key=nil
+		if slot.focus then slot.focus=nil slot.edit:ReleaseFocus() end
+		slot.root.Visible=false
+	end
+	local function hideSlots()
+		for _,slot in slots do hide(slot) end
+	end
+	-- Draw in KartaUI above the native OFF control, without changing game instances.
+	-- Native ON remains clickable and takes priority over our scheduler.
 	local function dock(order)
 		local root=env.gameBar and env.gameBar()
-		local frames,auto,rank={},{},{}
-		for i,k in order do if type(i)=="number" and k~="nil" then rank[k]=i end end
+		local frames,auto,present={},{},{}
 		if root then
 			for _,v in root:GetChildren() do
 				if v.Name=="ProtoSlot" and v:IsA("GuiObject") and v.AbsoluteSize.X>0 then table.insert(frames,v) end
 			end
 			table.sort(frames,function(a,b) return a.AbsolutePosition.X<b.AbsolutePosition.X end)
-			for i,v in frames do
-				local tile=v:FindFirstChild("ProtoTile")
-				local holder=tile and tile:FindFirstChild("AutoButton")
-				local label=holder and holder:FindFirstChild("AutoButton")
-				if label and holder.Visible and order[i] and label.Text:upper():match("AUTO:%s*ON") then
-					auto[order[i]]=true
-				end
-			end
 		end
 		local panel=h.hotbar
-		local first=frames[1]
-		local align=o.slotOrder and first and #frames<=7 and (w.editingHud or #selected>0)
-		if align and not w.editingHud then
-			for _,k in selected do if not frames[rank[k]] then align=false break end end
-		end
-		if o.slotOrder then
-			table.sort(selected,function(a,b)
-				local x,y=rank[a] or 99,rank[b] or 99
-				if x==y then return a<b end
-				return x<y
-			end)
-		end
 		local layer=panel.frame.Parent
-		if first and root.Visible and layer then
-			local size=layer.AbsoluteSize
-			local pitch=frames[2] and frames[2].AbsolutePosition.X-first.AbsolutePosition.X or 78
-			local scale=math.min(size.X/panel.width,size.Y/panel.height,align and pitch/78 or 1)
-			if scale>0 then
-				local start=first.AbsolutePosition-layer.AbsolutePosition
-				local x=align and start.X+first.AbsoluteSize.X/2-109*scale or (size.X-panel.width*scale)/2
-				local y=start.Y-panel.height*scale-5
-				panel.zoom.Scale=scale
-				panel.frame.Position=UDim2.fromOffset(math.clamp(x,0,math.max(0,size.X-panel.width*scale)),math.max(0,y))
-			end
-		elseif env.gameBar then
+		local first=frames[1]
+		local origin=first and root.Visible and layer and layer.AbsolutePosition
+		local x,y
+		if origin then
+			local start=first.AbsolutePosition-origin
+			x=math.max(0,math.round(start.X-67))
+			y=math.clamp(math.round(start.Y+first.AbsoluteSize.Y+1),0,math.max(0,layer.AbsoluteSize.Y-26))
+			if start.X<65 then y=math.max(0,start.Y-28) end
+			panel.frame.Position=UDim2.fromOffset(x,y)
+		else
 			panel.frame.Position=UDim2.fromOffset(panel.x,panel.y)
-			panel.zoom.Scale=math.min(1,layer.AbsoluteSize.X/panel.width,layer.AbsoluteSize.Y/panel.height)
 		end
-		for i,k in selected do
-			if slots[i] and not w.editingHud then slots[i].root.Position=UDim2.fromOffset(70+((align and rank[k] or i)-1)*78,0) end
+		for i=1,7 do
+			local v=frames[i]
+			local k=order[i]
+			local slot=slots[i]
+			local tile=v and v:FindFirstChild("ProtoTile")
+			local stage=tile and tile:FindFirstChild("Stage")
+			local icon=stage and stage:FindFirstChild("IconLabel")
+			if icon then
+				k=icons[icon.Image:match("%d+")]
+			elseif env.requireTile then k=nil end
+			local holder=tile and tile:FindFirstChild("AutoButton")
+			local label=holder and holder:FindFirstChild("AutoButton")
+			if label and holder.Visible and k and label.Text:upper():match("AUTO:%s*ON") then auto[k]=true end
+			if not origin or not v or not v.Visible or not lookup[k] or auto[k] or w.editingHud then
+				if slot then hide(slot) end
+				continue
+			end
+			present[k]=true
+			slot=slot or makeSlot(i)
+			if slot.key~=k then hide(slot) slot.key=k end
+			local pos=v.AbsolutePosition-origin
+			local scale=math.min(1.2,v.AbsoluteSize.X/68)
+			local top=math.min(pos.Y+v.AbsoluteSize.Y+1,layer.AbsoluteSize.Y-25*scale)
+			if not slot.zoom then slot.zoom=Instance.new("UIScale",slot.root) end
+			slot.zoom.Scale=scale
+			slot.root.Position=UDim2.fromOffset(math.round(pos.X+v.AbsoluteSize.X/2-35*scale)-x,math.round(top)-y)
+			slot.root.Visible=true
+			paint(slot)
+		end
+		if not w.editingHud then
+			for k in inline do
+				if not present[k] then
+					stop("Slot changed: "..k)
+					break
+				end
+			end
 		end
 		return auto
 	end
 	function T.preview()
-		if env.gameBar then dock({}) end
+		hideSlots()
+		dock({})
 	end
 	local frame
 	local function run()
+		if hint.Visible and env.clock()>=untilTime then hint.Visible=false end
 		if armed and not valid() then stop("Session ended") end
-		halt.Text=armed and "STOP" or "OFF"
-		if #selected==0 or #selected>7 then dock({}) return end
+		halt.Text=armed and "STOP" or "Setup"
+
 		local now=env.time()
 		local counts,times,order,confirmed=env.inventory(selected)
 		confirmed=confirmed or {}
 		local automatic=dock(order)
-		local ready={}
+		if not armed then return end
+		local ready,details={},{}
 		local exhausted=true
 		local pct=env.percent()
 		local active
 		for i,k in selected do
-			local slot=slots[i]
-			if slot.name~=k then
-				slot.name=k
-				for name,img in slot.images do img.Visible=name==k end
-				if not slot.images[k] then
-					local root=w:box(slot.root,21,4,36,36)
-					slot.images[k]=root
-					w:Thumbnail(root,"item/"..k,0,0,36,k:sub(1,2))
-					w:Tooltip(root,k)
-				end
-			end
 			local n=counts[k] or 0
 			if (attempts[k] or 0)<o[k.."Limit"] or pending[k] then exhausted=false end
 			local used=math.max(times[k] or 0,last[k] or 0)
@@ -78122,9 +78253,9 @@ function Tools.new(env,o,w,h,notify)
 			local text
 			if pending[k] and now-request.time<3 then text="..."
 			elseif pending[k] then
-				if armed then stop("Unconfirmed: "..k) end
 				pending[k]=nil
-				text="Check"
+				stop("Unconfirmed: "..k)
+				return
 			elseif automatic[k] then text="Auto"
 			elseif n<=o[k.."Keep"] then text="Keep"
 			elseif armed and (attempts[k] or 0)>=o[k.."Limit"] then text="Limit"
@@ -78135,10 +78266,9 @@ function Tools.new(env,o,w,h,notify)
 				if o[k.."Star"] and not active then text="Star"
 				else text="Ready" ready[i]=true end
 			end
-			slot.timer.Text=text
-			slot.badge.Visible=o.stock
-			slot.count.Text=o.stock and tostring(n) or ""
+			table.insert(details,k.." · "..text)
 		end
+		if armed and summary and summary.Parent then summary.Text=table.concat(details,"   ") end
 		if armed and exhausted then stop("Attempt limits reached") end
 		if not armed or now<nextUse then return end
 		for offset=0,#selected-1 do
@@ -78216,15 +78346,6 @@ function Tools.new(env,o,w,h,notify)
 		speed.Text=string.format("+%.1f%%/s",rate)
 		if rate>0 and p<100 then speed.Text..=string.format("   ~%.1fs to full",(100-p)/rate) end
 	end
-	local empty=w:label(bar,"",73,3,375,42,"Caption","Text")
-	for i=1,7 do
-		local p=w:box(bar,70+(i-1)*78,0,78,64)
-		local badge=w:box(p,47,1,30,17,8,"Panel",0.04)
-		badge.ZIndex=3
-		local count=w:label(badge,"",1,0,28,17,"Caption","Text","Center")
-		count.TextScaled=true
-		slots[i]={root=p,images={},timer=w:label(p,"",1,39,76,23,"Caption","Accent","Center"),count=count,badge=badge}
-	end
 	function T.sync()
 		pick()
 		h.lineup:SetVisible(o.enabled and o.lineup)
@@ -78234,11 +78355,9 @@ function Tools.new(env,o,w,h,notify)
 		if not (o.enabled and o.notifications and o.overfill and o.bagAlert) then h.bagAlert:SetVisible(false) end
 		if not o.enabled or not o.overfill then history,high={},false end
 		if not o.enabled or not o.lineup then near=false end
-		if not o.enabled or not o.hotbar then stop() end
-		local ok=#selected>0 and #selected<=7
-		empty.Text=ok and "" or "Choose 1–7 items in Boost Helper"
-		for i,slot in slots do slot.root.Visible=ok and i<=#selected end
-		halt.Text=armed and "STOP" or "OFF"
+		if not o.enabled or not o.hotbar then stop() hint.Visible=false end
+		hideSlots()
+		halt.Text=armed and "STOP" or "Setup"
 	end
 	function T.tick(safe,sample)
 		frame=sample
@@ -78251,16 +78370,16 @@ function Tools.new(env,o,w,h,notify)
 			busy=true
 			local ok,err=pcall(run)
 			busy=false
-			if not ok then stop("No item data") end
+			if not ok then hideSlots() stop("No item data") end
 			safe(function() if not ok then error(err) end end,"macroError")
 		end
 	end
 	function T.page(parent,y,width,set)
 		local col=math.floor((width-8)/2)
-		w:Action(parent,"Start macros",0,y,col,start,true)
+		w:Action(parent,"Start macros",0,y,col,function() start() end,true)
 		w:Action(parent,"Stop macros",col+8,y,col,function() stop() end)
 		status=w:label(parent,armed and "Running in "..field.Name or "Stopped",6,y+40,width-12,30,"Body","Accent")
-		local info=w:label(parent,"Choose 1–7 items. Start in a field with Stop Everything on. Ready items are used immediately. Editing settings stops macros.",6,y+72,width-12,74,"Description")
+		local info=w:label(parent,"OFF starts one item. Start macros runs the saved batch. Requires Stop Everything and a field. Ready items are used immediately.",6,y+72,width-12,74,"Description")
 		info.TextWrapped=true
 		summary=w:label(parent,"",6,y+148,width-12,58,"Caption","Text")
 		summary.TextWrapped=true
@@ -78300,6 +78419,16 @@ function Tools.new(env,o,w,h,notify)
 				refresh[i]=function() render(get(),"initial") end
 			end
 			y+=range and 82 or 54
+		end
+		refreshEditor=function()
+			if name.Parent then change(0) end
+		end
+		choose=function(item)
+			if not name.Parent then return end
+			if item then index=item change(0) end
+			local outer=parent.Parent
+			local anchor=item and name or parent
+			outer.CanvasPosition=Vector2.new(0,math.max(0,outer.CanvasPosition.Y+anchor.AbsolutePosition.Y-outer.AbsolutePosition.Y-6))
 		end
 		change(0)
 		return y
@@ -78969,7 +79098,7 @@ return Extra
 		return fn(...)
 	end
 	install(ui,{
-		tools=Tools,
+		tools=Tools,requireTile=true,
 		gameBar=function()
 			local screen=playerGui:FindFirstChild("ScreenGui")
 			return screen and screen:FindFirstChild("PlayerActivesGui")

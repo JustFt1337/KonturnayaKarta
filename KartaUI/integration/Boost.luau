@@ -318,10 +318,14 @@ return function(api, env)
 		if extra then extra.tick(safe) end
 		if tools then tools.tick(safe,frame) end
 	end
+	local function persist()
+		prefs.boostHelperV1=table.clone(options)
+		store.queue("ui")
+	end
 	local function ensureTools()
 		if not tools then
 			setup()
-			tools=env.tools.new(env,options,w,panels,notify)
+			tools=env.tools.new(env,options,w,panels,notify,persist)
 		end
 	end
 	function B.disarm()
@@ -382,9 +386,8 @@ return function(api, env)
 		B.disarm()
 		options[key]=value
 		historyDirty=true
-		prefs.boostHelperV1=table.clone(options)
 		if key=="lines" or key=="summary" or key=="smileRows" then resize() end
-		store.queue("ui")
+		persist()
 		sync()
 	end
 	function api.BoostPage(app,v)

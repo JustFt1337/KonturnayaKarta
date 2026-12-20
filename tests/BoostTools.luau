@@ -25,7 +25,8 @@ do
 	}
 	function w:Thumbnail() end
 	function w:Tooltip() end
-	local t=Tools.new(env,o,w,h,function(k) notes[k]=(notes[k] or 0)+1 end)
+	local saves=0
+	local t=Tools.new(env,o,w,h,function(k) notes[k]=(notes[k] or 0)+1 end,function() saves+=1 end)
 	local function pulse(dt)
 		now+=dt or 0.5
 		t.tick(stepError)
@@ -104,16 +105,15 @@ do
 	-- Native slot auto-use wins even when the player disables visual sorting.
 	local label={Text="  AUTO: ON  "}
 	local holder={Visible=true,FindFirstChild=function() return label end}
-	local tile={FindFirstChild=function() return holder end}
+	local tile={FindFirstChild=function(_,key) if key=="AutoButton" then return holder end end}
 	local slot={Name="ProtoSlot",IsA=function() return true end,AbsoluteSize={X=68},FindFirstChild=function() return tile end}
 	local gameBar={Visible=false,GetChildren=function() return {slot} end}
 	env.gameBar=function() return gameBar end
 	h.hotbar.frame.Parent.AbsoluteSize={X=1280,Y=720}
 	env.inventory=function() return stock,times,{"Micro-Converter"},confirmed end
-	o.slotOrder=false
 	t.start()
 	pulse()
-	assert(#sent==4 and contains(h.hotbar.live,"Auto"),"native auto must block duplicates")
+	assert(#sent==4,"native auto must block duplicates")
 	label.Text="AUTO: OFF"
 	w.gui.Enabled=false
 	pulse()
@@ -123,6 +123,63 @@ do
 	t.start()
 	pulse()
 	assert(#sent==5)
+	t.stop()
+	local oldLabel=w.label
+	local edit,click
+	function w:label(p,text,x,y,width,height,role,theme,align,input)
+		local l=oldLabel(self,p,text)
+		if input then
+			l.Focused,l.FocusLost=signal(),signal()
+			function l:ReleaseFocus() self.FocusLost.fn() end
+			edit=l
+		end
+		return l
+	end
+	function w:button(p,x,y,width,height,fn)
+		if x==0 then click=fn end
+		return node("TextButton",p)
+	end
+	local position=setmetatable({X=100,Y=580},{__sub=function(a,b) return {X=a.X-b.X,Y=a.Y-b.Y} end})
+	slot.AbsolutePosition,slot.AbsoluteSize.Y,slot.Visible=position,68,true
+	h.hotbar.frame.Parent.AbsolutePosition={X=0,Y=0}
+	gameBar.Visible=true
+	local order={"Micro-Converter"}
+	env.inventory=function() return stock,times,order,confirmed end
+	pulse()
+	assert(not edit.Visible and contains(h.hotbar.live,"Custom"))
+	order[1]="Coconut"
+	stock.Coconut=20
+	pulse()
+	assert(edit.Visible and edit.Text=="5s")
+	edit.Focused.fn()
+	edit.Text="7"
+	pulse()
+	assert(edit.Text=="7")
+	edit.FocusLost.fn()
+	assert(o.CoconutDelay==7 and saves==1)
+	edit.Focused.fn()
+	edit.Text="1"
+	edit.FocusLost.fn()
+	assert(o.CoconutDelay==3 and saves==2)
+	edit.Focused.fn()
+	edit.Text="99"
+	order[1]="Stinger"
+	pulse()
+	assert(o.CoconutDelay==3 and o.StingerDelay==30 and not edit.Visible)
+	order[1]="Coconut"
+	pulse()
+	click()
+	pulse()
+	assert(#sent==6 and sent[6]=="Coconut" and not o.Coconut,"single switch must not start the batch")
+	click()
+	stock.Coconut=19
+	pulse(10)
+	assert(#sent==6)
+	click()
+	order[1]="nil"
+	pulse(10)
+	assert(#sent==6 and not edit.Parent.Visible,"removed slot must disarm")
+	w.label=oldLabel
 	o.enabled=false
 	t.sync()
 	assert(not h.lineup.visible and not h.bag.visible and not h.hotbar.visible)
