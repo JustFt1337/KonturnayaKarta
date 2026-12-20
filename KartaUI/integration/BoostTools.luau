@@ -59,7 +59,7 @@ function Tools.new(env,o,w,h,notify)
 		message(reason or "Stopped")
 	end
 	T.stop=stop
-	halt=w:Action(bar,"OFF",4,6,60,function() stop() end,false,36)
+	halt=w:Action(bar,"OFF",4,14,60,function() stop() end,false,36)
 	local function start()
 		if armed or busy then return end
 		pick()
@@ -129,7 +129,7 @@ function Tools.new(env,o,w,h,notify)
 			panel.zoom.Scale=math.min(1,layer.AbsoluteSize.X/panel.width,layer.AbsoluteSize.Y/panel.height)
 		end
 		for i,k in selected do
-			if slots[i] and not w.editingHud then slots[i].root.Position=UDim2.fromOffset(70+((align and rank[k] or i)-1)*78,2) end
+			if slots[i] and not w.editingHud then slots[i].root.Position=UDim2.fromOffset(70+((align and rank[k] or i)-1)*78,0) end
 		end
 		return auto
 	end
@@ -155,9 +155,9 @@ function Tools.new(env,o,w,h,notify)
 				slot.name=k
 				for name,img in slot.images do img.Visible=name==k end
 				if not slot.images[k] then
-					local root=w:box(slot.root,0,7,30,30)
+					local root=w:box(slot.root,21,4,36,36)
 					slot.images[k]=root
-					w:Thumbnail(root,"item/"..k,0,0,30,k:sub(1,2))
+					w:Thumbnail(root,"item/"..k,0,0,36,k:sub(1,2))
 					w:Tooltip(root,k)
 				end
 			end
@@ -184,6 +184,7 @@ function Tools.new(env,o,w,h,notify)
 				else text="Ready" ready[i]=true end
 			end
 			slot.timer.Text=text
+			slot.badge.Visible=o.stock
 			slot.count.Text=o.stock and tostring(n) or ""
 		end
 		if armed and exhausted then stop("Attempt limits reached") end
@@ -265,8 +266,12 @@ function Tools.new(env,o,w,h,notify)
 	end
 	local empty=w:label(bar,"",73,3,375,42,"Caption","Text")
 	for i=1,7 do
-		local p=w:box(bar,70+(i-1)*78,2,78,44)
-		slots[i]={root=p,images={},timer=w:label(p,"",31,0,47,23,"Caption","Accent"),count=w:label(p,"",31,21,47,22,"Caption","Text")}
+		local p=w:box(bar,70+(i-1)*78,0,78,64)
+		local badge=w:box(p,47,1,30,17,8,"Panel",0.04)
+		badge.ZIndex=3
+		local count=w:label(badge,"",1,0,28,17,"Caption","Text","Center")
+		count.TextScaled=true
+		slots[i]={root=p,images={},timer=w:label(p,"",1,39,76,23,"Caption","Accent","Center"),count=count,badge=badge}
 	end
 	function T.sync()
 		pick()

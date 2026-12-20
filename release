@@ -2977,7 +2977,8 @@ local Hud = (function()
 	return function(w, make)
 		local list, saved, draft, selected = {}, {}, nil, nil
 		local layer, bar, barScale, title, snapLabel, lockLabel, vertical, horizontal
-		local snap, top = true, false
+		local snap, top, expanded = true, true, false
+		local loaded
 		local hidden, controls = {}, {}
 		local function suppress(obj)
 			if draft and obj.Parent == w.gui and obj ~= layer and obj:IsA("GuiObject") and hidden[obj] == nil then
@@ -2989,6 +2990,43 @@ local Hud = (function()
 			local v = w.gui.AbsoluteSize
 			return math.max(1,v.X), math.max(1,v.Y)
 		end
+		-- Lucide move-diagonal-2, 24px path. See KartaUI/LUCIDE-LICENSE.
+		function w:ResizeIcon(parent)
+			local icon=w:box(parent,0,0,24,24)
+			icon.AnchorPoint=Vector2.new(0.5,0.5)
+			icon.Position=UDim2.fromScale(0.5,0.5)
+			for _,v in {{4,4,8,2},{4,4,2,8},{12,18,8,2},{18,12,2,8},{1,11,22,2,45}} do
+				local stroke=w:box(icon,v[1],v[2],v[3],v[4],1,"Accent")
+				stroke.Rotation=v[5] or 0
+			end
+		end
+		local function eligible(h)
+			return not h.skip and not h.anchor
+		end
+		local function stack(h)
+			local root=h.anchor or h
+			if not root.members or draft then return end
+			local active={}
+			for _,item in root.members do
+				if item.visible then table.insert(active,item) end
+			end
+			if #active==0 then return end
+			table.sort(active,function(a,b) return a.order<b.order end)
+			local a,b=viewport()
+			local d=saved[root.id]
+			local s=math.min(d.scale,a/root.width,b/((root.height+6)*#active-6))
+			local step=(root.height+6)*s
+			local span=(#active-1)*step
+			local y=d.y*(b-root.height*s)
+			local up=y+span+root.height*s>b and y>=span
+			if not up then y=math.min(y,b-root.height*s-span) end
+			for i,item in active do
+				item.zoom.Scale=s
+				item.frame.Position=O(math.round(d.x*(a-root.width*s)),math.round(y+(up and -1 or 1)*(i-1)*step))
+				item.surface.BackgroundTransparency=1-d.opacity
+				item.edge.Transparency=d.opacity==0 and 1 or 0.65
+			end
+		end
 		local function draw(h)
 			local d = (draft or saved)[h.id]
 			local a,b = viewport()
@@ -2997,12 +3035,13 @@ local Hud = (function()
 			h.dx,h.dy = math.max(0,a-h.width*s),math.max(0,b-h.height*s)
 			h.x,h.y = math.round(h.dx*d.x),math.round(h.dy*d.y)
 			h.frame.Position = O(h.x,h.y)
-			h.frame.Visible = draft ~= nil or h.visible
+			h.frame.Visible = (draft ~= nil and eligible(h)) or (not draft and h.visible) or false
 			h.live.Visible = not draft
 			h.preview.Visible = draft ~= nil
 			h.surface.BackgroundTransparency = 1-d.opacity
 			h.edge.Transparency = d.opacity == 0 and 1 or 0.65
-			h.handle.Visible = draft ~= nil and not h.fixed
+			h.handle.Visible = draft ~= nil and eligible(h) and not h.fixed
+			stack(h)
 			local active = draft and selected == h
 			h.frame.ZIndex = active and 3 or 1
 			h.outline.Enabled = active == true
@@ -3017,19 +3056,21 @@ local Hud = (function()
 				local a,b = viewport()
 				-- Stack controls on portrait screens instead of shrinking hit targets.
 				local narrow = a < 540 and b > 390
-				local width,height = narrow and 340 or 560,narrow and 225 or 124
+				local width,height = narrow and 340 or 560,expanded and (narrow and 225 or 124) or (narrow and 110 or 82)
 				bar.Size = O(width,height)
-				barScale.Scale = math.min(1,math.max(1,a-12)/width,b/(height+68))
-				title.Position = narrow and O(12,34) or O(97,3)
-				title.Size = O(narrow and 316 or 372,34)
+				barScale.Scale = math.min(narrow and 0.9 or 0.84,math.max(1,a-12)/width,b/(height+68))
+				title.Position = narrow and O(12,34) or O(expanded and 97 or 14,3)
+				title.Size = O(narrow and 316 or (expanded and 372 or 448),34)
 				for _,control in controls do
 					local rect = narrow and control.small or control.large
+					control.frame.Visible=expanded or control.fold~=nil
+					if not expanded and control.fold then rect=narrow and control.fold[2] or control.fold[1] end
 					control.frame.Position = O(rect[1],rect[2])
 					control.frame.Size = O(rect[3],34)
 					control.label.Size = O(rect[3]-8,34)
 					control.button.Size = control.frame.Size
 				end
-				bar.Position = UDim2.new(0.5,0,top and 0 or 1,top and math.min(56,b*0.2) or -8)
+				bar.Position = UDim2.new(0.5,0,top and 0 or 1,top and math.min(62,b*0.16) or -8)
 				bar.AnchorPoint = Vector2.new(0.5,top and 0 or 1)
 				snapLabel.Text = snap and "Snap on" or "Snap off"
 				vertical.Visible,horizontal.Visible = false,false
@@ -3061,7 +3102,7 @@ local Hud = (function()
 			compare(0,0)
 			compare(total,size)
 			for _,other in list do
-				if other ~= h then
+				if other ~= h and eligible(other) then
 					local start = other[axis]
 					local edge = start + total - other["d"..axis]
 					compare(start,0)
@@ -3086,7 +3127,7 @@ local Hud = (function()
 			draw(h)
 		end
 		local function begin(h,pos,resize)
-			if not draft then return end
+			if not draft or not eligible(h) then return end
 			selectPanel(h)
 			local d,x,y = draft[h.id],h.x,h.y
 			if d.locked then return end
@@ -3115,7 +3156,13 @@ local Hud = (function()
 			end
 			table.clear(hidden)
 			redraw()
-			if save and w.onHudSave then w.onHudSave(clone(saved)) end
+			if save and w.onHudSave then
+				local data=clone(saved)
+				for id,v in loaded or {} do
+					if type(id)=="string" and id:sub(1,11)=="boost.card." and not data[id] then data[id]=v end
+				end
+				w.onHudSave(data)
+			end
 		end
 		local function toolbar()
 			vertical = w:box(layer,0,0,1,1,nil,"Accent",0.25)
@@ -3125,14 +3172,24 @@ local Hud = (function()
 			bar = w:glass(layer,0,0,560,124,18,"Glass","Panel",0.015)
 			barScale = make("UIScale",bar)
 			bar.ZIndex,bar.Active = 8,true
-			w:label(bar,"PREVIEW",14,3,83,34,"Caption","Accent")
+			local folds={
+				Next={{10,42,82},{10,70,74}},Move={{97,42,82},{89,70,74}},
+				Cancel={{330,42,100},{168,70,76}},Save={{435,42,115},{249,70,81}},
+				More={{468,4,82},{240,3,90}},
+			}
 			title = w:label(bar,"",97,3,372,34,"Caption","Text")
 			local function action(text,x,y,width,small,fn,primary)
 				local label = w:Action(bar,text,x,y,width,fn,primary,34)
 				table.insert(controls,{label=label,frame=label.Parent,button=label.Parent:FindFirstChildOfClass("TextButton"),
-					large={x,y,width},small=small})
+					large={x,y,width},small=small,fold=folds[text]})
 				return label
 			end
+			local more
+			more=action("More",10,4,82,{10,4,82},function()
+				expanded=not expanded
+				more.Text=expanded and "Less" or "More"
+				redraw()
+			end)
 			action("Move",475,5,75,{250,4,80},function() top = not top redraw() end)
 			local function adjust(key,delta,lo,hi)
 				local d = draft[selected.id]
@@ -3140,7 +3197,7 @@ local Hud = (function()
 			end
 			action("Next",10,42,75,{10,70,74},function()
 				local i = table.find(list,selected)
-				repeat i = i % #list + 1 until not list[i].fixed
+				repeat i = i % #list + 1 until not list[i].fixed and eligible(list[i])
 				selectPanel(list[i])
 			end)
 			lockLabel = action("Lock",90,42,82,{90,70,74},function()
@@ -3151,8 +3208,8 @@ local Hud = (function()
 			action("Size −",177,42,78,{170,70,77},function() adjust("scale",-0.05,0.55,1.8) end)
 			action("Size +",260,42,78,{253,70,77},function() adjust("scale",0.05,0.55,1.8) end)
 			action("Fill −",343,42,76,{10,109,74},function() adjust("opacity",-0.1,0,1) end)
-			action("Fill +",424,42,76,{90,109,74},function() adjust("opacity",0.1,0,1) end)
-			action("↺",505,42,45,{170,109,160},function()
+			action("Fill +",422,42,69,{90,109,74},function() adjust("opacity",0.1,0,1) end)
+			action("Reset",495,42,55,{170,109,160},function()
 				draft[selected.id] = table.clone(selected.default)
 				draw(selected)
 			end)
@@ -3199,7 +3256,7 @@ local Hud = (function()
 			if not layer then init() end
 			local h = {id=o.Id,name=o.Title or o.Id,width=o.Width,height=o.Height,fixed=o.Fixed==true,alert=o.Alert==true,visible=o.Visible==true}
 			h.default = read(o.Layout,{x=0.5,y=0.5,scale=1,opacity=0.86})
-			saved[h.id] = table.clone(h.default)
+			saved[h.id] = read(loaded and loaded[h.id],h.default)
 			local f = w:box(layer,0,0,h.width,h.height)
 			f.Name,h.frame,h.zoom = h.id,f,make("UIScale",f)
 			local surface = w:glass(f,0,0,h.width,h.height,14,"Glass","Panel",0.1)
@@ -3213,9 +3270,10 @@ local Hud = (function()
 			w:color(h.outline,"Color","Accent")
 			h.grip = w:box(f,h.width-30,h.height-30,30,30,10,"Active",0.05)
 			h.grip.ZIndex = 4
-			for i=1,3 do
-				local line = w:box(h.grip,16-i*4,22-i*4,4*i,2,1,"Accent")
-				line.Rotation = -45
+			w:ResizeIcon(h.grip)
+			function h:SetEditable(value)
+				self.skip=not value
+				if draft then draw(self) end
 			end
 			w:dragOn(h.handle,function(pos) return begin(h,pos,false) end)
 			w:dragOn(h.grip,function(pos) return begin(h,pos,true) end)
@@ -3239,6 +3297,11 @@ local Hud = (function()
 				draw(self)
 			end
 			function h:ShowFor(seconds)
+				local root=self.anchor or self
+				if root.members then
+					root.serial=(root.serial or 0)+1
+					self.order=root.serial
+				end
 				if w.dead then return end
 				self:SetVisible(true)
 				enter(self.live)
@@ -3247,6 +3310,7 @@ local Hud = (function()
 					if not w.dead then self:SetVisible(false) end
 				end)
 			end
+			h.order=#list+1
 			table.insert(list,h)
 			draw(h)
 			if o.Preview then o.Preview(h.preview) end
@@ -3254,6 +3318,7 @@ local Hud = (function()
 		end
 		function w:LoadOverlayLayout(data,onSave)
 			assert(not draft,"Close the position editor before loading")
+			loaded=type(data)=="table" and data or nil
 			self.onHudSave = onSave
 			for _,h in list do
 				if not h.fixed then saved[h.id] = read(type(data)=="table" and data[h.id],h.default) end
@@ -3262,7 +3327,7 @@ local Hud = (function()
 		end
 		function w:ConfigurePositions()
 			if draft or self.dead then return false end
-			for _,h in list do if not h.fixed then selected = h break end end
+			for _,h in list do if eligible(h) and not h.fixed then selected = h break end end
 			if not selected then return false end
 			self:Close()
 			if not bar then toolbar() end
@@ -14099,9 +14164,11 @@ return function(api, logger)
 		if api.boostPanels then return api.boostPanels end
 		local w,store = api.window,api.env.store
 		local panels = {}
-		local scorch,smiley,petal = "5101329167","5877939956","79506050397237"
+		local scorch,smiley,petal = "5101327864","5877939956","79506050397237"
 		local function icon(p,id,x,y,size)
+			if id==smiley then w:box(p,x,y,size,size,size/2,"White") end
 			local img = w:box(p,x,y,size,size,nil,nil,nil,"ImageLabel")
+			if id==smiley then img.ImageColor3=Color3.fromHex("000000") end
 			img.ScaleType = Enum.ScaleType.Fit
 			img.Image = "rbxassetid://"..id
 			if id == petal then img.ImageColor3 = Color3.fromHex("ff82c9") end
@@ -14126,18 +14193,23 @@ return function(api, logger)
 		end
 		log("scorch","Scorch Star Logs",scorch,0.61,18,{"34.9T","67.1T","105T","162T"})
 		log("smiley","Smiley Logs",smiley,0.20,57,{"+493.8B","+8.15T","+3.71T","+22.85T"})
-		local function notice(id,name,image,y,headline,detail)
-			add(id,name,0.5,y,252,72,function(p)
+		local notices={}
+		local function notice(id,image,headline,detail)
+			add(id,"Notifications",0.5,0.32,252,72,function(p)
 				icon(p,image,14,15,42)
 				w:label(p,headline,68,6,175,34,"NumericValue","Accent")
 				w:label(p,detail,69,38,152,24,"Caption","Text")
 			end,false,true)
+			local panel=panels[id]
+			panel.anchor=notices[1]
+			table.insert(notices,panel)
+			notices[1].members=notices
 		end
-		notice("bloomAlert","Bloom alert",petal,0.21,"Pink Bloom","Pepper Patch")
-		notice("smileyAlert","Smiley alert",smiley,0.65,"+22.85T","#60   ·   Total 176.1T")
-		notice("scorchAlert","Scorch alert",scorch,0.79,"Scorch #21","+162T   ·   Peak 10K")
-		notice("lineAlert","Lineup alert","5101327864",0.36,"Both near ready","28/30  ·  24/25")
-		notice("bagAlert","Bag alert","3012679515",0.50,"Near full","92%  ·  Backpack")
+		notice("bloomAlert",petal,"Notifications","Pink Bloom  ·  +22.85T")
+		notice("smileyAlert",smiley,"+22.85T","#60   ·   Total 176.1T")
+		notice("scorchAlert",scorch,"Scorch #21","+162T   ·   Peak 10K")
+		notice("lineAlert","5101327864","Both near ready","28/30  ·  24/25")
+		notice("bagAlert","3012679515","Near full","92%  ·  Backpack")
 		local function pair(id,name,y,rows)
 			add(id,name,0.025,y,220,98,function(p)
 				for i,row in rows do
@@ -14156,12 +14228,12 @@ return function(api, logger)
 			w:box(p,14,43,170,6,3,"Inactive")
 			w:box(p,14,43,148,6,3,"Accent")
 		end)
-		add("hotbar","Macro Hotbar",0.5,0.84,620,48,function(p)
-			w:label(p,"STOP",10,6,58,36,"Caption","Accent")
+		add("hotbar","Macro Hotbar",0.5,0.82,620,64,function(p)
+			w:label(p,"STOP",10,14,58,36,"Caption","Accent")
 			for i,row in {{"2314214749","4.2s"},{"1838129169","ON"},{"3012679515","8.1s"}} do
 				local x = 72+(i-1)*78
-				icon(p,row[1],x,6,26)
-				w:label(p,row[2],x+30,1,45,36,"Caption","Text")
+				icon(p,row[1],x+20,4,34)
+				w:label(p,row[2],x,38,74,22,"Caption","Text","Center")
 			end
 		end,true)
 		-- Stay behind the menu, console, restore button and popovers.
@@ -14345,11 +14417,7 @@ return function(api, logger)
 		w:label(reset,"Reset size",0,0,92,28,"Caption","Muted","Center")
 		local grip = w:box(panel,0,0,32,32)
 		grip.Position = UDim2.new(1,-33,1,-33)
-		for i=1,3 do
-			local line = w:box(grip,0,0,6*i,2,1,"Accent",0.14)
-			line.Position = UDim2.fromOffset(25-5*i,25-3*i)
-			line.Rotation = -45
-		end
+		w:ResizeIcon(grip)
 		w:dragOn(grip,function(pos)
 			local a,h = width,height
 			return function(now)
@@ -77427,6 +77495,8 @@ return function(api, env)
 		if type(value) ~= type(default) or value ~= value then value = default end
 		options[key] = lo and math.clamp(math.round(value),lo,hi) or value
 	end
+	-- Keep existing list layouts unless the user switches to cards.
+	if env.extras and previous.cards==nil and next(previous) then options.cards=false end
 	local w,panels,connection,session
 	local B = {}
 	api.boost = B
@@ -77436,7 +77506,9 @@ return function(api, env)
 	local historyDirty,lastStar=true,nil
 	local pink = Color3.fromRGB(255,130,201)
 	local function icon(p,id,x,y,size)
+		if id=="5877939956" then w:box(p,x,y,size,size,size/2,"White") end
 		local img=w:box(p,x,y,size,size,nil,nil,nil,"ImageLabel")
+		if id=="5877939956" then img.ImageColor3=Color3.fromHex("000000") end
 		img.Image="rbxassetid://"..id
 		img.ScaleType=Enum.ScaleType.Fit
 		if id=="79506050397237" then img.ImageColor3=pink end
@@ -77444,7 +77516,7 @@ return function(api, env)
 	local function resize()
 		if not panels then return end
 		local count=options.lines
-		local height=122+22*count
+		local height=122+22*math.max(count,options.smileRows or 0)
 		panels.scorch:SetHeight(height)
 		scroll.Size=UDim2.fromOffset(187,22*(count+(options.summary and 0 or 1)))
 		summary.Position=UDim2.fromOffset(12,height-27)
@@ -77466,7 +77538,7 @@ return function(api, env)
 		if panels then return end
 		panels=api.BoostPanels()
 		local p=panels.scorch.live
-		icon(p,"5101329167",12,10,24)
+		icon(p,"5101327864",12,10,24)
 		w:label(p,"Scorch Star Logs",43,7,163,30,"Body","Text")
 		w:box(p,12,42,186,1,nil,"Muted",0.65)
 		live=w:label(p,"Waiting for star",12,46,188,24,"Body","Accent")
@@ -77474,7 +77546,7 @@ return function(api, env)
 		scroll=w:Scroll(p,12,94,187,44,0)
 		summary=w:label(p,"",12,139,188,22,"Caption")
 		resize()
-		for key,id in {bagAlert="3012679515",lineAlert="5101327864",smileyAlert="5877939956",scorchAlert="5101329167",bloomAlert="79506050397237"} do
+		for key,id in {bagAlert="3012679515",lineAlert="5101327864",smileyAlert="5877939956",scorchAlert="5101327864",bloomAlert="79506050397237"} do
 			local root=panels[key].live
 			icon(root,id,14,15,42)
 			alerts[key]={
@@ -77725,7 +77797,7 @@ return function(api, env)
 		local running=options.enabled and (options.tracker or options.pink or extended or manual)
 		if manual and running then ensureTools() end
 		if tools then tools.sync() end
-		if options.enabled and extended and not extra then
+		if (options.enabled and extended or options.cards and panels) and not extra then
 			setup()
 			extra=env.extras.new(api,env,options,w,panels,notify)
 		end
@@ -77764,7 +77836,7 @@ return function(api, env)
 		options[key]=value
 		historyDirty=true
 		prefs.boostHelperV1=table.clone(options)
-		if key=="lines" or key=="summary" then resize() end
+		if key=="lines" or key=="summary" or key=="smileRows" then resize() end
 		store.queue("ui")
 		sync()
 	end
@@ -77780,6 +77852,10 @@ return function(api, env)
 		end
 		button("Configure Positions",0,0,two and col or width,function()
 			setup()
+			if options.cards and not extra then
+				extra=env.extras.new(api,env,options,w,panels,notify)
+				extra.sync()
+			end
 			if extra then extra.resize() end
 			B.disarm()
 			app:ConfigurePositions()
@@ -77935,7 +78011,7 @@ function Tools.new(env,o,w,h,notify)
 		message(reason or "Stopped")
 	end
 	T.stop=stop
-	halt=w:Action(bar,"OFF",4,6,60,function() stop() end,false,36)
+	halt=w:Action(bar,"OFF",4,14,60,function() stop() end,false,36)
 	local function start()
 		if armed or busy then return end
 		pick()
@@ -78005,7 +78081,7 @@ function Tools.new(env,o,w,h,notify)
 			panel.zoom.Scale=math.min(1,layer.AbsoluteSize.X/panel.width,layer.AbsoluteSize.Y/panel.height)
 		end
 		for i,k in selected do
-			if slots[i] and not w.editingHud then slots[i].root.Position=UDim2.fromOffset(70+((align and rank[k] or i)-1)*78,2) end
+			if slots[i] and not w.editingHud then slots[i].root.Position=UDim2.fromOffset(70+((align and rank[k] or i)-1)*78,0) end
 		end
 		return auto
 	end
@@ -78031,9 +78107,9 @@ function Tools.new(env,o,w,h,notify)
 				slot.name=k
 				for name,img in slot.images do img.Visible=name==k end
 				if not slot.images[k] then
-					local root=w:box(slot.root,0,7,30,30)
+					local root=w:box(slot.root,21,4,36,36)
 					slot.images[k]=root
-					w:Thumbnail(root,"item/"..k,0,0,30,k:sub(1,2))
+					w:Thumbnail(root,"item/"..k,0,0,36,k:sub(1,2))
 					w:Tooltip(root,k)
 				end
 			end
@@ -78060,6 +78136,7 @@ function Tools.new(env,o,w,h,notify)
 				else text="Ready" ready[i]=true end
 			end
 			slot.timer.Text=text
+			slot.badge.Visible=o.stock
 			slot.count.Text=o.stock and tostring(n) or ""
 		end
 		if armed and exhausted then stop("Attempt limits reached") end
@@ -78141,8 +78218,12 @@ function Tools.new(env,o,w,h,notify)
 	end
 	local empty=w:label(bar,"",73,3,375,42,"Caption","Text")
 	for i=1,7 do
-		local p=w:box(bar,70+(i-1)*78,2,78,44)
-		slots[i]={root=p,images={},timer=w:label(p,"",31,0,47,23,"Caption","Accent"),count=w:label(p,"",31,21,47,22,"Caption","Text")}
+		local p=w:box(bar,70+(i-1)*78,0,78,64)
+		local badge=w:box(p,47,1,30,17,8,"Panel",0.04)
+		badge.ZIndex=3
+		local count=w:label(badge,"",1,0,28,17,"Caption","Text","Center")
+		count.TextScaled=true
+		slots[i]={root=p,images={},timer=w:label(p,"",1,39,76,23,"Caption","Accent","Center"),count=count,badge=badge}
 	end
 	function T.sync()
 		pick()
@@ -78296,12 +78377,14 @@ function Extra.settings(fields)
 	add("smilePopup","Payout alerts",true)
 	add("alertSource","Use alert text only",false)
 	add("smileDuration","Alert duration (s)",3,1,10)
-	add("smileRows","Visible payouts",4,2,16)
+	add("smileRows","Visible payouts",5,2,16)
 	add("smileLimit","History limit",30,1,100)
 	add("smileStats","Average and best",true)
 	add("smileMin","Alert minimum (B)",0,0,1000)
 	add("Buff Overlay")
 	add("buffs","Show active buffs",true)
+	add("cards","Movable buff cards",true)
+	add("dimCards","Show inactive cards",false)
 	add("effects","Effect descriptions",true)
 	add("buffTime","Time remaining",true)
 	add("buffBar","Progress bars",true)
@@ -78329,7 +78412,10 @@ function Extra.new(api,env,o,w,h,notify)
 		return img
 	end
 	local log=h.smiley.live
-	image(log,12,10,24).Image="rbxassetid://"..smile
+	w:box(log,12,10,24,24,12,"White")
+	local face=image(log,12,10,24)
+	face.Image="rbxassetid://"..smile
+	face.ImageColor3=Color3.fromHex("000000")
 	w:label(log,"Smiley Logs",43,7,158,30,"Body")
 	local tally=text(log,"",12,38,188,21,"Accent")
 	local caption=text(log,"",12,59,188,20,"Muted")
@@ -78715,9 +78801,79 @@ function Extra.new(api,env,o,w,h,notify)
 		end)
 		return out
 	end
+	-- Cards share one buff sample with the list. Each keeps its own layout key.
+	local cards={}
+	local function cardFace(p,d)
+		local img=image(p,22,7,44)
+		img.Image="rbxassetid://"..d[2]
+		if d[6] then img.ImageColor3=Color3.fromHex(d[6]) end
+		local badge=w:box(p,49,4,36,18,8,"Active",0.02)
+		local count=text(badge,"×3",1,0,34,18,"Text","Center")
+		count.TextScaled=true
+		badge.Visible=d[4]~=nil
+		local time=w:label(p,"12.5s",2,51,84,22,"Body","Accent","Center")
+		local name=text(p,d[1],3,73,82,17,"Text","Center")
+		name.TextScaled=true
+		return {img=img,badge=badge,count=count,time=time,name=name,
+			bar=w:box(p,10,93,68,3,2,"Accent")}
+	end
+	local function prepareCards()
+		h.buffs:SetEditable(not o.cards)
+		local viewport=w.gui.AbsoluteSize
+		local columns=math.clamp(math.floor(viewport.X/180),2,8)
+		local scale=math.min(0.84,viewport.X/(columns*96),viewport.Y*0.77/(math.ceil(#buffs/columns)*110))
+		for i,d in buffs do
+			local enabled=o.cards and o["buff"..d[1]]
+			local card=cards[i]
+			if enabled and not card then
+				local col,row=(i-1)%columns,math.floor((i-1)/columns)
+				local width,height=viewport.X-88*scale,viewport.Y-102*scale
+				local x=math.clamp((viewport.X/2+(col-columns/2)*96*scale+4*scale)/math.max(1,width),0,1)
+				local y=math.clamp((viewport.Y*0.23+row*110*scale)/math.max(1,height),0,1)
+				local panel=w:CreateOverlay({Id="boost.card."..d[1],Title=d[1],Width=88,Height=102,
+					Layout={x=x,y=y,scale=scale,opacity=0.88},Preview=function(p) cardFace(p,d) end})
+				card=cardFace(panel.live,d)
+				card.panel=panel
+				cards[i]=card
+				if w.Tooltip then w:Tooltip(panel.live,d[5]) end
+			end
+			if card then
+				card.panel:SetEditable(enabled)
+				if not (enabled and o.enabled and o.buffs) then card.panel:SetVisible(false) end
+			end
+		end
+		if o.cards then h.buffs:SetVisible(false) end
+	end
+	local function drawCards(values)
+		local byRank={}
+		for _,v in values do byRank[v.rank]=v end
+		for i,card in cards do
+			local v=byRank[i]
+			local show=o["buff"..buffs[i][1]] and (v~=nil or o.dimCards)
+			if card.panel.visible~=show then card.panel:SetVisible(show) end
+			if not show then continue end
+			card.img.ImageTransparency=v and 0 or 0.72
+			card.name.TextTransparency=v and 0 or 0.42
+			if not v then
+				card.badge.Visible=false
+				card.bar.Visible=false
+				card.time.Text="—"
+				continue
+			end
+			card.img.Image,card.img.ImageColor3=v.icon,v.tint
+			local timer=o.buffTime and v.left
+			card.time.Text=timer and string.format("%.1fs",timer) or (v.value~="" and v.value or "Active")
+			card.time.TextColor3=timer and timer<=o.buffLow and Color3.fromRGB(255,123,101) or w.colors.Accent
+			card.badge.Visible=timer~=nil and timer~=false and v.value~=""
+			card.count.Text=v.value:gsub("^(%d+)/%d+$","×%1")
+			card.bar.Visible=o.buffBar and v.fraction~=nil
+			card.bar.Size=UDim2.fromOffset(math.round(68*(v.fraction or 0)),3)
+		end
+	end
 	local function drawBuffs()
 		local panel=h.buffs
 		local values=o.buffs and readBuffs() or {}
+		if o.cards then drawCards(values) return end
 		local n=math.min(#values,o.buffRows)
 		local height=o.effects and 58 or 40
 		if panel.visible~=(n>0) then panel:SetVisible(n>0) end
@@ -78753,15 +78909,16 @@ function Extra.new(api,env,o,w,h,notify)
 		for i=#values+1,#buffRows do buffRows[i].p.Visible=false end
 	end
 	function e.resize()
-		local height=math.max(166,90+o.smileRows*22+(o.smileStats and 24 or 0))
+		local height=122+math.max(o.smileRows,o.lines)*22
 		h.smiley:SetHeight(height)
 		h.buffs:SetHeight(math.max(98,12+(o.effects and 58 or 40)*o.buffRows))
 		demos()
-		list.Size=UDim2.fromOffset(187,o.smileRows*22)
+		list.Size=UDim2.fromOffset(187,(o.smileRows+(o.smileStats and 0 or 1))*22)
 		footer.Position=UDim2.fromOffset(12,height-26)
 		dirty=true
 	end
 	function e.sync()
+		prepareCards()
 		local enabled=o.enabled
 		h.smiley:SetVisible(enabled and o.smile and o.smileLog)
 		if not enabled or not o.smile or not o.smilePopup or not o.notifications then h.smileyAlert:SetVisible(false) end

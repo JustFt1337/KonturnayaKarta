@@ -42,6 +42,8 @@ return function(api, env)
 		if type(value) ~= type(default) or value ~= value then value = default end
 		options[key] = lo and math.clamp(math.round(value),lo,hi) or value
 	end
+	-- Keep existing list layouts unless the user switches to cards.
+	if env.extras and previous.cards==nil and next(previous) then options.cards=false end
 	local w,panels,connection,session
 	local B = {}
 	api.boost = B
@@ -51,7 +53,9 @@ return function(api, env)
 	local historyDirty,lastStar=true,nil
 	local pink = Color3.fromRGB(255,130,201)
 	local function icon(p,id,x,y,size)
+		if id=="5877939956" then w:box(p,x,y,size,size,size/2,"White") end
 		local img=w:box(p,x,y,size,size,nil,nil,nil,"ImageLabel")
+		if id=="5877939956" then img.ImageColor3=Color3.fromHex("000000") end
 		img.Image="rbxassetid://"..id
 		img.ScaleType=Enum.ScaleType.Fit
 		if id=="79506050397237" then img.ImageColor3=pink end
@@ -59,7 +63,7 @@ return function(api, env)
 	local function resize()
 		if not panels then return end
 		local count=options.lines
-		local height=122+22*count
+		local height=122+22*math.max(count,options.smileRows or 0)
 		panels.scorch:SetHeight(height)
 		scroll.Size=UDim2.fromOffset(187,22*(count+(options.summary and 0 or 1)))
 		summary.Position=UDim2.fromOffset(12,height-27)
@@ -81,7 +85,7 @@ return function(api, env)
 		if panels then return end
 		panels=api.BoostPanels()
 		local p=panels.scorch.live
-		icon(p,"5101329167",12,10,24)
+		icon(p,"5101327864",12,10,24)
 		w:label(p,"Scorch Star Logs",43,7,163,30,"Body","Text")
 		w:box(p,12,42,186,1,nil,"Muted",0.65)
 		live=w:label(p,"Waiting for star",12,46,188,24,"Body","Accent")
@@ -89,7 +93,7 @@ return function(api, env)
 		scroll=w:Scroll(p,12,94,187,44,0)
 		summary=w:label(p,"",12,139,188,22,"Caption")
 		resize()
-		for key,id in {bagAlert="3012679515",lineAlert="5101327864",smileyAlert="5877939956",scorchAlert="5101329167",bloomAlert="79506050397237"} do
+		for key,id in {bagAlert="3012679515",lineAlert="5101327864",smileyAlert="5877939956",scorchAlert="5101327864",bloomAlert="79506050397237"} do
 			local root=panels[key].live
 			icon(root,id,14,15,42)
 			alerts[key]={
@@ -340,7 +344,7 @@ return function(api, env)
 		local running=options.enabled and (options.tracker or options.pink or extended or manual)
 		if manual and running then ensureTools() end
 		if tools then tools.sync() end
-		if options.enabled and extended and not extra then
+		if (options.enabled and extended or options.cards and panels) and not extra then
 			setup()
 			extra=env.extras.new(api,env,options,w,panels,notify)
 		end
@@ -379,7 +383,7 @@ return function(api, env)
 		options[key]=value
 		historyDirty=true
 		prefs.boostHelperV1=table.clone(options)
-		if key=="lines" or key=="summary" then resize() end
+		if key=="lines" or key=="summary" or key=="smileRows" then resize() end
 		store.queue("ui")
 		sync()
 	end
@@ -395,6 +399,10 @@ return function(api, env)
 		end
 		button("Configure Positions",0,0,two and col or width,function()
 			setup()
+			if options.cards and not extra then
+				extra=env.extras.new(api,env,options,w,panels,notify)
+				extra.sync()
+			end
 			if extra then extra.resize() end
 			B.disarm()
 			app:ConfigurePositions()

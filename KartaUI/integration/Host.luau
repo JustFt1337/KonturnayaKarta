@@ -6,9 +6,11 @@ return function(api, logger)
 		if api.boostPanels then return api.boostPanels end
 		local w,store = api.window,api.env.store
 		local panels = {}
-		local scorch,smiley,petal = "5101329167","5877939956","79506050397237"
+		local scorch,smiley,petal = "5101327864","5877939956","79506050397237"
 		local function icon(p,id,x,y,size)
+			if id==smiley then w:box(p,x,y,size,size,size/2,"White") end
 			local img = w:box(p,x,y,size,size,nil,nil,nil,"ImageLabel")
+			if id==smiley then img.ImageColor3=Color3.fromHex("000000") end
 			img.ScaleType = Enum.ScaleType.Fit
 			img.Image = "rbxassetid://"..id
 			if id == petal then img.ImageColor3 = Color3.fromHex("ff82c9") end
@@ -33,18 +35,23 @@ return function(api, logger)
 		end
 		log("scorch","Scorch Star Logs",scorch,0.61,18,{"34.9T","67.1T","105T","162T"})
 		log("smiley","Smiley Logs",smiley,0.20,57,{"+493.8B","+8.15T","+3.71T","+22.85T"})
-		local function notice(id,name,image,y,headline,detail)
-			add(id,name,0.5,y,252,72,function(p)
+		local notices={}
+		local function notice(id,image,headline,detail)
+			add(id,"Notifications",0.5,0.32,252,72,function(p)
 				icon(p,image,14,15,42)
 				w:label(p,headline,68,6,175,34,"NumericValue","Accent")
 				w:label(p,detail,69,38,152,24,"Caption","Text")
 			end,false,true)
+			local panel=panels[id]
+			panel.anchor=notices[1]
+			table.insert(notices,panel)
+			notices[1].members=notices
 		end
-		notice("bloomAlert","Bloom alert",petal,0.21,"Pink Bloom","Pepper Patch")
-		notice("smileyAlert","Smiley alert",smiley,0.65,"+22.85T","#60   ·   Total 176.1T")
-		notice("scorchAlert","Scorch alert",scorch,0.79,"Scorch #21","+162T   ·   Peak 10K")
-		notice("lineAlert","Lineup alert","5101327864",0.36,"Both near ready","28/30  ·  24/25")
-		notice("bagAlert","Bag alert","3012679515",0.50,"Near full","92%  ·  Backpack")
+		notice("bloomAlert",petal,"Notifications","Pink Bloom  ·  +22.85T")
+		notice("smileyAlert",smiley,"+22.85T","#60   ·   Total 176.1T")
+		notice("scorchAlert",scorch,"Scorch #21","+162T   ·   Peak 10K")
+		notice("lineAlert","5101327864","Both near ready","28/30  ·  24/25")
+		notice("bagAlert","3012679515","Near full","92%  ·  Backpack")
 		local function pair(id,name,y,rows)
 			add(id,name,0.025,y,220,98,function(p)
 				for i,row in rows do
@@ -63,12 +70,12 @@ return function(api, logger)
 			w:box(p,14,43,170,6,3,"Inactive")
 			w:box(p,14,43,148,6,3,"Accent")
 		end)
-		add("hotbar","Macro Hotbar",0.5,0.84,620,48,function(p)
-			w:label(p,"STOP",10,6,58,36,"Caption","Accent")
+		add("hotbar","Macro Hotbar",0.5,0.82,620,64,function(p)
+			w:label(p,"STOP",10,14,58,36,"Caption","Accent")
 			for i,row in {{"2314214749","4.2s"},{"1838129169","ON"},{"3012679515","8.1s"}} do
 				local x = 72+(i-1)*78
-				icon(p,row[1],x,6,26)
-				w:label(p,row[2],x+30,1,45,36,"Caption","Text")
+				icon(p,row[1],x+20,4,34)
+				w:label(p,row[2],x,38,74,22,"Caption","Text","Center")
 			end
 		end,true)
 		-- Stay behind the menu, console, restore button and popovers.
@@ -252,11 +259,7 @@ return function(api, logger)
 		w:label(reset,"Reset size",0,0,92,28,"Caption","Muted","Center")
 		local grip = w:box(panel,0,0,32,32)
 		grip.Position = UDim2.new(1,-33,1,-33)
-		for i=1,3 do
-			local line = w:box(grip,0,0,6*i,2,1,"Accent",0.14)
-			line.Position = UDim2.fromOffset(25-5*i,25-3*i)
-			line.Rotation = -45
-		end
+		w:ResizeIcon(grip)
 		w:dragOn(grip,function(pos)
 			local a,h = width,height
 			return function(now)

@@ -66,12 +66,14 @@ function Extra.settings(fields)
 	add("smilePopup","Payout alerts",true)
 	add("alertSource","Use alert text only",false)
 	add("smileDuration","Alert duration (s)",3,1,10)
-	add("smileRows","Visible payouts",4,2,16)
+	add("smileRows","Visible payouts",5,2,16)
 	add("smileLimit","History limit",30,1,100)
 	add("smileStats","Average and best",true)
 	add("smileMin","Alert minimum (B)",0,0,1000)
 	add("Buff Overlay")
 	add("buffs","Show active buffs",true)
+	add("cards","Movable buff cards",true)
+	add("dimCards","Show inactive cards",false)
 	add("effects","Effect descriptions",true)
 	add("buffTime","Time remaining",true)
 	add("buffBar","Progress bars",true)
@@ -99,7 +101,10 @@ function Extra.new(api,env,o,w,h,notify)
 		return img
 	end
 	local log=h.smiley.live
-	image(log,12,10,24).Image="rbxassetid://"..smile
+	w:box(log,12,10,24,24,12,"White")
+	local face=image(log,12,10,24)
+	face.Image="rbxassetid://"..smile
+	face.ImageColor3=Color3.fromHex("000000")
 	w:label(log,"Smiley Logs",43,7,158,30,"Body")
 	local tally=text(log,"",12,38,188,21,"Accent")
 	local caption=text(log,"",12,59,188,20,"Muted")
@@ -485,9 +490,79 @@ function Extra.new(api,env,o,w,h,notify)
 		end)
 		return out
 	end
+	-- Cards share one buff sample with the list. Each keeps its own layout key.
+	local cards={}
+	local function cardFace(p,d)
+		local img=image(p,22,7,44)
+		img.Image="rbxassetid://"..d[2]
+		if d[6] then img.ImageColor3=Color3.fromHex(d[6]) end
+		local badge=w:box(p,49,4,36,18,8,"Active",0.02)
+		local count=text(badge,"×3",1,0,34,18,"Text","Center")
+		count.TextScaled=true
+		badge.Visible=d[4]~=nil
+		local time=w:label(p,"12.5s",2,51,84,22,"Body","Accent","Center")
+		local name=text(p,d[1],3,73,82,17,"Text","Center")
+		name.TextScaled=true
+		return {img=img,badge=badge,count=count,time=time,name=name,
+			bar=w:box(p,10,93,68,3,2,"Accent")}
+	end
+	local function prepareCards()
+		h.buffs:SetEditable(not o.cards)
+		local viewport=w.gui.AbsoluteSize
+		local columns=math.clamp(math.floor(viewport.X/180),2,8)
+		local scale=math.min(0.84,viewport.X/(columns*96),viewport.Y*0.77/(math.ceil(#buffs/columns)*110))
+		for i,d in buffs do
+			local enabled=o.cards and o["buff"..d[1]]
+			local card=cards[i]
+			if enabled and not card then
+				local col,row=(i-1)%columns,math.floor((i-1)/columns)
+				local width,height=viewport.X-88*scale,viewport.Y-102*scale
+				local x=math.clamp((viewport.X/2+(col-columns/2)*96*scale+4*scale)/math.max(1,width),0,1)
+				local y=math.clamp((viewport.Y*0.23+row*110*scale)/math.max(1,height),0,1)
+				local panel=w:CreateOverlay({Id="boost.card."..d[1],Title=d[1],Width=88,Height=102,
+					Layout={x=x,y=y,scale=scale,opacity=0.88},Preview=function(p) cardFace(p,d) end})
+				card=cardFace(panel.live,d)
+				card.panel=panel
+				cards[i]=card
+				if w.Tooltip then w:Tooltip(panel.live,d[5]) end
+			end
+			if card then
+				card.panel:SetEditable(enabled)
+				if not (enabled and o.enabled and o.buffs) then card.panel:SetVisible(false) end
+			end
+		end
+		if o.cards then h.buffs:SetVisible(false) end
+	end
+	local function drawCards(values)
+		local byRank={}
+		for _,v in values do byRank[v.rank]=v end
+		for i,card in cards do
+			local v=byRank[i]
+			local show=o["buff"..buffs[i][1]] and (v~=nil or o.dimCards)
+			if card.panel.visible~=show then card.panel:SetVisible(show) end
+			if not show then continue end
+			card.img.ImageTransparency=v and 0 or 0.72
+			card.name.TextTransparency=v and 0 or 0.42
+			if not v then
+				card.badge.Visible=false
+				card.bar.Visible=false
+				card.time.Text="—"
+				continue
+			end
+			card.img.Image,card.img.ImageColor3=v.icon,v.tint
+			local timer=o.buffTime and v.left
+			card.time.Text=timer and string.format("%.1fs",timer) or (v.value~="" and v.value or "Active")
+			card.time.TextColor3=timer and timer<=o.buffLow and Color3.fromRGB(255,123,101) or w.colors.Accent
+			card.badge.Visible=timer~=nil and timer~=false and v.value~=""
+			card.count.Text=v.value:gsub("^(%d+)/%d+$","×%1")
+			card.bar.Visible=o.buffBar and v.fraction~=nil
+			card.bar.Size=UDim2.fromOffset(math.round(68*(v.fraction or 0)),3)
+		end
+	end
 	local function drawBuffs()
 		local panel=h.buffs
 		local values=o.buffs and readBuffs() or {}
+		if o.cards then drawCards(values) return end
 		local n=math.min(#values,o.buffRows)
 		local height=o.effects and 58 or 40
 		if panel.visible~=(n>0) then panel:SetVisible(n>0) end
@@ -523,15 +598,16 @@ function Extra.new(api,env,o,w,h,notify)
 		for i=#values+1,#buffRows do buffRows[i].p.Visible=false end
 	end
 	function e.resize()
-		local height=math.max(166,90+o.smileRows*22+(o.smileStats and 24 or 0))
+		local height=122+math.max(o.smileRows,o.lines)*22
 		h.smiley:SetHeight(height)
 		h.buffs:SetHeight(math.max(98,12+(o.effects and 58 or 40)*o.buffRows))
 		demos()
-		list.Size=UDim2.fromOffset(187,o.smileRows*22)
+		list.Size=UDim2.fromOffset(187,(o.smileRows+(o.smileStats and 0 or 1))*22)
 		footer.Position=UDim2.fromOffset(12,height-26)
 		dirty=true
 	end
 	function e.sync()
+		prepareCards()
 		local enabled=o.enabled
 		h.smiley:SetVisible(enabled and o.smile and o.smileLog)
 		if not enabled or not o.smile or not o.smilePopup or not o.notifications then h.smileyAlert:SetVisible(false) end

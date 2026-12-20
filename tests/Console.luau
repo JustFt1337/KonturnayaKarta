@@ -23,6 +23,7 @@ end
 local Instance = {new=function() return node() end}
 local w = {gui=node(),colors={Text="normal"},buttons={},drags={}}
 function w:glass(p) return node(p) end
+function w:ResizeIcon() end
 function w:box(p) return node(p) end
 function w:label(p,text)
 	local l = node(p)

@@ -22,7 +22,8 @@ end
 return function(w, make)
 	local list, saved, draft, selected = {}, {}, nil, nil
 	local layer, bar, barScale, title, snapLabel, lockLabel, vertical, horizontal
-	local snap, top = true, false
+	local snap, top, expanded = true, true, false
+	local loaded
 	local hidden, controls = {}, {}
 	local function suppress(obj)
 		if draft and obj.Parent == w.gui and obj ~= layer and obj:IsA("GuiObject") and hidden[obj] == nil then
@@ -34,6 +35,43 @@ return function(w, make)
 		local v = w.gui.AbsoluteSize
 		return math.max(1,v.X), math.max(1,v.Y)
 	end
+	-- Lucide move-diagonal-2, 24px path. See KartaUI/LUCIDE-LICENSE.
+	function w:ResizeIcon(parent)
+		local icon=w:box(parent,0,0,24,24)
+		icon.AnchorPoint=Vector2.new(0.5,0.5)
+		icon.Position=UDim2.fromScale(0.5,0.5)
+		for _,v in {{4,4,8,2},{4,4,2,8},{12,18,8,2},{18,12,2,8},{1,11,22,2,45}} do
+			local stroke=w:box(icon,v[1],v[2],v[3],v[4],1,"Accent")
+			stroke.Rotation=v[5] or 0
+		end
+	end
+	local function eligible(h)
+		return not h.skip and not h.anchor
+	end
+	local function stack(h)
+		local root=h.anchor or h
+		if not root.members or draft then return end
+		local active={}
+		for _,item in root.members do
+			if item.visible then table.insert(active,item) end
+		end
+		if #active==0 then return end
+		table.sort(active,function(a,b) return a.order<b.order end)
+		local a,b=viewport()
+		local d=saved[root.id]
+		local s=math.min(d.scale,a/root.width,b/((root.height+6)*#active-6))
+		local step=(root.height+6)*s
+		local span=(#active-1)*step
+		local y=d.y*(b-root.height*s)
+		local up=y+span+root.height*s>b and y>=span
+		if not up then y=math.min(y,b-root.height*s-span) end
+		for i,item in active do
+			item.zoom.Scale=s
+			item.frame.Position=O(math.round(d.x*(a-root.width*s)),math.round(y+(up and -1 or 1)*(i-1)*step))
+			item.surface.BackgroundTransparency=1-d.opacity
+			item.edge.Transparency=d.opacity==0 and 1 or 0.65
+		end
+	end
 	local function draw(h)
 		local d = (draft or saved)[h.id]
 		local a,b = viewport()
@@ -42,12 +80,13 @@ return function(w, make)
 		h.dx,h.dy = math.max(0,a-h.width*s),math.max(0,b-h.height*s)
 		h.x,h.y = math.round(h.dx*d.x),math.round(h.dy*d.y)
 		h.frame.Position = O(h.x,h.y)
-		h.frame.Visible = draft ~= nil or h.visible
+		h.frame.Visible = (draft ~= nil and eligible(h)) or (not draft and h.visible) or false
 		h.live.Visible = not draft
 		h.preview.Visible = draft ~= nil
 		h.surface.BackgroundTransparency = 1-d.opacity
 		h.edge.Transparency = d.opacity == 0 and 1 or 0.65
-		h.handle.Visible = draft ~= nil and not h.fixed
+		h.handle.Visible = draft ~= nil and eligible(h) and not h.fixed
+		stack(h)
 		local active = draft and selected == h
 		h.frame.ZIndex = active and 3 or 1
 		h.outline.Enabled = active == true
@@ -62,19 +101,21 @@ return function(w, make)
 			local a,b = viewport()
 			-- Stack controls on portrait screens instead of shrinking hit targets.
 			local narrow = a < 540 and b > 390
-			local width,height = narrow and 340 or 560,narrow and 225 or 124
+			local width,height = narrow and 340 or 560,expanded and (narrow and 225 or 124) or (narrow and 110 or 82)
 			bar.Size = O(width,height)
-			barScale.Scale = math.min(1,math.max(1,a-12)/width,b/(height+68))
-			title.Position = narrow and O(12,34) or O(97,3)
-			title.Size = O(narrow and 316 or 372,34)
+			barScale.Scale = math.min(narrow and 0.9 or 0.84,math.max(1,a-12)/width,b/(height+68))
+			title.Position = narrow and O(12,34) or O(expanded and 97 or 14,3)
+			title.Size = O(narrow and 316 or (expanded and 372 or 448),34)
 			for _,control in controls do
 				local rect = narrow and control.small or control.large
+				control.frame.Visible=expanded or control.fold~=nil
+				if not expanded and control.fold then rect=narrow and control.fold[2] or control.fold[1] end
 				control.frame.Position = O(rect[1],rect[2])
 				control.frame.Size = O(rect[3],34)
 				control.label.Size = O(rect[3]-8,34)
 				control.button.Size = control.frame.Size
 			end
-			bar.Position = UDim2.new(0.5,0,top and 0 or 1,top and math.min(56,b*0.2) or -8)
+			bar.Position = UDim2.new(0.5,0,top and 0 or 1,top and math.min(62,b*0.16) or -8)
 			bar.AnchorPoint = Vector2.new(0.5,top and 0 or 1)
 			snapLabel.Text = snap and "Snap on" or "Snap off"
 			vertical.Visible,horizontal.Visible = false,false
@@ -106,7 +147,7 @@ return function(w, make)
 		compare(0,0)
 		compare(total,size)
 		for _,other in list do
-			if other ~= h then
+			if other ~= h and eligible(other) then
 				local start = other[axis]
 				local edge = start + total - other["d"..axis]
 				compare(start,0)
@@ -131,7 +172,7 @@ return function(w, make)
 		draw(h)
 	end
 	local function begin(h,pos,resize)
-		if not draft then return end
+		if not draft or not eligible(h) then return end
 		selectPanel(h)
 		local d,x,y = draft[h.id],h.x,h.y
 		if d.locked then return end
@@ -160,7 +201,13 @@ return function(w, make)
 		end
 		table.clear(hidden)
 		redraw()
-		if save and w.onHudSave then w.onHudSave(clone(saved)) end
+		if save and w.onHudSave then
+			local data=clone(saved)
+			for id,v in loaded or {} do
+				if type(id)=="string" and id:sub(1,11)=="boost.card." and not data[id] then data[id]=v end
+			end
+			w.onHudSave(data)
+		end
 	end
 	local function toolbar()
 		vertical = w:box(layer,0,0,1,1,nil,"Accent",0.25)
@@ -170,14 +217,24 @@ return function(w, make)
 		bar = w:glass(layer,0,0,560,124,18,"Glass","Panel",0.015)
 		barScale = make("UIScale",bar)
 		bar.ZIndex,bar.Active = 8,true
-		w:label(bar,"PREVIEW",14,3,83,34,"Caption","Accent")
+		local folds={
+			Next={{10,42,82},{10,70,74}},Move={{97,42,82},{89,70,74}},
+			Cancel={{330,42,100},{168,70,76}},Save={{435,42,115},{249,70,81}},
+			More={{468,4,82},{240,3,90}},
+		}
 		title = w:label(bar,"",97,3,372,34,"Caption","Text")
 		local function action(text,x,y,width,small,fn,primary)
 			local label = w:Action(bar,text,x,y,width,fn,primary,34)
 			table.insert(controls,{label=label,frame=label.Parent,button=label.Parent:FindFirstChildOfClass("TextButton"),
-				large={x,y,width},small=small})
+				large={x,y,width},small=small,fold=folds[text]})
 			return label
 		end
+		local more
+		more=action("More",10,4,82,{10,4,82},function()
+			expanded=not expanded
+			more.Text=expanded and "Less" or "More"
+			redraw()
+		end)
 		action("Move",475,5,75,{250,4,80},function() top = not top redraw() end)
 		local function adjust(key,delta,lo,hi)
 			local d = draft[selected.id]
@@ -185,7 +242,7 @@ return function(w, make)
 		end
 		action("Next",10,42,75,{10,70,74},function()
 			local i = table.find(list,selected)
-			repeat i = i % #list + 1 until not list[i].fixed
+			repeat i = i % #list + 1 until not list[i].fixed and eligible(list[i])
 			selectPanel(list[i])
 		end)
 		lockLabel = action("Lock",90,42,82,{90,70,74},function()
@@ -196,8 +253,8 @@ return function(w, make)
 		action("Size −",177,42,78,{170,70,77},function() adjust("scale",-0.05,0.55,1.8) end)
 		action("Size +",260,42,78,{253,70,77},function() adjust("scale",0.05,0.55,1.8) end)
 		action("Fill −",343,42,76,{10,109,74},function() adjust("opacity",-0.1,0,1) end)
-		action("Fill +",424,42,76,{90,109,74},function() adjust("opacity",0.1,0,1) end)
-		action("↺",505,42,45,{170,109,160},function()
+		action("Fill +",422,42,69,{90,109,74},function() adjust("opacity",0.1,0,1) end)
+		action("Reset",495,42,55,{170,109,160},function()
 			draft[selected.id] = table.clone(selected.default)
 			draw(selected)
 		end)
@@ -244,7 +301,7 @@ return function(w, make)
 		if not layer then init() end
 		local h = {id=o.Id,name=o.Title or o.Id,width=o.Width,height=o.Height,fixed=o.Fixed==true,alert=o.Alert==true,visible=o.Visible==true}
 		h.default = read(o.Layout,{x=0.5,y=0.5,scale=1,opacity=0.86})
-		saved[h.id] = table.clone(h.default)
+		saved[h.id] = read(loaded and loaded[h.id],h.default)
 		local f = w:box(layer,0,0,h.width,h.height)
 		f.Name,h.frame,h.zoom = h.id,f,make("UIScale",f)
 		local surface = w:glass(f,0,0,h.width,h.height,14,"Glass","Panel",0.1)
@@ -258,9 +315,10 @@ return function(w, make)
 		w:color(h.outline,"Color","Accent")
 		h.grip = w:box(f,h.width-30,h.height-30,30,30,10,"Active",0.05)
 		h.grip.ZIndex = 4
-		for i=1,3 do
-			local line = w:box(h.grip,16-i*4,22-i*4,4*i,2,1,"Accent")
-			line.Rotation = -45
+		w:ResizeIcon(h.grip)
+		function h:SetEditable(value)
+			self.skip=not value
+			if draft then draw(self) end
 		end
 		w:dragOn(h.handle,function(pos) return begin(h,pos,false) end)
 		w:dragOn(h.grip,function(pos) return begin(h,pos,true) end)
@@ -284,6 +342,11 @@ return function(w, make)
 			draw(self)
 		end
 		function h:ShowFor(seconds)
+			local root=self.anchor or self
+			if root.members then
+				root.serial=(root.serial or 0)+1
+				self.order=root.serial
+			end
 			if w.dead then return end
 			self:SetVisible(true)
 			enter(self.live)
@@ -292,6 +355,7 @@ return function(w, make)
 				if not w.dead then self:SetVisible(false) end
 			end)
 		end
+		h.order=#list+1
 		table.insert(list,h)
 		draw(h)
 		if o.Preview then o.Preview(h.preview) end
@@ -299,6 +363,7 @@ return function(w, make)
 	end
 	function w:LoadOverlayLayout(data,onSave)
 		assert(not draft,"Close the position editor before loading")
+		loaded=type(data)=="table" and data or nil
 		self.onHudSave = onSave
 		for _,h in list do
 			if not h.fixed then saved[h.id] = read(type(data)=="table" and data[h.id],h.default) end
@@ -307,7 +372,7 @@ return function(w, make)
 	end
 	function w:ConfigurePositions()
 		if draft or self.dead then return false end
-		for _,h in list do if not h.fixed then selected = h break end end
+		for _,h in list do if eligible(h) and not h.fixed then selected = h break end end
 		if not selected then return false end
 		self:Close()
 		if not bar then toolbar() end

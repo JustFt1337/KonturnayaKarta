@@ -100,6 +100,22 @@ do
 	fire("ServerBuffEvent","Apply","Precision",90+100000,50,10)
 	step()
 	assert(contains(h.buffs.live,"40.0s"))
+	controls["Movable buff cards"](true)
+	step()
+	local function card(name)
+		for _,f in w.hudLayer.children do if f.Name=="boost.card."..name then return f end end
+	end
+	assert(card("Precision").Visible and contains(card("Precision"),"40.0s") and not h.buffs.visible)
+	assert(not card("Focus").Visible)
+	controls["Show inactive cards"](true)
+	step()
+	assert(card("Focus").Visible and contains(card("Focus"),"—"))
+	assert(w:ConfigurePositions())
+	assert(card("Precision").Visible and not h.buffs.frame.Visible)
+	w:FinishPositions(false)
+	controls["Movable buff cards"](false)
+	step()
+	assert(not card("Precision").Visible and h.buffs.visible)
 	controls["Pink Petal"](false)
 	precision.Visible=false
 	step()
