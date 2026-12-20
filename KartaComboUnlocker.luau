@@ -10,7 +10,8 @@
 -- Embedded in this file:
 --   1) KartaUI 2.0 extracted from KonturnayaKarta/release
 --   2) combo core engine
---   3) KartaUI interface + background worker
+--   3) anomaly engine (runes, slot-swap planning, Bamboo Shoots farming)
+--   4) KartaUI interface + background worker
 --
 -- API: getgenv().KartaComboUnlocker
 
@@ -5838,6 +5839,12 @@ local function defaultOptions()
 		autoClaim = true,
 		rollSlot = nil,
 		allowed = {},
+		anomaly = {
+			fields = { bamboo = true, sunflower = false, rose = false },
+			onlyNatural = false,
+			useSwappers = true,
+			movement = "Tween",
+		},
 	}
 end
 Core.defaultOptions = defaultOptions
@@ -6452,14 +6459,2019 @@ end)()
 if getgenv then getgenv().KartaComboCore = Core end
 _G.KartaComboCore = Core
 
+local Anomaly = (function()
+-- Karta Combo Unlocker -- anomaly engine (development split)
+-- Loaded by KartaComboUnlocker.luau. Movement primitives are copied from the
+-- Konturnaya Karta main release: AlignPosition travel and Humanoid:MoveTo walk.
+
+local genv = (getgenv and getgenv()) or _G
+local Core = genv.KartaComboCore or _G.KartaComboCore
+assert(Core, "KartaComboCore not loaded")
+
+local previous = genv.KartaComboAnomaly or _G.KartaComboAnomaly
+if previous and type(previous) == "table" and type(previous.Destroy) == "function" then
+	pcall(previous.Destroy)
+end
+
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local LP = Players.LocalPlayer
+local CSC = require(RS.ClientStatCache)
+local RunesModule = require(RS.Runes)
+local HiveCombos = require(RS.HiveCombos)
+local OsTime = require(RS.OsTime)
+
+local Anomaly = {}
+Anomaly._version = 1
+
+local FIELDS = {
+	bamboo = {
+		id = "bamboo",
+		name = "Bamboo Shoots",
+		field = "Bamboo Field",
+		internal = "BambooMinigame",
+		implemented = true,
+		order = 1,
+	},
+	sunflower = {
+		id = "sunflower",
+		name = "Sunflower Beams",
+		field = "Sunflower Field",
+		internal = "SunflowerBeamsAnomaly",
+		implemented = false,
+		order = 2,
+	},
+	rose = {
+		id = "rose",
+		name = "Rosebud Brambles",
+		field = "Rose Field",
+		internal = "BrambleAnomaly",
+		implemented = false,
+		order = 3,
+	},
+}
+Anomaly.Fields = FIELDS
+
+local FIELD_BY_NAME = {}
+for _, def in pairs(FIELDS) do
+	FIELD_BY_NAME[def.field] = def
+end
+
+local function fieldName(def)
+	return def and def.field or "?"
+end
+
+-- ============================================================
+-- Character, movement and world navigation
+-- ============================================================
+-- The movement primitives below are copied from KonturnayaKarta/release:
+-- tweenTo, state.walk, setField and goToField. It keeps the release's per-frame
+-- PreSimulation noclip connection during a tween.
+
+local MOVE = {
+	speed = 6,
+	tweennoclip = nil,
+	savedCollide = nil,
+}
+local WORLD = {
+	currentField = nil,
+	currentFieldName = nil,
+	position = Vector3.zero,
+	vector = Vector3.zero,
+}
+local WALK = {
+	active = nil,
+	version = 0,
+}
+
+local function getCharacter()
+	return LP.Character
+end
+
+local function getRoot()
+	local character = getCharacter()
+	return character and character:FindFirstChild("HumanoidRootPart")
+end
+
+local function getHumanoid()
+	local character = getCharacter()
+	return character and character:FindFirstChild("Humanoid")
+end
+
+local function distanceTo(target, flat)
+	local root = getRoot()
+	if not root then return math.huge end
+	local position = root.Position
+	local vector = flat
+	if vector then
+		vector = Vector3.new(target.X, position.Y, target.Z)
+	end
+	return (position - (vector or target)).Magnitude
+end
+
+local function flatDistance(a, b)
+	local dx, dz = a.X - b.X, a.Z - b.Z
+	return math.sqrt(dx * dx + dz * dz)
+end
+
+local function positionDistance(a, b)
+	return (a - b).Magnitude
+end
+
+local function restoreCollisions()
+	if not MOVE.savedCollide then return end
+	for part, value in pairs(MOVE.savedCollide) do
+		if part.Parent then
+			part.CanCollide = value
+		end
+	end
+	MOVE.savedCollide = nil
+end
+
+local function cancelWalk()
+	WALK.version += 1
+	local request = WALK.active
+	if not request then return end
+	WALK.active = nil
+	for _, connection in ipairs(request.connections or {}) do
+		pcall(function() connection:Disconnect() end)
+	end
+	local humanoid, root = request.humanoid, request.root
+	if humanoid and root and humanoid.Parent and root.Parent
+		and LP.Character == request.character and humanoid.Health > 0 then
+		pcall(function() humanoid:MoveTo(root.Position) end)
+	end
+end
+
+-- Same shape as the main release's stopMovement, with collision restore for
+-- the token-shoot landing. The main release leaves CanCollide off; we restore
+-- it so the humanoid can actually stand on the token shoot.
+local function stopMovement()
+	cancelWalk()
+	local humanoid = getHumanoid()
+	local root = getRoot()
+	if humanoid and root and humanoid.Health ~= 0 then
+		pcall(function() humanoid:MoveTo(root.Position) end)
+		for _, child in ipairs(root:GetChildren()) do
+			if child:IsA("AlignPosition") or child:IsA("AlignOrientation") then
+				child:Destroy()
+			end
+		end
+		if MOVE.tweennoclip then
+			MOVE.tweennoclip:Disconnect()
+			MOVE.tweennoclip = nil
+		end
+		restoreCollisions()
+		pcall(function()
+			humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
+		end)
+	end
+end
+
+local function snapTo(target)
+	local root = getRoot()
+	if not root or typeof(target) ~= "Vector3" then
+		return false
+	end
+	stopMovement()
+	pcall(function()
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+		root.CFrame = CFrame.new(target)
+	end)
+	task.wait(0.15)
+	return true
+end
+
+local function waitForLanding(timeout)
+	local started = os.clock()
+	while os.clock() - started < (timeout or 3) do
+		local humanoid = getHumanoid()
+		if not humanoid or humanoid.Health <= 0 then
+			return false
+		end
+		local state = humanoid:GetState()
+		if humanoid.FloorMaterial ~= Enum.Material.Air
+			and state ~= Enum.HumanoidStateType.Freefall
+			and state ~= Enum.HumanoidStateType.Jumping then
+			return true
+		end
+		task.wait(0.05)
+	end
+	return false
+end
+
+-- Copied from KonturnayaKarta/release tweenTo. The per-frame PreSimulation
+-- loop is the release's noclip implementation. approach and skipCaveCheck are
+-- kept in the signature for parity with the release.
+local function tweenTo(position2, gentle, skipCaveCheck, approach, shouldStop)
+	local character = getCharacter()
+	local rootPart = getRoot()
+	local humanoid = getHumanoid()
+	if not character or not rootPart or not humanoid or humanoid.Health == 0 then
+		return false
+	end
+	if typeof(position2) ~= "Vector3" then
+		return false
+	end
+
+	if MOVE.speed > 90 then
+		MOVE.speed = 90
+	elseif MOVE.speed < 1 then
+		MOVE.speed = 1
+	end
+
+	stopMovement()
+	local maxVelocity = MOVE.speed * 10
+	local travelTime = distanceTo(position2) / maxVelocity
+
+	local saved = {}
+	for _, part in ipairs(character:GetDescendants()) do
+		if part:IsA("BasePart") then
+			saved[part] = part.CanCollide
+		end
+	end
+	MOVE.savedCollide = saved
+
+	local alignPosition = Instance.new("AlignPosition")
+	alignPosition.Mode = Enum.PositionAlignmentMode.OneAttachment
+	alignPosition.Attachment0 = rootPart.RootAttachment
+	alignPosition.Responsiveness = gentle and 10 or 20
+	alignPosition.MaxForce = math.huge
+	alignPosition.MaxVelocity = maxVelocity
+	alignPosition.Position = position2
+	alignPosition.Parent = rootPart
+
+	local alignOrientation = Instance.new("AlignOrientation")
+	alignOrientation.Attachment0 = rootPart.RootAttachment
+	alignOrientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	alignOrientation.RigidityEnabled = true
+	alignOrientation.CFrame = rootPart.CFrame
+	alignOrientation.Parent = rootPart
+
+	humanoid:ChangeState(Enum.HumanoidStateType.Physics)
+
+	MOVE.tweennoclip = RunService.PreSimulation:Connect(function()
+		for _, part in ipairs(character:GetDescendants()) do
+			if part:IsA("BasePart") and part.CanCollide then
+				part.CanCollide = false
+			end
+		end
+	end)
+
+	local tweennoclip = MOVE.tweennoclip
+	local now = os.clock()
+	local nextCheck = 0
+	while not (
+		tweennoclip ~= MOVE.tweennoclip
+		or not (os.clock() - now < travelTime + 2)
+		or not (os.clock() - now < 30)
+		or not (getHumanoid().Health > 0 and distanceTo(position2) > 4)
+	) do
+		if shouldStop and shouldStop() then
+			break
+		end
+		if approach and os.clock() >= nextCheck and distanceTo(position2) < 60 then
+			position2 = approach(position2)
+			alignPosition.Position = position2
+			nextCheck = os.clock() + 0.1
+		end
+		RunService.Heartbeat:Wait()
+	end
+
+	if tweennoclip == MOVE.tweennoclip then
+		stopMovement()
+	end
+	local root = getRoot()
+	return root ~= nil and distanceTo(position2) <= 10
+end
+
+-- Copied from KonturnayaKarta/release state.walk. The extra shouldStop
+-- callback is the only addition so the UI Stop button can abort it.
+local function walkTo(target, shouldStop, timeout, range)
+	local character = getCharacter()
+	local humanoid = getHumanoid()
+	local root = getRoot()
+	if not character or not humanoid or not root or humanoid.Health <= 0 then
+		return false
+	end
+	local function distance()
+		local pos = root.Position
+		return math.sqrt((pos.X - target.X) ^ 2 + (pos.Z - target.Z) ^ 2)
+	end
+	local radius = range or 5
+	local tolerance = radius == 0 and 2.5 or radius
+	cancelWalk()
+	if distance() <= tolerance then
+		return true
+	end
+	local limit = timeout
+	if limit == true then
+		-- The release uses 2s here. Two extra seconds cover the acceleration
+		-- and flower collision slowdown seen in the public test realm.
+		limit = 4 + distance() / math.max(humanoid.WalkSpeed, 1)
+	end
+
+	local request = {
+		character = character,
+		humanoid = humanoid,
+		root = root,
+		connections = {},
+	}
+	WALK.active = request
+	local done = false
+	local finished = humanoid.MoveToFinished:Connect(function(reached)
+		if WALK.active == request and reached
+			and distance() <= tolerance then
+			done = true
+		end
+	end)
+	table.insert(request.connections, finished)
+	local died = humanoid.Died:Connect(function()
+		if WALK.active == request then cancelWalk() end
+	end)
+	table.insert(request.connections, died)
+	local removing = LP.CharacterRemoving:Connect(function(old)
+		if old == character and WALK.active == request then cancelWalk() end
+	end)
+	table.insert(request.connections, removing)
+
+	local deadline = os.clock() + (limit or 5)
+	humanoid:MoveTo(target)
+	local success = false
+	while true do
+		if WALK.active ~= request or getCharacter() ~= character
+			or humanoid.Parent ~= character or root.Parent ~= character
+			or humanoid.Health <= 0 or os.clock() >= deadline then
+			break
+		end
+		if shouldStop and shouldStop() then
+			break
+		end
+		if (done and distance() <= tolerance) or distance() <= tolerance then
+			success = true
+			break
+		end
+		RunService.Heartbeat:Wait()
+	end
+	if WALK.active == request then
+		WALK.active = nil
+		for _, connection in ipairs(request.connections) do
+			pcall(function() connection:Disconnect() end)
+		end
+		if not success and humanoid.Parent and root.Parent and LP.Character == character then
+			pcall(function() humanoid:MoveTo(root.Position) end)
+		end
+	end
+	return success
+end
+
+local function getFieldAt(point)
+	local zones = workspace:FindFirstChild("FlowerZones")
+	if not zones then return nil end
+	local raycastParams = RaycastParams.new()
+	raycastParams.FilterDescendantsInstances = { zones }
+	raycastParams.FilterType = Enum.RaycastFilterType.Include
+	local hit = workspace:Raycast(point - Vector3.new(0, 35, 0), Vector3.new(0, 50, 0), raycastParams)
+	if not hit or hit.Instance.Parent.Name ~= "FlowerZones" then
+		return nil
+	end
+	return hit.Instance
+end
+
+local function getFieldPart(name)
+	local zones = workspace:FindFirstChild("FlowerZones")
+	local part = zones and zones:FindFirstChild(name)
+	if part and part:IsA("BasePart") then
+		return part
+	end
+	return nil
+end
+
+-- Copied from KonturnayaKarta/release setField (without state.checkFarmPass).
+local function setField(fieldName, reason)
+	if not fieldName or fieldName == "None" then return false end
+	WORLD.fieldReason = reason or "Other"
+	if WORLD.currentFieldName ~= fieldName then
+		local currentField = workspace.FlowerZones[fieldName]
+		if not currentField then return false end
+		WORLD.currentField = currentField
+		WORLD.currentFieldName = fieldName
+		WORLD.position = currentField.Position
+		local x = currentField.Size.X
+		local z = currentField.Size.Z
+		if fieldName == "Bamboo Field" then
+			x -= 6
+			z -= 8
+		elseif fieldName == "Clover Field" then
+			x -= 5
+			z -= 5
+		elseif fieldName == "Coconut Field" then
+			x -= 5
+			z -= 5
+		elseif fieldName == "Dandelion Field" then
+			x -= 5
+			z -= 5
+		elseif fieldName == "Mountain Top Field" then
+			x -= 5
+			z -= 5
+		elseif fieldName == "Mushroom Field" then
+			x -= 5
+			z -= 5
+		elseif fieldName == "Pine Tree Forest" then
+			x -= 5
+			z -= 5
+		elseif fieldName == "Pineapple Patch" then
+			x -= 5
+			z -= 5
+		elseif fieldName == "Pumpkin Patch" then
+			x -= 5
+			z -= 5
+		elseif fieldName == "Rose Field" then
+			x -= 5
+			z -= 5
+		elseif fieldName == "Spider Field" then
+			x -= 5
+			z -= 5
+		elseif fieldName == "Strawberry Field" then
+			x -= 5
+			z -= 5
+		elseif fieldName ~= "Stump Field" then
+			if fieldName == "Sunflower Field" then
+				x -= 5
+				z -= 5
+			end
+		else
+			x -= 20
+			z -= 20
+		end
+		WORLD.vector = Vector3.new(x - 5, nil, z - 5)
+	end
+	return true
+end
+
+-- Copied from KonturnayaKarta/release goToField (Tween branch).
+local function goToField(name, shouldStop)
+	if not getFieldPart(name) then return false end
+	setField(name, "Anomaly")
+	local root = getRoot()
+	if not root then return false end
+	if getFieldAt(root.Position) ~= WORLD.currentField then
+		local landing = WORLD.position + Vector3.new(0, 0, name == "Coconut Field" and -10 or 0)
+		tweenTo(landing + Vector3.new(0, (name == "Coconut Field" or name == "Stump Field") and 16 or 9, 0), nil, nil, nil, shouldStop)
+		if getFieldAt(getRoot().Position) ~= WORLD.currentField then
+			return false
+		end
+	end
+	return true
+end
+
+local function goToHive(shouldStop)
+	local middle = Core.hiveMiddle()
+	if not middle then return false end
+	local root = getRoot()
+	if not root then return false end
+	if flatDistance(root.Position, middle) > 30 then
+		tweenTo(middle + Vector3.new(0, 4, 0), nil, nil, nil, shouldStop)
+	end
+	root = getRoot()
+	if root and flatDistance(root.Position, middle) <= 38 then
+		return true
+	end
+	-- Emergency fallback only when the copied tween did not place the character
+	-- inside the server's swap range.
+	local ok = pcall(Core.ensureNearHive)
+	return ok and true or false
+end
+
+local function runeApproach(entry)
+	local cf = entry and entry.CFrame
+	if typeof(cf) ~= "CFrame" then return nil end
+	-- Rune parts face away from the field. Stand on the field side, close to
+	-- the button, exactly where the server accepts the Press event.
+	local front = cf.Position - cf.LookVector * 1.2
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local excluded = {
+		workspace:FindFirstChild("PlayerRunes"),
+		workspace:FindFirstChild("Invisible Walls"),
+		workspace:FindFirstChild("Particles"),
+		workspace.CurrentCamera,
+		LP.Character,
+	}
+	local list = {}
+	for _, value in ipairs(excluded) do
+		if value then list[#list + 1] = value end
+	end
+	params.FilterDescendantsInstances = list
+	local hit = workspace:Raycast(front + Vector3.new(0, 12, 0), Vector3.new(0, -50, 0), params)
+	local groundY = hit and hit.Position.Y or cf.Position.Y
+	local rootY = groundY + 4
+	if math.abs(rootY - cf.Position.Y) > 11 then
+		rootY = cf.Position.Y
+	end
+	return Vector3.new(front.X, rootY, front.Z)
+end
+
+local function goToRune(entry, shouldStop)
+	local target = runeApproach(entry)
+	if not target then return false end
+	tweenTo(target, nil, nil, nil, shouldStop)
+	waitForLanding(2)
+	local root = getRoot()
+	if not root then return false end
+	-- The tween stops within four studs. Close the remaining horizontal gap
+	-- with a short walk so the rune press is sent from the button side.
+	local stand = Vector3.new(target.X, root.Position.Y, target.Z)
+	if flatDistance(root.Position, stand) > 0.8 then
+		walkTo(stand, shouldStop, 3, 0.8)
+	end
+	root = getRoot()
+	return root ~= nil and positionDistance(root.Position, entry.CFrame.Position) <= 10
+end
+
+-- ============================================================
+-- Rune state
+-- ============================================================
+
+local runeEntries = {}
+local runeSeq = 0
+local runeLastRequest = -math.huge
+local connections = {}
+local runeOwnConnected = false
+local runeOwnEvent = nil
+local runeRequestEvent = nil
+local bambooEvent = nil
+local rewardEvent = nil
+local eventsFolder = RS:FindFirstChild("Events")
+
+local function copyEntry(entry)
+	local out = {}
+	for key, value in pairs(entry) do
+		out[key] = value
+	end
+	return out
+end
+
+local function replaceRuneEntries(list)
+	local nextEntries = {}
+	if type(list) == "table" then
+		for _, entry in ipairs(list) do
+			local id = type(entry) == "table" and tonumber(entry.ID) or nil
+			if id then
+				nextEntries[id] = copyEntry(entry)
+			end
+		end
+	end
+	runeEntries = nextEntries
+	runeSeq += 1
+end
+
+local function onRuneOwn(kind, a, b)
+	if kind == "List" then
+		replaceRuneEntries(a)
+	elseif kind == "Reveal" then
+		local id = type(a) == "table" and tonumber(a.ID) or nil
+		if id then
+			runeEntries[id] = copyEntry(a)
+		end
+	elseif kind == "Transform" then
+		local id = tonumber(a)
+		if id and runeEntries[id] and type(b) == "string" then
+			runeEntries[id].Shape = b
+		end
+	end
+end
+
+local function connectRuneOwn()
+	if not runeOwnEvent or runeOwnConnected then return end
+	runeOwnConnected = true
+	connections[#connections + 1] = runeOwnEvent.OnClientEvent:Connect(onRuneOwn)
+end
+
+local function ensureRuneEvents()
+	if not eventsFolder then
+		eventsFolder = RS:FindFirstChild("Events")
+	end
+	if not eventsFolder then return false end
+	if not runeOwnEvent then
+		runeOwnEvent = eventsFolder:FindFirstChild("RuneOwnEvent")
+		if runeOwnEvent then connectRuneOwn() end
+	end
+	if not runeRequestEvent then
+		runeRequestEvent = eventsFolder:FindFirstChild("RuneEvent")
+	end
+	return runeOwnEvent ~= nil and runeRequestEvent ~= nil
+end
+
+function Anomaly.refreshRunes(waitTime, force)
+	ensureRuneEvents()
+	if not runeRequestEvent then return false end
+	local now = os.clock()
+	if not force and now - runeLastRequest < 1.2 then
+		return false
+	end
+	runeLastRequest = now
+	local before = runeSeq
+	local ok = pcall(function()
+		runeRequestEvent:FireServer("List")
+	end)
+	if not ok then return false end
+	local started = os.clock()
+	while runeSeq == before and os.clock() - started < (waitTime or 1.2) do
+		task.wait(0.03)
+	end
+	return runeSeq > before
+end
+
+function Anomaly.GetRunes()
+	local list = {}
+	for _, entry in pairs(runeEntries) do
+		list[#list + 1] = entry
+	end
+	table.sort(list, function(a, b)
+		return (tonumber(a.ID) or 0) < (tonumber(b.ID) or 0)
+	end)
+	return list
+end
+
+local function formatDuration(seconds)
+	seconds = math.max(0, math.ceil(tonumber(seconds) or 0))
+	local hours = math.floor(seconds / 3600)
+	local minutes = math.floor(seconds % 3600 / 60)
+	local secs = seconds % 60
+	if hours > 0 then
+		return string.format("%d:%02d:%02d", hours, minutes, secs)
+	end
+	return string.format("%d:%02d", minutes, secs)
+end
+
+local function cooldownLeft(entry)
+	local cooldown = tonumber(entry.Cooldown) or 0
+	if cooldown <= 0 or type(entry.LastUsed) ~= "number" then
+		return 0
+	end
+	return math.max(0, entry.LastUsed + cooldown - OsTime())
+end
+
+function Anomaly.DescribeRunes()
+	local entries = Anomaly.GetRunes()
+	if #entries == 0 then
+		return "No rune data yet. Use Refresh Runes."
+	end
+	local now = OsTime()
+	local lines = {}
+	for _, entry in ipairs(entries) do
+		local parts = {}
+		if entry.Natural then
+			parts[#parts + 1] = "natural"
+			if type(entry.Ends) == "number" then
+				local left = entry.Ends - now
+				parts[#parts + 1] = left > 0 and (formatDuration(left) .. " left") or "expired"
+			end
+		else
+			local left = cooldownLeft(entry)
+			parts[#parts + 1] = left > 0 and (formatDuration(left) .. " cooldown") or "ready"
+		end
+		if entry.Busy then parts[#parts + 1] = "busy" end
+		if entry.Closed then parts[#parts + 1] = "closed" end
+		lines[#lines + 1] = string.format("#%s %s | %s | %s",
+			tostring(entry.ID), tostring(entry.Field), tostring(entry.Shape), table.concat(parts, ", "))
+	end
+	return table.concat(lines, "\n")
+end
+
+-- ============================================================
+-- Hive combo lookup and slot-swap planning
+-- ============================================================
+
+local combosByShape = {}
+local comboShape = {}
+local comboByName = {}
+local combosPrepared = false
+
+local function prepareCombos()
+	if combosPrepared then return end
+	combosPrepared = true
+	for _, combo in ipairs(Core.combos or {}) do
+		comboByName[combo.name] = combo
+		local slots = {}
+		for i, slot in ipairs(combo.slots or {}) do
+			slots[i] = { slot.x, slot.y }
+		end
+		local shape = RunesModule.ShapeFromSlots(slots)
+		if shape and shape.Key then
+			comboShape[combo.name] = shape.Key
+			combosByShape[shape.Key] = combosByShape[shape.Key] or {}
+			table.insert(combosByShape[shape.Key], combo)
+		end
+	end
+end
+
+local function getHive()
+	local object = LP:FindFirstChild("Honeycomb")
+	local hive = object and object.Value
+	return hive
+end
+
+local function appendActive(out, seen, records)
+	if type(records) ~= "table" then return end
+	for _, record in ipairs(records) do
+		local name, x, y
+		if type(record) == "table" then
+			name = record.Name or record.name
+			x = tonumber(record.X or record.x)
+			y = tonumber(record.Y or record.y)
+		else
+			name = tostring(record)
+		end
+		if name then
+			local key = tostring(name) .. "|" .. tostring(x) .. "|" .. tostring(y)
+			if not seen[key] then
+				seen[key] = true
+				out[#out + 1] = { name = tostring(name), x = x, y = y }
+			end
+		end
+	end
+end
+
+local function getActiveRecords()
+	prepareCombos()
+	local out, seen = {}, {}
+	local hive = getHive()
+	if hive then
+		local attribute = hive:GetAttribute("HiveCombos")
+		if type(attribute) == "string" then
+			local ok, _, active = pcall(HiveCombos.DecodeShown, attribute)
+			if ok then appendActive(out, seen, active) end
+		end
+	end
+	local cache = CSC:Get()
+	local hc = cache and cache.HiveCombos
+	if type(hc) == "table" then
+		appendActive(out, seen, hc.Active)
+	end
+	return out
+end
+
+local function activeCells()
+	local out = {}
+	for _, active in ipairs(getActiveRecords()) do
+		local combo = comboByName[active.name]
+		if combo and active.x and active.y then
+			for _, placement in ipairs(combo.placements or {}) do
+				if placement.x == active.x and placement.y == active.y then
+					for _, cell in ipairs(placement.cells or {}) do
+						out[cell.x .. "," .. cell.y] = active.name
+					end
+					break
+				end
+			end
+		end
+	end
+	return out
+end
+
+local function isShapeActive(shapeKey)
+	if type(shapeKey) ~= "string" then return false end
+	for _, active in ipairs(getActiveRecords()) do
+		if comboShape[active.name] == shapeKey then
+			return true
+		end
+	end
+	return false
+end
+
+local function waitForShapeActive(shapeKey, shouldStop, timeout)
+	local started = os.clock()
+	while os.clock() - started < (timeout or 4) do
+		if isShapeActive(shapeKey) then
+			return true
+		end
+		if shouldStop and shouldStop() then
+			return false
+		end
+		task.wait(0.1)
+	end
+	return false
+end
+
+local function collectBees()
+	local cache = CSC:Get()
+	local hive = cache and cache.Honeycomb or {}
+	local bees = {}
+	for x = 1, 5 do
+		local row = hive["x" .. x]
+		if type(row) == "table" then
+			for y = 1, 10 do
+				local bee = row["y" .. y]
+				if type(bee) == "table" and bee.Type and bee.Type ~= "Empty" then
+					bees[#bees + 1] = {
+						x = x, y = y, key = x .. "," .. y, bee = bee,
+					}
+				end
+			end
+		end
+	end
+	return bees
+end
+
+local function splitKey(key)
+	local x, y = tostring(key):match("^(%d+),(%d+)$")
+	return tonumber(x), tonumber(y)
+end
+
+-- Try to build the given shape out of the bees that already exist in the hive.
+-- No egg, jelly, treat or mutation item is used: the returned plan only swaps
+-- existing cells with the game's Slot-Swapper.
+local function planForPlacement(combo, placement, shapeKey, bees, active, inventory)
+	local slots = combo.slots or {}
+	local targetCells = placement.cells or {}
+	local count = #slots
+	if count == 0 or #targetCells < count then return nil end
+
+	local targetKeys = {}
+	for i = 1, count do
+		local cell = targetCells[i]
+		if not cell or not Core.isUnlocked(cell.x, cell.y) then
+			return nil
+		end
+		targetKeys[i] = cell.x .. "," .. cell.y
+	end
+
+	local candidates = {}
+	for i = 1, count do
+		local slot = slots[i]
+		local targetKey = targetKeys[i]
+		local list = {}
+		for bi, bee in ipairs(bees) do
+			if Core.slotMatches(slot, combo, bee.bee) then
+				local cost = 0
+				if bee.key ~= targetKey then cost += 2 end
+				if active[bee.key] then cost += 1 end
+				list[#list + 1] = { bi = bi, cost = cost }
+			end
+		end
+		if #list == 0 then return nil end
+		table.sort(list, function(a, b)
+			if a.cost ~= b.cost then return a.cost < b.cost end
+			return a.bi < b.bi
+		end)
+		candidates[i] = list
+	end
+
+	local best = nil
+	local used = {}
+	local assign = {}
+	local nodes = 0
+
+	local function evaluate()
+		local current = {}
+		for bi, bee in ipairs(bees) do
+			current[bee.key] = bi
+		end
+		local swaps = {}
+		for i = 1, count do
+			local targetKey = targetKeys[i]
+			local needed = assign[i]
+			if current[targetKey] ~= needed then
+				local sourceKey = nil
+				for key, bi in pairs(current) do
+					if bi == needed then
+						sourceKey = key
+						break
+					end
+				end
+				if not sourceKey then return end
+				local sx, sy = splitKey(sourceKey)
+				local tx, ty = splitKey(targetKey)
+				if not sx or not sy or not tx or not ty then return end
+				swaps[#swaps + 1] = { x1 = sx, y1 = sy, x2 = tx, y2 = ty }
+				local previous = current[targetKey]
+				current[targetKey] = current[sourceKey]
+				current[sourceKey] = previous
+			end
+		end
+		if #swaps > inventory then return end
+
+		local targetActive = 0
+		for _, key in ipairs(targetKeys) do
+			if active[key] then targetActive += 1 end
+		end
+		local sourceActive = 0
+		for i = 1, count do
+			local bee = bees[assign[i]]
+			if bee.key ~= targetKeys[i] and active[bee.key] then
+				sourceActive += 1
+			end
+		end
+		-- Prefer not to break existing active combos, then fewest swaps.
+		local score = targetActive * 2000 + sourceActive * 100 + #swaps * 10
+		if not best or score < best.score then
+			local assignmentCopy = {}
+			for i = 1, count do assignmentCopy[i] = assign[i] end
+			local swapsCopy = {}
+			for i = 1, #swaps do swapsCopy[i] = swaps[i] end
+			best = {
+				combo = combo,
+				placement = placement,
+				shape = shapeKey,
+				score = score,
+				swaps = swapsCopy,
+				assignment = assignmentCopy,
+				targetActive = targetActive,
+				sourceActive = sourceActive,
+			}
+		end
+	end
+
+	local function search(i)
+		if nodes >= 700 then return end
+		nodes += 1
+		if i > count then
+			evaluate()
+			return
+		end
+		local list = candidates[i]
+		for _, candidate in ipairs(list) do
+			if not used[candidate.bi] then
+				used[candidate.bi] = true
+				assign[i] = candidate.bi
+				search(i + 1)
+				used[candidate.bi] = nil
+			end
+		end
+	end
+
+	search(1)
+	return best
+end
+
+function Anomaly.planShape(shapeKey, options)
+	prepareCombos()
+	if type(shapeKey) ~= "string" then
+		return nil, "No shape"
+	end
+	if isShapeActive(shapeKey) then
+		return { shape = shapeKey, alreadyActive = true, swaps = {} }
+	end
+	local combos = combosByShape[shapeKey]
+	if not combos or #combos == 0 then
+		return nil, "No Hive Combo uses this shape"
+	end
+	local inventory = Core.invCount("Slot-Swapper")
+	if inventory <= 0 then
+		return nil, "No Slot-Swappers available"
+	end
+	local active = activeCells()
+	local bees = collectBees()
+	local best = nil
+	for _, combo in ipairs(combos) do
+		for _, placement in ipairs(combo.placements or {}) do
+			local plan = planForPlacement(combo, placement, shapeKey, bees, active, inventory)
+			if plan and (not best or plan.score < best.score
+				or plan.score == best.score and (plan.combo.index or 0) < (best.combo.index or 0)) then
+				best = plan
+			end
+		end
+	end
+	if not best then
+		return nil, "No existing-bee combo of this shape fits"
+	end
+	return best
+end
+
+local function executeSwaps(plan, shouldStop, report)
+	if not plan or plan.alreadyActive or #(plan.swaps or {}) == 0 then
+		return true
+	end
+	if not goToHive(shouldStop) then
+		return false, "Could not reach the hive"
+	end
+	for index, swap in ipairs(plan.swaps) do
+		if shouldStop and shouldStop() then
+			return false, "Stopped"
+		end
+		local ok, err = Core.swapSlots(swap.x1, swap.y1, swap.x2, swap.y2)
+		if not ok and type(err) == "string" and err:lower():find("far", 1, true) then
+			goToHive(shouldStop)
+			ok, err = Core.swapSlots(swap.x1, swap.y1, swap.x2, swap.y2)
+		end
+		if not ok then
+			return false, "Swap " .. tostring(index) .. " failed: " .. tostring(err)
+		end
+		if report then
+			report("Swapped " .. tostring(swap.x1) .. "," .. tostring(swap.y1) .. " with " .. tostring(swap.x2) .. "," .. tostring(swap.y2))
+		end
+		task.wait(0.35)
+	end
+	if not waitForShapeActive(plan.shape, shouldStop, 4) then
+		return false, "The combo did not become active"
+	end
+	return true
+end
+
+-- ============================================================
+-- Bamboo Shoots state and reward listening
+-- ============================================================
+
+local bamboo = {
+	seq = 0,
+	active = false,
+	ended = false,
+	status = nil,
+	tokenUp = false,
+	onShoots = false,
+	start = nil,
+	startedAt = 0,
+	updatedAt = 0,
+	endedAt = 0,
+}
+
+local lastReward = nil
+Anomaly.LastReward = nil
+local activeLog = nil
+
+local function formatRewards(rewards)
+	local out = {}
+	if type(rewards) == "table" then
+		for _, reward in ipairs(rewards) do
+			if type(reward) == "table" and reward.Category then
+				local amount = tonumber(reward.Amount) or 1
+				out[#out + 1] = tostring(reward.Type or reward.Category) .. " x" .. tostring(amount)
+			end
+		end
+	end
+	return #out > 0 and table.concat(out, ", ") or "none"
+end
+
+local function onBambooEvent(message)
+	if type(message) ~= "table" then return end
+	local action = message.Action
+	if action == "Start" then
+		bamboo.seq += 1
+		bamboo.active = true
+		bamboo.ended = false
+		bamboo.start = message
+		bamboo.status = message.Status or "Locked"
+		bamboo.tokenUp = message.TokenUp == true
+		bamboo.onShoots = false
+		bamboo.startedAt = os.clock()
+		bamboo.updatedAt = os.clock()
+	elseif action == "State" then
+		if type(message.Status) == "string" then
+			bamboo.status = message.Status
+		end
+		if type(message.TokenUp) == "boolean" then
+			bamboo.tokenUp = message.TokenUp
+		end
+		if type(message.OnShoots) == "boolean" then
+			bamboo.onShoots = message.OnShoots
+		end
+		bamboo.updatedAt = os.clock()
+	elseif action == "End" then
+		bamboo.ended = true
+		bamboo.active = false
+		bamboo.endedAt = os.clock()
+		bamboo.updatedAt = os.clock()
+	end
+end
+
+local function onReward(title, subtitle, rewards)
+	lastReward = {
+		title = type(title) == "string" and title or nil,
+		subtitle = type(subtitle) == "string" and subtitle or nil,
+		rewards = rewards,
+	}
+	Anomaly.LastReward = lastReward
+	if activeLog then
+		local text = tostring(title or "Anomaly reward")
+		if type(rewards) == "table" then
+			text = text .. ": " .. formatRewards(rewards)
+		end
+		activeLog(text)
+	end
+end
+
+local function connectEvents()
+	ensureRuneEvents()
+	if eventsFolder then
+		if not bambooEvent then
+			bambooEvent = eventsFolder:FindFirstChild("BambooMinigameEvent")
+			if bambooEvent then
+				connections[#connections + 1] = bambooEvent.OnClientEvent:Connect(onBambooEvent)
+			end
+		end
+		if not rewardEvent then
+			rewardEvent = eventsFolder:FindFirstChild("AnomalyRankRewardEvent")
+			if rewardEvent then
+				connections[#connections + 1] = rewardEvent.OnClientEvent:Connect(onReward)
+			end
+		end
+	end
+end
+
+-- ============================================================
+-- Bamboo Shoots farming
+-- ============================================================
+
+local function findBambooFolder()
+	local happenings = workspace:FindFirstChild("Happenings")
+	return happenings and happenings:FindFirstChild("BambooMinigame")
+end
+
+local function findTokenShoot()
+	local folder = findBambooFolder()
+	if not folder then return nil end
+	for _, child in ipairs(folder:GetChildren()) do
+		if child:GetAttribute("TokenShoot") == true then
+			return child
+		end
+	end
+	return nil
+end
+
+local function waitForBambooStart(before, shouldStop, timeout)
+	local started = os.clock()
+	while os.clock() - started < (timeout or 20) do
+		if bamboo.seq > before and bamboo.start then
+			return true
+		end
+		if shouldStop and shouldStop() then
+			return false
+		end
+		task.wait(0.05)
+	end
+	return false
+end
+
+local function bambooTimeLeft()
+	local start = bamboo.start
+	if not start then return nil end
+	local endTime = tonumber(start.EndTime)
+	if endTime then
+		local left = endTime - OsTime()
+		if left > -300 and left < 7200 then
+			return math.max(0, left)
+		end
+	end
+	local duration = tonumber(start.Duration)
+	if duration then
+		return math.max(0, duration - (os.clock() - (bamboo.startedAt or os.clock())))
+	end
+	-- The test-realm Bamboo Shoots timer has been 180 seconds after Start.
+	return math.max(0, 180 - (os.clock() - (bamboo.startedAt or os.clock())))
+end
+
+local function bambooShootInfo(child)
+	local platform = child:FindFirstChild("Platform")
+	if not (platform and platform:IsA("BasePart")) then return nil end
+	return {
+		model = child,
+		platform = platform,
+		topY = platform.Position.Y + platform.Size.X * 0.5,
+		column = tonumber(child:GetAttribute("Column")) or 0,
+		solid = child:GetAttribute("Solid") == true,
+		locked = child:GetAttribute("Locked") == true,
+		tokenShoot = child:GetAttribute("TokenShoot") == true,
+		meter = tonumber(child:GetAttribute("Meter")) or 0,
+		need = tonumber(child:GetAttribute("Need")) or 0,
+		id = child:GetAttribute("ShootID") or child.Name,
+		radius = platform.Size.Y * 0.5 + 1.5,
+	}
+end
+
+local function allBambooShoots()
+	local folder = findBambooFolder()
+	local out = {}
+	if not folder then return out end
+	for _, child in ipairs(folder:GetChildren()) do
+		local info = bambooShootInfo(child)
+		if info then out[#out + 1] = info end
+	end
+	return out
+end
+
+local function shootTopPoint(info)
+	return Vector3.new(info.platform.Position.X, info.topY + 3, info.platform.Position.Z)
+end
+
+local function shootTopToken(info)
+	local folder = workspace:FindFirstChild("Collectibles")
+	if not folder then return nil end
+	local target = shootTopPoint(info)
+	local best, bestDistance = nil, 3.2
+	for _, child in ipairs(folder:GetChildren()) do
+		if child:IsA("BasePart") then
+			local distance = (child.Position - target).Magnitude
+			if distance < bestDistance then
+				best, bestDistance = child, distance
+			end
+		end
+	end
+	return best
+end
+
+-- Tokens that sit on top of solid bamboo shoots. The TokenShoot token is the
+-- final claim object and is handled separately.
+local function bambooTokenTargets()
+	local out = {}
+	for _, info in ipairs(allBambooShoots()) do
+		if info.solid and not info.tokenShoot then
+			local token = shootTopToken(info)
+			if token then
+				out[#out + 1] = { info = info, token = token }
+			end
+		end
+	end
+	local root = getRoot()
+	local rootPosition = root and root.Position or Vector3.zero
+	table.sort(out, function(a, b)
+		if math.abs(a.info.topY - b.info.topY) > 0.5 then
+			return a.info.topY < b.info.topY
+		end
+		local da = (a.token.Position - rootPosition).Magnitude
+		local db = (b.token.Position - rootPosition).Magnitude
+		if da ~= db then return da < db end
+		return a.info.column < b.info.column
+	end)
+	return out
+end
+
+-- Non-solid shoots are the Puffshroom-like digging targets. A new shoot can
+-- appear at any time, so the caller asks for this list again every pass.
+local function bambooDigTarget(skip)
+	local skipTable = skip or {}
+	local best, bestDistance = nil, math.huge
+	for _, info in ipairs(allBambooShoots()) do
+		if not info.solid and not info.tokenShoot and info.topY < bestDistance then
+			local skipUntil = skipTable[info.id]
+			if not skipUntil or skipUntil <= os.clock() then
+				best, bestDistance = info, info.topY
+			end
+		end
+	end
+	return best
+end
+
+local function finalBambooReady()
+	if bamboo.status == "Unlocked" then
+		return true
+	end
+	local folder = findBambooFolder()
+	if not folder then return false end
+	local done = tonumber(folder:GetAttribute("ColumnsDone"))
+	local total = tonumber(folder:GetAttribute("Columns"))
+	return done and total and total > 0 and done >= total
+end
+
+local function bambooDigPoint(info)
+	local field = getFieldPart("Bamboo Field")
+	local y = (field and field.Position.Y + 2) or (getRoot() and getRoot().Position.Y) or 20
+	return Vector3.new(info.platform.Position.X, y, info.platform.Position.Z)
+end
+
+local function moveToBambooDig(info, movement, shouldStop)
+	local point = bambooDigPoint(info)
+	if movement == "Tween" then
+		tweenTo(point + Vector3.new(0, 4, 0), nil, nil, nil, shouldStop)
+		waitForLanding(1.5)
+	else
+		local root = getRoot()
+		local y = root and root.Position.Y or point.Y
+		walkTo(Vector3.new(point.X, y, point.Z), shouldStop, true, 2)
+		waitForLanding(1)
+	end
+end
+
+-- Standing on the field under the shoot makes the player's bees fill its
+-- Meter; when it reaches Need the server marks it Solid and reveals its token.
+local function waitForBambooDig(info, shouldStop, status, claimReserve, interruptOnToken)
+	local started = os.clock()
+	local lastStatus = 0
+	local lastTokenCheck = 0
+	while not (shouldStop and shouldStop()) do
+		if bamboo.ended then return "ended" end
+		local folder = findBambooFolder()
+		if not folder or info.model.Parent ~= folder then return "gone" end
+		if info.model:GetAttribute("Solid") == true then return "solid" end
+		local left = bambooTimeLeft()
+		if left and left <= (claimReserve or 0) and finalBambooReady() then return "time" end
+		if os.clock() - started > 35 then return "timeout" end
+		if interruptOnToken and os.clock() - lastTokenCheck > 0.5 then
+			lastTokenCheck = os.clock()
+			if #bambooTokenTargets() > 0 then
+				return "token"
+			end
+		end
+		if status and os.clock() - lastStatus > 0.5 then
+			lastStatus = os.clock()
+			status("Bamboo Shoots: digging column " .. tostring(info.column)
+				.. " (" .. tostring(info.model:GetAttribute("Meter") or 0)
+				.. "/" .. tostring(info.model:GetAttribute("Need") or 0) .. ")")
+		end
+		task.wait(0.2)
+	end
+	return "stopped"
+end
+
+local function collectBambooTokenTween(token, shouldStop)
+	if not token or not token.Parent then return true end
+	for _ = 1, 2 do
+		if shouldStop and shouldStop() then return false end
+		tweenTo(token.Position, nil, nil, nil, shouldStop)
+		local started = os.clock()
+		while token.Parent and os.clock() - started < 1.2
+			and not (shouldStop and shouldStop()) do
+			task.wait(0.04)
+		end
+		if not token.Parent then return true end
+	end
+	return token.Parent == nil
+end
+
+local function claimBambooToken(shouldStop, status)
+	local shoot = findTokenShoot()
+	if not shoot then return false end
+	local platform = shoot:FindFirstChild("Platform")
+	if not platform or not platform:IsA("BasePart") then return false end
+	local topY = platform.Position.Y + platform.Size.X * 0.5
+	local target = Vector3.new(platform.Position.X, topY + 3, platform.Position.Z)
+	for attempt = 1, 3 do
+		if shouldStop and shouldStop() then return false end
+		if status then
+			status("Bamboo Shoots: reaching the reward token (try " .. tostring(attempt) .. ")")
+		end
+		local wanted = target + Vector3.new(0, attempt == 1 and 0 or -0.4, 0)
+		local reached = tweenTo(wanted, nil, nil, nil, shouldStop)
+		if not reached then
+			local root = getRoot()
+			if not root or positionDistance(root.Position, wanted) > 8 then
+				snapTo(wanted)
+			end
+		end
+		waitForLanding(2)
+		local humanoid = getHumanoid()
+		if humanoid and humanoid.Health > 0 then
+			pcall(function()
+				humanoid:ChangeState(Enum.HumanoidStateType.Landed)
+			end)
+		end
+		local started = os.clock()
+		while os.clock() - started < 1.8 and not (shouldStop and shouldStop()) do
+			if bamboo.status == "Claimed" then
+				return true
+			end
+			task.wait(0.05)
+		end
+	end
+	return bamboo.status == "Claimed"
+end
+
+-- ------------------------------------------------------------
+-- Walk-mode bamboo parkour
+-- ------------------------------------------------------------
+
+local function onBambooPlatform(entry)
+	local root = getRoot()
+	if not root then return false end
+	return flatDistance(root.Position, entry.platform.Position) <= entry.radius + 0.5
+		and root.Position.Y > entry.topY + 0.5
+		and root.Position.Y < entry.topY + 7
+end
+
+local function currentBambooPlatform()
+	for _, info in ipairs(allBambooShoots()) do
+		if info.solid and onBambooPlatform(info) then
+			return info
+		end
+	end
+	return nil
+end
+
+local function jumpToBamboo(entry, shouldStop, status)
+	local targetXZ = Vector3.new(entry.platform.Position.X, 0, entry.platform.Position.Z)
+	for attempt = 1, 4 do
+		if shouldStop and shouldStop() then return false end
+		local root = getRoot()
+		local humanoid = getHumanoid()
+		if not root or not humanoid or humanoid.Health <= 0 then return false end
+		if onBambooPlatform(entry) then return true end
+
+		-- On the ground, walk up to the side of the shoot before jumping. When
+		-- already standing on a shoot, jump immediately so the game's own
+		-- BambooMinigameListener spring launches the humanoid upward.
+		if not currentBambooPlatform()
+			and flatDistance(root.Position, targetXZ) > entry.radius + 2 then
+			walkTo(Vector3.new(targetXZ.X, root.Position.Y, targetXZ.Z), shouldStop, true, entry.radius + 2)
+		end
+		root = getRoot()
+		humanoid = getHumanoid()
+		if not root or not humanoid or humanoid.Health <= 0 then return false end
+		if humanoid.FloorMaterial == Enum.Material.Air then
+			waitForLanding(1.5)
+			root = getRoot()
+			humanoid = getHumanoid()
+			if not root or not humanoid or humanoid.Health <= 0 then return false end
+		end
+
+		humanoid.Jump = true
+		task.wait(0.05)
+		humanoid:MoveTo(Vector3.new(targetXZ.X, root.Position.Y, targetXZ.Z))
+		local started = os.clock()
+		while os.clock() - started < 6 and not (shouldStop and shouldStop()) do
+			root = getRoot()
+			humanoid = getHumanoid()
+			if not root or not humanoid or humanoid.Health <= 0 then return false end
+			if onBambooPlatform(entry) then
+				pcall(function() humanoid:MoveTo(root.Position) end)
+				return true
+			end
+			if humanoid.FloorMaterial ~= Enum.Material.Air
+				and os.clock() - started > 0.4 and root.Position.Y < entry.topY - 5 then
+				break
+			end
+			if flatDistance(root.Position, targetXZ) > 1.2 then
+				humanoid:MoveTo(Vector3.new(targetXZ.X, root.Position.Y, targetXZ.Z))
+			end
+			task.wait(0.03)
+		end
+		if status then
+			status("Bamboo Shoots: parkour retry " .. tostring(attempt)
+				.. " on column " .. tostring(entry.column))
+		end
+	end
+	return false
+end
+
+local function climbToBamboo(entry, shouldStop, status)
+	for _ = 1, 10 do
+		if onBambooPlatform(entry) then return true end
+		local root = getRoot()
+		if not root then return false end
+		local current = currentBambooPlatform()
+		local reachable
+		if current then
+			reachable = entry.topY <= current.topY + 36
+		else
+			reachable = entry.topY <= root.Position.Y + 13
+		end
+		if reachable and jumpToBamboo(entry, shouldStop, status) then
+			return true
+		end
+
+		-- If the target is too high for the current jump, climb through the
+		-- nearest lower solid shoot first.
+		local fromTop = current and current.topY or root.Position.Y
+		local limit = fromTop + (current and 36 or 12)
+		local step, bestScore = nil, math.huge
+		for _, candidate in ipairs(allBambooShoots()) do
+			if candidate.solid and candidate ~= entry
+				and candidate.topY > fromTop + 0.5
+				and candidate.topY < entry.topY - 0.5
+				and candidate.topY <= limit then
+				local score = flatDistance(candidate.platform.Position, entry.platform.Position)
+					+ math.abs(candidate.topY - fromTop)
+				if score < bestScore then
+					step, bestScore = candidate, score
+				end
+			end
+		end
+		if not step or not jumpToBamboo(step, shouldStop, status) then
+			return false
+		end
+	end
+	return false
+end
+
+local function walkBambooLoot(shouldStop, status, log)
+	while not (shouldStop and shouldStop()) do
+		if bamboo.status == "Claimed" then return true end
+		if bamboo.ended or not findBambooFolder() then return false end
+		local targets = bambooTokenTargets()
+		if #targets == 0 then break end
+		local target = targets[1]
+		if status then
+			status("Bamboo Shoots: parkour to token on column " .. tostring(target.info.column))
+		end
+		if not climbToBamboo(target.info, shouldStop, status) then
+			log("Bamboo Shoots: parkour failed; using tween fallback")
+			return nil
+		end
+		local started = os.clock()
+		while target.token.Parent and os.clock() - started < 1.2
+			and not (shouldStop and shouldStop()) do
+			task.wait(0.04)
+		end
+		if target.token.Parent then
+			log("Bamboo Shoots: parkour did not collect the token; using tween fallback")
+			return nil
+		end
+	end
+
+	if not finalBambooReady() then return false end
+	local shoot = findTokenShoot()
+	if not shoot then return false end
+	local info = bambooShootInfo(shoot)
+	if not info then return false end
+	if status then status("Bamboo Shoots: parkour to the final token") end
+	if not climbToBamboo(info, shouldStop, status) then
+		log("Bamboo Shoots: final parkour failed; using tween fallback")
+		return nil
+	end
+	local started = os.clock()
+	while os.clock() - started < 3 and not (shouldStop and shouldStop()) do
+		if bamboo.status == "Claimed" then return true end
+		task.wait(0.05)
+	end
+	return bamboo.status == "Claimed"
+end
+
+local function tweenRemainingBambooTokens(shouldStop, status, log)
+	local fails = {}
+	while not (shouldStop and shouldStop()) do
+		if bamboo.ended or not findBambooFolder() then return false end
+		local targets = bambooTokenTargets()
+		local target = nil
+		for _, candidate in ipairs(targets) do
+			if not fails[candidate.token] or fails[candidate.token] <= os.clock() then
+				target = candidate
+				break
+			end
+		end
+		if not target then break end
+		if status then
+			status("Bamboo Shoots: tween to token on column " .. tostring(target.info.column))
+		end
+		if not collectBambooTokenTween(target.token, shouldStop) then
+			fails[target.token] = os.clock() + 4
+		end
+	end
+	if not finalBambooReady() then return false end
+	if claimBambooToken(shouldStop, status) then
+		log("Bamboo Shoots: reward token claimed")
+		return true
+	end
+	return false
+end
+
+-- ------------------------------------------------------------
+-- Bamboo farm loops
+-- ------------------------------------------------------------
+
+local function farmBambooTween(startPayload, shouldStop, status, log)
+	local field = getFieldPart("Bamboo Field")
+	if not field then
+		log("Bamboo Field zone was not found")
+		return false
+	end
+	local claimReserve = 15
+	local skip = {}
+	local tokenFails = {}
+	local collected = 0
+	while not (shouldStop and shouldStop()) and not bamboo.ended do
+		if bamboo.status == "Claimed" then return true end
+		if not findBambooFolder() then return false end
+		local left = bambooTimeLeft()
+		local ready = finalBambooReady()
+		if ready and left and left <= claimReserve then
+			if status then status("Bamboo Shoots: claiming the final token") end
+			if claimBambooToken(shouldStop, status) then
+				log("Bamboo Shoots: reward token claimed")
+				task.wait(0.5)
+				return true
+			end
+		end
+
+		local target = nil
+		for _, candidate in ipairs(bambooTokenTargets()) do
+			local untilTime = tokenFails[candidate.token]
+			if not untilTime or untilTime <= os.clock() then
+				target = candidate
+				break
+			end
+		end
+		if target then
+			if status then
+				status("Bamboo Shoots: flying to token on column " .. tostring(target.info.column))
+			end
+			if collectBambooTokenTween(target.token, shouldStop) then
+				collected += 1
+			else
+				tokenFails[target.token] = os.clock() + 4
+			end
+		else
+			local dig = bambooDigTarget(skip)
+			if dig then
+				if status then
+					status("Bamboo Shoots: flying to bamboo shoot in column " .. tostring(dig.column))
+				end
+				moveToBambooDig(dig, "Tween", shouldStop)
+				local outcome = waitForBambooDig(dig, shouldStop, status, claimReserve, true)
+				if outcome == "timeout" then
+					skip[dig.id] = os.clock() + 10
+				end
+			elseif ready then
+				if status then status("Bamboo Shoots: claiming the final token") end
+				if claimBambooToken(shouldStop, status) then
+					log("Bamboo Shoots: reward token claimed")
+					task.wait(0.5)
+					return true
+				end
+			else
+				task.wait(0.2)
+			end
+		end
+	end
+	if collected > 0 then
+		log("Bamboo Shoots: collected " .. tostring(collected) .. " bamboo token(s)")
+	end
+	return false
+end
+
+local function farmBambooWalk(startPayload, shouldStop, status, log)
+	local field = getFieldPart("Bamboo Field")
+	if not field then
+		log("Bamboo Field zone was not found")
+		return false
+	end
+	local skip = {}
+	while not (shouldStop and shouldStop()) and not bamboo.ended do
+		if bamboo.status == "Claimed" then return true end
+		if not findBambooFolder() then return false end
+		if finalBambooReady() then break end
+		local dig = bambooDigTarget(skip)
+		if dig then
+			if status then
+				status("Bamboo Shoots: walking to bamboo shoot in column " .. tostring(dig.column))
+			end
+			moveToBambooDig(dig, "Walk", shouldStop)
+			local outcome = waitForBambooDig(dig, shouldStop, status, 0)
+			if outcome == "timeout" then
+				skip[dig.id] = os.clock() + 10
+			end
+		else
+			task.wait(0.2)
+		end
+	end
+	if not finalBambooReady() then return false end
+	local result = walkBambooLoot(shouldStop, status, log)
+	if result == true then
+		log("Bamboo Shoots: reward token claimed")
+		task.wait(0.5)
+		return true
+	end
+	if result == nil then
+		return tweenRemainingBambooTokens(shouldStop, status, log)
+	end
+	return false
+end
+
+local function farmBamboo(startPayload, shouldStop, status, log, movement)
+	if movement == "Walk" then
+		return farmBambooWalk(startPayload, shouldStop, status, log)
+	end
+	return farmBambooTween(startPayload, shouldStop, status, log)
+end
+
+-- ============================================================
+-- Worker
+-- ============================================================
+
+local function resolveOptions(options)
+	local anomaly = type(options) == "table" and options.anomaly or nil
+	if type(anomaly) ~= "table" then
+		anomaly = {}
+	end
+	local fields = type(anomaly.fields) == "table" and anomaly.fields or { bamboo = true }
+	return {
+		fields = fields,
+		onlyNatural = anomaly.onlyNatural == true,
+		useSwappers = anomaly.useSwappers ~= false,
+		movement = anomaly.movement == "Walk" and "Walk" or "Tween",
+	}
+end
+
+local function candidateReady(entry)
+	if entry.Busy or entry.Closed then return false end
+	if cooldownLeft(entry) > 0.05 then return false end
+	if entry.Natural and type(entry.Ends) == "number" and entry.Ends <= OsTime() + 15 then
+		return false
+	end
+	return true
+end
+
+local function selectedCandidates(options)
+	local result = {}
+	for _, entry in ipairs(Anomaly.GetRunes()) do
+		local def = FIELD_BY_NAME[entry.Field]
+		if def and def.implemented and options.fields[def.id] then
+			if not options.onlyNatural or entry.Natural then
+				if candidateReady(entry) then
+					local folder = findBambooFolder()
+					if not (def.id == "bamboo" and folder) then
+						result[#result + 1] = entry
+					end
+				end
+			end
+		end
+	end
+	table.sort(result, function(a, b)
+		local an, bn = a.Natural and 0 or 1, b.Natural and 0 or 1
+		if an ~= bn then return an < bn end
+		if a.Natural and b.Natural then
+			local ae, be = tonumber(a.Ends) or 0, tonumber(b.Ends) or 0
+			if ae ~= be then return ae < be end
+		end
+		return (tonumber(a.ID) or 0) < (tonumber(b.ID) or 0)
+	end)
+	return result
+end
+
+local function pressRune(id)
+	if not runeRequestEvent then return false end
+	local ok = pcall(function()
+		runeRequestEvent:FireServer("Press", id)
+	end)
+	return ok
+end
+
+function Anomaly.Run(options, callbacks)
+	callbacks = callbacks or {}
+	local shouldStop = callbacks.shouldStop or function() return false end
+	local report = callbacks.log or function() end
+	local status = callbacks.status or function() end
+	activeLog = report
+
+	local anomalyOptions = resolveOptions(options)
+	local anySupported = false
+	for _, def in pairs(FIELDS) do
+		if def.implemented and anomalyOptions.fields[def.id] then
+			anySupported = true
+		end
+	end
+	if not anySupported then
+		activeLog = nil
+		local message = "No automated anomaly is selected."
+		report(message)
+		status(message)
+		return false, message
+	end
+
+	status("Waiting for a ready rune")
+	local retryAt = {}
+	local lastNoCandidateLog = 0
+	while not shouldStop() do
+		Anomaly.refreshRunes(0.9)
+		local candidates = selectedCandidates(anomalyOptions)
+		local worked = false
+		for _, entry in ipairs(candidates) do
+			if shouldStop() then break end
+			local def = FIELD_BY_NAME[entry.Field]
+			local key = tostring(entry.ID) .. ":" .. tostring(entry.Shape)
+			if (retryAt[key] or 0) <= os.clock() then
+				local shapeKey = entry.Shape
+				local already = isShapeActive(shapeKey)
+				local plan = nil
+				local planError = nil
+				if not already and anomalyOptions.useSwappers then
+					plan, planError = Anomaly.planShape(shapeKey, options)
+				end
+				if already or plan then
+					local ok = true
+					if plan and not plan.alreadyActive and #plan.swaps > 0 then
+						status("Rune #" .. tostring(entry.ID) .. ": assembling " .. tostring(shapeKey))
+						report("Rune #" .. tostring(entry.ID) .. ": " .. tostring(#plan.swaps) .. " existing-bee slot swap(s), no rolls")
+						if not goToHive(shouldStop) then
+							report("Could not reach the hive for slot swaps")
+							retryAt[key] = os.clock() + 10
+							ok = false
+						end
+						if ok then
+							Anomaly.refreshRunes(0.8, true)
+							local current = runeEntries[tonumber(entry.ID)]
+							if not current or current.Shape ~= shapeKey or not candidateReady(current) then
+								report("Rune #" .. tostring(entry.ID) .. " changed before the swaps")
+								retryAt[key] = os.clock() + 10
+								ok = false
+							end
+						end
+						if ok then
+							local fresh = Anomaly.planShape(shapeKey, options)
+							if fresh and not fresh.alreadyActive then
+								plan = fresh
+							elseif fresh and fresh.alreadyActive then
+								plan = fresh
+							else
+								report("The existing-bee combo is no longer available")
+								retryAt[key] = os.clock() + 10
+								ok = false
+							end
+						end
+						if ok then
+							local swapped, swapError = executeSwaps(plan, shouldStop, report)
+							if not swapped then
+								report("Slot-swap plan failed: " .. tostring(swapError))
+								retryAt[key] = os.clock() + 10
+								ok = false
+							else
+								report("Shape " .. tostring(shapeKey) .. " is active")
+							end
+						end
+					end
+					if ok then
+						Anomaly.refreshRunes(0.8, true)
+						local current = runeEntries[tonumber(entry.ID)]
+						if not current then
+							report("Rune #" .. tostring(entry.ID) .. " disappeared")
+							retryAt[key] = os.clock() + 10
+							ok = false
+						elseif current.Shape ~= shapeKey then
+							report("Rune #" .. tostring(entry.ID) .. " changed shape before activation")
+							retryAt[key] = os.clock() + 10
+							ok = false
+						elseif not candidateReady(current) then
+							report("Rune #" .. tostring(entry.ID) .. " is no longer ready")
+							retryAt[key] = os.clock() + 10
+							ok = false
+						elseif not isShapeActive(shapeKey) then
+							report("Shape " .. tostring(shapeKey) .. " is not active")
+							retryAt[key] = os.clock() + 10
+							ok = false
+						entry = current
+						end
+					end
+					if ok then
+						status("Moving to Rune #" .. tostring(entry.ID))
+						if not goToRune(entry, shouldStop) then
+							report("Could not get near Rune #" .. tostring(entry.ID))
+							retryAt[key] = os.clock() + 10
+							ok = false
+						end
+					end
+					if ok then
+						Anomaly.refreshRunes(0.6, true)
+						local current = runeEntries[tonumber(entry.ID)]
+						if not current or current.Shape ~= shapeKey or not candidateReady(current) then
+							report("Rune #" .. tostring(entry.ID) .. " changed while approaching")
+							retryAt[key] = os.clock() + 10
+							ok = false
+						else
+							entry = current
+							local before = bamboo.seq
+							status("Activating Rune #" .. tostring(entry.ID))
+							-- Let the server-side character position settle and leave
+							-- the RuneEvent channel quiet after the List poll. Pressing
+							-- immediately after the tween/List is rejected even though
+							-- the List data says the rune is ready.
+							task.wait(6)
+							local started = false
+							for attempt = 1, 3 do
+								if shouldStop and shouldStop() then break end
+								if bamboo.seq > before and bamboo.start then
+									started = true
+									break
+								end
+								if attempt > 1 then task.wait(2) end
+								if pressRune(entry.ID) then
+									if waitForBambooStart(before, shouldStop, 18) then
+										started = true
+										break
+									end
+								else
+									report("Could not press Rune #" .. tostring(entry.ID))
+									break
+								end
+							end
+							if started then
+								if def.id == "bamboo" then
+									local success = farmBamboo(bamboo.start, shouldStop, status, report, anomalyOptions.movement)
+									if success then
+										report("Bamboo Shoots run completed")
+									else
+										report("Bamboo Shoots run ended without a claim")
+									end
+									worked = true
+									retryAt = {}
+									break
+								else
+									report("Anomaly automation is not implemented for " .. def.name)
+									retryAt[key] = os.clock() + 30
+								end
+							else
+								report("Bamboo Shoots did not start")
+								retryAt[key] = os.clock() + 10
+							end
+						end
+					end
+				else
+					if not retryAt[key] then
+						report("Rune #" .. tostring(entry.ID) .. " shape " .. tostring(shapeKey) .. " is not available: " .. tostring(planError or "Slot-Swapper disabled"))
+					end
+					retryAt[key] = os.clock() + 20
+				end
+			end
+		end
+
+		if not worked then
+			if #candidates == 0 then
+				status("Waiting for a ready rune")
+			else
+				status("Waiting for a usable rune shape")
+			end
+			local now = os.clock()
+			if now - lastNoCandidateLog > 20 then
+				lastNoCandidateLog = now
+				if #candidates == 0 then
+					report("Waiting for a ready anomaly rune")
+				else
+					report("Waiting for the required Hive Combo shape")
+				end
+			end
+			local started = os.clock()
+			while os.clock() - started < 1.5 and not shouldStop() do
+				task.wait(0.05)
+			end
+		end
+	end
+	stopMovement()
+	activeLog = nil
+	status("Stopped")
+	return true
+end
+
+function Anomaly.Cancel()
+	stopMovement()
+end
+
+function Anomaly.GoToField(name)
+	return goToField(name, function() return false end)
+end
+
+function Anomaly.GoToHive()
+	return goToHive(function() return false end)
+end
+
+function Anomaly.GoToRune(id)
+	ensureRuneEvents()
+	local entry = runeEntries[tonumber(id)]
+	if not entry then return false end
+	return goToRune(entry, function() return false end)
+end
+
+function Anomaly.Destroy()
+	if Anomaly.Destroyed then return end
+	Anomaly.Destroyed = true
+	stopMovement()
+	for _, connection in ipairs(connections) do
+		pcall(function() connection:Disconnect() end)
+	end
+	connections = {}
+	if genv.KartaComboAnomaly == Anomaly then genv.KartaComboAnomaly = nil end
+	if _G.KartaComboAnomaly == Anomaly then _G.KartaComboAnomaly = nil end
+end
+
+prepareCombos()
+connectEvents()
+if not runeOwnEvent or not runeRequestEvent or not bambooEvent or not rewardEvent then
+	task.spawn(function()
+		if not eventsFolder then
+			eventsFolder = RS:WaitForChild("Events", 30)
+		end
+		if not eventsFolder then return end
+		if not runeOwnEvent then
+			runeOwnEvent = eventsFolder:WaitForChild("RuneOwnEvent", 30)
+			if runeOwnEvent then connectRuneOwn() end
+		end
+		if not runeRequestEvent then
+			runeRequestEvent = eventsFolder:WaitForChild("RuneEvent", 30)
+		end
+		connectEvents()
+	end)
+end
+task.spawn(function()
+	task.wait(0.2)
+	Anomaly.refreshRunes(1.2)
+end)
+
+genv.KartaComboAnomaly = Anomaly
+_G.KartaComboAnomaly = Anomaly
+return Anomaly
+end)()
+if getgenv then getgenv().KartaComboAnomaly = Anomaly end
+_G.KartaComboAnomaly = Anomaly
+
 -- Karta Combo Unlocker -- Misc page for the Karta main-release UI.
 -- Uses the KartaUI 2.0 module and the default window configuration from the main release.
 
 local genv = (getgenv and getgenv()) or _G
 local Core = genv.KartaComboCore or _G.KartaComboCore
 local KartaUI = genv.KartaComboKartaUI or genv.KartaUI
+local Anomaly = genv.KartaComboAnomaly or _G.KartaComboAnomaly
 assert(Core, "KartaComboCore not loaded")
 assert(KartaUI, "KartaUI not loaded")
+assert(Anomaly, "KartaComboAnomaly not loaded")
 
 if genv.KartaComboUnlocker and genv.KartaComboUnlocker.Destroy then
 	pcall(genv.KartaComboUnlocker.Destroy)
@@ -6626,11 +8638,16 @@ local State = {
 	workerThread = nil,
 	workersGeneration = 0,
 	analysisTicket = 0,
+	anomalyRunning = false,
+	anomalyStopRequested = false,
+	anomalyThread = nil,
+	anomalyGeneration = 0,
+	anomalyStatus = "Idle",
 	logs = {},
 	statusText = "Ready",
 	filter = "all",
 	search = "",
-	sectionMap = { combos = 1, hive = 2, settings = 3, log = 4 },
+	sectionMap = { combos = 1, hive = 2, anomalies = 3, settings = 4, log = 5 },
 	ui = {},
 }
 
@@ -6655,6 +8672,28 @@ function State.setStatus(text)
 	local page = State.ui.combos
 	if page and isAlive(page.host) and isAlive(page.statusLabel) then
 		page.statusLabel.Text = State.statusText
+	end
+end
+
+function State.setAnomalyStatus(text)
+	State.anomalyStatus = tostring(text or "")
+	local page = State.ui.anomalies
+	if page and isAlive(page.host) and isAlive(page.statusLabel) then
+		page.statusLabel.Text = State.anomalyStatus
+	end
+end
+
+function State.refreshAnomalyInfo()
+	local page = State.ui.anomalies
+	if not page then return end
+	if page.infoLabel and isAlive(page.infoLabel) and Anomaly and Anomaly.DescribeRunes then
+		local ok, text = pcall(Anomaly.DescribeRunes)
+		if ok and type(text) == "string" then
+			page.infoLabel.Text = text
+		end
+	end
+	for _, update in ipairs(page.updaters or {}) do
+		pcall(update)
 	end
 end
 
@@ -7329,6 +9368,156 @@ function State.refreshResources()
 end
 
 -- ============================================================
+-- Misc / Anomalies section
+-- ============================================================
+
+local function buildAnomaliesSection(w, view)
+	State.app = w
+	local page = { host = nil, updaters = {}, infoLabel = nil }
+	State.ui.anomalies = page
+	local W, H = view.width, view.height
+	local toolbarH = 28
+	page.statusLabel = w:label(view.host, State.anomalyStatus or "Idle", 0, 0, W - 154, toolbarH, "Description", "Muted")
+	page.statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	page.startBtn = w:Action(view.host, "Start", W - 154, 0, 84, function()
+		State.startAnomaly()
+	end, true, toolbarH)
+	page.stopBtn = w:Action(view.host, "Stop", W - 64, 0, 64, function()
+		State.stopAnomaly()
+	end, false, toolbarH)
+
+	local scroll = w:Scroll(view.host, 0, 32, W, H - 32)
+	page.host = scroll
+	local columnW = 250
+	local xs = { 0, 263, 526 }
+	local rowH = 26
+	local toggleGap = 4
+	local innerPad = 8
+	local topPad, titleH, bottomPad = 4, 24, 4
+	local groupGap = 8
+
+	local function anomalyOptions()
+		if type(State.opts.anomaly) ~= "table" then
+			State.opts.anomaly = {}
+		end
+		local options = State.opts.anomaly
+		if type(options.fields) ~= "table" then
+			options.fields = {}
+		end
+		if options.fields.bamboo == nil then options.fields.bamboo = true end
+		if options.fields.sunflower == nil then options.fields.sunflower = false end
+		if options.fields.rose == nil then options.fields.rose = false end
+		if options.onlyNatural == nil then options.onlyNatural = false end
+		if options.useSwappers == nil then options.useSwappers = true end
+		if options.movement == nil then options.movement = "Tween" end
+		return options
+	end
+
+	local function toggleRow(x, y, width, text, getter, setter)
+		local row = w:box(scroll, x, y, width, rowH)
+		w:RowHover(row)
+		local label = w:label(row, text, 4, 0, width - 60, rowH, "Body", "Text")
+		label.TextTruncate = Enum.TextTruncate.AtEnd
+		local render
+		render = w:Toggle(row, width - 53, 0, getter, function(value)
+			if State.anomalyRunning then
+				render(getter())
+				return
+			end
+			setter(value)
+		end)
+		page.updaters[#page.updaters + 1] = function() render(getter()) end
+		return y + rowH
+	end
+
+	local function groupBox(x, y, title, rowCount, extra)
+		local height = topPad + titleH + rowCount * rowH + bottomPad + (extra or 0)
+		w:box(scroll, x, y, columnW, height, 14, "Panel", 0.18)
+		w:label(scroll, title, x + 12, y + topPad, columnW - 24, titleH, "SectionTitle", "Text")
+		return height
+	end
+
+	local function toggleGroup(x, y, title, rows)
+		local extra = math.max(0, #rows - 1) * toggleGap
+		local height = groupBox(x, y, title, #rows, extra)
+		local ry = y + topPad + titleH
+		local innerW = columnW - innerPad * 2
+		for _, row in ipairs(rows) do
+			ry = toggleRow(x + innerPad, ry, innerW, row[1], row[2], row[3])
+			ry += toggleGap
+		end
+		return y + height + groupGap
+	end
+
+	local function actionGroup(x, y, title, items)
+		local actionGap = 6
+		local extra = math.max(0, #items - 1) * actionGap
+		local height = groupBox(x, y, title, #items, extra)
+		local ry = y + topPad + titleH
+		local innerW = columnW - innerPad * 2
+		for _, item in ipairs(items) do
+			w:Action(scroll, item[1], x + innerPad, ry, innerW, item[2], false, rowH)
+			ry += rowH + actionGap
+		end
+		return y + height + groupGap
+	end
+
+	local options = anomalyOptions()
+	local yL = toggleGroup(xs[1], 2, "Anomalies", {
+		{ "Bamboo Shoots", function() return anomalyOptions().fields.bamboo == true end,
+			function(value) options.fields.bamboo = value end },
+		{ "Sunflower Beams*", function() return anomalyOptions().fields.sunflower == true end,
+			function(value) options.fields.sunflower = value end },
+		{ "Rosebud Brambles*", function() return anomalyOptions().fields.rose == true end,
+			function(value) options.fields.rose = value end },
+	})
+	local note = w:label(scroll, "* not automated yet. Bamboo Shoots is the only working farm in this build.",
+		xs[1], yL - 4, columnW, 44, "Description", "Muted")
+	note.TextWrapped = true
+	note.TextYAlignment = Enum.TextYAlignment.Top
+	yL += 48
+
+	local yM = toggleGroup(xs[2], 2, "Rune & Movement", {
+		{ "Natural Runes Only", function() return anomalyOptions().onlyNatural == true end,
+			function(value) options.onlyNatural = value end },
+		{ "Use Rune Slot-Swapper", function() return anomalyOptions().useSwappers ~= false end,
+			function(value) options.useSwappers = value end },
+		{ "Tween Movement", function() return anomalyOptions().movement ~= "Walk" end,
+			function(value) options.movement = value and "Tween" or "Walk" end },
+	})
+	yM = actionGroup(xs[2], yM, "Rune List", {
+		{ "Refresh Runes", function()
+			task.spawn(function()
+				pcall(Anomaly.refreshRunes, 1.2, true)
+				State.refreshAnomalyInfo()
+				log("Rune list refreshed.")
+			end)
+		end },
+	})
+
+	local notesBox = w:box(scroll, xs[3], 2, columnW, 188, 14, "Panel", 0.18)
+	w:label(scroll, "Automation Notes", xs[3] + 12, 2 + topPad, columnW - 24, titleH, "SectionTitle", "Text")
+	local notes = w:label(scroll,
+		"Bamboo Shoots is automated. Sunflower Beams and Rosebud Brambles are selectable for a later build.\n\nRune Slot-Swapper only rearranges bees that already exist in the hive; it never rolls, hatches, or changes bee types.\n\nNatural Runes are temporary and are used before permanent Runes when both are ready.\n\nTween Movement flies straight to the bamboo token; turning it off uses the bamboo parkour route.",
+		xs[3] + 12, 2 + topPad + titleH, columnW - 24, 148, "Description", "Muted")
+	notes.TextWrapped = true
+	notes.TextYAlignment = Enum.TextYAlignment.Top
+	local yR = 2 + 188 + groupGap
+
+	local infoY = math.max(yL, yM, yR) + 2
+	local infoW = 526 + columnW
+	local infoH = 190
+	w:box(scroll, 0, infoY, infoW, infoH, 14, "Panel", 0.18)
+	w:label(scroll, "Current Runes", 12, infoY + topPad, infoW - 24, titleH, "SectionTitle", "Text")
+	page.infoLabel = w:label(scroll, "", 12, infoY + topPad + titleH, infoW - 24, infoH - topPad - titleH - bottomPad, "Description", "Text")
+	page.infoLabel.TextWrapped = true
+	page.infoLabel.TextYAlignment = Enum.TextYAlignment.Top
+	scroll.CanvasSize = UDim2.new(0, 0, 0, math.max(H, infoY + infoH + 8))
+
+	State.refreshAnomalyInfo()
+end
+
+-- ============================================================
 -- Misc / Settings section
 -- ============================================================
 
@@ -7616,6 +9805,10 @@ end
 
 function State.autoSelect()
 	if State.running or State.destroyed then return end
+	if State.anomalyRunning then
+		log("Stop the anomaly farm before auto-selecting combos.")
+		return
+	end
 	if State.analysisStale then State.recomputeAnalysis() end
 	local hasAllowed = false
 	for _, value in pairs(State.opts.allowed or {}) do
@@ -7741,8 +9934,96 @@ function State.claimAllRewards()
 	State.recomputeAnalysis()
 end
 
+function State.startAnomaly()
+	if State.anomalyRunning or State.destroyed then return end
+	if State.running then
+		local msg = "Stop the combo worker before starting the anomaly farm."
+		State.setAnomalyStatus(msg)
+		log(msg)
+		notify(msg)
+		return
+	end
+	local options = type(State.opts.anomaly) == "table" and State.opts.anomaly or {}
+	local fields = type(options.fields) == "table" and options.fields or {}
+	local supported = false
+	local unsupported = {}
+	for _, def in pairs(Anomaly.Fields) do
+		if fields[def.id] then
+			if def.implemented then
+				supported = true
+			else
+				unsupported[#unsupported + 1] = def.name
+			end
+		end
+	end
+	if not supported then
+		local msg = "Select Bamboo Shoots. Sunflower Beams and Rosebud Brambles are not automated yet."
+		State.setAnomalyStatus(msg)
+		log(msg)
+		notify(msg)
+		return
+	end
+	if #unsupported > 0 then
+		log("Not automated yet: " .. table.concat(unsupported, ", "))
+	end
+	State.anomalyRunning = true
+	State.anomalyStopRequested = false
+	State.anomalyGeneration += 1
+	local generation = State.anomalyGeneration
+	State.setAnomalyStatus("Starting...")
+	local mode = options.onlyNatural and "natural runes only" or "all ready runes"
+	log("Anomaly farm started (" .. mode .. ").")
+	notify("Anomaly farm started")
+	State.anomalyThread = task.spawn(function()
+		local ok, err = pcall(Anomaly.Run, State.opts, {
+			shouldStop = function()
+				return State.anomalyStopRequested or State.destroyed
+			end,
+			log = function(text)
+				log(text)
+			end,
+			status = function(text)
+				State.setAnomalyStatus(text)
+				State.refreshAnomalyInfo()
+			end,
+		})
+		if not ok and not State.destroyed then
+			log("Anomaly worker error: " .. tostring(err))
+			State.setAnomalyStatus("Error")
+		end
+		if generation == State.anomalyGeneration then
+			local stopped = State.anomalyStopRequested
+			State.anomalyRunning = false
+			State.anomalyStopRequested = false
+			State.anomalyThread = nil
+			if not State.destroyed then
+				State.setAnomalyStatus("Stopped")
+				if stopped then
+					log("Anomaly farm stopped.")
+				end
+				State.refreshAnomalyInfo()
+			end
+		end
+	end)
+end
+
+function State.stopAnomaly()
+	if not State.anomalyRunning then return end
+	State.anomalyStopRequested = true
+	State.setAnomalyStatus("Stopping...")
+	log("Anomaly stop requested.")
+	pcall(Anomaly.Cancel)
+end
+
 function State.start()
 	if State.running or State.destroyed then return end
+	if State.anomalyRunning then
+		local msg = "Stop the anomaly farm before starting combos."
+		State.setStatus(msg)
+		log(msg)
+		notify(msg)
+		return
+	end
 	if State.analysisStale then State.recomputeAnalysis() end
 	local order = {}
 	for name in pairs(State.selected) do
@@ -7868,6 +10149,10 @@ end
 
 function State.resetOptions()
 	if State.running or State.destroyed then return end
+	if State.anomalyRunning then
+		log("Stop the anomaly farm before resetting settings.")
+		return
+	end
 	local defaults = Core.defaultOptions()
 	for k, v in pairs(defaults) do State.opts[k] = v end
 	State.opts.allowed = {}
@@ -7882,6 +10167,7 @@ function State.resetOptions()
 	State.applyFilter(false)
 	State.analysisStale = true
 	State.requestAnalysis(0.05)
+	State.refreshAnomalyInfo()
 	log("Settings reset to defaults.")
 	notify("Settings reset")
 end
@@ -7912,8 +10198,11 @@ assets.tabStickers = { Toys = TOYS_STICKER }
 function State.cleanup()
 	if State.destroyed then return end
 	State.stopRequested = true
+	State.anomalyStopRequested = true
 	State.alive = false
 	State.destroyed = true
+	pcall(Anomaly.Cancel)
+	pcall(Anomaly.Destroy)
 	if not State.running then
 		pcall(Core.restoreGameSettings)
 	end
@@ -7930,6 +10219,7 @@ local pages = {
 		sections = {
 			{ name = "Combos", build = buildCombosSection },
 			{ name = "Hive", build = buildHiveSection },
+			{ name = "Anomalies", build = buildAnomaliesSection },
 			{ name = "Settings", build = buildSettingsSection },
 			{ name = "Log", build = buildLogSection },
 		},
@@ -7957,8 +10247,9 @@ State.app = app
 app.commands = {
 	{ name = "Combos", path = "Misc", id = "misc/combos", tab = 1, section = 1, action = true, index = "misc combos", hidden = false },
 	{ name = "Hive", path = "Misc", id = "misc/hive", tab = 1, section = 2, action = true, index = "misc hive", hidden = false },
-	{ name = "Settings", path = "Misc", id = "misc/settings", tab = 1, section = 3, action = true, index = "misc settings", hidden = false },
-	{ name = "Log", path = "Misc", id = "misc/log", tab = 1, section = 4, action = true, index = "misc log", hidden = false },
+	{ name = "Anomalies", path = "Misc", id = "misc/anomalies", tab = 1, section = 3, action = true, index = "misc anomalies", hidden = false },
+	{ name = "Settings", path = "Misc", id = "misc/settings", tab = 1, section = 4, action = true, index = "misc settings", hidden = false },
+	{ name = "Log", path = "Misc", id = "misc/log", tab = 1, section = 5, action = true, index = "misc log", hidden = false },
 }
 
 Ui.State = State
@@ -7981,6 +10272,7 @@ Ui.Recompute = function()
 end
 Ui.RefreshAll = function()
 	State.recomputeAnalysis()
+	State.refreshAnomalyInfo()
 end
 Ui.SelectSection = function(id)
 	local index = State.sectionMap[id]
@@ -7988,6 +10280,15 @@ Ui.SelectSection = function(id)
 	if app and not app.dead and index then app:Show(1, index) end
 end
 Ui.SelectTab = Ui.SelectSection
+Ui.StartAnomalies = function() State.startAnomaly() end
+Ui.StopAnomalies = function() State.stopAnomaly() end
+Ui.RefreshRunes = function()
+	task.spawn(function()
+		pcall(Anomaly.refreshRunes, 1.2, true)
+		State.refreshAnomalyInfo()
+	end)
+end
+Ui.Anomaly = Anomaly
 Ui.SetAllowedKeys = function(keys)
 	if State.running or State.destroyed then return end
 	State.opts.allowed = {}
@@ -8040,5 +10341,10 @@ State.statusText = "Ready"
 State.recomputeAnalysis()
 State.applyFilter(true)
 State.setStatus("Ready")
+task.delay(1.5, function()
+	if not State.destroyed then
+		State.refreshAnomalyInfo()
+	end
+end)
 log("Combo Unlocker loaded. Protection defaults are off.")
 return Ui
