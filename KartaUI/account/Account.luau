@@ -132,6 +132,7 @@ function KartaUI.Account(host, onReady, owner)
     local minimized,closeLogin,conceal=false,nil,nil
     local controls=w:box(root,0,9,87,42,nil,nil,nil,"CanvasGroup")
     controls.ZIndex=7
+    local motion=accountAnimator(w,root,brand,subtitle,divider,controls)
     local launcher=w:box(screen,0,0,52,52,17,"Panel")
     launcher.Name="RestoreKarta"
     launcher.AnchorPoint=Vector2.new(.5,.5)
@@ -141,6 +142,7 @@ function KartaUI.Account(host, onReady, owner)
     lucide(w,launcher,"map",10,10,32,"Accent")
     local function fold(value)
         if value and conceal then conceal() end
+        if value then motion.finish() end
         minimized=value
         w.drag=nil
         launcher.Visible=value
@@ -161,9 +163,10 @@ function KartaUI.Account(host, onReady, owner)
     end
     local version=w:label(root,"KK  ·  "..(host.build or "Preview"),0,0,180,22,"Caption","Muted")
     version.TextSize=14
-    local content,split,previous
+    local content,split,shellTween
     local dx,dy,bx,by,topLimit=0,0,0,0,0
     local function place(x,y)
+        if shellTween then shellTween:Cancel() shellTween=nil shell.GroupTransparency=0 end
         dx,dy=math.clamp(x,-bx,bx),math.clamp(y,topLimit,by)
         w:animate(shell,{Position=UDim2.new(.5,dx,.5,dy)},0)
     end
@@ -195,13 +198,13 @@ function KartaUI.Account(host, onReady, owner)
         lower.Position=offset(side and 0 or W*.46,H*(side and .66 or .62))
         for _,entry in waves do entry[1]:SetControlPoints(entry[side and 2 or 3]) end
     end
-    local revision,opening=0,false
+    local revision,opening,viewport=0,false,screen.AbsoluteSize
     local function layout(transition)
         revision+=1
         if opening then return end
         if logoMove then logoMove:Cancel() logoMove=nil end
         if logoZoom then logoZoom:Cancel() logoZoom=nil end
-        local v=screen.AbsoluteSize
+        local v=viewport
         local W,H,k,mobile=windowMetrics(v,{},w)
         shell.Size=offset(W,H)
         scale.Scale=k
@@ -250,26 +253,26 @@ function KartaUI.Account(host, onReady, owner)
             pageScale.Scale=s
             w:animate(content,{Position=offset(x,y)},0)
         end
-        return x,y
+        return x,y,W,H
     end
-    layout()
-    w:listen(screen:GetPropertyChangedSignal("AbsoluteSize"),function() w.drag=nil layout() end)
+    w:listen(screen:GetPropertyChangedSignal("AbsoluteSize"),function()
+        if screen.AbsoluteSize==viewport then return end
+        viewport=screen.AbsoluteSize
+        w.drag=nil
+        motion.finish()
+        layout()
+    end)
     local skipIntro=false
     local function page(name,side)
         if conceal then conceal() conceal=nil end
         stopDrift()
-        local transition=side and not split and not skipIntro and w:duration("Entrance")>0
-        local exit=transition and .36 or content and w:duration("Exit") or 0
-        if previous then previous:Destroy() previous=nil end
-        if content then
-            local old=content
-            previous=old
-            old.Interactable=false
-            glide(old,{GroupTransparency=1},exit)
-            task.delay(exit,function()
-                if previous==old then previous=nil old:Destroy() end
-            end)
-        end
+        motion.finish()
+        local old=content
+        local first=side and not split
+        local instant=minimized or first and skipIntro
+        local transition=first and not instant and w:duration("Entrance")>0
+        local reverse=old and name=="Authentication" and not first
+        if old then old.Interactable=false end
         split=side
         content=w:box(root,0,0,side and 400+2*gutter or 540,500,nil,nil,nil,"CanvasGroup")
         if side then
@@ -277,32 +280,9 @@ function KartaUI.Account(host, onReady, owner)
         end
         content.Name=name
         pageScale=Core.make("UIScale",content,{})
-        content.GroupTransparency=1
-        if transition then
-            divider.BackgroundTransparency=1
-            controls.GroupTransparency=1
-            controls.Interactable=false
-        end
-        local x,y=layout(transition)
-        content.Position=offset(x,y+7)
-        local pageView=content
-        pageView.Interactable=false
-        local function enter()
-            if w.dead or opening or content~=pageView then return end
-            if previous then previous:Destroy() previous=nil end
-            if side then
-                controls.Interactable=true
-                glide(controls,{GroupTransparency=0},transition and .45 or .22)
-                glide(divider,{BackgroundTransparency=.58},.48)
-            end
-            local left,top=layout()
-            pageView.Position=offset(left+(transition and 32 or 0),top+(transition and 0 or 7))
-            pageView.Interactable=true
-            glide(pageView,{GroupTransparency=0,Position=offset(left,top)},transition and .54 or .3,
-                Enum.EasingStyle.Cubic,Enum.EasingDirection.Out)
-        end
-        if transition then task.delay(revealDelay,enter) elseif exit>0 then task.delay(exit,enter) else enter() end
-        return pageView
+        local x,y,W,H=layout(transition)
+        if old then motion.change(old,content,x,y,W,H,first,reverse,instant) end
+        return content,W,H
     end
     local function center(p,s,y,h,role,color)
         return w:label(p,s,0,y,400,h,role,color,"Center")
@@ -355,12 +335,13 @@ function KartaUI.Account(host, onReady, owner)
         b.Name=id
         return b
     end
-    local splash=page("Splash")
+    local splash,splashW,splashH=page("Splash")
     local intro=w:duration(.62)
     if intro>0 then shell.Position=UDim2.new(.5,dx,.5,dy+18) end
-    glide(shell,{Position=UDim2.new(.5,dx,.5,dy),GroupTransparency=0},intro,Enum.EasingStyle.Cubic,Enum.EasingDirection.Out)
-    local revealAt=os.clock()+w:duration(1.48)
+    shellTween=glide(shell,{Position=UDim2.new(.5,dx,.5,dy),GroupTransparency=0},intro,Enum.EasingStyle.Cubic,Enum.EasingDirection.Out)
+    local revealAt=os.clock()+w:duration(motion.launchDuration)
     if intro>0 then
+        motion.launch(splash,splashW,splashH,pageScale.Scale,brandScale.Scale)
         for i,layer in {upper,lower} do
             local zoom=Core.make("UIScale",layer,{Scale=1})
             local drift=tweenService:Create(zoom,TweenInfo.new(4+i,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,-1,true),{Scale=1.055})
@@ -370,6 +351,7 @@ function KartaUI.Account(host, onReady, owner)
         end
     end
     local skipSplash=w:button(splash,0,0,540,500,function()
+        motion.finish()
         skipIntro=true
         revealAt=0
     end,0,true)
@@ -377,9 +359,14 @@ function KartaUI.Account(host, onReady, owner)
     skipSplash.ZIndex=4
     w:label(splash,"Initializing KK Account…",0,282,540,38,"SectionTitle","Text","Center").TextSize=24
     local track=w:box(splash,70,326,400,8,4,"White",.83)
-    local light=w:box(track,0,0,0,8,4,"Accent")
+    local light=w:box(track,0,0,0,8,4,"White")
+    w:gradient(light,"Accent","Secondary")
     local function progress(n)
-        if splash==content then glide(light,{Size=offset(400*n/260,8)},n==260 and 1.18 or .75) end
+        if splash~=content then return end
+        local complete=n==260
+        local duration=complete and math.clamp(revealAt-os.clock()-.18,.2,1.18) or .75
+        glide(light,{Size=offset(400*n/260,8)},duration)
+        if complete and not skipIntro then revealAt=math.max(revealAt,os.clock()+w:duration(duration)) end
     end
     local step=w:label(splash,"Checking device…",0,345,540,34,"Body","Muted","Center")
     progress(86)
@@ -471,6 +458,7 @@ function KartaUI.Account(host, onReady, owner)
     local function verify(n, token, saved)
         progress(172)
         local data, reason, code, denied = invoke(n, device.check, token)
+        if data and current(n) then progress(260) end
         finishIntro()
         if not current(n) then
             if not saved then task.spawn(device.revoke,token) end
@@ -489,6 +477,10 @@ function KartaUI.Account(host, onReady, owner)
                 if not current(n) then return end
                 if pending~=token then return login("Sign in again") end
                 data, reason, code, denied = invoke(n, device.check, token)
+                if data and current(n) then
+                    progress(260)
+                    finishIntro()
+                end
                 if not current(n) then return end
             end
         end
@@ -503,7 +495,6 @@ function KartaUI.Account(host, onReady, owner)
         local stored = invoke(n, device.accept, token, remember and not saved)
         if not current(n) then return end
         remembered=stored and (saved or remember) or false
-        progress(260)
         local transitioning=not split and not skipIntro
         local p=page("Welcome",true)
         heading(p,saved and "Welcome back!" or "Signed in",
@@ -1087,6 +1078,7 @@ function KartaUI.Account(host, onReady, owner)
             -- GUI containers. Keep the outgoing layer above its destination.
             screen.DisplayOrder=math.max(screen.DisplayOrder,window.gui.DisplayOrder+1)
             if screen.Parent~=window.gui.Parent then screen.Parent=window.gui.Parent end
+            motion.finish()
             opening=true
             w.drag=nil
             grip.Active=false

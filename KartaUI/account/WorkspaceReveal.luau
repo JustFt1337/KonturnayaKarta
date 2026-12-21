@@ -35,31 +35,13 @@ local function revealWorkspace(w,window,ui,skip,step)
         group.GroupTransparency=1
         return group
     end
-    local function trace(parent,points,color,width)
-        local path=Core.make("Path2D",parent,{Color3=color,Thickness=width})
-        path:SetControlPoints(points)
-    end
     -- Closed isolines, computed once. Only the map's transform changes in flight.
     local map=layer(root)
     map.AnchorPoint=Vector2.new(.5,.5)
     map.Position=UDim2.fromScale(.5,.5)
     local mapScale=Core.make("UIScale",map,{Scale=.88})
-    local function hill(x,y,rx,ry,count,phase)
-        for i=1,count do
-            local points={}
-            local r=i/count
-            for j=0,64 do
-                local a=j*math.pi/32
-                local d=r*(1+.14*math.cos(3*a+phase+r)+.07*math.sin(5*a+phase-r))
-                local u=x+rx*(d*math.cos(a)+.21*d*math.sin(a))
-                local v=y+ry*d*math.sin(a)
-                points[j+1]=Path2DControlPoint.new(UDim2.fromScale(u,v))
-            end
-            trace(map,points,w.colors.BackgroundEnd:Lerp(accent,.13+.23*(1-r)),1)
-        end
-    end
-    hill(.74,.67,.205,.26,14,.2)
-    hill(.46,.29,.164,.199,10,2.1)
+    contourHill(w,map,.74,.67,.205,.26,14,.2)
+    contourHill(w,map,.46,.29,.164,.199,10,2.1)
 
     -- The tail is a stationary curve revealed by a moving mask. The point
     -- follows the same equation, so no Path2D geometry is rebuilt per frame.
@@ -89,16 +71,7 @@ local function revealWorkspace(w,window,ui,skip,step)
         pulse.Position=UDim2.fromScale(.5,.5)
         beacons[fraction]={pulse=pulse,ring=Core.make("UIStroke",pulse,{Color=accent,Thickness=1})}
     end
-    local marker=w:box(root,0,0,0,0)
-    local function disk(diameter,token,alpha)
-        local v=w:box(marker,0,0,diameter,diameter,100,token,alpha)
-        v.AnchorPoint=Vector2.new(.5,.5)
-        return v
-    end
-    local halo=disk(34,"Accent",1)
-    local ring=Core.make("UIStroke",halo,{Color=accent,Thickness=1})
-    local glow=disk(18,"Accent",1)
-    local dot=disk(9,"White",1)
+    local _,placeMarker=routeMarker(w,root)
     ui.brand.ZIndex=4
     local sheen=w:box(root,0,0,W,H,34,"Accent",.86)
     local edge=Core.make("UIGradient",sheen,{
@@ -109,19 +82,15 @@ local function revealWorkspace(w,window,ui,skip,step)
         Transparency=NumberSequence.new({key(0,1),key(.36,1),key(.64,0),key(1,0)}),
     })
     sweep.Offset=Vector2.new(-1,0)
-    local function ease(t,a,b)
-        local u=math.clamp((t-a)/(b-a),0,1)
-        return u*u*(3-2*u)
-    end
     local started=os.clock()
     while not skip() and header.Parent and frame.Position==destination do
         local t=os.clock()-started
         if t>=1.68 then break end
-        local fade=ease(t,0,.32)
-        local travel=ease(t,.06,.98)
-        local settle=ease(t,.13,.98)
-        local pulse=ease(t,.94,1.43)
-        local light=ease(t,0,.11)*(1-pulse)
+        local fade=smooth(t,0,.32)
+        local travel=smooth(t,.06,.98)
+        local settle=smooth(t,.13,.98)
+        local pulse=smooth(t,.94,1.43)
+        local light=smooth(t,0,.11)*(1-pulse)
         local p=route(travel)
         ui.content.GroupTransparency=fade
         ui.divider.BackgroundTransparency=.58+.42*fade
@@ -130,24 +99,19 @@ local function revealWorkspace(w,window,ui,skip,step)
         ui.brand.Position=logoPos:Lerp(landing,settle)
         ui.zoom.Scale=zoom+(targetZoom-zoom)*settle
         ui.logo.TextColor3=ink:Lerp(heading.TextColor3,settle)
-        map.GroupTransparency=1-ease(t,.10,.53)*(1-ease(t,.84,1.62))
-        mapScale.Scale=.88+.12*ease(t,.02,1.4)
-        line.GroupTransparency=1-ease(t,.1,.24)*(1-ease(t,.88,1.26))
+        map.GroupTransparency=1-smooth(t,.10,.53)*(1-smooth(t,.84,1.62))
+        mapScale.Scale=.88+.12*smooth(t,.02,1.4)
+        line.GroupTransparency=1-smooth(t,.1,.24)*(1-smooth(t,.88,1.26))
         trail.Offset=Vector2.new(p.X/W-.5,0)
         for fraction,beacon in beacons do
-            local r=ease(travel,fraction,fraction+.36)
+            local r=smooth(travel,fraction,fraction+.36)
             beacon.pulse.Size=offset(8+62*r,8+62*r)
             beacon.ring.Transparency=.13+.87*r
         end
-        marker.Position=UDim2.fromScale(p.X/W,p.Y/H)
-        halo.Size=offset(34+108*pulse,34+108*pulse)
-        halo.BackgroundTransparency=1-.12*light
-        ring.Transparency=1-.6*light
-        glow.BackgroundTransparency=1-.48*light
-        dot.BackgroundTransparency=1-light
-        shell.Position=origin:Lerp(destination,ease(t,0,.82))
+        placeMarker(UDim2.fromScale(p.X/W,p.Y/H),light,34+108*pulse)
+        shell.Position=origin:Lerp(destination,smooth(t,0,.82))
         if t>=.82 then frame.Visible=true end
-        sweep.Offset=Vector2.new(-1+2*ease(t,.78,1.68),0)
+        sweep.Offset=Vector2.new(-1+2*smooth(t,.78,1.68),0)
         edge.Offset=sweep.Offset
         step:Wait()
     end

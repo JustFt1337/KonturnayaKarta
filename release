@@ -5443,6 +5443,198 @@ local function renderProfile(w,v,a,show,signOut,sessionName,connected)
     w:button(logout,0,0,col,38,signOut,12)
 end
 
+-- Shared cartography for launch, sign-in and the workspace handoff.
+local function smooth(t,a,b)
+    local u=math.clamp((t-a)/(b-a),0,1)
+    return u*u*(3-2*u)
+end
+
+local function trace(parent,points,color,width)
+    local path=Core.make("Path2D",parent,{Color3=color,Thickness=width})
+    path:SetControlPoints(points)
+end
+
+-- Construct the path geometry just once. The entire group drifts as one.
+local function contourHill(w,map,x,y,rx,ry,count,phase)
+    for i=1,count do
+        local points={}
+        local r=i/count
+        for j=0,64 do
+            local a=j*math.pi/32
+            local d=r*(1+.14*math.cos(3*a+phase+r)+.07*math.sin(5*a+phase-r))
+            local u=x+rx*(d*math.cos(a)+.21*d*math.sin(a))
+            local v=y+ry*d*math.sin(a)
+            points[j+1]=Path2DControlPoint.new(UDim2.fromScale(u,v))
+        end
+        trace(map,points,w.colors.BackgroundEnd:Lerp(w.colors.Accent,.13+.23*(1-r)),1)
+    end
+end
+
+local function routeMarker(w,root)
+    local marker=w:box(root,0,0,0,0)
+    local function disk(diameter,token,alpha)
+        local v=w:box(marker,0,0,diameter,diameter,100,token,alpha)
+        v.AnchorPoint=Vector2.new(.5,.5)
+        return v
+    end
+    local halo=disk(34,"Accent",1)
+    local ring=Core.make("UIStroke",halo,{Color=w.colors.Accent,Thickness=1})
+    local glow=disk(18,"Accent",1)
+    local dot=disk(9,"White",1)
+    marker.ZIndex=3
+    return marker,function(position,light,diameter)
+        marker.Position=position
+        halo.Size=UDim2.fromOffset(diameter,diameter)
+        halo.BackgroundTransparency=1-.12*light
+        ring.Transparency=1-.6*light
+        glow.BackgroundTransparency=1-.48*light
+        dot.BackgroundTransparency=1-light
+    end
+end
+
+-- One owner for short-lived effects. Cancellation always leaves the current
+-- page at its final layout and removes masks before a new page takes over.
+local function accountAnimator(w,root,brand,subtitle,divider,controls)
+    local step=game:GetService("RunService").RenderStepped
+    local motion={launchDuration=1.48}
+    local running,cleanup
+    function motion.finish()
+        if running then running:Disconnect() running=nil end
+        local done=cleanup
+        cleanup=nil
+        if done and not w.dead and root.Parent then done() end
+    end
+    w:listen(w.gui.Destroying,motion.finish)
+    local function play(duration,draw,done)
+        local started=os.clock()
+        cleanup=done
+        draw(0)
+        running=step:Connect(function()
+            local t=os.clock()-started
+            if t>=duration or w.dead or not root.Parent then motion.finish() else draw(t) end
+        end)
+    end
+    local key=NumberSequenceKeypoint.new
+    local function mask(parent,rotation,a,b,invert)
+        local l,r=invert and 1 or 0,invert and 0 or 1
+        return Core.make("UIGradient",parent,{Rotation=rotation,Transparency=NumberSequence.new({
+            key(0,l),key(a,l),key(b,r),key(1,r),
+        })})
+    end
+
+    function motion.launch(splash,W,H,s,zoom)
+        if w:duration("Entrance")==0 then return end
+        -- The path passes through the space between the wordmark and status.
+        -- Its vertical excursion scales with the content even in portrait.
+        local slim=1-math.clamp((W/s-540)/250,0,1)
+        local span=.84+.04*slim
+        local function route(u)
+            local rise=124*math.exp(-((u-.1)/(.142-.036*slim))^2)
+                +184*math.exp(-((u-.91)/(.157-.046*slim))^2)
+            return UDim2.fromScale(.5+span*(u-.5),.5+(6-rise)*s/H)
+        end
+        local map=w:box(root,0,0,W,H,nil,nil,nil,"CanvasGroup")
+        map.AnchorPoint=Vector2.new(.5,.5)
+        map.Position=UDim2.fromScale(.5,.5)
+        local scale=Core.make("UIScale",map,{Scale=.9})
+        map.ZIndex=0
+        contourHill(w,map,.17,.5-116*s/H,.155,.20*s,11,1.3)
+        contourHill(w,map,.82,.5-178*s/H,.16,.154*s,12,.5)
+        local line=w:box(root,0,0,W,H,nil,nil,nil,"CanvasGroup")
+        local points={}
+        for i=0,80 do points[i+1]=Path2DControlPoint.new(route(i/80)) end
+        trace(line,points,w.colors.Accent,2)
+        local trail=Core.make("UIGradient",line,{Transparency=NumberSequence.new({
+            key(0,1),key(.26,.65),key(.49,0),key(.505,1),key(1,1),
+        })})
+        local marker,placeMarker=routeMarker(w,root)
+        local ink=mask(brand,0,.32,.62)
+        local z=brand.ZIndex
+        brand.ZIndex=4
+        play(motion.launchDuration,function(t)
+            local u=smooth(t,.06,1.13)
+            local pos=route(u)
+            local pulse=smooth(t,1.01,1.47)
+            local fade=smooth(t,.91,motion.launchDuration)
+            local x=span*(u-.5)
+            map.GroupTransparency=1-.9*smooth(t,0,.58)*(1-fade)
+            scale.Scale=.9+.1*smooth(t,0,1.47)
+            line.GroupTransparency=1-smooth(t,.07,.29)*(1-fade)
+            trail.Offset=Vector2.new(x,0)
+            placeMarker(pos,smooth(t,.06,.24)*(1-pulse),(30+84*pulse)*s)
+            ink.Offset=Vector2.new(math.clamp(x*W/(310*zoom),-1,1),0)
+            subtitle.TextTransparency=1-smooth(t,.56,1.01)
+            splash.GroupTransparency=1-smooth(t,.36,.91)
+        end,function()
+            map:Destroy()
+            line:Destroy()
+            marker:Destroy()
+            ink:Destroy()
+            brand.ZIndex=z
+            subtitle.TextTransparency=0
+            splash.GroupTransparency=0
+        end)
+    end
+
+    -- The outgoing and incoming masks share the same moving boundary. On
+    -- Back, both the boundary and the light on the divider travel upwards.
+    function motion.change(old,page,x,y,W,H,first,reverse,instant)
+        local function present()
+            if old then old:Destroy() end
+            divider.BackgroundTransparency=.58
+            controls.GroupTransparency=0
+            controls.Interactable=true
+            page.Position=UDim2.fromOffset(x,y)
+            page.GroupTransparency=0
+            page.Interactable=true
+        end
+        if instant or w:duration("Entrance")==0 then present() return end
+        local dir=reverse and -1 or 1
+        local angle=reverse and 270 or 90
+        local into=mask(page,angle,.30,.48)
+        local out=not first and mask(old,angle,.52,.70,true)
+        local seam=first and divider.Visible and mask(divider,angle,.44,.55)
+        local marker,placeMarker=routeMarker(w,root)
+        local start=first and (divider.Visible and .69 or .90) or 0
+        local length=first and .79 or .41
+        local guideX=divider.Visible and math.floor(W*.45)+divider.Size.X.Offset*.5 or 10
+        local top=divider.Visible and 50 or y
+        local bottom=divider.Visible and H-50 or H-y+32
+        local gleam=w:box(marker,-1,-50,2,100,1,"Accent")
+        Core.make("UIGradient",gleam,{Rotation=90,Transparency=NumberSequence.new({
+            key(0,1),key(.5,0),key(1,1),
+        })})
+        page.Interactable=false
+        if first then controls.Interactable=false end
+        play(start+length,function(t)
+            local u=smooth(t,start,start+length)
+            local shift=(u-.5)*1.48
+            local edge=Vector2.new(0,dir*shift)
+            if first then
+                old.GroupTransparency=smooth(t,0,.34)
+                controls.GroupTransparency=1-smooth(t,start,start+.38)
+                controls.Interactable=t>=start+.28
+                if seam then seam.Offset=edge end
+            else
+                out.Offset=edge
+            end
+            into.Offset=edge
+            page.Position=UDim2.new((first and 19 or 9)*dir*(1-u)/W,x,0,y)
+            page.Interactable=u>.86
+            local p=math.clamp(.5+dir*shift,0,1)
+            local light=smooth(u,.12,.27)*(1-smooth(u,.73,.92))
+            gleam.BackgroundTransparency=1-.78*light
+            placeMarker(UDim2.fromScale(guideX/W,(top+(bottom-top)*p)/H),light,first and 31 or 23)
+        end,function()
+            marker:Destroy()
+            into:Destroy()
+            if seam then seam:Destroy() end
+            present()
+        end)
+    end
+    return motion
+end
+
 -- A single, frame-rate independent handoff from the filled progress bar to
 -- the live header. All visual instances belong to the outgoing account UI.
 local function revealWorkspace(w,window,ui,skip,step)
@@ -5480,31 +5672,13 @@ local function revealWorkspace(w,window,ui,skip,step)
         group.GroupTransparency=1
         return group
     end
-    local function trace(parent,points,color,width)
-        local path=Core.make("Path2D",parent,{Color3=color,Thickness=width})
-        path:SetControlPoints(points)
-    end
     -- Closed isolines, computed once. Only the map's transform changes in flight.
     local map=layer(root)
     map.AnchorPoint=Vector2.new(.5,.5)
     map.Position=UDim2.fromScale(.5,.5)
     local mapScale=Core.make("UIScale",map,{Scale=.88})
-    local function hill(x,y,rx,ry,count,phase)
-        for i=1,count do
-            local points={}
-            local r=i/count
-            for j=0,64 do
-                local a=j*math.pi/32
-                local d=r*(1+.14*math.cos(3*a+phase+r)+.07*math.sin(5*a+phase-r))
-                local u=x+rx*(d*math.cos(a)+.21*d*math.sin(a))
-                local v=y+ry*d*math.sin(a)
-                points[j+1]=Path2DControlPoint.new(UDim2.fromScale(u,v))
-            end
-            trace(map,points,w.colors.BackgroundEnd:Lerp(accent,.13+.23*(1-r)),1)
-        end
-    end
-    hill(.74,.67,.205,.26,14,.2)
-    hill(.46,.29,.164,.199,10,2.1)
+    contourHill(w,map,.74,.67,.205,.26,14,.2)
+    contourHill(w,map,.46,.29,.164,.199,10,2.1)
 
     -- The tail is a stationary curve revealed by a moving mask. The point
     -- follows the same equation, so no Path2D geometry is rebuilt per frame.
@@ -5534,16 +5708,7 @@ local function revealWorkspace(w,window,ui,skip,step)
         pulse.Position=UDim2.fromScale(.5,.5)
         beacons[fraction]={pulse=pulse,ring=Core.make("UIStroke",pulse,{Color=accent,Thickness=1})}
     end
-    local marker=w:box(root,0,0,0,0)
-    local function disk(diameter,token,alpha)
-        local v=w:box(marker,0,0,diameter,diameter,100,token,alpha)
-        v.AnchorPoint=Vector2.new(.5,.5)
-        return v
-    end
-    local halo=disk(34,"Accent",1)
-    local ring=Core.make("UIStroke",halo,{Color=accent,Thickness=1})
-    local glow=disk(18,"Accent",1)
-    local dot=disk(9,"White",1)
+    local _,placeMarker=routeMarker(w,root)
     ui.brand.ZIndex=4
     local sheen=w:box(root,0,0,W,H,34,"Accent",.86)
     local edge=Core.make("UIGradient",sheen,{
@@ -5554,19 +5719,15 @@ local function revealWorkspace(w,window,ui,skip,step)
         Transparency=NumberSequence.new({key(0,1),key(.36,1),key(.64,0),key(1,0)}),
     })
     sweep.Offset=Vector2.new(-1,0)
-    local function ease(t,a,b)
-        local u=math.clamp((t-a)/(b-a),0,1)
-        return u*u*(3-2*u)
-    end
     local started=os.clock()
     while not skip() and header.Parent and frame.Position==destination do
         local t=os.clock()-started
         if t>=1.68 then break end
-        local fade=ease(t,0,.32)
-        local travel=ease(t,.06,.98)
-        local settle=ease(t,.13,.98)
-        local pulse=ease(t,.94,1.43)
-        local light=ease(t,0,.11)*(1-pulse)
+        local fade=smooth(t,0,.32)
+        local travel=smooth(t,.06,.98)
+        local settle=smooth(t,.13,.98)
+        local pulse=smooth(t,.94,1.43)
+        local light=smooth(t,0,.11)*(1-pulse)
         local p=route(travel)
         ui.content.GroupTransparency=fade
         ui.divider.BackgroundTransparency=.58+.42*fade
@@ -5575,24 +5736,19 @@ local function revealWorkspace(w,window,ui,skip,step)
         ui.brand.Position=logoPos:Lerp(landing,settle)
         ui.zoom.Scale=zoom+(targetZoom-zoom)*settle
         ui.logo.TextColor3=ink:Lerp(heading.TextColor3,settle)
-        map.GroupTransparency=1-ease(t,.10,.53)*(1-ease(t,.84,1.62))
-        mapScale.Scale=.88+.12*ease(t,.02,1.4)
-        line.GroupTransparency=1-ease(t,.1,.24)*(1-ease(t,.88,1.26))
+        map.GroupTransparency=1-smooth(t,.10,.53)*(1-smooth(t,.84,1.62))
+        mapScale.Scale=.88+.12*smooth(t,.02,1.4)
+        line.GroupTransparency=1-smooth(t,.1,.24)*(1-smooth(t,.88,1.26))
         trail.Offset=Vector2.new(p.X/W-.5,0)
         for fraction,beacon in beacons do
-            local r=ease(travel,fraction,fraction+.36)
+            local r=smooth(travel,fraction,fraction+.36)
             beacon.pulse.Size=offset(8+62*r,8+62*r)
             beacon.ring.Transparency=.13+.87*r
         end
-        marker.Position=UDim2.fromScale(p.X/W,p.Y/H)
-        halo.Size=offset(34+108*pulse,34+108*pulse)
-        halo.BackgroundTransparency=1-.12*light
-        ring.Transparency=1-.6*light
-        glow.BackgroundTransparency=1-.48*light
-        dot.BackgroundTransparency=1-light
-        shell.Position=origin:Lerp(destination,ease(t,0,.82))
+        placeMarker(UDim2.fromScale(p.X/W,p.Y/H),light,34+108*pulse)
+        shell.Position=origin:Lerp(destination,smooth(t,0,.82))
         if t>=.82 then frame.Visible=true end
-        sweep.Offset=Vector2.new(-1+2*ease(t,.78,1.68),0)
+        sweep.Offset=Vector2.new(-1+2*smooth(t,.78,1.68),0)
         edge.Offset=sweep.Offset
         step:Wait()
     end
@@ -5732,6 +5888,7 @@ function KartaUI.Account(host, onReady, owner)
     local minimized,closeLogin,conceal=false,nil,nil
     local controls=w:box(root,0,9,87,42,nil,nil,nil,"CanvasGroup")
     controls.ZIndex=7
+    local motion=accountAnimator(w,root,brand,subtitle,divider,controls)
     local launcher=w:box(screen,0,0,52,52,17,"Panel")
     launcher.Name="RestoreKarta"
     launcher.AnchorPoint=Vector2.new(.5,.5)
@@ -5741,6 +5898,7 @@ function KartaUI.Account(host, onReady, owner)
     lucide(w,launcher,"map",10,10,32,"Accent")
     local function fold(value)
         if value and conceal then conceal() end
+        if value then motion.finish() end
         minimized=value
         w.drag=nil
         launcher.Visible=value
@@ -5761,9 +5919,10 @@ function KartaUI.Account(host, onReady, owner)
     end
     local version=w:label(root,"KK  ·  "..(host.build or "Preview"),0,0,180,22,"Caption","Muted")
     version.TextSize=14
-    local content,split,previous
+    local content,split,shellTween
     local dx,dy,bx,by,topLimit=0,0,0,0,0
     local function place(x,y)
+        if shellTween then shellTween:Cancel() shellTween=nil shell.GroupTransparency=0 end
         dx,dy=math.clamp(x,-bx,bx),math.clamp(y,topLimit,by)
         w:animate(shell,{Position=UDim2.new(.5,dx,.5,dy)},0)
     end
@@ -5795,13 +5954,13 @@ function KartaUI.Account(host, onReady, owner)
         lower.Position=offset(side and 0 or W*.46,H*(side and .66 or .62))
         for _,entry in waves do entry[1]:SetControlPoints(entry[side and 2 or 3]) end
     end
-    local revision,opening=0,false
+    local revision,opening,viewport=0,false,screen.AbsoluteSize
     local function layout(transition)
         revision+=1
         if opening then return end
         if logoMove then logoMove:Cancel() logoMove=nil end
         if logoZoom then logoZoom:Cancel() logoZoom=nil end
-        local v=screen.AbsoluteSize
+        local v=viewport
         local W,H,k,mobile=windowMetrics(v,{},w)
         shell.Size=offset(W,H)
         scale.Scale=k
@@ -5850,26 +6009,26 @@ function KartaUI.Account(host, onReady, owner)
             pageScale.Scale=s
             w:animate(content,{Position=offset(x,y)},0)
         end
-        return x,y
+        return x,y,W,H
     end
-    layout()
-    w:listen(screen:GetPropertyChangedSignal("AbsoluteSize"),function() w.drag=nil layout() end)
+    w:listen(screen:GetPropertyChangedSignal("AbsoluteSize"),function()
+        if screen.AbsoluteSize==viewport then return end
+        viewport=screen.AbsoluteSize
+        w.drag=nil
+        motion.finish()
+        layout()
+    end)
     local skipIntro=false
     local function page(name,side)
         if conceal then conceal() conceal=nil end
         stopDrift()
-        local transition=side and not split and not skipIntro and w:duration("Entrance")>0
-        local exit=transition and .36 or content and w:duration("Exit") or 0
-        if previous then previous:Destroy() previous=nil end
-        if content then
-            local old=content
-            previous=old
-            old.Interactable=false
-            glide(old,{GroupTransparency=1},exit)
-            task.delay(exit,function()
-                if previous==old then previous=nil old:Destroy() end
-            end)
-        end
+        motion.finish()
+        local old=content
+        local first=side and not split
+        local instant=minimized or first and skipIntro
+        local transition=first and not instant and w:duration("Entrance")>0
+        local reverse=old and name=="Authentication" and not first
+        if old then old.Interactable=false end
         split=side
         content=w:box(root,0,0,side and 400+2*gutter or 540,500,nil,nil,nil,"CanvasGroup")
         if side then
@@ -5877,32 +6036,9 @@ function KartaUI.Account(host, onReady, owner)
         end
         content.Name=name
         pageScale=Core.make("UIScale",content,{})
-        content.GroupTransparency=1
-        if transition then
-            divider.BackgroundTransparency=1
-            controls.GroupTransparency=1
-            controls.Interactable=false
-        end
-        local x,y=layout(transition)
-        content.Position=offset(x,y+7)
-        local pageView=content
-        pageView.Interactable=false
-        local function enter()
-            if w.dead or opening or content~=pageView then return end
-            if previous then previous:Destroy() previous=nil end
-            if side then
-                controls.Interactable=true
-                glide(controls,{GroupTransparency=0},transition and .45 or .22)
-                glide(divider,{BackgroundTransparency=.58},.48)
-            end
-            local left,top=layout()
-            pageView.Position=offset(left+(transition and 32 or 0),top+(transition and 0 or 7))
-            pageView.Interactable=true
-            glide(pageView,{GroupTransparency=0,Position=offset(left,top)},transition and .54 or .3,
-                Enum.EasingStyle.Cubic,Enum.EasingDirection.Out)
-        end
-        if transition then task.delay(revealDelay,enter) elseif exit>0 then task.delay(exit,enter) else enter() end
-        return pageView
+        local x,y,W,H=layout(transition)
+        if old then motion.change(old,content,x,y,W,H,first,reverse,instant) end
+        return content,W,H
     end
     local function center(p,s,y,h,role,color)
         return w:label(p,s,0,y,400,h,role,color,"Center")
@@ -5955,12 +6091,13 @@ function KartaUI.Account(host, onReady, owner)
         b.Name=id
         return b
     end
-    local splash=page("Splash")
+    local splash,splashW,splashH=page("Splash")
     local intro=w:duration(.62)
     if intro>0 then shell.Position=UDim2.new(.5,dx,.5,dy+18) end
-    glide(shell,{Position=UDim2.new(.5,dx,.5,dy),GroupTransparency=0},intro,Enum.EasingStyle.Cubic,Enum.EasingDirection.Out)
-    local revealAt=os.clock()+w:duration(1.48)
+    shellTween=glide(shell,{Position=UDim2.new(.5,dx,.5,dy),GroupTransparency=0},intro,Enum.EasingStyle.Cubic,Enum.EasingDirection.Out)
+    local revealAt=os.clock()+w:duration(motion.launchDuration)
     if intro>0 then
+        motion.launch(splash,splashW,splashH,pageScale.Scale,brandScale.Scale)
         for i,layer in {upper,lower} do
             local zoom=Core.make("UIScale",layer,{Scale=1})
             local drift=tweenService:Create(zoom,TweenInfo.new(4+i,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,-1,true),{Scale=1.055})
@@ -5970,6 +6107,7 @@ function KartaUI.Account(host, onReady, owner)
         end
     end
     local skipSplash=w:button(splash,0,0,540,500,function()
+        motion.finish()
         skipIntro=true
         revealAt=0
     end,0,true)
@@ -5977,9 +6115,14 @@ function KartaUI.Account(host, onReady, owner)
     skipSplash.ZIndex=4
     w:label(splash,"Initializing KK Account…",0,282,540,38,"SectionTitle","Text","Center").TextSize=24
     local track=w:box(splash,70,326,400,8,4,"White",.83)
-    local light=w:box(track,0,0,0,8,4,"Accent")
+    local light=w:box(track,0,0,0,8,4,"White")
+    w:gradient(light,"Accent","Secondary")
     local function progress(n)
-        if splash==content then glide(light,{Size=offset(400*n/260,8)},n==260 and 1.18 or .75) end
+        if splash~=content then return end
+        local complete=n==260
+        local duration=complete and math.clamp(revealAt-os.clock()-.18,.2,1.18) or .75
+        glide(light,{Size=offset(400*n/260,8)},duration)
+        if complete and not skipIntro then revealAt=math.max(revealAt,os.clock()+w:duration(duration)) end
     end
     local step=w:label(splash,"Checking device…",0,345,540,34,"Body","Muted","Center")
     progress(86)
@@ -6071,6 +6214,7 @@ function KartaUI.Account(host, onReady, owner)
     local function verify(n, token, saved)
         progress(172)
         local data, reason, code, denied = invoke(n, device.check, token)
+        if data and current(n) then progress(260) end
         finishIntro()
         if not current(n) then
             if not saved then task.spawn(device.revoke,token) end
@@ -6089,6 +6233,10 @@ function KartaUI.Account(host, onReady, owner)
                 if not current(n) then return end
                 if pending~=token then return login("Sign in again") end
                 data, reason, code, denied = invoke(n, device.check, token)
+                if data and current(n) then
+                    progress(260)
+                    finishIntro()
+                end
                 if not current(n) then return end
             end
         end
@@ -6103,7 +6251,6 @@ function KartaUI.Account(host, onReady, owner)
         local stored = invoke(n, device.accept, token, remember and not saved)
         if not current(n) then return end
         remembered=stored and (saved or remember) or false
-        progress(260)
         local transitioning=not split and not skipIntro
         local p=page("Welcome",true)
         heading(p,saved and "Welcome back!" or "Signed in",
@@ -6681,6 +6828,7 @@ function KartaUI.Account(host, onReady, owner)
             -- GUI containers. Keep the outgoing layer above its destination.
             screen.DisplayOrder=math.max(screen.DisplayOrder,window.gui.DisplayOrder+1)
             if screen.Parent~=window.gui.Parent then screen.Parent=window.gui.Parent end
+            motion.finish()
             opening=true
             w.drag=nil
             grip.Active=false
@@ -6912,7 +7060,7 @@ end
 end)
 
     return UI.Account({
-        build = "a0cdb437", style = launchStyle(),
+        build = "02524961", style = launchStyle(),
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })

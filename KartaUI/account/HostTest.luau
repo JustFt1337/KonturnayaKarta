@@ -54,8 +54,13 @@ local TweenInfo, ColorSequence, NumberSequence, NumberSequenceKeypoint={new=pair
 local http={JSONEncode=function(_,v) return v.cancel and "cancel" or "poll" end,
     JSONDecode=function(_,v) return signals[v] end}
 local player={WaitForChild=function() return {} end,UserId=1,Name="Test",DisplayName="Test"}
+local frame
+local render={Connect=function(_,callback)
+    frame=callback
+    return {Disconnect=function() if frame==callback then frame=nil end end}
+end}
 local game={GetService=function(_,name)
-    if name=="RunService" then return {RenderStepped=signal()} end
+    if name=="RunService" then return {RenderStepped=render} end
     if name=="UserInputService" then return {InputChanged=signal(),InputEnded=signal(),InputBegan=signal()} end
     if name=="GuiService" then return {GetGuiInset=function() return pair(0,0) end} end
     if name=="Players" then return {LocalPlayer=player} end
@@ -126,15 +131,40 @@ assert(pairCopy=="ABCDEF2345")
 host.copy=nil
 saved=nil
 local phase=0
+local firstPageObject=#objects+1
+local function latestPage(name)
+    for i=#objects,firstPageObject,-1 do
+        local object=objects[i]
+        if object.ClassName=="CanvasGroup" and object.Name==name and object.Parent then return object end
+    end
+end
+local function advance(dt)
+    elapsed+=dt
+    assert(frame,"Expected a running transition")()
+end
 onWait=function(dt)
     phase+=1
     if phase==1 then
+        local form=assert(latestPage("Authentication"))
+        assert(not form.Interactable)
+        advance(1)
+        assert(not form.Interactable)
+        advance(.8)
+        assert(not frame and form.Interactable and not latestPage("Splash"))
         click("Browser")
     elseif phase==2 then
+        local browser=assert(latestPage("BrowserConfirmation"))
+        advance(.19)
+        assert(not browser.Interactable and not latestPage("Authentication").Interactable)
         click("Minimize")
+        assert(not frame and browser.Interactable and not latestPage("Authentication"))
         click("Restore")
         click("Back")
-    else click("Cancel") end
+    else
+        advance(.45)
+        assert(not frame and latestPage("Authentication").Interactable and not latestPage("BrowserConfirmation"))
+        click("Cancel")
+    end
 end
 assert(not UI.Account(host) and not saved and cancels==1)
 -- Reconstruct the client twice; keep only the host's teleport and file state.
