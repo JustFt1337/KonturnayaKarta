@@ -3,7 +3,11 @@ if not game:GetService("RunService"):IsStudio() then return end
 local http = game:GetService("HttpService")
 local player = game:GetService("Players").LocalPlayer
 local approved = false
-local demo = {preview=true, approve=function() approved=true end}
+local demo = {preview=true, build="Studio preview", approve=function() approved=true end}
+-- Simulate both preferences in memory. Replay always starts signed out.
+demo.vault={read=function() end,save=function() return true end,clear=function() end}
+demo.copy=function() return true end
+demo.demoSignIn=function() return "kkd_"..string.rep("x",43) end
 local mode = script:GetAttribute("Scenario") or "active"
 local now = os.time()
 local failures = {
@@ -45,9 +49,25 @@ function demo.stage(name)
 end
 local function launch()
 approved=false
+function demo.controls(w,screen,restart,submit,action)
+    local bar=w:box(screen,0,0,160,88,14,"Panel",.05)
+    bar.Position=UDim2.new(1,-174,0,66)
+    action(bar,"Replay","Replay intro",6,6,148,function()
+        restart()
+        task.defer(launch)
+    end,false,34)
+    action(bar,"Demo","Demo sign-in",6,46,148,submit,true,36)
+    return bar
+end
 local gate=UI.Account(demo)
 if not gate then return end
 local a=gate.previewData
+if gate.stage then
+    for i=2,4 do
+        if not demo.reducedMotion then task.wait(.68) end
+        gate.stage(i)
+    end
+end
 local function summary(w,v)
     local function show(url)
         local panel=w:Overlay(math.min(w.W-32,380),142)

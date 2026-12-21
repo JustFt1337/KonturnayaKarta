@@ -140,8 +140,8 @@ return function(host, http, identity)
                 if identity[key]~=nil then request[key]=identity[key] end
             end
         end
-        local result,why=post("pair",request)
-        if not result then return nil,why end
+        local result,why,code=post("pair",request)
+        if not result then return nil,why,code end
         if valid(result.token) then return result.token end
         if result.device_code then self.cancel(result.device_code) end
         return nil,"Use browser · server update required"

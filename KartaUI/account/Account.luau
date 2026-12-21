@@ -25,14 +25,19 @@ function KartaUI.Account(host, onReady, owner)
             and string.upper(string.sub(value,1,1))..string.sub(value,2) or "Member")
     end
     local function portrait(view, parent, data, size)
-        -- W1 catalog keys are not URLs. Keep their display name as a monogram
-        -- unless the account has an explicit native image.
-        local name=data.avatar_label or data.username
+        local name=data.avatar_label and data.avatar_label~="" and data.avatar_label or data.username
         local first=name:sub(1,(utf8.offset(name,2) or #name+1)-1):upper()
-        view:label(parent,first,0,0,size,size,"NumericValue","White","Center")
-        if type(data.avatar)=="string" and data.avatar:match("^rbxassetid://%d+$") then
+        local initial=view:label(parent,first,0,0,size,size,"NumericValue","White","Center")
+        local src=type(data.avatar)=="string" and data.avatar:match("^rbxassetid://%d+$")
+        if not src and (host.preview or identity and data.roblox==identity.roblox) and player.UserId>0 then
+            src="rbxthumb://type=AvatarHeadShot&id="..tostring(player.UserId).."&w=150&h=150"
+        end
+        if src and view.gui then
             local image=view:box(parent,0,0,size,size,size/2,nil,nil,"ImageLabel")
-            image.Image=data.avatar
+            local function loaded() initial.Visible=not image.IsLoaded end
+            image:GetPropertyChangedSignal("IsLoaded"):Connect(loaded)
+            image.Image=src
+            loaded()
         end
     end
     local style=host.style or {}
@@ -111,13 +116,18 @@ function KartaUI.Account(host, onReady, owner)
         end
     end
     contours()
+    local drifts={}
+    local function stopDrift()
+        for layer,tween in drifts do tween:Cancel() layer.Scale=1 end
+        table.clear(drifts)
+    end
     local brand=w:box(root,0,0,310,116,nil,nil,nil,"CanvasGroup")
     local logo=w:label(brand,"KARTA",0,0,310,78,"Brand","White","Center")
     logo.TextSize=81
     w:label(brand,"Konturnaya Karta",0,69,310,28,"Body","Text","Center").TextSize=21
     brand.AnchorPoint=Vector2.new(.5,.5)
     local brandScale=Core.make("UIScale",brand,{})
-    local minimized,closeLogin=false,nil
+    local minimized,closeLogin,conceal=false,nil,nil
     local controls=w:box(root,0,9,87,42,nil,nil,nil,"CanvasGroup")
     controls.ZIndex=7
     local launcher=w:box(screen,0,0,52,52,17,"Panel")
@@ -128,6 +138,7 @@ function KartaUI.Account(host, onReady, owner)
     w:rim(launcher,.7)
     lucide(w,launcher,"map",10,10,32,"Accent")
     local function fold(value)
+        if value and conceal then conceal() end
         minimized=value
         w.drag=nil
         launcher.Visible=value
@@ -146,6 +157,8 @@ function KartaUI.Account(host, onReady, owner)
         end,13)
         button.Name=i==1 and "Minimize" or "Cancel"
     end
+    local version=w:label(root,"KK  ·  "..(host.build or "Preview"),0,0,180,22,"Caption","Muted")
+    version.TextSize=14
     local content,split,previous
     local dx,dy,bx,by,topLimit=0,0,0,0,0
     local function place(x,y)
@@ -172,7 +185,7 @@ function KartaUI.Account(host, onReady, owner)
         return tween
     end
     local logoMove,logoZoom
-    local contourFade,revealDelay=.24,1
+    local contourFade,revealDelay=.32,1.35
     local function arrangeContours(W,H,side)
         topFade.Size=offset(W*.4,H*.4)
         upper.Size=offset(W*(side and .39 or .34),H*(side and .29 or .18))
@@ -193,9 +206,11 @@ function KartaUI.Account(host, onReady, owner)
         local inset=game:GetService("GuiService"):GetGuiInset()
         topLimit=math.min(0,inset.Y-by)
         place(dx,dy)
-        controls.Position=offset(W-(mobile and 109 or 123),9)
+        version.Visible=not mobile or not split
+        version.Position=offset(25,H-38)
+        controls.Position=offset(W-102,9)
         controls.Visible=split==true and content.Name~="Welcome"
-        grip.Size=offset(W-(controls.Visible and 124 or 0),math.min(32,H*.065))
+        grip.Size=offset(W-(controls.Visible and 104 or 0),math.min(32,H*.065))
         divider.Visible=split==true and not mobile
         divider.Size=offset(math.max(1,math.ceil(1/k)),H-100)
         divider.Position=offset(math.floor(W*.45),50)
@@ -212,8 +227,8 @@ function KartaUI.Account(host, onReady, owner)
         local x=math.floor(W*(split and not mobile and .725 or .5)-(split and 200 or 270)*s)
         if split then x-=gutter*s end
         local y=math.floor(H/2-250*s+(mobile and split and 78 or (split and 10 or 0)))
-        local target=offset(W*(split and not mobile and .225 or .5),
-            split and (mobile and y-53 or H/2+6) or y+180*s)
+        local target=UDim2.fromScale(split and not mobile and .225 or .5,
+            (split and (mobile and y-53 or H/2+6) or y+180*s)/H)
         local zoom=split and (mobile and .88 or 1) or 1.22*s
         if transition then
             local ticket=revision
@@ -236,8 +251,11 @@ function KartaUI.Account(host, onReady, owner)
     end
     layout()
     w:listen(screen:GetPropertyChangedSignal("AbsoluteSize"),function() w.drag=nil layout() end)
+    local skipIntro=false
     local function page(name,side)
-        local transition=side and not split and w:duration("Entrance")>0
+        if conceal then conceal() conceal=nil end
+        stopDrift()
+        local transition=side and not split and not skipIntro and w:duration("Entrance")>0
         local exit=transition and .36 or content and w:duration("Exit") or 0
         if previous then previous:Destroy() previous=nil end
         if content then
@@ -339,6 +357,21 @@ function KartaUI.Account(host, onReady, owner)
     if intro>0 then shell.Position=UDim2.new(.5,dx,.5,dy+18) end
     glide(shell,{Position=UDim2.new(.5,dx,.5,dy),GroupTransparency=0},intro,Enum.EasingStyle.Cubic,Enum.EasingDirection.Out)
     local revealAt=os.clock()+w:duration(1.48)
+    if intro>0 then
+        for i,layer in {upper,lower} do
+            local zoom=Core.make("UIScale",layer,{Scale=1})
+            local drift=tweenService:Create(zoom,TweenInfo.new(4+i,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,-1,true),{Scale=1.055})
+            drift:Play()
+            drifts[zoom]=drift
+            layer.Destroying:Once(function() drift:Cancel() end)
+        end
+    end
+    local skipSplash=w:button(splash,0,0,540,500,function()
+        skipIntro=true
+        revealAt=0
+    end,0,true)
+    skipSplash.Name="SkipIntro"
+    skipSplash.ZIndex=4
     w:label(splash,"Initializing KK Account…",0,282,540,38,"SectionTitle","Text","Center").TextSize=24
     local track=w:box(splash,70,326,400,8,4,"White",.83)
     local light=w:box(track,0,0,0,8,4,"Accent")
@@ -419,10 +452,19 @@ function KartaUI.Account(host, onReady, owner)
         fitLabel(w:label(p,subtitle,0,54,400,26,"Body","Muted"),19)
     end
     local function finishIntro()
-        local remaining=revealAt-os.clock()
-        if remaining>0 then task.wait(remaining) end
+        while current(0) and os.clock()<revealAt do
+            task.wait(math.min(.05,revealAt-os.clock()))
+        end
     end
-    local login,readyBar,readyLabel,proceed
+    local login,readyBar,readyLabel,proceed,skipLabel
+    local stages={"Connecting to game…","Loading settings…","Preparing tools…","Building interface…","Workspace ready"}
+    local reached=0
+    local function stage(index)
+        if w.dead or not readyBar or index<=reached or not stages[index] then return end
+        reached=index
+        readyLabel.Text=stages[index]
+        w:animate(readyBar,{Size=offset(400*index/#stages,8)},"Normal")
+    end
     local function verify(n, token, saved)
         progress(172)
         local data, reason, code, denied = invoke(n, device.check, token)
@@ -459,10 +501,21 @@ function KartaUI.Account(host, onReady, owner)
         if not current(n) then return end
         remembered=stored and (saved or remember) or false
         progress(260)
-        local transitioning=not split
+        local transitioning=not split and not skipIntro
         local p=page("Welcome",true)
         heading(p,saved and "Welcome back!" or "Signed in",
             remembered and "This device is remembered." or "This session won’t be saved.")
+        local wipe=w:box(p,358,20,0,36)
+        wipe.ClipsDescendants=true
+        local check=lucide(w,wipe,"circle-check",0,0,36,"Accent")
+        check.ImageTransparency=1
+        local function confirm()
+            if w.dead or content~=p then return end
+            glide(wipe,{Size=offset(36,36)},.42)
+            w:animate(check,{ImageTransparency=0},"Entrance")
+        end
+        local delay=w:duration(transitioning and revealDelay+.15 or .2)
+        if delay>0 then task.delay(delay,confirm) else confirm() end
         local card,edge=panel(p,0,103,400,232)
         card.BackgroundTransparency=.45
         edge.Transparency=.8
@@ -486,9 +539,14 @@ function KartaUI.Account(host, onReady, owner)
         local track=w:box(p,0,390,400,8,4,"White",.83)
         readyBar=w:box(track,0,0,0,8,4,"Accent")
         w:gradient(readyBar,"Accent","Secondary")
-        w:animate(readyBar,{Size=offset(174,8)},"Normal")
-        action(p,"Continue","Continue",0,422,400,function() proceed=true end,true,48)
-        greetingEnds=os.clock()+(transitioning and w:duration(revealDelay+.54) or w:duration(.46))
+        stage(1)
+        local function skip()
+            proceed=true
+            skipLabel.Text=reached==#stages and "Opening…" or "Opening when ready…"
+        end
+        skipLabel=action(p,"Continue","Skip",0,422,400,skip,false,48)
+        w:button(p,0,0,400,412,skip,0,true).Name="SkipWelcome"
+        greetingEnds=os.clock()+w:duration((transitioning and revealDelay or 0)+1.55)
         account=data
     end
     function login(reason,retry,method,code)
@@ -591,6 +649,20 @@ function KartaUI.Account(host, onReady, owner)
             p=page(browser and "BrowserConfirmation" or "DeviceCode",true)
             local address=device.link("pair"):gsub("^https://","")
             local label
+            local copyCaption,copyTicket
+            local function copied()
+                if not current(n) or not pending then return end
+                local stamp={}
+                copyTicket=stamp
+                copyCaption.Text="Copied!"
+                copyCaption.TextTransparency=.75
+                w:animate(copyCaption,{TextTransparency=0},"Entrance")
+                task.delay(1.6,function()
+                    if current(n) and pending and stamp==copyTicket then
+                        copyCaption.Text=browser and "Copy link" or "Copy code"
+                    end
+                end)
+            end
             local feedbackUntil=0
             local function feedback(text)
                 feedbackUntil=os.clock()+2
@@ -600,6 +672,7 @@ function KartaUI.Account(host, onReady, owner)
                 task.spawn(function()
                     local result,manual=device.visit("pair",browserCode,copy)
                     if not current(n) or not pending then return end
+                    if copy and result=="Copied" then return copied() end
                     feedback(manual and "Clipboard unavailable" or result=="Copied" and "Link copied" or result)
                 end)
             end
@@ -634,12 +707,12 @@ function KartaUI.Account(host, onReady, owner)
                 if browser then return visit(true) end
                 if host.copy then
                     local ok,result=pcall(host.copy,pin)
-                    if ok and result~=false then return feedback("Code copied") end
+                    if ok and result~=false then return copied() end
                 end
                 feedback("Clipboard unavailable")
             end
             label,second=action(p,"Open","Open website",browser and 0 or 206,326,194,function() visit(false) end,browser,48)
-            action(p,browser and "Copy" or "CopyCode",browser and "Copy link" or "Copy code",
+            copyCaption=action(p,browser and "Copy" or "CopyCode",browser and "Copy link" or "Copy code",
                 browser and 206 or 0,326,194,copyValue,not browser,48)
             local backY=384
             action(p,"Back","Back",0,backY,400,back,false,footerHeight)
@@ -724,18 +797,103 @@ function KartaUI.Account(host, onReady, owner)
             field.Focused:Connect(function() w:animate(edge,{Transparency=.12},"Fast") end)
             field.FocusLost:Connect(function() w:animate(edge,{Transparency=.69},"Fast") end)
             field.ClipsDescendants=true
-            return field,box
+            return field,box,edge
         end
-        local username=input("KK username or email","Username or email",104)
-        local password,box=input("KK password","Password",162)
+        local username,userBox,userEdge=input("KK username or email","Username or email",104)
+        local password,box,passEdge=input("KK password","Password",162)
         password.TextTransparency=1
         password.PlaceholderText=""
-        local mask=w:label(box,"Password",16,0,368,48,"Body","Muted")
+        password.Size=offset(314,48)
+        local mask=w:label(box,"Password",16,0,314,48,"Body","Muted")
         mask.Active=false
         mask.ZIndex=password.ZIndex+1
+        local eye=lucide(w,box,"eye",362,13,22,"Text")
+        local hidden=lucide(w,box,"eye-off",362,13,22,"Text")
+        hidden.ImageTransparency=1
+        local revealed=false
+        local function reveal(value)
+            revealed=value
+            mask.Visible=not value
+            password.TextTransparency=value and 0 or 1
+            w:animate(eye,{ImageTransparency=value and 1 or 0},"Fast")
+            w:animate(hidden,{ImageTransparency=value and 0 or 1},"Fast")
+        end
+        conceal=function() reveal(false) end
+        w:button(box,350,2,46,44,function()
+            if not busy then reveal(not revealed) end
+        end,10).Name="RevealPassword"
+        local caps=w:label(box,"CAPS",284,0,60,48,"Caption","Secondary","Center")
+        caps.Visible=false
+        local inputService=game:GetService("UserInputService")
+        local function showCaps(on)
+            caps.Visible=on
+            password.Size=offset(on and 260 or 314,48)
+            mask.Size=password.Size
+        end
+        local lastLength=0
         password:GetPropertyChangedSignal("Text"):Connect(function()
-            mask.Text=password.Text=="" and "Password" or string.rep("•",math.min(28,utf8.len(password.Text) or 0))
+            local count=utf8.len(password.Text) or 0
+            mask.Text=count==0 and "Password" or string.rep("•",math.min(24,count))
+            if count==0 then
+                showCaps(false)
+                reveal(false)
+            elseif count==lastLength+1 and password:IsFocused() and inputService.KeyboardEnabled then
+                -- Only infer from a typed Latin letter, never from a pasted password.
+                local cursor=password.CursorPosition
+                local pos=cursor>1 and utf8.offset(password.Text,cursor-1)
+                local letter=pos and password.Text:sub(pos,pos) or ""
+                if letter:match("^[a-zA-Z]$") then
+                    local shift=inputService:IsKeyDown(Enum.KeyCode.LeftShift) or inputService:IsKeyDown(Enum.KeyCode.RightShift)
+                    showCaps((letter==letter:upper())~=shift)
+                end
+            end
+            lastLength=count
         end)
+        password.FocusLost:Connect(function() showCaps(false) end)
+        local tabbing=false
+        local function focusNext()
+            if tabbing or busy or content~=p or minimized then return end
+            tabbing=true
+            local target=username:IsFocused() and password or username
+            task.defer(function()
+                if current(n) and content==p and not minimized then target:CaptureFocus() end
+                tabbing=false
+            end)
+        end
+        local tab=inputService.InputBegan:Connect(function(key)
+            if not current(n) or content~=p or p.Name~="Authentication" or minimized then return end
+            if key.KeyCode==Enum.KeyCode.Tab and (username:IsFocused() or password:IsFocused()) then focusNext() end
+            if key.KeyCode==Enum.KeyCode.CapsLock and password:IsFocused() then showCaps(not caps.Visible) end
+        end)
+        username.Destroying:Once(function() tab:Disconnect() end)
+        local shaking={}
+        local function invalid(target,stroke,y)
+            local id=(target:GetAttribute("Shake") or 0)+1
+            target:SetAttribute("Shake",id)
+            stroke.Color=Color3.fromHex("FF8087")
+            w:animate(stroke,{Transparency=.12},"Fast")
+            local duration=w:duration(.48)
+            if duration>0 and not shaking[target] then
+                local start=os.clock()
+                local frames=game:GetService("RunService").RenderStepped
+                shaking[target]=frames:Connect(function()
+                    local t=math.clamp((os.clock()-start)/duration,0,1)
+                    if t>=1 or not current(n) or content~=p or minimized then
+                        shaking[target]:Disconnect()
+                        shaking[target]=nil
+                        if target.Parent then target.Position=offset(0,y) end
+                        return
+                    end
+                    local x=-10*math.sin(4*math.pi*t)*(1-.8*t)
+                    target.Position=offset(x,y)
+                end)
+            end
+            task.delay(.8,function()
+                if not current(n) or content~=p or target:GetAttribute("Shake")~=id then return end
+                stroke.Color=w.colors.Accent
+                w:animate(stroke,{Transparency=.69},"Fast")
+            end)
+        end
         local rail=w:box(p,351,217,49,26,13,"Inactive")
         local on=w:box(rail,0,0,49,26,13,"White",1)
         w:gradient(on,"Accent","Secondary")
@@ -756,12 +914,19 @@ function KartaUI.Account(host, onReady, owner)
         update(true)
         local function submit()
             if busy or not current(n) then return end
-            if not username.Text:find("%S") or password.Text=="" then return message("Enter your KK login and password") end
+            local missingName=not username.Text:find("%S")
+            local missingPassword=password.Text==""
+            if missingName then invalid(userBox,userEdge,104) end
+            if missingPassword then invalid(box,passEdge,162) end
+            if missingName or missingPassword then
+                return message(missingName and missingPassword and "Enter your username and password"
+                    or missingName and "Enter your username or email" or "Enter your password")
+            end
             busy=true
             local secret=password.Text
             password.Text=""
             message("Checking KK Account…")
-            local token,why=invoke(n,device.signIn,username.Text,secret)
+            local token,why,problem=invoke(n,device.signIn,username.Text,secret)
             secret=nil
             if not current(n) then
                 if token then task.spawn(device.revoke,token) end
@@ -769,9 +934,11 @@ function KartaUI.Account(host, onReady, owner)
             end
             if token then return verify(n,token,false) end
             busy=false
+            if problem=="invalid_credentials" then invalid(box,passEdge,162) end
             message(why or "Try again")
         end
-        password.FocusLost:Connect(function(enter) if enter then submit() end end)
+        username.FocusLost:Connect(function(enter) if enter and not busy then password:CaptureFocus() end end)
+        password.FocusLost:Connect(function(enter) if enter and not tabbing then submit() end end)
         primary,first=action(p,"SignIn","Sign in",0,263,400,submit,true,48)
         w:box(p,0,341,174,1,nil,"Muted",.73)
         w:box(p,226,341,174,1,nil,"Muted",.73)
@@ -861,6 +1028,7 @@ function KartaUI.Account(host, onReady, owner)
         end,
     })
     if host.preview then api.previewData = account end
+    api.stage=stage
     function api.reveal(window)
         if w.dead then return end
         if window.dead then w:Destroy() return end
@@ -875,12 +1043,12 @@ function KartaUI.Account(host, onReady, owner)
         end
         window.root.Parent.Visible=false
         if host.preview and host.stage then host.stage("Welcome") end
-        readyLabel.Text="Workspace ready"
-        w:animate(readyBar,{Size=offset(400,8)},"Expressive")
+        stage(#stages)
+        skipLabel.Text="Open now"
         while not proceed and not w.dead and os.clock()<greetingEnds do task.wait() end
         if not w.dead then
             w:animate(content,{GroupTransparency=1},"Exit")
-            if w:duration("Exit")>0 then task.wait(w:duration("Exit")) end
+            if not proceed and w:duration("Exit")>0 then task.wait(w:duration("Exit")) end
         end
         if window.dead then w:Destroy() return end
         local duration=window:duration("Entrance")

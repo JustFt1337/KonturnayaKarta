@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import argparse
+import hashlib
 import re
 from urllib.parse import urlsplit
 
@@ -77,6 +78,20 @@ def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
     # The standalone Studio entry also calls the profile renderer. Keep the
     # production helpers private to the account installer.
     if preview:
+        # A Studio demo never passes typed credentials to the device API.
+        view = replace(view, "invoke(n,device.signIn,username.Text,secret)", "host.demoSignIn()")
+        view = replace(view, "        links(methodsY,true)", """        links(methodsY,true)
+        if host.controls then
+            local form=p
+            local bar=host.controls(w,screen,cancel,function()
+                if current(n) and content==form and not busy then
+                    username.Text="Studio"
+                    password.Text="demo"
+                    submit()
+                end
+            end,action)
+            form.Destroying:Once(function() bar:Destroy() end)
+        end""")
         ui += helpers
     ui += ("UI.InstallAccount(function(KartaUI, Core, Themes, GlassMaterial, Typography, Icons, Motion)\n"
            + ("" if preview else helpers) + view + "\nend)\n")
@@ -87,6 +102,7 @@ def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
             + "\n"
             + (HERE / "Preview.luau").read_text(encoding="utf-8")
         )
+    build_id = hashlib.sha256((source+ui).encode()).hexdigest()[:8]
     vault = (HERE / "Rejoin.luau").read_text(encoding="utf-8")
     host = (HERE / "RejoinHost.luau").read_text(encoding="utf-8")
     ui = ('local accountOrigin = "' + origin + '"\nlocal makeRejoinVault = (function()\n'
@@ -128,13 +144,13 @@ local kk = (function()
     end
 %s
     return UI.Account({
-        style = launchStyle(),
+        build = "%s", style = launchStyle(),
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })
 end)()
 if not kk then _G.loading = false return end
-""" % ui + finish
+""" % (ui, build_id) + finish
     if origin == "https://review.invalid":
         entry = replace(entry, "vault = clientVault(),", "vault = nil,")
         entry = replace(

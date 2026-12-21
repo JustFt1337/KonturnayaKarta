@@ -7,6 +7,8 @@ local function signal()
 end
 local function make(class)
     local obj={ClassName=class, ZIndex=1, AbsoluteSize={X=390,Y=844}, Interactable=true,
+        GetAttribute=function(self,name) return self[name] end,
+        SetAttribute=function(self,name,v) self[name]=v end,
         GetPropertyChangedSignal=signal, Destroy=function(self) self.Parent=nil end}
     for _,name in string.split("InputBegan Destroying MouseEnter MouseLeave MouseButton1Down MouseButton1Up SelectionGained SelectionLost Activated Focused FocusLost"," ") do
         obj[name]=signal()
@@ -24,11 +26,14 @@ local function click(y)
     end
     error("Missing control at "..y)
 end
+local elapsed=0
+local os=setmetatable({clock=function() return elapsed end},{__index=os})
 local function run(fn,...) return fn(...) end
 local timers={}
 local task={spawn=run,defer=run,delay=function(seconds,callback)
     if seconds==120 or seconds==12 then timers[seconds]=callback end
 end,wait=function(duration)
+    if duration and duration<1 then elapsed+=duration return end
     waits+=1
     assert(waits<30,"stalled UI")
     -- Skip presentation delays. Network retries begin at two seconds.
@@ -50,6 +55,7 @@ local http={JSONEncode=function(_,v) return v.cancel and "cancel" or "poll" end,
     JSONDecode=function(_,v) return signals[v] end}
 local player={WaitForChild=function() return {} end,UserId=1,Name="Test",DisplayName="Test"}
 local game={GetService=function(_,name)
+    if name=="RunService" then return {RenderStepped=signal()} end
     if name=="UserInputService" then return {InputChanged=signal(),InputEnded=signal(),InputBegan=signal()} end
     if name=="GuiService" then return {GetGuiInset=function() return pair(0,0) end} end
     if name=="Players" then return {LocalPlayer=player} end
@@ -315,14 +321,22 @@ saved,opened,waits=nil,nil,0
 local copied
 host.copy=function(url) copied=url end
 onWait=function()
-    local window,launcher,user
+    local window,launcher,user,pass
     for _,obj in objects do
         if obj.Name=="Window" then window=obj end
         if obj.Name=="RestoreKarta" then launcher=obj end
         if obj.Name=="KK username or email" then user=obj end
+        if obj.Name=="KK password" then pass=obj end
     end
+    click("SignIn")
+    assert(user.Parent.Shake==1 and pass.Parent.Shake==1)
     user.Text="draft"
+    click("SignIn")
+    assert(user.Parent.Shake==1 and pass.Parent.Shake==2)
+    click("RevealPassword")
+    assert(pass.TextTransparency==0)
     click("Minimize")
+    assert(pass.TextTransparency==1)
     assert(launcher.Visible and not window.Visible)
     click("Restore")
     assert(window.Visible and not launcher.Visible and user.Text=="draft")
