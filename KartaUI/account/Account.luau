@@ -61,8 +61,9 @@ function KartaUI.Account(host, onReady, owner)
     -- Account-only type sizes, before the window scale.
     local label=w.label
     local sizes={Body=19,Description=17,Caption=16,SectionTitle=21}
-    function w:label(parent,text,x,y,width,height,role,...)
-        local l=label(self,parent,text,x,y,width,height,role,...)
+    function w:label(parent,text,x,y,width,height,role,ink,...)
+        if ink=="White" and self.theme=="Pearl" and parent~=self.gui then ink="Text" end
+        local l=label(self,parent,text,x,y,width,height,role,ink,...)
         if sizes[role] then l.TextSize=sizes[role] end
         if role=="Body" or role=="Description" then l.Font=Enum.Font.BuilderSansMedium end
         return l
@@ -124,7 +125,8 @@ function KartaUI.Account(host, onReady, owner)
     local brand=w:box(root,0,0,310,116,nil,nil,nil,"CanvasGroup")
     local logo=w:label(brand,"KARTA",0,0,310,78,"Brand","White","Center")
     logo.TextSize=81
-    w:label(brand,"Konturnaya Karta",0,69,310,28,"Body","Text","Center").TextSize=21
+    local subtitle=w:label(brand,"Konturnaya Karta",0,69,310,28,"Body","Text","Center")
+    subtitle.TextSize=21
     brand.AnchorPoint=Vector2.new(.5,.5)
     local brandScale=Core.make("UIScale",brand,{})
     local minimized,closeLogin,conceal=false,nil,nil
@@ -193,9 +195,10 @@ function KartaUI.Account(host, onReady, owner)
         lower.Position=offset(side and 0 or W*.46,H*(side and .66 or .62))
         for _,entry in waves do entry[1]:SetControlPoints(entry[side and 2 or 3]) end
     end
-    local revision=0
+    local revision,opening=0,false
     local function layout(transition)
         revision+=1
+        if opening then return end
         if logoMove then logoMove:Cancel() logoMove=nil end
         if logoZoom then logoZoom:Cancel() logoZoom=nil end
         local v=screen.AbsoluteSize
@@ -285,7 +288,7 @@ function KartaUI.Account(host, onReady, owner)
         local pageView=content
         pageView.Interactable=false
         local function enter()
-            if w.dead or content~=pageView then return end
+            if w.dead or opening or content~=pageView then return end
             if previous then previous:Destroy() previous=nil end
             if side then
                 controls.Interactable=true
@@ -537,7 +540,7 @@ function KartaUI.Account(host, onReady, owner)
         detail(191,"Profiles used",string.format("%s / %s",data.used,data.license.slots))
         readyLabel=w:label(p,"Preparing workspace…",0,354,400,28,"Description","Text")
         local track=w:box(p,0,390,400,8,4,"White",.83)
-        readyBar=w:box(track,0,0,0,8,4,"Accent")
+        readyBar=w:box(track,0,0,0,8,4,"White")
         w:gradient(readyBar,"Accent","Secondary")
         stage(1)
         local function skip()
@@ -1054,43 +1057,54 @@ function KartaUI.Account(host, onReady, owner)
                 if shutdown then shutdown(self) end
             end
         end
-        window.root.Parent.Visible=false
+        local frame=window.root.Parent
+        frame.Visible=false
         if host.preview and host.stage then host.stage("Welcome") end
         stage(#stages)
         skipLabel.Text="Open now"
-        while not proceed and not w.dead and os.clock()<greetingEnds do task.wait() end
-        if not w.dead then
-            w:animate(content,{GroupTransparency=1},"Exit")
-            if not proceed and w:duration("Exit")>0 then task.wait(w:duration("Exit")) end
-        end
-        if window.dead then w:Destroy() return end
-        local duration=window:duration("Entrance")
-        local frame=window.root
-        if duration>0 and w:duration("Entrance")>0 then
-            -- Fade only the workspace controls. Keep the glass, contours and scale fixed.
-            local controls=frame:GetChildren()
-            local group=window:box(frame,0,0,window.W,window.H,nil,nil,nil,"CanvasGroup")
-            group.Size=UDim2.fromScale(1,1)
-            group.GroupTransparency=1
-            for _,node in controls do
-                if node:IsA("GuiObject") and node.ZIndex>0 then node.Parent=group end
+        local function finish()
+            if not window.dead and window.root.Parent==frame then
+                if minimized and not window.minimized and window.Minimize then window:Minimize(true,true) end
+                frame.Visible=true
             end
-            window:animate(group,{GroupTransparency=0},"Entrance")
-            task.delay(duration,function()
-                if window.dead or not group.Parent then return end
-                for _,node in group:GetChildren() do node.Parent=frame end
-                group:Destroy()
-            end)
+            w:Destroy()
         end
-        frame.Parent.Position=shell.Position
-        w.drag=nil
-        grip.Active=false
-        frame.Parent.Visible=true
-        if minimized and window.Minimize then window:Minimize(true,true) end
-        if not w.dead then
-            w:animate(shell,{GroupTransparency=1},"Entrance")
-            task.delay(w:duration("Entrance"),function() if not w.dead then w:Destroy() end end)
+        local function skip()
+            return proceed or minimized or window.minimized or w.dead or window.dead or not screen.Parent
+                or window.root.Parent~=frame or w:duration("Entrance")==0 or window:duration("Entrance")==0
         end
+        -- Workspace services can start immediately. Only the disposable account
+        -- layer animates, leaving the live window's layout and controls intact.
+        local readyAt=math.max(greetingEnds,os.clock()+w:duration("Normal"))
+        local function play()
+            local step=game:GetService("RunService").RenderStepped
+            while not skip() and os.clock()<readyAt do step:Wait() end
+            -- After the host restores the saved position, an explicit drag
+            -- takes precedence, including on Skip and with motion disabled.
+            if (dx~=0 or dy~=0) and not window.dead and not window.minimized then frame.Position=shell.Position end
+            if skip() then return end
+            -- The host and the preview can mount their windows in different
+            -- GUI containers. Keep the outgoing layer above its destination.
+            screen.DisplayOrder=math.max(screen.DisplayOrder,window.gui.DisplayOrder+1)
+            if screen.Parent~=window.gui.Parent then screen.Parent=window.gui.Parent end
+            opening=true
+            w.drag=nil
+            grip.Active=false
+            local ticket=revision
+            local cover=w:button(shell,0,0,0,0,function() proceed=true end,0,true)
+            cover.Name="SkipWorkspaceReveal"
+            cover.Size=UDim2.fromScale(1,1)
+            cover.ZIndex=10
+            revealWorkspace(w,window,{
+                shell=shell,root=root,content=content,bar=readyBar,divider=divider,version=version,
+                brand=brand,logo=logo,subtitle=subtitle,zoom=brandScale,scale=scale.Scale,
+            },function() return skip() or ticket~=revision end,step)
+        end
+        task.defer(function()
+            local ok,reason=pcall(play)
+            finish()
+            if not ok and host.preview then error(reason,0) end
+        end)
     end
     local attached = false
     function api.attach(ui)

@@ -99,7 +99,18 @@ assert(UI.Account(host) and saved and starts==1 and opened:match("/pair#ABCDEF23
 assert(pairCopy==opened)
 host.copy=function(value) pairCopy=value end
 onWait=function() error("valid saved session showed login") end
-assert(UI.Account(host) and starts==1)
+do
+    local returning=assert(UI.Account(host))
+    assert(starts==1)
+    local frame={Visible=false,Position="restored"}
+    local app={root={Parent=frame},duration=function() return .28 end}
+    click("Continue")
+    assert(not frame.Visible,"Skip cannot bypass workspace setup")
+    returning.stage(4)
+    local count=#objects
+    returning.reveal(app)
+    assert(frame.Visible and frame.Position=="restored" and #objects==count,"Skip must keep the mounted workspace intact")
+end
 saved,opened=nil,nil
 onWait=function(dt)
     if not dt then click("DeviceCode") else
@@ -219,7 +230,9 @@ local ui={window=window,controls={config=tab(),debug=tab()}}
 api.attach(ui)
 assert(table.concat(folderTitles,", ")=="Profile, Connection")
 assert(not pcall(api.attach,ui))
+local beforeReveal=#objects
 api.reveal(window)
+assert(window.root.Parent.Visible and #objects==beforeReveal,"Reduced motion must open without creating transition layers")
 -- Exercise the same Profile builder as the live bridge, including reflow.
 local actions,strings={},{}
 local view={box=function() return {} end,glass=function() return {} end,

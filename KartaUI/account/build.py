@@ -68,7 +68,8 @@ def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
         f'local site = "{origin}"',
     )
     device = replace(device, "https://t.me/KKarta_app", "https://t.me/" + bot)
-    view = (HERE / "Account.luau").read_text(encoding="utf-8")
+    view = (HERE / "WorkspaceReveal.luau").read_text(encoding="utf-8") + "\n"
+    view += (HERE / "Account.luau").read_text(encoding="utf-8")
     summary = (HERE / "Profile.luau").read_text(encoding="utf-8")
     if not preview:
         first = view.index("            if host.preview then\n                local demo=")
