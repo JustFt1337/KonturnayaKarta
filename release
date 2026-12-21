@@ -6769,6 +6769,7 @@ local cfg = {
 	detected = {
 		autoRetro = false,
 		hideRetro = false,
+		retroPingFreeze = true,
 		hubfield = false,
 		retroBloxiade = true,
 		retroCola = true,
@@ -87201,8 +87202,44 @@ Are you sure you want to enable it?]])
 							root.AssemblyAngularVelocity = Vector3.zero
 							root.CFrame = cf
 						end
+						local pingFreeze = {hook=nil,library=nil,token=nil,untilAt=0}
+						local frozenBricks = setmetatable({},{__mode="k"})
+						local function raknetLibrary()
+							local library
+							if type(getgenv) == "function" then
+								local ok,env = pcall(getgenv)
+								if ok and type(env) == "table" then library = env.raknet end
+							end
+							if not library then
+								local ok,value = pcall(function() return raknet end)
+								if ok then library = value end
+							end
+							if type(library) == "table" and type(library.add_receive_hook) == "function"
+								and type(library.remove_receive_hook) == "function" then
+								return library
+							end
+						end
+						local function stopPingFreeze()
+							local hook,library = pingFreeze.hook,pingFreeze.library
+							if hook and library then pcall(library.remove_receive_hook,hook) end
+							pingFreeze.hook,pingFreeze.library,pingFreeze.token,pingFreeze.untilAt = nil,nil,nil,0
+						end
+						local function startPingFreeze(token)
+							if pingFreeze.hook then return end
+							local library = raknetLibrary()
+							if not library then return end
+							local hook
+							hook = function(packet)
+								if pingFreeze.hook ~= hook then return end
+								pcall(function() packet:Block() end)
+							end
+							if not pcall(library.add_receive_hook,hook) then return end
+							pingFreeze.hook,pingFreeze.library,pingFreeze.token = hook,library,token
+							pingFreeze.untilAt = os.clock()+2
+						end
 						local function release()
 							state.retroRequested,state.retroOwner = nil,nil
+							stopPingFreeze()
 							halt()
 							local root,home = run.root,run.home
 							run.root,run.home,run.last,run.buy,run.at,run.previous = nil,nil,nil,nil,nil,nil
@@ -87258,11 +87295,11 @@ Are you sure you want to enable it?]])
 						end
 						local function target(root)
 							tracked.syncTokens()
-							local best,distance = nil,math.huge
+							local best,bestToken,distance = nil,nil,math.huge
 							local function consider(token,pos)
 								local d = (pos-root.Position).Magnitude
 								if d < distance and (pos-center).Magnitude <= 300 and brick(token) then
-									best,distance = pos,d
+									best,bestToken,distance = pos,token,d
 								end
 							end
 							for token in pairs(tracked.tokens) do
@@ -87271,7 +87308,7 @@ Are you sure you want to enable it?]])
 							for token in pairs(tracked.tokenModels or {}) do
 								if token.Parent then consider(token,token:GetPivot().Position) end
 							end
-							if best then return best end
+							if best then return best,bestToken end
 							for flower in pairs(tracked.leaves) do
 								if flower.Parent and flower:FindFirstChild("LeafBurst") then
 									local pos = flower:GetPivot().Position
@@ -87286,8 +87323,20 @@ Are you sure you want to enable it?]])
 							if math.abs(delta.Y)>40 or Vector2.new(delta.X,delta.Z).Magnitude>300 then
 								place(root,CFrame.new(center+Vector3.new(0,5,0)))
 							end
-							local pos = target(root)
-							if not pos or (root.Position-pos).Magnitude < 0.5 then halt()
+							local pos,brickToken = target(root)
+							if not pos then
+								halt()
+							elseif brickToken then
+								halt()
+								run.target = pos
+								root.AssemblyLinearVelocity = Vector3.zero
+								root.AssemblyAngularVelocity = Vector3.zero
+								root.CFrame = CFrame.new(pos)
+								if cfg.detected.retroPingFreeze and not frozenBricks[brickToken] then
+									frozenBricks[brickToken] = true
+									startPingFreeze(brickToken)
+								end
+							elseif (root.Position-pos).Magnitude < 0.5 then halt()
 							elseif pos ~= run.target or not run.tween or run.tween.PlaybackState ~= Enum.PlaybackState.Playing then
 								halt()
 								local duration = math.clamp((root.Position-pos).Magnitude/math.max(1,human.WalkSpeed*2.5),0.03,5)
@@ -87377,6 +87426,7 @@ Are you sure you want to enable it?]])
 						end
 						local function update()
 							local now = os.clock()
+							if pingFreeze.hook and now >= pingFreeze.untilAt then stopPingFreeze() end
 							if run.epoch ~= state.farmEpoch or run.enabled ~= cfg.detected.autoRetro then
 								release()
 								run.epoch,run.enabled = state.farmEpoch,cfg.detected.autoRetro
@@ -87424,6 +87474,10 @@ Are you sure you want to enable it?]])
 							if not on then release() run.paused,run.failure,run.enabled = false,nil,nil end
 							run.scanAt = 0
 						end,"detected","autoRetro",{Tooltip="A full backpack resets your character. Waits for active farming actions to finish."})
+						folder.AddSwitch("Smart Ping Freeze",function(on)
+							if not on then stopPingFreeze() end
+							run.scanAt = 0
+						end,"detected","retroPingFreeze",{Tooltip="When a Brick appears while Auto Retro Boosts is farming, pause incoming network for 2 seconds so the pickup can register, then resume. Requires RakNet hooks enabled in the executor; network hooks may be bannable."})
 						folder.AddSwitch("Hide Retro Buff",function() run.scanAt = 0 end,"detected","hideRetro")
 						folder.AddModal("Configure Boosts",items,135,"Retro Swarm Boosts",model)
 						folder.Inline(function(parent,y,width)
