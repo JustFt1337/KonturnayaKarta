@@ -18,6 +18,7 @@ return function(api, logger)
 		local function add(id,name,x,y,a,b,preview,fixed,alert)
 			panels[id] = w:CreateOverlay({
 				Id="boost."..id, Title=name, Width=a, Height=b, Preview=preview, Fixed=fixed, Alert=alert,
+				BaseScale=alert and 1.24 or (id=="lineup" or id=="bag") and 1.06 or (id=="scorch" or id=="smiley") and 1.09 or 1,
 				Layout={x=x,y=y,opacity=0.84},
 			})
 		end
@@ -33,11 +34,11 @@ return function(api, logger)
 				end
 			end)
 		end
-		log("scorch","Scorch Star Logs",scorch,0.61,18,{"34.9T","67.1T","105T","162T"})
-		log("smiley","Smiley Logs",smiley,0.20,57,{"+493.8B","+8.15T","+3.71T","+22.85T"})
+		log("scorch","Scorch Star Logs",scorch,0.67,18,{"34.9T","67.1T","105T","162T"})
+		log("smiley","Smiley Logs",smiley,0.18,57,{"+493.8B","+8.15T","+3.71T","+22.85T"})
 		local notices={}
 		local function notice(id,image,headline,detail)
-			add(id,"Notifications",0.5,0.32,252,72,function(p)
+			add(id,"Notifications",0.5,0.41,252,72,function(p)
 				icon(p,image,14,15,42)
 				w:label(p,headline,68,6,175,34,"NumericValue","Accent")
 				w:label(p,detail,69,38,152,24,"Caption","Text")
@@ -47,11 +48,12 @@ return function(api, logger)
 			table.insert(notices,panel)
 			notices[1].members=notices
 		end
-		notice("bloomAlert",petal,"Notifications","Pink Bloom  ·  +22.85T")
+		notice("bloomAlert",petal,"Pink Bloom","Pepper Patch")
 		notice("smileyAlert",smiley,"+22.85T","#60   ·   Total 176.1T")
 		notice("scorchAlert",scorch,"Scorch #21","+162T   ·   Peak 10K")
 		notice("lineAlert","5101327864","Both near ready","28/30  ·  24/25")
 		notice("bagAlert","3012679515","Near full","92%  ·  Backpack")
+		notice("expiryAlert","8172818074","Precision","Expires in 5s")
 		local function pair(id,name,y,rows)
 			add(id,name,0.025,y,220,98,function(p)
 				for i,row in rows do
@@ -63,8 +65,8 @@ return function(api, logger)
 			end)
 		end
 		pair("buffs","Buffs",0.21,{{"8172818074","Precision ×10","18.6s"},{"1442859163","Red Boost","×10"}})
-		pair("lineup","Lineup",0.70,{{"5101327864","Scorch","24/30"},{"2594637519","X-Flame","21/25"}})
-		add("bag","Backpack",0.025,0.46,220,66,function(p)
+		pair("lineup","Lineup",0.88,{{"5101327864","Scorch","24/30"},{"2594637519","X-Flame","21/25"}})
+		add("bag","Backpack",0.025,0.98,220,66,function(p)
 			w:label(p,"Backpack",14,5,120,32,"Body")
 			w:label(p,"87%",135,5,52,32,"Body","Accent","Right")
 			w:box(p,14,43,170,6,3,"Inactive")

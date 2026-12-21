@@ -21,8 +21,8 @@ local buffs={
 	{"Inspire","2000457501",5,50,"Pollen bonus"},
 	{"Bear Morph",bears[1],nil,nil,"Morph · pollen bonus"},
 	{"Honey Mark","2499514197",nil,3,"Links + production rate"},
-	{"Coconut Combo","17362698291",nil,nil,"Instant conversion"},
-	{"Haste","65867881",nil,nil,"Movement speed"},
+	{"Coconut Combo","17362698291",30,nil,"Instant conversion"},
+	{"Haste","65867881",20,nil,"Movement speed"},
 	{"Melody","253828517",nil,nil,"Critical power"},
 }
 local byName={}
@@ -73,6 +73,7 @@ function Extra.settings(fields)
 	add("Buff Overlay")
 	add("buffs","Show active buffs",true)
 	add("cards","Movable buff cards",true)
+	add("columns","Grid columns",4,1,8)
 	add("dimCards","Show inactive cards",false)
 	add("effects","Effect descriptions",true)
 	add("buffTime","Time remaining",true)
@@ -81,11 +82,64 @@ function Extra.settings(fields)
 	add("buffRows","Visible buffs",5,1,12)
 	add("buffLow","Urgent below (s)",5,1,20)
 	add("Buff types")
-	for _,d in buffs do add("buff"..d[1],d[1],true) end
+	for _,d in buffs do
+		add("buff"..d[1],d[1],true)
+		table.insert(fields,{"warn"..d[1],"Expiry warning",false,custom=true})
+		table.insert(fields,{"lead"..d[1],"Seconds left",math.min(5,d[3] or 5),1,86400,custom=true})
+	end
+end
+
+-- Keep the slider normalised so a live duration change never leaves an
+-- out-of-range knob. Variable-duration effects wait for a measured lifetime.
+function Extra.warningEditor(w,p,width,o,set,instance)
+	local index=1
+	local name=w:label(p,"",50,36,width-100,36,"Body","Accent","Center")
+	w:label(p,"Buff expiry alerts",6,0,width-12,32,"SectionTitle")
+	local panel=w:glass(p,0,80,width,128,12,"Panel","Panel",0.12)
+	w:label(panel,"Notify before expiry",12,0,width-82,46,"Description","Text")
+	local value=w:label(panel,"",12,46,width-24,30,"Caption","Accent")
+	local rail=w:box(panel,0,78,width,48)
+	local function key(prefix) return prefix..buffs[index][1] end
+	local function duration()
+		local e=instance()
+		local d=buffs[index]
+		local seconds=e and e.durations[d[1]] or d[3]
+		return seconds and math.floor(seconds) or 0
+	end
+	local function get() return o[key("warn")] end
+	local toggle=w:Toggle(panel,width-62,10,get,function(v) set(key("warn"),v) end)
+	local function fraction()
+		local limit=duration()
+		return limit>1 and (math.min(o[key("lead")],limit)-1)/(limit-1) or 0
+	end
+	local render
+	local function refresh()
+		local limit=duration()
+		name.Text=buffs[index][1]
+		rail.Visible=limit>1
+		value.Text=limit>0 and ("Warn at "..math.min(o[key("lead")],limit).."s left   ·   Duration "..limit.."s") or "Waiting for a timed buff"
+		if toggle then toggle(get(),"initial") end
+		if render then render(fraction()) end
+	end
+	render=w:Slider(rail,20,22,width-40,0,1,0.0001,fraction,function(v)
+		local limit=duration()
+		if limit>1 then set(key("lead"),1+math.round(v*(limit-1))) refresh() end
+	end)
+	local function change(delta)
+		index=(index+delta-1)%#buffs+1
+		refresh()
+	end
+	w:Action(p,"<",0,36,46,function() change(-1) end,false,36)
+	w:Action(p,">",width-46,36,46,function() change(1) end,false,36)
+	refresh()
+	return function()
+		if p.Parent then refresh() end
+	end
 end
 
 function Extra.new(api,env,o,w,h,notify)
-	local e={}
+	local e={durations={}}
+	local warned={}
 	local world=env.world
 	local money=api.env.format
 	local records,active,connections={},{},{}
@@ -120,7 +174,7 @@ function Extra.new(api,env,o,w,h,notify)
 			local r=history[#history+1-i]
 			local y=(i-1)*22
 			if not labels[i] then
-				labels[i]={text(list,"",0,y,72,22,"Muted"),text(list,"",70,y,106,22,"Text","Right")}
+				labels[i]={text(list,"",0,y,72,22,"Muted"),w:label(list,"",60,y,116,22,"Body","Accent","Right")}
 			end
 			labels[i][1].Text="#"..r.id
 			labels[i][2].Text="+"..money(r.amount)
@@ -204,11 +258,11 @@ function Extra.new(api,env,o,w,h,notify)
 		else one(data) end
 	end
 	local function buffEvent(action,name,start,dur,combo)
-		if action=="RemoveAll" or action=="RemoveLostOnDeath" then table.clear(active) return end
+		if action=="RemoveAll" or action=="RemoveLostOnDeath" then table.clear(active) table.clear(warned) return end
 		if not byName[name] and not (type(name)=="string" and name:find("Bear Morph",1,true)) then return end
 		if action=="Apply" or action=="Continue" then
 			active[name]={dur=positive(dur),start=positive(start),combo=positive(combo)}
-		elseif action=="Remove" then active[name]=nil
+		elseif action=="Remove" then active[name]=nil warned[name]=nil
 		elseif active[name] then
 			if action=="ChangeStartTime" then active[name].start=positive(start)
 			elseif action=="ChangeCombo" then
@@ -454,7 +508,7 @@ function Extra.new(api,env,o,w,h,notify)
 			if not icon or not tile.Visible or not bg.Visible or not icon.Visible or icon.ImageTransparency>=1 then continue end
 			local id=asset(icon.Image)
 			local d=definition(id,icon)
-			if not d or not o["buff"..d[1]] then continue end
+			if not d then continue end
 			local label=bg:FindFirstChild("Text")
 			local raw=label and label.Visible and label.Text or ""
 			local bar=bg:FindFirstChild("Bar")
@@ -466,11 +520,17 @@ function Extra.new(api,env,o,w,h,notify)
 				end
 			end
 			local seconds
+			local duration=a and a.dur or d[3]
+			if e.durations[d[1]]~=duration then
+				e.durations[d[1]]=duration
+				if env.refreshWarnings then env.refreshWarnings() end
+			end
+			if not (o["buff"..d[1]] or o["warn"..d[1]]) then continue end
 			if a and a.start and a.dur and now then
 				local left=a.start+a.dur-now
 				if left>0 and left<=a.dur+1 then seconds=left end
 			end
-			if not seconds and fraction and (a and a.dur or d[3]) then seconds=fraction*(a and a.dur or d[3]) end
+			if not seconds and fraction and duration and not (a and a.start and a.dur and now) then seconds=fraction*duration end
 			if seconds and not fraction and a and a.dur then fraction=math.clamp(seconds/a.dur,0,1) end
 			local stacks=tonumber(raw:match("^[xX]?(%d+)$")) or a and a.combo
 			if not stacks and raw=="" and label and label.Visible and d[4] then stacks=1 end
@@ -482,7 +542,8 @@ function Extra.new(api,env,o,w,h,notify)
 			if stacks and d[1]=="Precision" then effect="+"..(2*stacks).."% super-crit chance"
 			elseif stacks and d[1]=="Precise Mark" then effect="+"..(7*stacks).."% crit + super-crit" end
 			table.insert(out,{rank=table.find(buffs,d),name=d[1],icon=icon.Image,tint=icon.ImageColor3,
-				value=value,effect=effect,left=seconds,fraction=fraction})
+				value=value,effect=effect,left=seconds,fraction=fraction,duration=duration,start=a and a.start,
+				background=bg.BackgroundColor3,fill=bar and bar.BackgroundColor3})
 		end
 		table.sort(out,function(a,b)
 			if o.buffSort and a.left~=b.left then return (a.left or math.huge)<(b.left or math.huge) end
@@ -492,36 +553,38 @@ function Extra.new(api,env,o,w,h,notify)
 	end
 	-- Cards share one buff sample with the list. Each keeps its own layout key.
 	local cards={}
-	local function cardFace(p,d)
-		local img=image(p,22,7,44)
+	-- Inactive cards and editor previews have no live TileDisplay to sample.
+	local colors={"8f4eb4","e7e7e7","90ff8e","fc9191","ffc1e4","000000","8f4eb4","e81a06",
+		"65b3eb","8de4f3","f4ef14","f8f6ff","3d713b","88633e","f0f0f0","c99bdd"}
+	local function cardFace(p,d,i)
+		local bg=w:box(p,17,5,48,48,5)
+		local fill=w:box(bg,0,0,48,48,4)
+		bg.BackgroundColor3=Color3.fromHex(colors[i])
+		bg.BackgroundTransparency=0
+		fill.BackgroundColor3=bg.BackgroundColor3
+		fill.BackgroundTransparency=0
+		local img=image(bg,1,1,46)
 		img.Image="rbxassetid://"..d[2]
-		if d[6] then img.ImageColor3=Color3.fromHex(d[6]) end
-		local badge=w:box(p,49,4,36,18,8,"Active",0.02)
+		img.ImageColor3=Color3.fromHex(d[6] or (i==1 and "141414" or i==6 and "ff00ff" or "ffffff"))
+		local badge=w:box(p,44,3,36,18,8,"Active",0.02)
 		local count=text(badge,"×3",1,0,34,18,"Text","Center")
 		count.TextScaled=true
 		badge.Visible=d[4]~=nil
-		local time=w:label(p,"12.5s",2,51,84,22,"Body","Accent","Center")
-		local name=text(p,d[1],3,73,82,17,"Text","Center")
+		local time=w:label(p,"12.5s",1,53,80,20,"Body","Accent","Center")
+		local name=text(p,d[1],2,74,78,16,"Text","Center")
 		name.TextScaled=true
-		return {img=img,badge=badge,count=count,time=time,name=name,
-			bar=w:box(p,10,93,68,3,2,"Accent")}
+		return {img=img,bg=bg,fill=fill,badge=badge,count=count,time=time,name=name,
+			bar=w:box(p,7,92,68,3,2,"Accent")}
 	end
 	local function prepareCards()
 		h.buffs:SetEditable(not o.cards)
-		local viewport=w.gui.AbsoluteSize
-		local columns=math.clamp(math.floor(viewport.X/180),2,8)
-		local scale=math.min(0.84,viewport.X/(columns*96),viewport.Y*0.77/(math.ceil(#buffs/columns)*110))
 		for i,d in buffs do
 			local enabled=o.cards and o["buff"..d[1]]
 			local card=cards[i]
 			if enabled and not card then
-				local col,row=(i-1)%columns,math.floor((i-1)/columns)
-				local width,height=viewport.X-88*scale,viewport.Y-102*scale
-				local x=math.clamp((viewport.X/2+(col-columns/2)*96*scale+4*scale)/math.max(1,width),0,1)
-				local y=math.clamp((viewport.Y*0.23+row*110*scale)/math.max(1,height),0,1)
-				local panel=w:CreateOverlay({Id="boost.card."..d[1],Title=d[1],Width=88,Height=102,
-					Layout={x=x,y=y,scale=scale,opacity=0.88},Preview=function(p) cardFace(p,d) end})
-				card=cardFace(panel.live,d)
+				local panel=w:CreateOverlay({Id="boost.card."..d[1],Title=d[1],Width=82,Height=98,Card=i,
+					Layout={x=0.015,y=0.54,opacity=0.88},Preview=function(p) cardFace(p,d,i) end})
+				card=cardFace(panel.live,d,i)
 				card.panel=panel
 				cards[i]=card
 				if w.Tooltip then w:Tooltip(panel.live,d[5]) end
@@ -541,6 +604,8 @@ function Extra.new(api,env,o,w,h,notify)
 			local show=o["buff"..buffs[i][1]] and (v~=nil or o.dimCards)
 			if card.panel.visible~=show then card.panel:SetVisible(show) end
 			if not show then continue end
+			card.bg.BackgroundTransparency=v and 0 or 0.72
+			card.fill.Visible=v~=nil
 			card.img.ImageTransparency=v and 0 or 0.72
 			card.name.TextTransparency=v and 0 or 0.42
 			if not v then
@@ -550,6 +615,11 @@ function Extra.new(api,env,o,w,h,notify)
 				continue
 			end
 			card.img.Image,card.img.ImageColor3=v.icon,v.tint
+			if v.background then card.bg.BackgroundColor3=v.background end
+			if v.fill then card.fill.BackgroundColor3=v.fill end
+			local height=math.round(48*(v.fraction or 1))
+			card.fill.Size=UDim2.fromOffset(48,height)
+			card.fill.Position=UDim2.fromOffset(0,48-height)
 			local timer=o.buffTime and v.left
 			card.time.Text=timer and string.format("%.1fs",timer) or (v.value~="" and v.value or "Active")
 			card.time.TextColor3=timer and timer<=o.buffLow and Color3.fromRGB(255,123,101) or w.colors.Accent
@@ -561,7 +631,27 @@ function Extra.new(api,env,o,w,h,notify)
 	end
 	local function drawBuffs()
 		local panel=h.buffs
-		local values=o.buffs and readBuffs() or {}
+		local values={}
+		local current={}
+		local alerts={}
+		for _,v in readBuffs() do
+			if o["buff"..v.name] then table.insert(values,v) end
+			local k=v.name
+			if not (o.notifications and o["warn"..k] and v.left and v.left>0 and v.duration) then continue end
+			local threshold=math.min(v.duration,o["lead"..k])
+			if v.left>threshold then continue end
+			local old=warned[k]
+			current[k]={start=v.start,left=v.left}
+			if not old or v.start~=old.start or v.left>old.left+0.5 then table.insert(alerts,v) end
+		end
+		if not w.editingHud then warned=current end
+		if #alerts>0 and not w.editingHud then
+			local v=alerts[1]
+			local names={}
+			for _,row in alerts do table.insert(names,row.name) end
+			notify("expiryAlert",#alerts>1 and (#alerts.." buffs expiring") or v.name,
+				#alerts>1 and table.concat(names,", ") or string.format("Expires in %.1fs",v.left),false,v)
+		end
 		if o.cards then drawCards(values) return end
 		local n=math.min(#values,o.buffRows)
 		local height=o.effects and 58 or 40
@@ -609,6 +699,10 @@ function Extra.new(api,env,o,w,h,notify)
 	function e.sync()
 		prepareCards()
 		local enabled=o.enabled
+		if not enabled or not o.notifications or not o.buffs then
+			table.clear(warned)
+			h.expiryAlert:SetVisible(false)
+		end
 		h.smiley:SetVisible(enabled and o.smile and o.smileLog)
 		if not enabled or not o.smile or not o.smilePopup or not o.notifications then h.smileyAlert:SetVisible(false) end
 		if not enabled or not o.buffs then h.buffs:SetVisible(false) table.clear(active) end

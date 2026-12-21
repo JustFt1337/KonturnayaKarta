@@ -73,7 +73,7 @@ local ok, info = xpcall(function()
 		if not remote[key] then remote[key]={Connect=signal.Connect} end
 		return remote[key]
 	end
-	store.prefs.boostHelperV1={enabled=true,cards=true,dimCards=true,tokens=true,hotbar=true,Stinger=true,StingerStar=true,Gumdrops=true,Coconut=true,CoconutBag=80,Snowflake=true,["Jelly Beans"]=true}
+	store.prefs.boostHelperV1={enabled=true,warnPrecision=true,cards=true,dimCards=true,tokens=true,hotbar=true,Stinger=true,StingerStar=true,Gumdrops=true,Coconut=true,CoconutBag=80,Snowflake=true,["Jelly Beans"]=true}
 
 	for _,v in {{"8173559749","x2"},{"1442859163","x10"},{"79506050397237","x13","f92222"},{"253828517","x1"},{"1629649299","x10"}} do
 		local f=tile:Clone()
@@ -84,20 +84,15 @@ local ok, info = xpcall(function()
 	end
 	for _,k in {"Field Corruption","Dark Heat","Flame Heat","Baby Love","Inspire","Bear Morph","Honey Mark","Coconut Combo","Haste"} do store.prefs.boostHelperV1["buff"..k]=false end
 	api.env.format=function(v) return string.format("%.1fT",v/1e12) end
-	store.prefs.boostHudV1={
-		["boost.smiley"]={x=0.99,y=0.20,scale=0.70},
-		["boost.scorch"]={x=0.99,y=0.76,scale=0.70},
-		["boost.lineup"]={x=0.01,y=0.80,scale=0.82},
-		["boost.bag"]={x=0.01,y=0.94,scale=0.82},
-		["boost.buffs"]={x=0.01,y=0.62,scale=0.82},
-	}
 	local stock={Stinger=42,Gumdrops=565,Coconut=117,Snowflake=98,["Jelly Beans"]=15}
 	local times={Stinger=85,Coconut=99,Gumdrops=99,Snowflake=97,["Jelly Beans"]=90}
-	for i,key in {"Precision","Precise Mark","Red Boost","Red Petal","Pink Petal","Focus","Melody"} do
-		store.prefs.boostHudV1["boost.card."..key]={x=(10+(i-1)%4*69)/1180,y=(335+math.floor((i-1)/4)*80)/552,scale=0.74}
+	local swatches={"8f4eb4","e7e7e7","90ff8e","fc9191","c99bdd","65b3eb"}
+	for i,f in grid:GetChildren() do
+		local color=Color3.fromHex(swatches[i])
+		f.BG.BackgroundColor3=color:Lerp(Color3.new(),0.5)
+		f.BG.Bar.BackgroundColor3=color
+		if i==1 then f.BG.Icon.ImageColor3=Color3.fromRGB(20,20,20) end
 	end
-	store.prefs.boostHudV1["boost.lineup"]={x=0.01,y=0.90,scale=0.74}
-	store.prefs.boostHudV1["boost.bag"]={x=0.01,y=0.996,scale=0.74}
 	Boost(api,{tools=Tools,gameBar=gameBar,manual=function() return world,field end,use=function(k)
 		stock[k]-=1
 		times[k]=100+t
@@ -119,6 +114,7 @@ local ok, info = xpcall(function()
 	w:Show(1,4)
 
 	local function pulse()
+		tile.BG.Bar.Size=UDim2.fromScale(1,1-((t+51)%60)/60)
 		t+=0.25
 		if signal.fn then signal.fn(0.25) end
 	end
@@ -160,7 +156,7 @@ local ok, info = xpcall(function()
 	api.PushLog("Boost Helper  ·  DEMO  ·  Simulated items only")
 	api.UpdateConsole(true,false,true)
 	local menu=w:box(gui,0,0,276,32)
-	menu.Position=UDim2.new(1,-286,0,62)
+	menu.Position=UDim2.new(1,-286,0,6)
 	menu.ZIndex=8
 	w:Action(menu,"Demo · Boost",0,0,112,function()
 		if w.minimized then w:Minimize(false) w:Show(1,4) else w:Minimize(true) end

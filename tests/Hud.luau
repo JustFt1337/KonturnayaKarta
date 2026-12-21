@@ -29,7 +29,17 @@ function w:glass(parent)
 	node("UIStroke",frame)
 	return frame
 end
-function w:label(parent,text) return node("TextLabel",parent,{Text=text}) end
+local entries={}
+function w:label(parent,text,x,y,a,b,role,color,align,edit)
+	local n=node("TextLabel",parent,{Text=text})
+	if edit then
+		n.FocusLost={Connect=function(self,fn) self.fire=fn end}
+		function n:IsFocused() return false end
+		table.insert(entries,n)
+	end
+	return n
+end
+function w:Slider(...) return function() end end
 function w:Action(parent,text,x,y,width,fn)
 	local frame=self:box(parent)
 	node("TextButton",frame)
@@ -54,9 +64,9 @@ local api = {window=w,env={store=store}}
 local main,console,launcher = w:box(gui),w:box(gui),w:box(gui)
 launcher.Visible=false
 local panels = api.BoostPanels()
-assert(api.BoostPanels()==panels and #w.hudLayer.children==11)
+assert(api.BoostPanels()==panels and #w.hudLayer.children==12)
 local s,hot=panels.smiley,panels.hotbar
-assert(s.zoom.Scale==0.55 and s.y==math.round(s.dy) and s.x==math.round(s.dx*0.975))
+assert(s.zoom.Scale==0.55*1.09 and s.y==math.round(s.dy) and s.x==math.round(s.dx*0.975))
 assert(hot.zoom.Scale==1 and hot.x==math.round(hot.dx*0.5))
 local before=s.x
 s:SetVisible(true)
@@ -78,17 +88,20 @@ assert(w:ConfigurePositions())
 buttons["Reset all"]()
 buttons["Snap on"]()
 s.handle.begin(origin)(point(12000,12000))
-assert(s.x==s.dx and s.y==s.dy)
+assert(s.x==math.round(s.dx) and s.y==math.round(s.dy))
 s.handle.begin(origin)(point(45-s.x,84-s.y))
 assert(s.x==45 and s.y==84)
 s.grip.begin(origin)(point(105,0))
-assert(s.zoom.Scale==1.5 and s.x==45 and s.y==84)
-buttons["Fill −"]()
+assert(math.abs(s.zoom.Scale-1.59)<0.001 and s.x==45 and s.y==84)
+buttons.Fill()
+entries[2].Text="74%"
+entries[2].FocusLost.fire()
 assert(math.abs(s.surface.BackgroundTransparency-0.26)<1e-6)
 buttons.Lock()
 assert(s.handle.begin(origin)==nil)
-buttons["Size +"]()
-assert(s.zoom.Scale==1.5)
+buttons.Size()
+buttons["+"]()
+assert(math.abs(s.zoom.Scale-1.59)<0.001)
 buttons.Save()
 local data=store.prefs.boostHudV1
 assert(writes==1 and data["boost.smiley"].locked and not console.Visible)
@@ -113,17 +126,47 @@ for _,v in {point(390,844),point(844,390),point(320,180),point(1280,720)} do
 	assert(#w.hudLayer.children==count and not w.editingHud)
 end
 assert(s.x==45 and s.y==84 and writes==1)
+local a=w:CreateOverlay({Id="boost.card.Test",Card=1,Width=82,Height=98,Visible=true})
+local b=w:CreateOverlay({Id="boost.card.Second",Card=2,Width=82,Height=98,Visible=true})
+for _,case in {{1280,720,0.85},{1600,900,0.95},{1920,1080,1},{2560,1440,1.25},{3840,2160,1.5}} do
+	gui.AbsoluteSize=point(case[1],case[2])
+	w:SetHudScale(0,4)
+	assert(math.abs(a.zoom.Scale-case[3])<0.001 and hot.zoom.Scale==1)
+	assert(b.x-a.x==math.round(90*case[3]))
+end
+gui.AbsoluteSize=point(1280,720)
+w:SetHudScale(100,4)
+assert(w:ConfigurePositions())
+local ax,bx=a.x,b.x
+a.handle.begin(origin)(point(100,0))
+assert(a.x-ax==100 and b.x-bx==100)
+buttons.Detach()
+local bx=b.x
+a.handle.begin(origin)(point(100,0))
+assert(b.x==bx and a.x==ax+200)
+buttons.Fill()
+entries[2].Text="84%"
+entries[2].FocusLost.fire()
+buttons.Save()
+local saved=store.prefs.boostHudV1
+assert(saved[a.id].free and saved[a.id].opacity==0.84 and not saved[b.id].free)
+assert(w:ConfigurePositions())
+a.handle.begin(origin)
+buttons.Detach()
+assert(b.x-a.x==90)
+buttons.Cancel()
+assert(a.x==ax+200)
 local first,second=panels.bloomAlert,panels.bagAlert
 first:ShowFor(1)
 second:ShowFor(2)
-assert(second.frame.Position.Y==first.frame.Position.Y+78)
+assert(second.frame.Position.Y==math.round((720-72*1.24)*0.41+78*1.24))
 first.timeout.fire()
 assert(second.frame.Position.Y==first.frame.Position.Y)
 second.timeout.fire()
 w:LoadOverlayLayout({["boost.bloomAlert"]={y=1,scale=1.25,opacity=0.4}},w.onHudSave)
 first:ShowFor(1)
 second:ShowFor(2)
-assert(second.frame.Position.Y<first.frame.Position.Y and second.zoom.Scale==1.25)
+assert(second.frame.Position.Y<first.frame.Position.Y and second.zoom.Scale==1.25*1.24)
 assert(second.surface.BackgroundTransparency==0.6)
 first.timeout.fire()
 second.timeout.fire()

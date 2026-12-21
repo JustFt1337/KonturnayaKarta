@@ -25,7 +25,9 @@ function w:Toggle(parent,x,y,get,set)
 end
 function w:Slider(parent,x,y,width,lo,hi,step,get,set)
 	assert(get()>=lo and get()<=hi)
-	controls[parent.children[2].Text]=set
+	local label=parent.children[2] and parent.children[2].Text
+	controls[label or "Lead seconds"]=set
+	return function() end
 end
 local offset=UDim2.fromOffset
 UDim2.fromOffset=function(x,y) return {X={Offset=x},Y={Offset=y}} end

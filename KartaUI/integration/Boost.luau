@@ -6,6 +6,8 @@ return function(api, env)
 		{"General"},
 		{"enabled","Enable Boost Helper",false},
 		{"notifications","Notifications",true},
+		{"scaleAuto","Auto HUD scale",true},
+		{"hudScale","Global HUD Scale (%)",100,60,160},
 		{"duration","Scorch alerts (s)",3,1,10},
 		{"pinkDuration","Pink alerts (s)",3,1,10},
 		{"Scorch Tracker"},
@@ -59,6 +61,7 @@ return function(api, env)
 		img.Image="rbxassetid://"..id
 		img.ScaleType=Enum.ScaleType.Fit
 		if id=="79506050397237" then img.ImageColor3=pink end
+		return img
 	end
 	local function resize()
 		if not panels then return end
@@ -93,19 +96,23 @@ return function(api, env)
 		scroll=w:Scroll(p,12,94,187,44,0)
 		summary=w:label(p,"",12,139,188,22,"Caption")
 		resize()
-		for key,id in {bagAlert="3012679515",lineAlert="5101327864",smileyAlert="5877939956",scorchAlert="5101327864",bloomAlert="79506050397237"} do
+		for key,id in {expiryAlert="8172818074",bagAlert="3012679515",lineAlert="5101327864",smileyAlert="5877939956",scorchAlert="5101327864",bloomAlert="79506050397237"} do
 			local root=panels[key].live
-			icon(root,id,14,15,42)
-			alerts[key]={
-				main=w:label(root,"",68,6,180,34,"NumericValue","Accent"),
+			local img=icon(root,id,14,15,42)
+			alerts[key]={img=img,
+				main=w:label(root,"",68,6,180,34,key=="expiryAlert" and "Body" or "NumericValue","Accent"),
 				sub=w:label(root,"",69,38,180,24,"Caption","Text"),
 			}
 		end
 	end
-	local function notify(key,title,sub,test)
+	local function notify(key,title,sub,test,buff)
 		if w.dead or w.editingHud or not test and not (options.enabled and options.notifications) then return end
 		setup()
 		local alert=alerts[key]
+		if buff then
+			alert.img.Image=buff.icon
+			alert.img.ImageColor3=buff.tint
+		end
 		alert.main.Text,alert.sub.Text=title,sub
 		panels[key]:ShowFor((key=="bagAlert" or key=="lineAlert") and options.toolDuration or key=="smileyAlert" and options.smileDuration or key=="bloomAlert" and options.pinkDuration or options.duration)
 	end
@@ -143,7 +150,7 @@ return function(api, env)
 			count+=1
 			if not rows[count] then
 				local y=(count-1)*22
-				rows[count]={w:label(scroll,"",0,y,74,22,"Caption"),w:label(scroll,"",74,y,104,22,"Caption","Text","Right")}
+				rows[count]={w:label(scroll,"",0,y,74,22,"Caption"),w:label(scroll,"",60,y,118,22,"Body","Accent","Right")}
 			end
 			local row=rows[count]
 			row[1].Text="#"..star.id..(star.complete and "" or " *")
@@ -332,6 +339,7 @@ return function(api, env)
 		if tools then tools.stop() end
 	end
 	local function sync()
+		w:SetHudScale(options.scaleAuto and 0 or options.hudScale,options.columns)
 		if not options.enabled or not options.pink then clearPink() end
 		if not options.enabled or not options.tracker then
 			-- Preserve completed rows across pauses. Never bridge a disabled interval.
@@ -441,6 +449,7 @@ return function(api, env)
 		local left=0
 		local endLeft=0
 		local headings={}
+		local autoSwitch
 		local function shortcut(name,key,x,row)
 			local a=math.floor((width-12)/3)
 			app:Action(outer,name,(a+6)*x,nav+(row or 0),a,function()
@@ -466,15 +475,26 @@ return function(api, env)
 					endLeft=y
 					left,y=gap,top
 				end
-				if key=="Buff Overlay" then
-					shortcut("Buffs",key,2)
+				if key=="Buff Overlay" then shortcut("Buffs",key,2) end
+				if key=="Buff types" then
+					local controls=app:box(outer,left,y,col,212)
+					env.refreshWarnings=env.extras.warningEditor(app,controls,col,options,set,function() return extra end)
+					y+=222
 				end
 				headings[key]=app:label(outer,key,left+6,y,col-12,42,"SectionTitle","Accent")
 				y+=42
 				continue
 			end
 			local function get() return options[key] end
-			local function update(value) set(key,value) end
+			local function update(value)
+				if key=="hudScale" and options.scaleAuto then
+					B.disarm()
+					options.scaleAuto=false
+					if autoSwitch then autoSwitch(false) end
+					if value==options.hudScale then persist() sync() return end
+				end
+				set(key,value)
+			end
 			local panel=app:glass(outer,left,y,col,lo and 76 or 48,12,"Panel","Panel",0.14)
 			app:label(panel,name,12,0,col-84,lo and 38 or 48,"Description","Text")
 			if lo then
@@ -485,7 +505,8 @@ return function(api, env)
 				end)
 				y+=82
 			else
-				app:Toggle(panel,col-62,11,get,update)
+				local render=app:Toggle(panel,col-62,11,get,update)
+				if key=="scaleAuto" then autoSwitch=render end
 				y+=54
 			end
 		end

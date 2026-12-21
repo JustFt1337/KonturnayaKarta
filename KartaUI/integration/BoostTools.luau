@@ -166,23 +166,23 @@ function Tools.new(env,o,w,h,notify,persist)
 		if not slot.focus then slot.edit.Text=o[k.."Delay"].."s" end
 	end
 	local function makeSlot(i)
-		local p=w:box(bar,0,0,70,25,7,"Panel",0)
+		local p=w:box(bar,0,0,70,28,7,"Panel",0)
 		p.Name="MacroSlot"..i
 		p.Active=true
 		local slot={root=p}
-		slot.lamp=w:box(p,2,2,25,21,6,"Accent",0.82)
-		slot.label=w:label(p,"OFF",4,4,21,17,"Caption","Text","Center")
+		slot.lamp=w:box(p,2,2,25,24,6,"Accent",0.82)
+		slot.label=w:label(p,"OFF",4,5,21,18,"Caption","Text","Center")
 		slot.label.TextScaled=true
-		local edit=w:label(p,"",29,4,38,17,"Caption","Text","Center",true)
+		local edit=w:label(p,"",29,5,38,18,"Caption","Text","Center",true)
 		slot.edit=edit
 		edit.TextScaled=true
 		edit.ClearTextOnFocus=false
-		local link=w:label(p,"Custom",29,5,39,15,"Caption","Accent","Center")
+		local link=w:label(p,"Custom",29,6,39,16,"Caption","Accent","Center")
 		link.TextScaled=true
-		slot.link=w:button(p,28,0,42,25,function() if slot.key then settings(slot.key) end end,6)
+		slot.link=w:button(p,28,0,42,28,function() if slot.key then settings(slot.key) end end,6)
 		slot.link.Visible=false
 		slot.custom=link
-		w:button(p,0,0,28,25,function()
+		w:button(p,0,0,28,28,function()
 			if not slot.key then return end
 			toggle(slot.key)
 			paint(slot)
@@ -257,7 +257,7 @@ function Tools.new(env,o,w,h,notify,persist)
 			if slot.key~=k then hide(slot) slot.key=k end
 			local pos=v.AbsolutePosition-origin
 			local scale=math.min(1.2,v.AbsoluteSize.X/68)
-			local top=math.min(pos.Y+v.AbsoluteSize.Y+1,layer.AbsoluteSize.Y-25*scale)
+			local top=math.min(pos.Y+v.AbsoluteSize.Y+1,layer.AbsoluteSize.Y-28*scale)
 			if not slot.zoom then slot.zoom=Instance.new("UIScale",slot.root) end
 			slot.zoom.Scale=scale
 			slot.root.Position=UDim2.fromOffset(math.round(pos.X+v.AbsoluteSize.X/2-35*scale)-x,math.round(top)-y)
