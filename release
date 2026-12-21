@@ -5946,6 +5946,7 @@ local cfg = {
 		farmposenabled = false,
 		farmposition = false,
 		tokenhold = 0.3,
+		smarttokenpriority = false,
 		prioritytokens = false,
 		dupedtokens = false,
 		farmbadges = false,
@@ -15179,6 +15180,7 @@ end
 		totems = {},
 		tokenlink = {},
 		tokens = {},
+		tokenCollected = setmetatable({},{__mode="k"}),
 		stickbug = {},
 		stickbugtext = {},
 		giftedvicious = {},
@@ -15444,6 +15446,54 @@ end
 	end
 	-- END TOKEN SOURCE
 	tracked.syncTokens()
+	do
+		-- The game's CollectibleEvent handler calls CollectiblesAnimator.AnimateCollect
+		-- with the server-assigned collectible ID. Mark the exact body part that was
+		-- picked so token collection can stop waiting immediately.
+		local okModule, module = pcall(function()
+			return game:GetService("ReplicatedStorage"):FindFirstChild("CollectiblesAnimator")
+		end)
+		local okRequire, animator = false, nil
+		if okModule and module then okRequire, animator = pcall(require, module) end
+		if okRequire and type(animator)=="table" and type(animator.AnimateCollect)=="function" then
+			local original=animator.AnimateCollect
+			local function currentMap()
+				local ok,name,value=pcall(debug.getupvalue,original,1)
+				if not ok then return end
+				if type(name)=="table" then return name end
+				if type(value)=="table" then return value end
+			end
+			local function mark(data)
+				if not tracked or type(data)~="table" or data.ID==nil then return end
+				local map=currentMap()
+				if type(map)~="table" then return end
+				local entry=map[data.ID]
+				if not entry then
+					local numeric=tonumber(data.ID)
+					if numeric then entry=map[numeric] end
+				end
+				local body=entry and entry.Body
+				if not body then return end
+				tracked.tokenCollected[body]=true
+				tracked.tokens[body]=nil
+				tracked.tokenlink[body]=nil
+				tracked.deferTarget(body)
+			end
+			local function wrapped(data)
+				pcall(mark,data)
+				return original(data)
+			end
+			animator.AnimateCollect=wrapped
+			state.tokenAnimatorRestore=function()
+				if animator.AnimateCollect==wrapped then animator.AnimateCollect=original end
+				state.tokenAnimatorRestore=nil
+				state.tokenAnimatorMap=nil
+				state.tokenCollectHook=nil
+			end
+			state.tokenCollectHook=true
+			state.tokenAnimatorMap=currentMap
+		end
+	end
 
 	local slotIcons = {
 		["rbxassetid://3690982763"] = "sprinkler",
@@ -57179,6 +57229,7 @@ do
 				for item, entry in pairs(set) do
 					local cached = item.Name == true
 					if tracked.cooling(item) or (not cached and not item.Parent) then continue end
+					if tracked.tokenCollected[item] then continue end
 					local decal = not cached and item:FindFirstChild("FrontDecal")
 					local pos, icon = entry.position, cached and item.Icon or (decal and decal.Texture)
 					if not icon or icon == "" then continue end
@@ -58577,6 +58628,7 @@ do
 			return type(icon) == "string" and icon:match("%d+") or nil, icon
 		end
 		local function tokenStillPresent(token)
+			if tracked.tokenCollected[token] then return false end
 			if token.Name == true then
 				return tracked.tokens[token] ~= nil or tracked.tokenlink[token] ~= nil
 			end
@@ -58592,10 +58644,18 @@ do
 			if id == "1629547638" then return true end
 			return id ~= nil and tokenPriority.autofarm ~= nil and tokenPriority.autofarm[id] == true
 		end
-		local function holdPriorityToken(token, options)
+		local function waitForToken(token, options)
 			local seconds = math.clamp(tonumber(cfg.autofarm.tokenhold) or 0, 0, 2)
-			if seconds <= 0 or not priorityToken(token) then return end
+			if seconds <= 0 or not state.tokenCollectHook or token.Name == true then return end
+			if cfg.autofarm.smarttokenpriority and not priorityToken(token) then return end
 			if not tokenStillPresent(token) then return "gone" end
+			local map=state.tokenAnimatorMap and state.tokenAnimatorMap()
+			if type(map)~="table" then return end
+			local inMap=false
+			for _,entry in pairs(map) do
+				if entry.Body==token then inMap=true break end
+			end
+			if not inMap then return end
 			local humanoid, root = getHumanoid(), getRootPart()
 			if not humanoid or not root then return end
 			humanoid:MoveTo(root.Position)
@@ -58636,7 +58696,7 @@ do
 			end
 
 			if reached then
-				local hold = holdPriorityToken(token, options)
+				local hold = waitForToken(token, options)
 				if hold == "gone" or hold == "abort" then return true end
 				if not tokenStillPresent(token) then return true end
 			end
@@ -81563,6 +81623,7 @@ ScreenGui.Destroying:Connect(function()
 	if KartaUnlockerEngine and KartaUnlockerEngine.Destroy then
 		pcall(KartaUnlockerEngine.Destroy)
 	end
+	if state and state.tokenAnimatorRestore then pcall(state.tokenAnimatorRestore) end
 	if state.farmReports and state.farmReports.session then pcall(state.farmReports.stop,"unload") end
 	if state.closeRetro then state.closeRetro() end
 	if state.serverHop then state.serverHop:shutdown() end
@@ -82530,8 +82591,11 @@ gets all 3 targets if 2 were hit by mistake while getting mark]],
 
 				farmFolder.Group("Token Priorities")
 				farmFolder.AddLabel("★ puts tokens, allowed dupes and matching Lobs ahead of ordinary actions. Drag ≡ onto an icon to group. ↑ moves to first.")
-				farmFolder.AddSlider("Priority Token Hold (secs)", nil, 0, 2, "autofarm", "tokenhold", { Left = true, Decimal = true,
-					Tooltip = "After reaching a starred/priority token, stand on it for up to this many seconds while waiting for it to register. 0 disables. Useful for testing faster movement.",
+				farmFolder.AddSlider("Smart Token Wait Limit (secs)", nil, 0, 2, "autofarm", "tokenhold", { Left = true, Decimal = true,
+					Tooltip = "After reaching a token, stop and wait up to this long for the game's actual pickup event. Leaves immediately when the token is collected. 0 disables Smart wait.",
+				})
+				farmFolder.AddSwitch("Smart Wait: Priority Only", nil, "autofarm", "smarttokenpriority", {
+					Tooltip = "On: Smart Token Wait only applies to starred/priority tokens. Off: it applies to every token target.",
 				})
 				farmFolder.AddSwitch("Ignore Honey Tokens", nil, "autofarm", "ignorehoneytokens")
 				pos.AddSwitch("Farm Near Position", nil, "autofarm", "farmposenabled")
