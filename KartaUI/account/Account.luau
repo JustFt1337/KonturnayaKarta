@@ -555,7 +555,9 @@ function KartaUI.Account(host, onReady, owner)
                 end
             end)
         end
-        local function links(y,activation)
+        local footerHeight,linkGap=44,10
+        local function links(buttonY,activation)
+            local y=buttonY+footerHeight+linkGap
             if activation then
                 link(p,"Register","Create account",0,y,120,function() help("register") end)
                 link(p,"Activate","Activate key",144,y,112,function() help("activate") end)
@@ -636,8 +638,9 @@ function KartaUI.Account(host, onReady, owner)
             label,second=action(p,"Open","Open website",browser and 0 or 206,326,194,function() visit(false) end,browser,48)
             action(p,browser and "Copy" or "CopyCode",browser and "Copy link" or "Copy code",
                 browser and 206 or 0,326,194,copyValue,not browser,48)
-            action(p,"Back","Back",0,384,400,back,false,44)
-            links(440)
+            local backY=384
+            action(p,"Back","Back",0,backY,400,back,false,footerHeight)
+            links(backY)
             if browser and host.open and not host.preview then visit(false) end
             if host.preview then
                 local demo=w:box(screen,0,0,146,34,10,"Panel",.1)
@@ -771,15 +774,16 @@ function KartaUI.Account(host, onReady, owner)
         w:box(p,226,341,174,1,nil,"Muted",.73)
         center(p,"or",326,30,"Caption","Muted")
         local alt
-        alt,alternate=action(p,"Browser","Browser",0,370,194,function() start(true) end,false,44)
+        local methodsY=370
+        alt,alternate=action(p,"Browser","Browser",0,methodsY,194,function() start(true) end,false,footerHeight)
         local code
-        code,second=action(p,"DeviceCode","Device code",206,370,194,function() start(false) end,false,44)
+        code,second=action(p,"DeviceCode","Device code",206,methodsY,194,function() start(false) end,false,footerHeight)
         if not host.request then
             for _,b in {first,alternate,second} do b.Interactable=false end
             for _,label in {primary,alt,code} do label.TextTransparency=.5 end
             message("Connection unavailable")
         end
-        links(436,true)
+        links(methodsY,true)
     end
     task.defer(function()
         local token,storageError=invoke(0,device.saved)
