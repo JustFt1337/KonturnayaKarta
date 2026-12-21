@@ -497,9 +497,9 @@ return function(api, env)
 				end
 				if key=="Buff Overlay" then shortcut("Buffs",key,2) end
 				if key=="Buff types" then
-					local controls=app:box(outer,left,y,col,212)
+					local controls=app:box(outer,left,y,col,302)
 					env.refreshWarnings=env.extras.warningEditor(app,controls,col,options,set,function() return extra end)
-					y+=222
+					y+=312
 				end
 				headings[key]=app:label(outer,key,left+6,y,col-12,42,"SectionTitle","Accent")
 				y+=42

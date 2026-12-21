@@ -55,6 +55,7 @@ local ok, info = xpcall(function()
 	function signal:Connect(fn) self.fn=fn return {Disconnect=function() self.fn=nil end} end
 
 	local container=new("Folder","PlayerGui",world)
+	local studio=RunService:IsStudio()
 	local camera=new("Camera","Camera",world)
 	local dupes=new("Folder","DupedTokens",camera)
 	local plain=new("Folder","Collectibles",world)
@@ -73,8 +74,9 @@ local ok, info = xpcall(function()
 		if not remote[key] then remote[key]={Connect=signal.Connect} end
 		return remote[key]
 	end
-	store.prefs.boostHelperV1={enabled=true,warnPrecision=true,cards=true,dimCards=true,tokens=true,hotbar=true,Stinger=true,StingerStar=true,Gumdrops=true,Coconut=true,CoconutBag=80,Snowflake=true,["Jelly Beans"]=true}
+	store.prefs.boostHelperV1={enabled=true,warnPrecision=true,endingPrecision=3,["missingPink Petal"]=2,["endingRed Petal"]=1,cards=true,dimCards=true,tokens=true,hotbar=true,Stinger=true,StingerStar=true,Gumdrops=true,Coconut=true,CoconutBag=80,Snowflake=true,["Jelly Beans"]=true}
 
+	local redTile,markTile
 	local function style(f,name)
 		local color,tint=Extra.tileStyle(name)
 		f.BG.BackgroundColor3=color:Lerp(Color3.new(),0.5)
@@ -88,6 +90,7 @@ local ok, info = xpcall(function()
 		f.BG.Icon.Image="rbxassetid://"..v[1]
 		f.BG.Text.Text=v[2]
 		style(f,v[3])
+		if v[3]=="Red Petal" then redTile=f elseif v[3]=="Precise Mark" then markTile=f end
 		f.Parent=grid
 	end
 	for _,k in {"Field Corruption","Dark Heat","Flame Heat","Baby Love","Inspire","Bear Morph","Honey Mark","Coconut Combo","Haste"} do store.prefs.boostHelperV1["buff"..k]=false end
@@ -103,8 +106,8 @@ local ok, info = xpcall(function()
 	charges=function() return {x=24,scorch=29} end,
 	inventory=function() return stock,times,{"Gumdrops","nil","Stinger","Coconut","Snowflake","nil","Jelly Beans"} end,
 	percent=function() return 82+math.floor(t%15),100 end,
-	extras=Extra,camera=function() return camera end,playerGui=container,grid=function() return grid end,
-		position=function() return Vector3.zero end,time=function() return t+100 end,
+	extras=Extra,camera=function() return camera end,playerGui=studio and pg or container,grid=function() return grid end,
+		position=function() return studio and workspace.CurrentCamera.CFrame.Position or Vector3.zero end,time=function() return t+100 end,
 		signal=getRemote,dispatch=function(fn,...) return fn(...) end,alerts=function() end,
 		field=getFieldAt,fieldAt=getFieldAt,analytics=analytics,heartbeat=signal,world=world,clock=function() return t end})
 	Views.extend(api)
@@ -114,8 +117,67 @@ local ok, info = xpcall(function()
 	api.boost.start()
 	w:Show(1,4)
 
+	-- Local Studio playtest fixtures. Only the real Boost modules draw markers.
+	local samples={}
+	if studio then
+		local view=workspace.CurrentCamera.CFrame
+		local player=game:GetService("Players").LocalPlayer
+		local center=player.Character and player.Character:GetPivot().Position or view.Position+view.LookVector*16
+		local right=view.RightVector
+		local back=right:Cross(Vector3.yAxis)
+		local function place(obj,pos,size,color)
+			obj.Anchored=true
+			obj.CanTouch,obj.CanCollide,obj.CanQuery=false,false,false
+			obj.CastShadow=false
+			obj.Size=size
+			obj.Position=pos
+			obj.Color=color
+			obj.Material=Enum.Material.SmoothPlastic
+		end
+		local function token(obj,id,x,z,duration)
+			local pos=center+right*x+back*z+Vector3.yAxis*0.5
+			place(obj,pos,Vector3.new(0.18,1.65,1.65),Color3.fromHex("fff4d1"))
+			obj.Shape=Enum.PartType.Cylinder
+			obj.CFrame=CFrame.lookAt(pos,view.Position)*CFrame.Angles(0,math.pi/2,0)
+			local decal=obj:FindFirstChild("FrontDecal") or new("Decal","FrontDecal",obj)
+			if obj==part then decal.Color3=Color3.fromHex("161324") end
+			decal.Face=Enum.NormalId.Right
+			decal.Texture="rbxassetid://"..id
+			table.insert(samples,{obj=obj,id=id,dur=duration,nextAt=0})
+		end
+		token(part,"5877939956",-4,-2,12)
+		token(new("Part","C",plain),"8173559749",0,-4,8)
+		token(new("Part","C",plain),"1472256444",4,-2,15)
+		local blossom=center+right*4.6+back*2.8
+		place(plant.Stem,blossom-Vector3.yAxis,Vector3.new(0.25,2,0.25),Color3.fromHex("5ca657"))
+		for i=1,6 do
+			local leaf=i==1 and petal or new("Part","Petal",plant)
+			local cf=CFrame.new(blossom)*CFrame.Angles(0,i*math.pi/3,0)*CFrame.new(0,0,0.68)
+			place(leaf,cf.Position,Vector3.new(1.05,0.68,1.82),pink)
+			new("SpecialMesh","PetalMesh",leaf).MeshType=Enum.MeshType.Sphere
+			leaf.CFrame=cf*CFrame.Angles(-0.27,0,0)
+		end
+		for i=1,2 do
+			local leaf=new("Part","PetalPart",particles)
+			place(leaf,center-right*(i+2)+back*(i+1)+Vector3.yAxis*(1.2+i*0.35),Vector3.new(1,0.46,2),pink)
+			new("SpecialMesh","PetalMesh",leaf).MeshType=Enum.MeshType.Sphere
+			leaf.Orientation=Vector3.new(15,60*i,18)
+		end
+		world.Name="KartaBoostSamples"
+		world.Parent=workspace
+	end
 	local function pulse()
+		for index,sample in samples do
+			if t>=sample.nextAt then
+				sample.nextAt=t+sample.dur
+				local data={ID=index,Icon=sample.id,Pos=sample.obj.Position,EndTime=100+sample.nextAt}
+				if sample.obj==part then remote.DupedTokenCreate.fn(data)
+				else remote.CollectibleEvent.fn("Spawn",data) end
+			end
+		end
 		tile.BG.Bar.Size=UDim2.fromScale(1,1-((t+51)%60)/60)
+		redTile.BG.Bar.Size=UDim2.fromScale(1,1-((t+5)%10)/10)
+		markTile.BG.Text.Text="x"..((math.floor(t/5)+2)%4)
 		t+=0.25
 		if signal.fn then signal.fn(0.25) end
 	end

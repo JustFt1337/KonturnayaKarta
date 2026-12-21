@@ -78,6 +78,7 @@ do
 		table.insert(tiles,t)
 		return t
 	end
+	local mark=tileFor("8173559749","x1")
 	local precision=tileFor("8172818074","x10")
 	local pink=tileFor("79506050397237","x90","FF82C9")
 	local red=tileFor("79506050397237","x60","F92222")
@@ -127,6 +128,18 @@ do
 	end
 	assert(card("Precision").Visible and contains(card("Precision"),"40.0s") and not h.buffs.visible)
 	assert(not card("Focus").Visible)
+	assert(contains(card("Precise Mark"),"1/3"))
+	buttons[">"]()
+	buttons["Card if missing"]()
+	buttons["Card if missing"]()
+	assert(store.prefs.boostHelperV1["missingPrecise Mark"]==2)
+	mark.BG.Text.Text="x0"
+	step()
+	assert(card("Precise Mark").Visible and contains(card("Precise Mark"),"0/3") and contains(card("Precise Mark"),"!"))
+	mark.BG.Text.Text="x3"
+	step()
+	assert(contains(card("Precise Mark"),"3/3") and not contains(card("Precise Mark"),"!"))
+	buttons["<"]()
 	controls["Show inactive cards"](true)
 	step()
 	assert(card("Focus").Visible and contains(card("Focus"),"—"))
