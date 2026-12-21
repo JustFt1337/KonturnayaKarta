@@ -136,6 +136,10 @@ do
 	t.toggle("Micro-Converter")
 	pulse()
 	assert(#sent==4,"native auto must block duplicates")
+	env.requireTile=true
+	pulse()
+	assert(#sent==4,"AUTO must win while the slot icon is loading")
+	env.requireTile=nil
 	label.Text="AUTO: OFF"
 	w.gui.Enabled=false
 	pulse()
@@ -257,6 +261,29 @@ do
 	pulse()
 	assert(not t.running("Glue"),"restocking must not extend a running budget")
 	t.stop()
+	local inventoryBefore,before=env.inventory,#sent
+	stock.Coconut=10
+	t.toggle("Coconut")
+	env.inventory=function(items)
+		t.stop()
+		env.inventory=inventoryBefore
+		t.toggle("Coconut")
+		return inventoryBefore(items)
+	end
+	pulse(30)
+	assert(#sent==before and t.running("Coconut"),"stale inventory read after restart")
+	t.stop()
+	field={Name="Rose Field"}
+	order[1]="Coconut"
+	t.toggle("Coconut")
+	pulse(10)
+	assert(#sent==before+1)
+	t.stop()
+	pulse(10)
+	t.toggle("Coconut")
+	pulse()
+	assert(#sent==before+2,"expired confirmation from a stopped session")
+	t.stop()
 	w.label=oldLabel
 	o.enabled=false
 	t.sync()
@@ -312,11 +339,11 @@ do
 	assert(adapter.manual()==character)
 	for _,flag in {"disconnect","serverHopActive","convertRun"} do
 		state[flag]=true
-		assert(not adapter.manual(),flag)
+		assert(not adapter.manual() and not adapter.use("Coconut"),flag)
 		state[flag]=nil
 	end
 	owner=true
-	assert(not adapter.manual())
+	assert(not adapter.manual() and not adapter.use("Coconut"))
 	owner=false
 	human.Health=0
 	assert(not adapter.manual())

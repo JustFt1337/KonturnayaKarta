@@ -295,7 +295,13 @@ do
 	assert(contains(h.scorch.live,"+632"))
 	buttons.General()
 	assert(contains(h.smiley.live,"Waiting for Smiley"))
+	local shared=token(1,"1472256444")
+	shared.Color=color("8DE4F3")
+	env.dupes=function() return {[shared]=true} end
+	step()
+	assert(board(shared),"shared token overlay")
 	controls["Enable Boost Helper"](false)
+	assert(not board(shared),"shared token survived shutdown")
 	assert(not heartbeat.fn and not gameAlerts.ChildAdded.fn and not board(orphan))
 	for _,s in signals do assert(not s.fn) end
 	print("Boost Extras: both token clocks, filters, Smiley attribution, fallback, buffs, editor and teardown passed")

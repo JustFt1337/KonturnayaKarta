@@ -82,7 +82,7 @@ function Tools.new(env,o,w,h,notify,persist)
 	local T={}
 	local armed,character,field,selected=false,nil,nil,{}
 	local sent,last,pending={},{},{}
-	local busy=false
+	local busy,revision=false,0
 	local choose,refreshEditor,refreshRun
 	local running={}
 	local inline={}
@@ -118,6 +118,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		end
 	end
 	local function stop(reason)
+		revision+=1
 		armed,character,field=false,nil,nil
 		table.clear(running)
 		table.clear(inline)
@@ -144,25 +145,32 @@ function Tools.new(env,o,w,h,notify,persist)
 		return ok and counts and math.max(0,math.floor(tonumber(counts[k]) or 0)) or 0
 	end
 	local function toggle(k,fromSlot)
+		local ticket=revision
 		if not lookup[k] or w.editingHud or w.dead or w.gui.Enabled==false then return end
 		if not o.enabled or not o.hotbar then explain("Enable Boost Helper and Macro hotbar first.") return end
 		if armed and not valid() then stop() return end
 		if not running[k] then
 			local stock=T.stock(k)
+			if ticket~=revision or w.dead or w.gui.Enabled==false or w.editingHud or not o.hotbar or not o.enabled then return end
 			if stock==0 then explain(k.." is out of stock.") return end
 			budgets[k]=math.min(stock,o[k.."Limit"])
 		end
 		if not armed then
 			local c,f=env.manual()
+			if ticket~=revision or w.dead or w.gui.Enabled==false or w.editingHud or not o.hotbar or not o.enabled then return end
 			if not c then explain("Enable Stop Everything and finish other activities first.") return end
 			armed,character,field=true,c,f
 			table.clear(previousCD)
 		end
+		revision+=1
 		if running[k] then
 			running[k],inline[k]=nil,nil
 			table.remove(selected,table.find(selected,k))
 			if #selected==0 then stop() return end
 		elseif #selected<7 then
+			-- Keep the confirmation barrier on a quick restart, but don't
+			-- fail a new session for an expired request from a previous one.
+			if pending[k] and env.time()-pending[k].time>=3 then pending[k]=nil end
 			table.insert(selected,k)
 			running[k],inline[k],sent[k]=true,fromSlot,nil
 		else
@@ -292,12 +300,16 @@ function Tools.new(env,o,w,h,notify,persist)
 			local tile=v and v:FindFirstChild("ProtoTile")
 			local stage=tile and tile:FindFirstChild("Stage")
 			local icon=stage and stage:FindFirstChild("IconLabel")
+			local listed=k
 			if icon then
 				k=icons[icon.Image:match("%d+")]
 			elseif env.requireTile then k=nil end
 			local holder=tile and tile:FindFirstChild("AutoButton")
 			local label=holder and holder:FindFirstChild("AutoButton")
-			if label and holder.Visible and k and label.Text:upper():match("AUTO:%s*ON") then auto[k]=true end
+			if label and holder.Visible and label.Text:upper():match("AUTO:%s*ON") then
+				if k then auto[k]=true end
+				if lookup[listed] then auto[listed]=true end
+			end
 			if not origin or not v or not v.Visible or not lookup[k] or auto[k] or w.editingHud then
 				if slot then hide(slot) end
 				continue
@@ -333,12 +345,14 @@ function Tools.new(env,o,w,h,notify,persist)
 	local readEquipped
 	local refreshStock,lastStock
 	local function run()
+		local ticket=revision
 		if armed and not valid() then stop("Manual control ended. Macros stopped.") end
 		showStop()
 
 		local now=env.time()
 		if not armed and env.requireTile then dock({}) return end
 		local counts,times,order,confirmed=env.inventory(selected)
+		if ticket~=revision or w.dead then return end
 		if not counts then if armed then stop("Inventory unavailable") end return end
 		confirmed=confirmed or {}
 		local automatic=dock(order)
@@ -401,12 +415,13 @@ function Tools.new(env,o,w,h,notify,persist)
 		if #selected==0 then stop() return end
 		if #finished>0 and refreshRun then refreshRun() end
 		for _,k in ready do
+			if ticket~=revision then return end
 			if not valid() then stop() return end
 			if not running[k] or fieldOnly(k) and not field then continue end
 			last[k]=now
 			sent[k]=(sent[k] or 0)+1
 			pending[k]={time=now,stock=counts[k],stamp=confirmed[k] or 0}
-			if not env.use(k) then stop("Failed: "..k) return end
+			if not env.use(k) then if ticket==revision then stop("Failed: "..k) end return end
 		end
 	end
 
@@ -589,6 +604,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		if refreshStock and (not lastStock or env.clock()-lastStock>=1) then
 			lastStock=env.clock()
 			safe(refreshStock,"stockError")
+			if w.dead or not o.enabled then return end
 		end
 		if o.lineup or refreshSelector then safe(lineup,"lineError") end
 		if o.overfill then safe(overfill,"bagError") end
@@ -607,7 +623,7 @@ function Tools.new(env,o,w,h,notify,persist)
 	function T.watchStock(parent,refresh)
 		refreshStock=function()
 			if not parent.Parent then refreshStock=nil return end
-			refresh()
+			if not w.minimized then refresh() end
 		end
 	end
 	function T.editing(parent,refresh)

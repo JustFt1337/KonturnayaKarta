@@ -6318,9 +6318,11 @@ return function(api, env)
 					lobCount+=1
 					lobHit={name=name,decal=decal}
 				end
-			elseif options.pink and (not options.field or current and env.fieldAt(part.Position)==current) then
+			elseif options.pink then
 				local color=petal(part)
-				if color and options["glow"..color] then targets[part]=color end
+				if color and options["glow"..color] and (not options.field or current and env.fieldAt(part.Position)==current) then
+					targets[part]=color
+				end
 			end
 		end
 		if env.particles then
@@ -6422,7 +6424,7 @@ return function(api, env)
 			if left<=0 then panels.expiryAlert:SetVisible(false) expiry=nil end
 		end
 	end
-	local function tick(dt)
+	local function update(dt)
 		if w.dead or not options.enabled then return end
 		elapsed+=dt
 		if elapsed<0.2 then
@@ -6440,6 +6442,16 @@ return function(api, env)
 		if extra then extra.tick(safe) end
 		if tools then tools.tick(safe,frame) end
 		if expiry and panels.expiryAlert.visible then safe(animateTimers,"timerError") end
+	end
+	-- A slow inventory read must not overlap a second world pass or outlive shutdown.
+	local updating=false
+	local function tick(dt)
+		if updating then return end
+		updating=true
+		local ok,reason=pcall(update,dt)
+		updating=false
+		if not ok and not B.updateError then warn("Boost Helper · update · "..tostring(reason)) end
+		B.updateError=not ok or nil
 	end
 	local function persist()
 		prefs.boostHelperV1=table.clone(options)
@@ -6490,11 +6502,17 @@ return function(api, env)
 		local running=options.enabled and (options.tracker or options.pink or options.lobs or extended or manual)
 		if manual and running then ensureTools() end
 		if tools then tools.sync() end
-		if (options.enabled and extended or options.cards and panels) and not extra then
+		if options.enabled and extended and not extra then
 			setup()
 			extra=env.extras.new(api,env,options,w,panels,notify)
 		end
 		if extra then extra.sync() end
+		if expiry and (not options.enabled or not options.notifications or not options.buffs
+			or not options["buff"..expiry.name] or not options["warn"..expiry.name]) then
+			stopRenewal()
+			expiry=nil
+			panels.expiryAlert:SetVisible(false)
+		end
 		if running then
 			setup()
 			if not connection then connection=env.heartbeat:Connect(tick) end
@@ -6564,9 +6582,12 @@ return function(api, env)
 		setup()
 		if options.cards and not extra then
 			extra=env.extras.new(api,env,options,w,panels,notify)
-			extra.sync()
 		end
-		if extra then extra.resize() end
+		if extra then
+			env.layoutPreview=true
+			extra.sync()
+			env.layoutPreview=nil
+		end
 		B.disarm()
 		w:ConfigurePositions()
 		if tools then tools.preview() end
@@ -7453,7 +7474,9 @@ function Extra.new(api,env,o,w,h,notify)
 			end)
 		end
 	end
+	local nextListen=0
 	local function listen()
+		nextListen=env.clock()+1
 		local function remote(key,on,fn)
 			local signal=on and env.signal(key) or nil
 			bind(key,signal,fn)
@@ -7562,8 +7585,26 @@ function Extra.new(api,env,o,w,h,notify)
 		b.timer.Text=timeText(ticks/10)..b.suffix
 		b.timer.TextColor3=left<=o.urgent and urgent or w.colors.Text
 	end
+	-- Cache only texture classification. Bodies can be pooled and change texture.
+	local textures,countTextures={},0
+	local function classify(texture)
+		local cached=textures[texture]
+		if cached~=nil then return cached end
+		local id=asset(texture)
+		local name=tokens[id]
+		local info=name and {id=id,name=name,enabled="token"..name,regular="regular"..name,dupe="dupe"..name} or false
+		if texture then
+			if countTextures>=512 then table.clear(textures) countTextures=0 end
+			textures[texture]=info
+			countTextures+=1
+		end
+		return info
+	end
+	local function clearBoards()
+		for part in boards do drop(part) end
+	end
 	local function drawTokens()
-		local camera=o.tokens and env.camera()
+		local camera=o.tokens and not env.dupes and env.camera()
 		track(1,not env.collectibles and o.tokens and world:FindFirstChild("Collectibles") or nil)
 		track(2,not env.dupes and o.tokens and camera and camera:FindFirstChild("DupedTokens") or nil)
 		local now=env.clock()
@@ -7590,25 +7631,45 @@ function Extra.new(api,env,o,w,h,notify)
 			end
 		end
 		local candidates,shown={},{}
+		-- Keep the nearest icons within each priority tier. Sorting the entire
+		-- field allocates a row for every token, even with a small icon limit.
+		local limit=o.limit
+		local function precedes(a,b)
+			return a.priority<b.priority or a.priority==b.priority and a.distance<b.distance
+		end
 		if origin then
 			local function consider(part,index)
 				local decal=part:FindFirstChild("FrontDecal")
-				local id=decal and asset(decal.Texture)
-				local name=tokens[id]
-				if not name or not o["token"..name] or not part.Parent then return end
+				local info=decal and classify(decal.Texture)
+				if not info or not o[info.enabled] then return end
+				local id,name=info.id,info.name
 				local dupe=index==2
-				if name~="Smiley" and not o[(dupe and "dupe" or "regular")..name] then return end
+				if name~="Smiley" and not o[dupe and info.dupe or info.regular] then return end
+				local distance=(origin-part.Position).Magnitude
+				if distance>o.radius then return end
+				local priority=id==smile and 0 or dupe and 1 or 2
+				local worst=candidates[limit]
+				if worst and (priority>worst.priority or priority==worst.priority and distance>=worst.distance) then return end
+				if not part.Parent then return end
 				local old=retired[part]
 				if old then
 					local current=records[old.key]
 					if (not current or current==old) and (dupe or not bodyKey(part) or bodyKey(part)==old.key) then return end
 					retired[part]=nil
 				end
-				local pos=part.Position
-				local distance=(origin-pos).Magnitude
-				if distance>o.radius then return end
-				table.insert(candidates,{part=part,id=id,name=name,distance=distance,dupe=dupe,
-					priority=id==smile and 0 or dupe and 1 or 2,decal=decal})
+				local row=match(part,dupe,id,spatial)
+				if row and row.dead then retired[part]=row return end
+				if row and row.left and row.left<=0 then return end
+				local candidate=worst or {}
+				if worst then candidates[limit]=nil end
+				candidate.part,candidate.id,candidate.name,candidate.distance=part,id,name,distance
+				candidate.dupe,candidate.priority,candidate.decal,candidate.row=dupe,priority,decal,row
+				local i=#candidates+1
+				while i>1 and precedes(candidate,candidates[i-1]) do
+					candidates[i]=candidates[i-1]
+					i-=1
+				end
+				candidates[i]=candidate
 			end
 			for part,index in parts do consider(part,index) end
 			if env.dupes then
@@ -7625,18 +7686,9 @@ function Extra.new(api,env,o,w,h,notify)
 				end
 			end
 		end
-		table.sort(candidates,function(a,b)
-			if a.priority~=b.priority then return a.priority<b.priority end
-			return a.distance<b.distance
-		end)
-		local count=0
 		for _,r in candidates do
-			if count>=o.limit then break end
-			local row=match(r.part,r.dupe,r.id,spatial)
-			if row and row.dead then retired[r.part]=row continue end
-			if row and row.left and row.left<=0 then continue end
+			local row=r.row
 			r.left=row and row.left
-			count+=1
 			shown[r.part]=true
 			local bear=r.name=="Bear Morph"
 			if boards[r.part] and boards[r.part].bear~=bear then drop(r.part) end
@@ -7748,7 +7800,7 @@ function Extra.new(api,env,o,w,h,notify)
 				e.durations[d[1]]=duration
 				if env.refreshWarnings then env.refreshWarnings() end
 			end
-			if not (o["buff"..d[1]] or o["warn"..d[1]]) then continue end
+			if not o["buff"..d[1]] then continue end
 			if a and a.start and a.dur and now then
 				local left=a.start+a.dur-now
 				if left>0 and left<=a.dur+1 then seconds=left end
@@ -7868,7 +7920,7 @@ function Extra.new(api,env,o,w,h,notify)
 		for i,d in buffs do
 			local enabled=o.cards and o["buff"..d[1]]
 			local card=cards[i]
-			if enabled and not card then
+			if enabled and (o.enabled or w.editingHud or env.layoutPreview) and not card then
 				layoutChanged=true
 				local panel=w:CreateOverlay({Id="boost.card."..d[1],Title=d[1],Width=82,Height=98,BaseScale=1.39,Card=o["order"..d[1]],
 					Layout={x=0.015,y=0.54,opacity=0.88},Preview=function(p) cardFace(p,d,i) end})
@@ -7880,7 +7932,10 @@ function Extra.new(api,env,o,w,h,notify)
 				if card.panel.card~=o["order"..d[1]] then layoutChanged=true end
 				card.panel.card=o["order"..d[1]]
 				card.panel:SetEditable(enabled)
-				if not (enabled and o.enabled and o.buffs) then signalCard(card,0) card.panel:SetVisible(false) end
+				if not (enabled and o.enabled and o.buffs) then
+					signalCard(card,0)
+					if card.panel.visible then card.panel:SetVisible(false) end
+				end
 			end
 		end
 		if o.cards then
@@ -7972,7 +8027,7 @@ function Extra.new(api,env,o,w,h,notify)
 			if o["buff"..v.name] then table.insert(values,v) end
 			local k=v.name
 			if v.left and env.buffRenewed then env.buffRenewed(v) end
-			if not (o.notifications and o["warn"..k] and v.left and v.left>0 and v.duration) then continue end
+			if not (o.notifications and o["buff"..k] and o["warn"..k] and v.left and v.left>0 and v.duration) then continue end
 			local threshold=math.min(v.duration,o["lead"..k])
 			if v.left>threshold then continue end
 			local old=warned[k]
@@ -8043,9 +8098,12 @@ function Extra.new(api,env,o,w,h,notify)
 		end
 		h.smiley:SetVisible(enabled and o.smile)
 		if not enabled or not o.smile or not o.smilePopup or not o.notifications then h.smileyAlert:SetVisible(false) end
-		if not enabled or not o.buffs then h.buffs:SetVisible(false) table.clear(active) end
-		if not enabled or not o.tokens then track(1,nil) end
-		if not enabled or not o.tokens then track(2,nil) end
+		if not enabled or not o.buffs then h.buffs:SetVisible(false) table.clear(active) table.clear(estimates) end
+		if not enabled or not o.tokens then
+			track(1,nil)
+			track(2,nil)
+			clearBoards()
+		end
 		if not enabled or not (o.smile or o.tokens) then table.clear(records) end
 		if enabled and (o.tokens or o.smile or o.buffs or white()) then listen() else
 			for k in connections do bind(k,nil) end
@@ -8054,12 +8112,13 @@ function Extra.new(api,env,o,w,h,notify)
 	end
 	function e.tick(safe)
 		if not (o.tokens or o.smile or o.buffs or white()) then return end
-		safe(listen,"feedError")
+		if not env.requireTile or env.clock()>=nextListen then safe(listen,"feedError") end
 		if o.tokens or o.smile then safe(drawTokens,"tokensError") end
 		if o.smile then safe(refreshLog,"smileyError") end
 		if o.buffs then safe(drawBuffs,"buffsError") end
 	end
 	function e.destroy()
+		clearBoards()
 		for _,card in cards do signalCard(card,0) end
 		track(1,nil)
 		track(2,nil)
@@ -8155,7 +8214,7 @@ function Tools.new(env,o,w,h,notify,persist)
 	local T={}
 	local armed,character,field,selected=false,nil,nil,{}
 	local sent,last,pending={},{},{}
-	local busy=false
+	local busy,revision=false,0
 	local choose,refreshEditor,refreshRun
 	local running={}
 	local inline={}
@@ -8191,6 +8250,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		end
 	end
 	local function stop(reason)
+		revision+=1
 		armed,character,field=false,nil,nil
 		table.clear(running)
 		table.clear(inline)
@@ -8217,25 +8277,32 @@ function Tools.new(env,o,w,h,notify,persist)
 		return ok and counts and math.max(0,math.floor(tonumber(counts[k]) or 0)) or 0
 	end
 	local function toggle(k,fromSlot)
+		local ticket=revision
 		if not lookup[k] or w.editingHud or w.dead or w.gui.Enabled==false then return end
 		if not o.enabled or not o.hotbar then explain("Enable Boost Helper and Macro hotbar first.") return end
 		if armed and not valid() then stop() return end
 		if not running[k] then
 			local stock=T.stock(k)
+			if ticket~=revision or w.dead or w.gui.Enabled==false or w.editingHud or not o.hotbar or not o.enabled then return end
 			if stock==0 then explain(k.." is out of stock.") return end
 			budgets[k]=math.min(stock,o[k.."Limit"])
 		end
 		if not armed then
 			local c,f=env.manual()
+			if ticket~=revision or w.dead or w.gui.Enabled==false or w.editingHud or not o.hotbar or not o.enabled then return end
 			if not c then explain("Enable Stop Everything and finish other activities first.") return end
 			armed,character,field=true,c,f
 			table.clear(previousCD)
 		end
+		revision+=1
 		if running[k] then
 			running[k],inline[k]=nil,nil
 			table.remove(selected,table.find(selected,k))
 			if #selected==0 then stop() return end
 		elseif #selected<7 then
+			-- Keep the confirmation barrier on a quick restart, but don't
+			-- fail a new session for an expired request from a previous one.
+			if pending[k] and env.time()-pending[k].time>=3 then pending[k]=nil end
 			table.insert(selected,k)
 			running[k],inline[k],sent[k]=true,fromSlot,nil
 		else
@@ -8365,12 +8432,16 @@ function Tools.new(env,o,w,h,notify,persist)
 			local tile=v and v:FindFirstChild("ProtoTile")
 			local stage=tile and tile:FindFirstChild("Stage")
 			local icon=stage and stage:FindFirstChild("IconLabel")
+			local listed=k
 			if icon then
 				k=icons[icon.Image:match("%d+")]
 			elseif env.requireTile then k=nil end
 			local holder=tile and tile:FindFirstChild("AutoButton")
 			local label=holder and holder:FindFirstChild("AutoButton")
-			if label and holder.Visible and k and label.Text:upper():match("AUTO:%s*ON") then auto[k]=true end
+			if label and holder.Visible and label.Text:upper():match("AUTO:%s*ON") then
+				if k then auto[k]=true end
+				if lookup[listed] then auto[listed]=true end
+			end
 			if not origin or not v or not v.Visible or not lookup[k] or auto[k] or w.editingHud then
 				if slot then hide(slot) end
 				continue
@@ -8406,12 +8477,14 @@ function Tools.new(env,o,w,h,notify,persist)
 	local readEquipped
 	local refreshStock,lastStock
 	local function run()
+		local ticket=revision
 		if armed and not valid() then stop("Manual control ended. Macros stopped.") end
 		showStop()
 
 		local now=env.time()
 		if not armed and env.requireTile then dock({}) return end
 		local counts,times,order,confirmed=env.inventory(selected)
+		if ticket~=revision or w.dead then return end
 		if not counts then if armed then stop("Inventory unavailable") end return end
 		confirmed=confirmed or {}
 		local automatic=dock(order)
@@ -8474,12 +8547,13 @@ function Tools.new(env,o,w,h,notify,persist)
 		if #selected==0 then stop() return end
 		if #finished>0 and refreshRun then refreshRun() end
 		for _,k in ready do
+			if ticket~=revision then return end
 			if not valid() then stop() return end
 			if not running[k] or fieldOnly(k) and not field then continue end
 			last[k]=now
 			sent[k]=(sent[k] or 0)+1
 			pending[k]={time=now,stock=counts[k],stamp=confirmed[k] or 0}
-			if not env.use(k) then stop("Failed: "..k) return end
+			if not env.use(k) then if ticket==revision then stop("Failed: "..k) end return end
 		end
 	end
 
@@ -8662,6 +8736,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		if refreshStock and (not lastStock or env.clock()-lastStock>=1) then
 			lastStock=env.clock()
 			safe(refreshStock,"stockError")
+			if w.dead or not o.enabled then return end
 		end
 		if o.lineup or refreshSelector then safe(lineup,"lineError") end
 		if o.overfill then safe(overfill,"bagError") end
@@ -8680,7 +8755,7 @@ function Tools.new(env,o,w,h,notify,persist)
 	function T.watchStock(parent,refresh)
 		refreshStock=function()
 			if not parent.Parent then refreshStock=nil return end
-			refresh()
+			if not w.minimized then refresh() end
 		end
 	end
 	function T.editing(parent,refresh)

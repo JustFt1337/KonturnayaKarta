@@ -456,9 +456,11 @@ return function(api, env)
 					lobCount+=1
 					lobHit={name=name,decal=decal}
 				end
-			elseif options.pink and (not options.field or current and env.fieldAt(part.Position)==current) then
+			elseif options.pink then
 				local color=petal(part)
-				if color and options["glow"..color] then targets[part]=color end
+				if color and options["glow"..color] and (not options.field or current and env.fieldAt(part.Position)==current) then
+					targets[part]=color
+				end
 			end
 		end
 		if env.particles then
@@ -560,7 +562,7 @@ return function(api, env)
 			if left<=0 then panels.expiryAlert:SetVisible(false) expiry=nil end
 		end
 	end
-	local function tick(dt)
+	local function update(dt)
 		if w.dead or not options.enabled then return end
 		elapsed+=dt
 		if elapsed<0.2 then
@@ -578,6 +580,16 @@ return function(api, env)
 		if extra then extra.tick(safe) end
 		if tools then tools.tick(safe,frame) end
 		if expiry and panels.expiryAlert.visible then safe(animateTimers,"timerError") end
+	end
+	-- A slow inventory read must not overlap a second world pass or outlive shutdown.
+	local updating=false
+	local function tick(dt)
+		if updating then return end
+		updating=true
+		local ok,reason=pcall(update,dt)
+		updating=false
+		if not ok and not B.updateError then warn("Boost Helper · update · "..tostring(reason)) end
+		B.updateError=not ok or nil
 	end
 	local function persist()
 		prefs.boostHelperV1=table.clone(options)
@@ -628,11 +640,17 @@ return function(api, env)
 		local running=options.enabled and (options.tracker or options.pink or options.lobs or extended or manual)
 		if manual and running then ensureTools() end
 		if tools then tools.sync() end
-		if (options.enabled and extended or options.cards and panels) and not extra then
+		if options.enabled and extended and not extra then
 			setup()
 			extra=env.extras.new(api,env,options,w,panels,notify)
 		end
 		if extra then extra.sync() end
+		if expiry and (not options.enabled or not options.notifications or not options.buffs
+			or not options["buff"..expiry.name] or not options["warn"..expiry.name]) then
+			stopRenewal()
+			expiry=nil
+			panels.expiryAlert:SetVisible(false)
+		end
 		if running then
 			setup()
 			if not connection then connection=env.heartbeat:Connect(tick) end
@@ -702,9 +720,12 @@ return function(api, env)
 		setup()
 		if options.cards and not extra then
 			extra=env.extras.new(api,env,options,w,panels,notify)
-			extra.sync()
 		end
-		if extra then extra.resize() end
+		if extra then
+			env.layoutPreview=true
+			extra.sync()
+			env.layoutPreview=nil
+		end
 		B.disarm()
 		w:ConfigurePositions()
 		if tools then tools.preview() end
