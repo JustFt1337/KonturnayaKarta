@@ -571,30 +571,17 @@ function KartaUI.Account(host, onReady, owner)
             local interval=math.clamp(tonumber(challenge.interval) or 5,5,30)
             p=page(browser and "BrowserConfirmation" or "DeviceCode",true)
             local address=device.link("pair"):gsub("^https://","")
-            local field,label
+            local label
             local feedbackUntil=0
             local function feedback(text)
                 feedbackUntil=os.clock()+2
                 message(text)
             end
-            local function selectValue(value)
-                if field and field.Parent then field.Parent:Destroy() end
-                field=linkField(w,p,0,276,400,value)
-                status.Visible=false
-                field:CaptureFocus()
-                local box=field
-                box.FocusLost:Connect(function()
-                    if field~=box then return end
-                    field=nil
-                    if box.Parent then box.Parent:Destroy() end
-                    status.Visible=true
-                end)
-            end
             local function visit(copy)
                 task.spawn(function()
                     local result,manual=device.visit("pair",browserCode,copy)
                     if not current(n) or not pending then return end
-                    if manual then selectValue(device.link("pair",browserCode)) else feedback(result) end
+                    feedback(manual and "Clipboard unavailable" or result=="Copied" and "Link copied" or result)
                 end)
             end
             if browser then
@@ -629,14 +616,14 @@ function KartaUI.Account(host, onReady, owner)
                     local ok,result=pcall(host.copy,pin)
                     if ok and result~=false then return feedback("Code copied") end
                 end
-                selectValue(pin)
+                feedback("Clipboard unavailable")
             end
             label,second=action(p,"Open","Open website",browser and 0 or 206,326,194,function() visit(false) end,browser,48)
             action(p,browser and "Copy" or "CopyCode",browser and "Copy link" or "Copy code",
                 browser and 206 or 0,326,194,copyValue,not browser,48)
             action(p,"Back","Back",0,384,400,back,false,44)
             links(440)
-            if browser and not host.preview then visit(false) end
+            if browser and host.open and not host.preview then visit(false) end
             if host.preview then
                 local demo=w:box(screen,0,0,146,34,10,"Panel",.1)
                 demo.Position=UDim2.new(1,-156,1,-37)

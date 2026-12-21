@@ -81,15 +81,28 @@ local host={open=function(url) opened=url end,
 local pairCopy
 host.copy=function(value) pairCopy=value end
 onWait=function(dt)
-    if not dt then click("Browser") else click("Copy") end
+    if not dt then click("Browser") else
+        click("Copy")
+        local count=#objects
+        host.copy=nil
+        click("Copy")
+        assert(#objects==count,"missing clipboard must not create a link field")
+    end
 end
 assert(UI.Account(host) and saved and starts==1 and opened:match("/pair#ABCDEF2345$"))
 assert(pairCopy==opened)
+host.copy=function(value) pairCopy=value end
 onWait=function() error("valid saved session showed login") end
 assert(UI.Account(host) and starts==1)
 saved,opened=nil,nil
 onWait=function(dt)
-    if not dt then click("DeviceCode") else click("CopyCode") end
+    if not dt then click("DeviceCode") else
+        click("CopyCode")
+        local count=#objects
+        host.copy=function() return false end
+        click("CopyCode")
+        assert(#objects==count,"failed clipboard must not create a code field")
+    end
 end
 assert(UI.Account(host) and not opened and starts==2)
 assert(pairCopy=="ABCDEF2345")
