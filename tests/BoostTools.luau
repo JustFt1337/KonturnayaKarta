@@ -33,6 +33,7 @@ do
 	end
 	t.sync()
 	pulse()
+	assert(not h.hotbar.surface.Visible and not contains(h.hotbar.live,"Setup") and not contains(h.hotbar.live,"STOP"))
 	assert(h.lineup.visible and h.hotbar.visible and h.bag.visible and #sent==0)
 	assert(notes.lineAlert==1 and contains(h.lineup.live,"28/30"))
 	pct=90
@@ -51,6 +52,7 @@ do
 	assert(#sent==0)
 	manual=true
 	t.start()
+	assert(h.hotbar.surface.Visible and contains(h.hotbar.live,"STOP"))
 	times.Stinger=now
 	pulse()
 	assert(#sent==0)

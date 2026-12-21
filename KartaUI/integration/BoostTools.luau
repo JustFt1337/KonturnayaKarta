@@ -62,7 +62,12 @@ function Tools.new(env,o,w,h,notify,persist)
 	end
 	local slots={}
 	local bar=h.hotbar.live
-	local halt
+	local halt=w:box(bar,0,0,60,26)
+	local function showStop()
+		halt.Visible=armed==true
+		h.hotbar.surface.Visible=armed==true or w.editingHud==true
+	end
+	showStop()
 	local hint=w:label(bar,"",0,-25,245,23,"Caption","Accent")
 	hint.Visible=false
 	local untilTime=0
@@ -91,14 +96,12 @@ function Tools.new(env,o,w,h,notify,persist)
 		table.clear(running)
 		table.clear(inline)
 		if reason then explain(reason) end
-		halt.Text="Setup"
+		showStop()
 		message(reason or "Stopped")
 		pick()
 	end
 	T.stop=stop
-	halt=w:Action(bar,"Setup",0,0,60,function()
-		if armed then stop() else settings(nil) end
-	end,false,26)
+	w:Action(halt,"STOP",0,0,60,function() stop() end,false,26)
 	local function start(single)
 		if armed or busy then return end
 		pick()
@@ -113,7 +116,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		if single then inline[single]=true end
 		attempts,cursor={},1
 		for _,k in selected do running[k]=true end
-		halt.Text="STOP"
+		showStop()
 		message("Running in "..f.Name)
 	end
 	T.start=start
@@ -275,6 +278,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		return auto
 	end
 	function T.preview()
+		showStop()
 		hideSlots()
 		dock({})
 	end
@@ -282,7 +286,7 @@ function Tools.new(env,o,w,h,notify,persist)
 	local function run()
 		if hint.Visible and env.clock()>=untilTime then hint.Visible=false end
 		if armed and not valid() then stop("Session ended") end
-		halt.Text=armed and "STOP" or "Setup"
+		showStop()
 
 		local now=env.time()
 		local counts,times,order,confirmed=env.inventory(selected)
@@ -407,7 +411,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		if not o.enabled or not o.lineup then near=false end
 		if not o.enabled or not o.hotbar then stop() hint.Visible=false end
 		hideSlots()
-		halt.Text=armed and "STOP" or "Setup"
+		showStop()
 	end
 	function T.tick(safe,sample)
 		frame=sample

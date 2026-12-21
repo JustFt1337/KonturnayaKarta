@@ -128,7 +128,7 @@ function Extra.warningEditor(w,p,width,o,set,instance)
 		local limit=duration()
 		return limit>1 and (math.min(o[key("lead")],limit)-1)/(limit-1) or 0
 	end
-	local modes={"Off","Pulse","!","Pulse + !"}
+	local modes={"Off","Pulse","Sticker","Pulse + sticker"}
 	local function option(prefix,title,y)
 		local row=w:box(p,0,y,width,38)
 		w:label(row,title,6,0,width-130,38,"Description","Text")
@@ -610,6 +610,7 @@ function Extra.new(api,env,o,w,h,notify)
 		fill.BackgroundColor3=bg.BackgroundColor3
 		fill.BackgroundTransparency=0
 		local img=image(bg,1,1,46)
+		img.ZIndex=2
 		img.Image="rbxassetid://"..d[2]
 		img.ImageColor3=tint
 		local badge=w:box(p,44,3,36,18,8,"Active",0.02)
@@ -629,18 +630,24 @@ function Extra.new(api,env,o,w,h,notify)
 		card.mode=mode
 		if card.tween then card.tween:Cancel() card.tween:Destroy() card.tween=nil end
 		if card.edge then card.edge.Enabled=false end
+		if card.swing then card.swing:Cancel() card.swing:Destroy() card.swing=nil end
 		if card.flag then card.flag.Visible=false end
 		if mode==0 then return end
 		local root=card.panel.live
 		if mode>=2 then
 			if not card.flag then
-				local flag=w:box(root,2,2,19,19,10)
-				flag.BackgroundColor3=Color3.fromHex("d42d46")
-				flag.BackgroundTransparency=0
-				w:label(flag,"!",0,0,19,19,"Body","White","Center")
+				local flag=image(root,5,5,29)
+				flag.AnchorPoint=Vector2.new(0.5,0.5)
+				flag.Image="rbxassetid://15482489782"
+				flag.ZIndex=5
 				card.flag=flag
 			end
+			-- Triple Exclamation follows StickerInspector's rocking motion.
 			card.flag.Visible=true
+			card.flag.Rotation=-7
+			card.swing=game:GetService("TweenService"):Create(card.flag,
+				TweenInfo.new(0.8,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,-1,true),{Rotation=4})
+			card.swing:Play()
 		end
 		if mode%2==1 then
 			if not card.edge then
@@ -693,12 +700,12 @@ function Extra.new(api,env,o,w,h,notify)
 			if not show then continue end
 			card.bg.BackgroundTransparency=v and 0 or 0.72
 			card.fill.Visible=v~=nil
-			card.img.ImageTransparency=v and 0 or 0.72
+			card.img.ImageTransparency=(v or name=="Precise Mark") and 0 or 0.72
 			card.name.TextTransparency=v and 0 or 0.42
 			if not v then
 				card.badge.Visible=false
 				card.bar.Visible=false
-				card.time.Text=name=="Precise Mark" and "0/3" or "—"
+				card.time.Text=name=="Precise Mark" and "0/3" or "None"
 				card.time.TextColor3=w.colors.Accent
 				if name=="Precise Mark" then
 					card.bg.BackgroundColor3=Color3.fromHex("848484")
@@ -706,7 +713,8 @@ function Extra.new(api,env,o,w,h,notify)
 				end
 				continue
 			end
-			card.img.Image,card.img.ImageColor3=v.icon,v.tint
+			card.img.Image=v.icon
+			card.img.ImageColor3=name=="Precise Mark" and Color3.fromHex("ffffff") or v.tint
 			if v.background then card.bg.BackgroundColor3=v.background end
 			if v.fill then card.fill.BackgroundColor3=v.fill end
 			local height=math.round(48*(v.fraction or 1))

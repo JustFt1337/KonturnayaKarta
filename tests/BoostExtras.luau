@@ -25,6 +25,18 @@ do
 	local buffsGrid=folder({})
 	local tiles={}
 	function buffsGrid:GetChildren() return tiles end
+	local TweenInfo={new=function(...) return {...} end}
+	local Enum=setmetatable({EasingStyle={Sine=1},EasingDirection={InOut=1}},{__index=Enum})
+	local swing
+	local game={GetService=function(_,service)
+		assert(service=="TweenService")
+		return {Create=function(_,obj,info,goal)
+			assert(obj.Image=="rbxassetid://15482489782" and obj.Rotation==-7 and goal.Rotation==4)
+			assert(info[1]==0.8 and info[4]==-1 and info[5])
+			swing=obj
+			return {Play=function() end,Cancel=function() end,Destroy=function() swing=nil end}
+		end}
+	end}
 	local extras=(function()
 -- EXTRAS SOURCE
 	end)()
@@ -135,14 +147,14 @@ do
 	assert(store.prefs.boostHelperV1["missingPrecise Mark"]==2)
 	mark.BG.Text.Text="x0"
 	step()
-	assert(card("Precise Mark").Visible and contains(card("Precise Mark"),"0/3") and contains(card("Precise Mark"),"!"))
+	assert(card("Precise Mark").Visible and contains(card("Precise Mark"),"0/3") and swing and swing.Visible)
 	mark.BG.Text.Text="x3"
 	step()
-	assert(contains(card("Precise Mark"),"3/3") and not contains(card("Precise Mark"),"!"))
+	assert(contains(card("Precise Mark"),"3/3") and not swing)
 	buttons["<"]()
 	controls["Show inactive cards"](true)
 	step()
-	assert(card("Focus").Visible and contains(card("Focus"),"—"))
+	assert(card("Focus").Visible and contains(card("Focus"),"None"))
 	assert(w:ConfigurePositions())
 	assert(card("Precision").Visible and not h.buffs.frame.Visible)
 	w:FinishPositions(false)
