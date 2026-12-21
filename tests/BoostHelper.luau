@@ -87,6 +87,9 @@ assert(h.scorch.visible and h.scorch.height==122+22*18)
 controls["Visible rows"](4)
 assert(h.scorch.height==210 and store.prefs.boostHelperV1.lines==4)
 assert(contains(h.bloomAlert.live,"Pink Bloom") and lights()==1)
+for _,obj in created do
+	if obj.class=="Highlight" and obj.Parent then assert(obj.Adornee==leaf) end
+end
 local first=h.bloomAlert.timeout
 tick()
 assert(first==h.bloomAlert.timeout,"duplicate bloom")

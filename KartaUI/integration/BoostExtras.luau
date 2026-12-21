@@ -64,8 +64,8 @@ function Extra.settings(fields)
 	add("distance","Distance in studs",false)
 	add("tokenNames","Token names",false)
 	add("radius","View distance",200,10,500)
-	add("size","Icon size",42,22,86)
-	add("lift","Height in studs",3,0,12)
+	add("size","Icon size",50,22,86)
+	add("lift","Height in studs",4.5,0,12)
 	add("limit","Maximum icons",16,1,48)
 	add("alpha","Icon opacity (%)",96,20,100)
 	add("urgent","Urgent below (s)",3,1,10)
@@ -423,6 +423,14 @@ function Extra.new(api,env,o,w,h,notify)
 		end
 		return found
 	end
+	local urgent=Color3.fromRGB(255,118,105)
+	local function tokenTime(b,left)
+		local ticks=math.max(0,math.round(left*100))
+		if b.ticks==ticks then return end
+		b.ticks=ticks
+		b.timer.Text=string.format("%.2fs",ticks/100)..b.suffix
+		b.timer.TextColor3=left<=o.urgent and urgent or w.colors.Text
+	end
 	local function drawTokens()
 		local camera=o.tokens and env.camera()
 		track(1,o.tokens and o.normal and world:FindFirstChild("Collectibles") or nil)
@@ -434,6 +442,11 @@ function Extra.new(api,env,o,w,h,notify)
 		for key,r in records do
 			if r.expires and not clocks[r.dupe] then clocks[r.dupe]=env.time(r.dupe) end
 			local left=timeLeft(r,clocks[r.dupe])
+			-- Replicated clocks may repeat a sample. Never wind a token timer backwards.
+			if left then
+				r.deadline=math.min(r.deadline or math.huge,now+left)
+				left=r.deadline-now
+			end
 			r.left=left
 			if r.dead and now-r.dead>2 or left and left< -3 or now-r.created>300 then
 				records[key]=nil
@@ -489,20 +502,25 @@ function Extra.new(api,env,o,w,h,notify)
 			b.disk.Size=UDim2.fromOffset(size,size)
 			b.img.Image="rbxassetid://"..r.id
 			b.img.ImageColor3=r.id==smile and Color3.fromHex("141414") or r.decal.Color3
-			b.disk.BackgroundColor3=r.id==smile and Color3.fromHex("ffffff") or w.colors.Panel
+			b.disk.BackgroundColor3=r.part.Color or w.colors.Panel
 			b.img.ImageTransparency=1-o.alpha/100
-			b.disk.BackgroundTransparency=1-0.88*o.alpha/100
+			b.disk.BackgroundTransparency=1-o.alpha/100
 			b.ring.Color=r.dupe and w.colors.Accent or w.colors.Text
 			b.name.Visible=o.tokenNames
 			b.name.Text=(r.dupe and "Dupe · " or "")..r.name
-			local visible=o.timers and r.left
-			local time=visible and string.format("%.1fs",r.left) or ""
 			local dist=o.distance and tostring(math.round(r.distance)) or ""
-			b.badge.Visible=time~="" or dist~=""
+			b.left=o.timers and r.left
+			b.ticks=nil
+			b.badge.Visible=b.left~=nil and b.left~=false or dist~=""
 			b.badge.Position=UDim2.new(0.5,0,0,size+21)
-			b.badge.Size=UDim2.fromOffset(time~="" and dist~="" and 104 or 60,21)
-			b.timer.Text=time..(time~="" and dist~="" and " · " or "")..dist
-			b.timer.TextColor3=visible and r.left<=o.urgent and Color3.fromRGB(255,118,105) or w.colors.Text
+			b.badge.Size=UDim2.fromOffset(b.left and dist~="" and 112 or 62,21)
+			if b.left then
+				b.suffix=dist~="" and " · "..dist or ""
+				tokenTime(b,b.left)
+			else
+				b.timer.Text=dist
+				b.timer.TextColor3=w.colors.Text
+			end
 		end
 		for part in boards do if not shown[part] then drop(part) end end
 	end
@@ -537,6 +555,7 @@ function Extra.new(api,env,o,w,h,notify)
 			if id==d[2] and (not d[6] or icon.ImageColor3:ToHex():lower()==d[6]) then return d end
 		end
 	end
+	local estimates=setmetatable({},{__mode="k"})
 	local function readBuffs()
 		local out={}
 		local grid=env.grid()
@@ -572,8 +591,18 @@ function Extra.new(api,env,o,w,h,notify)
 				local left=a.start+a.dur-now
 				if left>0 and left<=a.dur+1 then seconds=left end
 			end
-			if not seconds and fraction and duration and not (a and a.start and a.dur and now) then seconds=fraction*duration end
-			if seconds and not fraction and a and a.dur then fraction=math.clamp(seconds/a.dur,0,1) end
+			if not seconds and fraction and duration and not (a and a.start and a.dur and now) then
+				local stamp=env.clock()
+				local rawLeft=fraction*duration
+				local prev=estimates[tile]
+				local deadline=stamp+rawLeft
+				if prev and prev.name==d[1] and rawLeft<=prev.raw then deadline=math.min(prev.deadline,deadline) end
+				estimates[tile]={name=d[1],raw=rawLeft,deadline=deadline}
+				seconds=math.max(0,deadline-stamp)
+			else
+				estimates[tile]=nil
+			end
+			if seconds and duration then fraction=math.clamp(seconds/duration,0,1) end
 			local stacks=tonumber(raw:match("^[xX]?(%d+)$")) or a and a.combo
 			if not stacks and raw=="" and label and label.Visible and d[4] then stacks=1 end
 			if mark then
@@ -685,6 +714,12 @@ function Extra.new(api,env,o,w,h,notify)
 		end
 		if o.cards then h.buffs:SetVisible(false) end
 	end
+	local timed={}
+	local function trackTimer(row,v,width)
+		if not (v.left and v.duration) then return end
+		row.seconds,row.duration,row.width=v.left,v.duration,width
+		table.insert(timed,row)
+	end
 	local function drawCards(values)
 		local byRank={}
 		for _,v in values do byRank[v.rank]=v end
@@ -720,8 +755,9 @@ function Extra.new(api,env,o,w,h,notify)
 			local height=math.round(48*(v.fraction or 1))
 			card.fill.Size=UDim2.fromOffset(48,height)
 			card.fill.Position=UDim2.fromOffset(0,48-height)
+			trackTimer(card,v,68)
 			local timer=o.buffTime and v.left
-			card.time.Text=timer and string.format("%.1fs",timer) or (v.value~="" and v.value or "Active")
+			card.time.Text=timer and string.format("%.2fs",timer) or (v.value~="" and v.value or "Active")
 			card.time.TextColor3=timer and timer<=o.buffLow and Color3.fromRGB(255,123,101) or w.colors.Accent
 			card.badge.Visible=timer~=nil and timer~=false and v.value~=""
 			card.count.Text=v.value:gsub("^(%d+)/%d+$","×%1")
@@ -729,7 +765,26 @@ function Extra.new(api,env,o,w,h,notify)
 			card.bar.Size=UDim2.fromOffset(math.round(68*(v.fraction or 0)),3)
 		end
 	end
+	function e.animate(dt)
+		for _,b in boards do
+			if b.left then tokenTime(b,b.left-dt) end
+		end
+		for _,row in timed do
+			local left=math.max(0,row.seconds-dt)
+			if o.buffTime then
+				row.time.Text=string.format("%.2fs",left)
+				row.time.TextColor3=left<=o.buffLow and urgent or w.colors.Accent
+			end
+			local ratio=math.clamp(left/row.duration,0,1)
+			if row.bar.Visible then row.bar.Size=UDim2.fromOffset(row.width*ratio,3) end
+			if row.fill then
+				row.fill.Size=UDim2.fromOffset(48,48*ratio)
+				row.fill.Position=UDim2.fromOffset(0,48*(1-ratio))
+			end
+		end
+	end
 	local function drawBuffs()
+		table.clear(timed)
 		local panel=h.buffs
 		local values={}
 		local current={}
@@ -747,10 +802,11 @@ function Extra.new(api,env,o,w,h,notify)
 		if not w.editingHud then warned=current end
 		if #alerts>0 and not w.editingHud then
 			local v=alerts[1]
+			v.at=env.clock()
 			local names={}
 			for _,row in alerts do table.insert(names,row.name) end
 			notify("expiryAlert",#alerts>1 and (#alerts.." buffs expiring") or v.name,
-				#alerts>1 and table.concat(names,", ") or string.format("Expires in %.1fs",v.left),false,v)
+				#alerts>1 and table.concat(names,", ") or string.format("Expires in %.2fs",v.left),false,v)
 		end
 		if o.cards then drawCards(values) return end
 		local n=math.min(#values,o.buffRows)
@@ -773,10 +829,11 @@ function Extra.new(api,env,o,w,h,notify)
 			row.p.Visible=true
 			row.p.Position=UDim2.fromOffset(0,(i-1)*height)
 			row.img.Image,row.img.ImageColor3=v.icon,v.tint
+			trackTimer(row,v,200)
 			local showTime=o.buffTime and v.left
 			row.name.Size=UDim2.fromOffset((showTime or v.value~="") and 111 or 168,30)
 			row.name.Text=v.name
-			row.time.Text=showTime and string.format("%.1fs",v.left) or v.value
+			row.time.Text=showTime and string.format("%.2fs",v.left) or v.value
 			row.time.TextColor3=showTime and v.left<=o.buffLow and Color3.fromRGB(255,123,101) or w.colors.Accent
 			row.desc.Visible=o.effects
 			row.desc.Text=(showTime and v.value~="" and v.value.." · " or "")..v.effect
@@ -797,6 +854,7 @@ function Extra.new(api,env,o,w,h,notify)
 		dirty=true
 	end
 	function e.sync()
+		table.clear(timed)
 		prepareCards()
 		local enabled=o.enabled
 		if not enabled or not o.notifications or not o.buffs then

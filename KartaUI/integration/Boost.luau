@@ -41,13 +41,18 @@ return function(api, env)
 		previous=table.clone(previous)
 		previous.radius=nil
 	end
+	if not previous.tokenStyleV2 and (previous.size==42 or previous.lift==3) then
+		previous=table.clone(previous)
+		if previous.size==42 then previous.size=nil end
+		if previous.lift==3 then previous.lift=nil end
+	end
 	local options = {}
 	for _,spec in fields do
 		local key,_,default,lo,hi = table.unpack(spec)
 		if default == nil then continue end
 		local value = previous[key]
 		if type(value) ~= type(default) or value ~= value then value = default end
-		options[key] = lo and math.clamp(math.round(value),lo,hi) or value
+		options[key] = lo and math.clamp(key=="lift" and math.round(value*2)/2 or math.round(value),lo,hi) or value
 	end
 	-- Keep existing list layouts unless the user switches to cards.
 	if env.extras and previous.cards==nil and next(previous) then options.cards=false end
@@ -118,11 +123,13 @@ return function(api, env)
 			}
 		end
 	end
+	local expiry
 	local function notify(key,title,sub,test,buff)
 		if w.dead or w.editingHud or not test and not (options.enabled and options.notifications) then return end
 		setup()
 		local alert=alerts[key]
 		if buff then
+			expiry=title==buff.name and buff or nil
 			local height=math.round(42*(buff.fraction or 1))
 			alert.bg.BackgroundColor3=buff.background or buff.fill
 			alert.fill.BackgroundColor3=buff.fill
@@ -156,7 +163,7 @@ return function(api, env)
 		end
 		if r then
 			live.Text="#"..r.id.."   "..honey(r.honeyDelta)
-			details.Text=string.format("%.1fs   ·   %s   ·   Full %.1fs",r.seconds,r.lastRaw or "?",r.fullSeconds)
+			details.Text=string.format("%.2fs   ·   %s   ·   Full %.2fs",r.seconds,r.lastRaw or "?",r.fullSeconds)
 		elseif status then
 			live.Text=not info.field and "Waiting for field" or "Waiting for HUD"
 		end
@@ -261,7 +268,7 @@ return function(api, env)
 			if options.field and (not current or current~=field) then return end
 			active[item]=true
 			if not seen[item] and options[kind] then hits[kind]=field and field.Name or "Nearby" end
-			if highlight and not w.editingHud then targets[item]=true end
+			if highlight and not w.editingHud then targets[highlight]=true end
 		end
 		if plants and (options.plants or options.notifications and options.bloomAlert) then
 			for _,plant in plants:GetChildren() do
@@ -269,15 +276,16 @@ return function(api, env)
 				if not stem or not stem:IsA("BasePart") then continue end
 				for _,part in plant:GetDescendants() do
 					if part.Name=="Petal" and isPink(part) then
-						add(plant,stem,"bloomAlert",options.plants)
-						break
+						if not active[plant] then add(plant,stem,"bloomAlert",nil) end
+						if not active[plant] or not options.plants or w.editingHud then break end
+						targets[part]=true
 					end
 				end
 			end
 		end
 		for part in flying do
 			if part.Parent==particles and isPink(part) then
-				add(part,part,"petalAlert",options.petals)
+				add(part,part,"petalAlert",options.petals and part)
 			end
 		end
 		seen=active
@@ -339,19 +347,45 @@ return function(api, env)
 	end
 	local testTimer
 	local elapsed=0
+	-- Keep world scans and automation at 5 Hz. Between samples only animate cached readouts.
+	local function animateTimers()
+		if elapsed>0 then
+			if extra then extra.animate(elapsed) end
+			if tools and options.overfill then tools.animate(elapsed) end
+		end
+		local r=session and session.open
+		if r and panels.scorch.visible then
+			local full=r.fullSeconds+(frame and frame.full and elapsed or 0)
+			details.Text=string.format("%.2fs   ·   %s   ·   Full %.2fs",r.seconds+elapsed,r.lastRaw or "?",full)
+		end
+		if expiry and panels.expiryAlert.visible then
+			local item=alerts.expiryAlert
+			local left=math.max(0,expiry.left-(env.clock()-expiry.at))
+			item.sub.Text=string.format("Expires in %.2fs",left)
+			local height=42*math.clamp(left/expiry.duration,0,1)
+			item.fill.Size=UDim2.fromOffset(42,height)
+			item.fill.Position=UDim2.fromOffset(0,42-height)
+			if left<=0 then panels.expiryAlert:SetVisible(false) expiry=nil end
+		end
+	end
 	local function tick(dt)
 		if w.dead or not options.enabled then return end
 		elapsed+=dt
-		if elapsed<0.2 then return end
+		if elapsed<0.2 then
+			if not w.editingHud then safe(animateTimers,"timerError") end
+			return
+		end
 		elapsed=0
 		frame=nil
 		if options.tracker then safe(sample,"scorchError") end
 		if options.pink then safe(scan,"pinkError") end
 		if extra then extra.tick(safe) end
 		if tools then tools.tick(safe,frame) end
+		if expiry and panels.expiryAlert.visible then safe(animateTimers,"timerError") end
 	end
 	local function persist()
 		prefs.boostHelperV1=table.clone(options)
+		prefs.boostHelperV1.tokenStyleV2=true
 		store.queue("ui")
 	end
 	local function ensureTools()
@@ -524,7 +558,7 @@ return function(api, env)
 			app:label(panel,name,12,0,col-84,lo and 38 or 48,"Description","Text")
 			if lo then
 				local label=app:label(panel,tostring(get()),col-63,0,48,38,"Body","Accent","Right")
-				app:Slider(panel,20,52,col-40,lo,hi,1,get,function(value)
+				app:Slider(panel,20,52,col-40,lo,hi,key=="lift" and 0.5 or 1,get,function(value)
 					update(value)
 					label.Text=tostring(get())
 				end)

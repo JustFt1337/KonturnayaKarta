@@ -5748,13 +5748,18 @@ return function(api, env)
 		previous=table.clone(previous)
 		previous.radius=nil
 	end
+	if not previous.tokenStyleV2 and (previous.size==42 or previous.lift==3) then
+		previous=table.clone(previous)
+		if previous.size==42 then previous.size=nil end
+		if previous.lift==3 then previous.lift=nil end
+	end
 	local options = {}
 	for _,spec in fields do
 		local key,_,default,lo,hi = table.unpack(spec)
 		if default == nil then continue end
 		local value = previous[key]
 		if type(value) ~= type(default) or value ~= value then value = default end
-		options[key] = lo and math.clamp(math.round(value),lo,hi) or value
+		options[key] = lo and math.clamp(key=="lift" and math.round(value*2)/2 or math.round(value),lo,hi) or value
 	end
 	-- Keep existing list layouts unless the user switches to cards.
 	if env.extras and previous.cards==nil and next(previous) then options.cards=false end
@@ -5825,11 +5830,13 @@ return function(api, env)
 			}
 		end
 	end
+	local expiry
 	local function notify(key,title,sub,test,buff)
 		if w.dead or w.editingHud or not test and not (options.enabled and options.notifications) then return end
 		setup()
 		local alert=alerts[key]
 		if buff then
+			expiry=title==buff.name and buff or nil
 			local height=math.round(42*(buff.fraction or 1))
 			alert.bg.BackgroundColor3=buff.background or buff.fill
 			alert.fill.BackgroundColor3=buff.fill
@@ -5863,7 +5870,7 @@ return function(api, env)
 		end
 		if r then
 			live.Text="#"..r.id.."   "..honey(r.honeyDelta)
-			details.Text=string.format("%.1fs   ·   %s   ·   Full %.1fs",r.seconds,r.lastRaw or "?",r.fullSeconds)
+			details.Text=string.format("%.2fs   ·   %s   ·   Full %.2fs",r.seconds,r.lastRaw or "?",r.fullSeconds)
 		elseif status then
 			live.Text=not info.field and "Waiting for field" or "Waiting for HUD"
 		end
@@ -5968,7 +5975,7 @@ return function(api, env)
 			if options.field and (not current or current~=field) then return end
 			active[item]=true
 			if not seen[item] and options[kind] then hits[kind]=field and field.Name or "Nearby" end
-			if highlight and not w.editingHud then targets[item]=true end
+			if highlight and not w.editingHud then targets[highlight]=true end
 		end
 		if plants and (options.plants or options.notifications and options.bloomAlert) then
 			for _,plant in plants:GetChildren() do
@@ -5976,15 +5983,16 @@ return function(api, env)
 				if not stem or not stem:IsA("BasePart") then continue end
 				for _,part in plant:GetDescendants() do
 					if part.Name=="Petal" and isPink(part) then
-						add(plant,stem,"bloomAlert",options.plants)
-						break
+						if not active[plant] then add(plant,stem,"bloomAlert",nil) end
+						if not active[plant] or not options.plants or w.editingHud then break end
+						targets[part]=true
 					end
 				end
 			end
 		end
 		for part in flying do
 			if part.Parent==particles and isPink(part) then
-				add(part,part,"petalAlert",options.petals)
+				add(part,part,"petalAlert",options.petals and part)
 			end
 		end
 		seen=active
@@ -6046,19 +6054,45 @@ return function(api, env)
 	end
 	local testTimer
 	local elapsed=0
+	-- Keep world scans and automation at 5 Hz. Between samples only animate cached readouts.
+	local function animateTimers()
+		if elapsed>0 then
+			if extra then extra.animate(elapsed) end
+			if tools and options.overfill then tools.animate(elapsed) end
+		end
+		local r=session and session.open
+		if r and panels.scorch.visible then
+			local full=r.fullSeconds+(frame and frame.full and elapsed or 0)
+			details.Text=string.format("%.2fs   ·   %s   ·   Full %.2fs",r.seconds+elapsed,r.lastRaw or "?",full)
+		end
+		if expiry and panels.expiryAlert.visible then
+			local item=alerts.expiryAlert
+			local left=math.max(0,expiry.left-(env.clock()-expiry.at))
+			item.sub.Text=string.format("Expires in %.2fs",left)
+			local height=42*math.clamp(left/expiry.duration,0,1)
+			item.fill.Size=UDim2.fromOffset(42,height)
+			item.fill.Position=UDim2.fromOffset(0,42-height)
+			if left<=0 then panels.expiryAlert:SetVisible(false) expiry=nil end
+		end
+	end
 	local function tick(dt)
 		if w.dead or not options.enabled then return end
 		elapsed+=dt
-		if elapsed<0.2 then return end
+		if elapsed<0.2 then
+			if not w.editingHud then safe(animateTimers,"timerError") end
+			return
+		end
 		elapsed=0
 		frame=nil
 		if options.tracker then safe(sample,"scorchError") end
 		if options.pink then safe(scan,"pinkError") end
 		if extra then extra.tick(safe) end
 		if tools then tools.tick(safe,frame) end
+		if expiry and panels.expiryAlert.visible then safe(animateTimers,"timerError") end
 	end
 	local function persist()
 		prefs.boostHelperV1=table.clone(options)
+		prefs.boostHelperV1.tokenStyleV2=true
 		store.queue("ui")
 	end
 	local function ensureTools()
@@ -6231,7 +6265,7 @@ return function(api, env)
 			app:label(panel,name,12,0,col-84,lo and 38 or 48,"Description","Text")
 			if lo then
 				local label=app:label(panel,tostring(get()),col-63,0,48,38,"Body","Accent","Right")
-				app:Slider(panel,20,52,col-40,lo,hi,1,get,function(value)
+				app:Slider(panel,20,52,col-40,lo,hi,key=="lift" and 0.5 or 1,get,function(value)
 					update(value)
 					label.Text=tostring(get())
 				end)
@@ -6320,8 +6354,8 @@ function Extra.settings(fields)
 	add("distance","Distance in studs",false)
 	add("tokenNames","Token names",false)
 	add("radius","View distance",200,10,500)
-	add("size","Icon size",42,22,86)
-	add("lift","Height in studs",3,0,12)
+	add("size","Icon size",50,22,86)
+	add("lift","Height in studs",4.5,0,12)
 	add("limit","Maximum icons",16,1,48)
 	add("alpha","Icon opacity (%)",96,20,100)
 	add("urgent","Urgent below (s)",3,1,10)
@@ -6679,6 +6713,14 @@ function Extra.new(api,env,o,w,h,notify)
 		end
 		return found
 	end
+	local urgent=Color3.fromRGB(255,118,105)
+	local function tokenTime(b,left)
+		local ticks=math.max(0,math.round(left*100))
+		if b.ticks==ticks then return end
+		b.ticks=ticks
+		b.timer.Text=string.format("%.2fs",ticks/100)..b.suffix
+		b.timer.TextColor3=left<=o.urgent and urgent or w.colors.Text
+	end
 	local function drawTokens()
 		local camera=o.tokens and env.camera()
 		track(1,o.tokens and o.normal and world:FindFirstChild("Collectibles") or nil)
@@ -6690,6 +6732,11 @@ function Extra.new(api,env,o,w,h,notify)
 		for key,r in records do
 			if r.expires and not clocks[r.dupe] then clocks[r.dupe]=env.time(r.dupe) end
 			local left=timeLeft(r,clocks[r.dupe])
+			-- Replicated clocks may repeat a sample. Never wind a token timer backwards.
+			if left then
+				r.deadline=math.min(r.deadline or math.huge,now+left)
+				left=r.deadline-now
+			end
 			r.left=left
 			if r.dead and now-r.dead>2 or left and left< -3 or now-r.created>300 then
 				records[key]=nil
@@ -6745,20 +6792,25 @@ function Extra.new(api,env,o,w,h,notify)
 			b.disk.Size=UDim2.fromOffset(size,size)
 			b.img.Image="rbxassetid://"..r.id
 			b.img.ImageColor3=r.id==smile and Color3.fromHex("141414") or r.decal.Color3
-			b.disk.BackgroundColor3=r.id==smile and Color3.fromHex("ffffff") or w.colors.Panel
+			b.disk.BackgroundColor3=r.part.Color or w.colors.Panel
 			b.img.ImageTransparency=1-o.alpha/100
-			b.disk.BackgroundTransparency=1-0.88*o.alpha/100
+			b.disk.BackgroundTransparency=1-o.alpha/100
 			b.ring.Color=r.dupe and w.colors.Accent or w.colors.Text
 			b.name.Visible=o.tokenNames
 			b.name.Text=(r.dupe and "Dupe · " or "")..r.name
-			local visible=o.timers and r.left
-			local time=visible and string.format("%.1fs",r.left) or ""
 			local dist=o.distance and tostring(math.round(r.distance)) or ""
-			b.badge.Visible=time~="" or dist~=""
+			b.left=o.timers and r.left
+			b.ticks=nil
+			b.badge.Visible=b.left~=nil and b.left~=false or dist~=""
 			b.badge.Position=UDim2.new(0.5,0,0,size+21)
-			b.badge.Size=UDim2.fromOffset(time~="" and dist~="" and 104 or 60,21)
-			b.timer.Text=time..(time~="" and dist~="" and " · " or "")..dist
-			b.timer.TextColor3=visible and r.left<=o.urgent and Color3.fromRGB(255,118,105) or w.colors.Text
+			b.badge.Size=UDim2.fromOffset(b.left and dist~="" and 112 or 62,21)
+			if b.left then
+				b.suffix=dist~="" and " · "..dist or ""
+				tokenTime(b,b.left)
+			else
+				b.timer.Text=dist
+				b.timer.TextColor3=w.colors.Text
+			end
 		end
 		for part in boards do if not shown[part] then drop(part) end end
 	end
@@ -6793,6 +6845,7 @@ function Extra.new(api,env,o,w,h,notify)
 			if id==d[2] and (not d[6] or icon.ImageColor3:ToHex():lower()==d[6]) then return d end
 		end
 	end
+	local estimates=setmetatable({},{__mode="k"})
 	local function readBuffs()
 		local out={}
 		local grid=env.grid()
@@ -6828,8 +6881,18 @@ function Extra.new(api,env,o,w,h,notify)
 				local left=a.start+a.dur-now
 				if left>0 and left<=a.dur+1 then seconds=left end
 			end
-			if not seconds and fraction and duration and not (a and a.start and a.dur and now) then seconds=fraction*duration end
-			if seconds and not fraction and a and a.dur then fraction=math.clamp(seconds/a.dur,0,1) end
+			if not seconds and fraction and duration and not (a and a.start and a.dur and now) then
+				local stamp=env.clock()
+				local rawLeft=fraction*duration
+				local prev=estimates[tile]
+				local deadline=stamp+rawLeft
+				if prev and prev.name==d[1] and rawLeft<=prev.raw then deadline=math.min(prev.deadline,deadline) end
+				estimates[tile]={name=d[1],raw=rawLeft,deadline=deadline}
+				seconds=math.max(0,deadline-stamp)
+			else
+				estimates[tile]=nil
+			end
+			if seconds and duration then fraction=math.clamp(seconds/duration,0,1) end
 			local stacks=tonumber(raw:match("^[xX]?(%d+)$")) or a and a.combo
 			if not stacks and raw=="" and label and label.Visible and d[4] then stacks=1 end
 			if mark then
@@ -6941,6 +7004,12 @@ function Extra.new(api,env,o,w,h,notify)
 		end
 		if o.cards then h.buffs:SetVisible(false) end
 	end
+	local timed={}
+	local function trackTimer(row,v,width)
+		if not (v.left and v.duration) then return end
+		row.seconds,row.duration,row.width=v.left,v.duration,width
+		table.insert(timed,row)
+	end
 	local function drawCards(values)
 		local byRank={}
 		for _,v in values do byRank[v.rank]=v end
@@ -6976,8 +7045,9 @@ function Extra.new(api,env,o,w,h,notify)
 			local height=math.round(48*(v.fraction or 1))
 			card.fill.Size=UDim2.fromOffset(48,height)
 			card.fill.Position=UDim2.fromOffset(0,48-height)
+			trackTimer(card,v,68)
 			local timer=o.buffTime and v.left
-			card.time.Text=timer and string.format("%.1fs",timer) or (v.value~="" and v.value or "Active")
+			card.time.Text=timer and string.format("%.2fs",timer) or (v.value~="" and v.value or "Active")
 			card.time.TextColor3=timer and timer<=o.buffLow and Color3.fromRGB(255,123,101) or w.colors.Accent
 			card.badge.Visible=timer~=nil and timer~=false and v.value~=""
 			card.count.Text=v.value:gsub("^(%d+)/%d+$","×%1")
@@ -6985,7 +7055,26 @@ function Extra.new(api,env,o,w,h,notify)
 			card.bar.Size=UDim2.fromOffset(math.round(68*(v.fraction or 0)),3)
 		end
 	end
+	function e.animate(dt)
+		for _,b in boards do
+			if b.left then tokenTime(b,b.left-dt) end
+		end
+		for _,row in timed do
+			local left=math.max(0,row.seconds-dt)
+			if o.buffTime then
+				row.time.Text=string.format("%.2fs",left)
+				row.time.TextColor3=left<=o.buffLow and urgent or w.colors.Accent
+			end
+			local ratio=math.clamp(left/row.duration,0,1)
+			if row.bar.Visible then row.bar.Size=UDim2.fromOffset(row.width*ratio,3) end
+			if row.fill then
+				row.fill.Size=UDim2.fromOffset(48,48*ratio)
+				row.fill.Position=UDim2.fromOffset(0,48*(1-ratio))
+			end
+		end
+	end
 	local function drawBuffs()
+		table.clear(timed)
 		local panel=h.buffs
 		local values={}
 		local current={}
@@ -7003,10 +7092,11 @@ function Extra.new(api,env,o,w,h,notify)
 		if not w.editingHud then warned=current end
 		if #alerts>0 and not w.editingHud then
 			local v=alerts[1]
+			v.at=env.clock()
 			local names={}
 			for _,row in alerts do table.insert(names,row.name) end
 			notify("expiryAlert",#alerts>1 and (#alerts.." buffs expiring") or v.name,
-				#alerts>1 and table.concat(names,", ") or string.format("Expires in %.1fs",v.left),false,v)
+				#alerts>1 and table.concat(names,", ") or string.format("Expires in %.2fs",v.left),false,v)
 		end
 		if o.cards then drawCards(values) return end
 		local n=math.min(#values,o.buffRows)
@@ -7029,10 +7119,11 @@ function Extra.new(api,env,o,w,h,notify)
 			row.p.Visible=true
 			row.p.Position=UDim2.fromOffset(0,(i-1)*height)
 			row.img.Image,row.img.ImageColor3=v.icon,v.tint
+			trackTimer(row,v,200)
 			local showTime=o.buffTime and v.left
 			row.name.Size=UDim2.fromOffset((showTime or v.value~="") and 111 or 168,30)
 			row.name.Text=v.name
-			row.time.Text=showTime and string.format("%.1fs",v.left) or v.value
+			row.time.Text=showTime and string.format("%.2fs",v.left) or v.value
 			row.time.TextColor3=showTime and v.left<=o.buffLow and Color3.fromRGB(255,123,101) or w.colors.Accent
 			row.desc.Visible=o.effects
 			row.desc.Text=(showTime and v.value~="" and v.value.." · " or "")..v.effect
@@ -7053,6 +7144,7 @@ function Extra.new(api,env,o,w,h,notify)
 		dirty=true
 	end
 	function e.sync()
+		table.clear(timed)
 		prepareCards()
 		local enabled=o.enabled
 		if not enabled or not o.notifications or not o.buffs then
@@ -7467,7 +7559,12 @@ function Tools.new(env,o,w,h,notify,persist)
 	local fill=w:box(bag,12,32,0,6,3,"Accent")
 	local speed=w:label(bag,"",12,39,196,24,"Caption","Text")
 	local history,high,capacity={},false,nil
+	local eta,rateText
+	function T.animate(dt)
+		if eta then speed.Text=rateText..string.format("   ~%.2fs to full",math.max(0,eta-dt)) end
+	end
 	local function overfill()
+		eta=nil
 		local p,cap=env.percent()
 		local t=env.clock()
 		local prev=history[#history]
@@ -7489,7 +7586,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		if dt<0.4 then return end
 		local rate=(p-history[1].p)/dt
 		speed.Text=string.format("+%.1f%%/s",rate)
-		if rate>0 and p<100 then speed.Text..=string.format("   ~%.1fs to full",(100-p)/rate) end
+		if rate>0 and p<100 then eta,rateText=(100-p)/rate,speed.Text T.animate(0) end
 	end
 	function T.sync()
 		pick()
@@ -7721,7 +7818,7 @@ local ok, info = xpcall(function()
 		end
 		local function token(obj,id,x,z,duration)
 			local pos=center+right*x+back*z+Vector3.yAxis*0.5
-			place(obj,pos,Vector3.new(0.18,1.65,1.65),Color3.fromHex("fff4d1"))
+			place(obj,pos,Vector3.new(0.18,1.65,1.65),Color3.fromHex(id=="1472256444" and "8de4f3" or "fff4d1"))
 			obj.Shape=Enum.PartType.Cylinder
 			obj.CFrame=CFrame.lookAt(pos,view.Position)*CFrame.Angles(0,math.pi/2,0)
 			local decal=obj:FindFirstChild("FrontDecal") or new("Decal","FrontDecal",obj)
@@ -7751,7 +7848,7 @@ local ok, info = xpcall(function()
 		world.Name="KartaBoostSamples"
 		world.Parent=workspace
 	end
-	local function pulse()
+	local function pulse(dt)
 		for index,sample in samples do
 			if t>=sample.nextAt then
 				sample.nextAt=t+sample.dur
@@ -7763,8 +7860,7 @@ local ok, info = xpcall(function()
 		tile.BG.Bar.Size=UDim2.fromScale(1,1-((t+51)%60)/60)
 		redTile.BG.Bar.Size=UDim2.fromScale(1,1-((t+5)%10)/10)
 		markTile.BG.Text.Text="x"..((math.floor(t/5)+2)%4)
-		t+=0.25
-		if signal.fn then signal.fn(0.25) end
+		if signal.fn then signal.fn(dt or 0.25) end
 	end
 	pulse()
 	local sampleIcons={}
@@ -7821,11 +7917,12 @@ local ok, info = xpcall(function()
 	local elapsed=0
 	heartbeat=RunService.Heartbeat:Connect(function(dt)
 		if w.dead or not gui.Parent then heartbeat:Disconnect() return end
+		t+=dt
+		pulse(dt)
 		elapsed+=dt
 		if elapsed>=0.25 then
 			elapsed=0
 			demoSlots()
-			pulse()
 		end
 	end)
 	return gui

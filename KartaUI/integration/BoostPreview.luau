@@ -136,7 +136,7 @@ local ok, info = xpcall(function()
 		end
 		local function token(obj,id,x,z,duration)
 			local pos=center+right*x+back*z+Vector3.yAxis*0.5
-			place(obj,pos,Vector3.new(0.18,1.65,1.65),Color3.fromHex("fff4d1"))
+			place(obj,pos,Vector3.new(0.18,1.65,1.65),Color3.fromHex(id=="1472256444" and "8de4f3" or "fff4d1"))
 			obj.Shape=Enum.PartType.Cylinder
 			obj.CFrame=CFrame.lookAt(pos,view.Position)*CFrame.Angles(0,math.pi/2,0)
 			local decal=obj:FindFirstChild("FrontDecal") or new("Decal","FrontDecal",obj)
@@ -166,7 +166,7 @@ local ok, info = xpcall(function()
 		world.Name="KartaBoostSamples"
 		world.Parent=workspace
 	end
-	local function pulse()
+	local function pulse(dt)
 		for index,sample in samples do
 			if t>=sample.nextAt then
 				sample.nextAt=t+sample.dur
@@ -178,8 +178,7 @@ local ok, info = xpcall(function()
 		tile.BG.Bar.Size=UDim2.fromScale(1,1-((t+51)%60)/60)
 		redTile.BG.Bar.Size=UDim2.fromScale(1,1-((t+5)%10)/10)
 		markTile.BG.Text.Text="x"..((math.floor(t/5)+2)%4)
-		t+=0.25
-		if signal.fn then signal.fn(0.25) end
+		if signal.fn then signal.fn(dt or 0.25) end
 	end
 	pulse()
 	local sampleIcons={}
@@ -236,11 +235,12 @@ local ok, info = xpcall(function()
 	local elapsed=0
 	heartbeat=RunService.Heartbeat:Connect(function(dt)
 		if w.dead or not gui.Parent then heartbeat:Disconnect() return end
+		t+=dt
+		pulse(dt)
 		elapsed+=dt
 		if elapsed>=0.25 then
 			elapsed=0
 			demoSlots()
-			pulse()
 		end
 	end)
 	return gui

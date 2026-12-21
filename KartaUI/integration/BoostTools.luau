@@ -376,7 +376,12 @@ function Tools.new(env,o,w,h,notify,persist)
 	local fill=w:box(bag,12,32,0,6,3,"Accent")
 	local speed=w:label(bag,"",12,39,196,24,"Caption","Text")
 	local history,high,capacity={},false,nil
+	local eta,rateText
+	function T.animate(dt)
+		if eta then speed.Text=rateText..string.format("   ~%.2fs to full",math.max(0,eta-dt)) end
+	end
 	local function overfill()
+		eta=nil
 		local p,cap=env.percent()
 		local t=env.clock()
 		local prev=history[#history]
@@ -398,7 +403,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		if dt<0.4 then return end
 		local rate=(p-history[1].p)/dt
 		speed.Text=string.format("+%.1f%%/s",rate)
-		if rate>0 and p<100 then speed.Text..=string.format("   ~%.1fs to full",(100-p)/rate) end
+		if rate>0 and p<100 then eta,rateText=(100-p)/rate,speed.Text T.animate(0) end
 	end
 	function T.sync()
 		pick()

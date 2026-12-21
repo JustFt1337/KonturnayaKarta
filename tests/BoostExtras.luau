@@ -57,6 +57,7 @@ do
 	assert(extras.tileStyle("Bear Morph","1837410537")=="f281ff")
 	env.camera=function() return currentCamera end
 	env.bearId=function() return nil end
+	env.clock=function() return clock end
 	env.time=function(dupe) return clock+(dupe and 0 or 100000) end
 	env.position=function() return vector(0) end
 	env.signal=signalFor
@@ -74,6 +75,7 @@ do
 	end
 	local smile=token(20.1,"5877939956")
 	local normal=token(8,"1472256444","abc")
+	normal.Color=color("8DE4F3")
 	local orphan=token(2,"2000457501")
 	currentCamera.DupedTokens=root({smile})
 	currentCamera.FindFirstChild=child
@@ -112,18 +114,24 @@ do
 		assert((board(orphan)~=nil)==(distance<=200),"legacy radius upgrade")
 	end
 	assert(board(smile).AlwaysOnTop and board(smile).MaxDistance==math.huge)
-	assert(state.stop and board(smile) and contains(board(smile),"8.0s"),"match across spatial cells")
+	assert(state.stop and board(smile) and contains(board(smile),"8.00s"),"match across spatial cells")
 	fire("DupedTokenCreate",{ID=10,Pos=vector(20.2),Icon="5877939956",EndTime=103})
 	step()
-	assert(board(smile) and not contains(board(smile),"8.0s") and not contains(board(smile),"3.0s"),"ambiguous timer")
+	assert(board(smile) and not contains(board(smile),"8.00s") and not contains(board(smile),"3.00s"),"ambiguous timer")
 	fire("DupedTokenCreate",{ID=10,Pos=vector(40),Icon="5877939956",EndTime=103})
 	step()
-	assert(contains(board(normal),"10.0s") and board(orphan))
-	assert(contains(h.buffs.live,"30.0s") and contains(h.buffs.live,"10/10 · +20% super-crit chance"))
+	assert(contains(board(normal),"10.00s") and board(orphan))
+	assert(board(normal).children[1].BackgroundColor3==normal.Color)
+	assert(board(normal).StudsOffsetWorldSpace.Y==4.5)
+	heartbeat.fn(0.04)
+	assert(contains(board(normal),"9.96s"))
+	assert(contains(h.buffs.live,"29.96s"))
+	step()
+	assert(contains(h.buffs.live,"30.00s") and contains(h.buffs.live,"10/10 · +20% super-crit chance"))
 	assert(contains(h.buffs.live,"Pink Petal") and contains(h.buffs.live,"Red Petal"))
 	fire("ServerBuffEvent","Apply","Precision",90+100000,50,10)
 	step()
-	assert(contains(h.buffs.live,"40.0s"))
+	assert(contains(h.buffs.live,"40.00s"))
 	controls["Notify before expiry"](true)
 	controls["Lead seconds"](1)
 	assert(store.prefs.boostHelperV1.leadPrecision==50,"slider must use measured duration")
@@ -136,7 +144,7 @@ do
 	step()
 	fire("ServerBuffEvent","Apply","Precision",100049.5,51,10)
 	step()
-	assert(expiry.cancelled and contains(h.expiryAlert.live,"Expires in 0.5s"))
+	assert(expiry.cancelled and contains(h.expiryAlert.live,"Expires in 0.50s"))
 	controls["Notify before expiry"](false)
 	fire("ServerBuffEvent","Apply","Precision",90+100000,50,10)
 	controls["Movable buff cards"](true)
@@ -144,7 +152,7 @@ do
 	local function card(name)
 		for _,f in w.hudLayer.children do if f.Name=="boost.card."..name then return f end end
 	end
-	assert(card("Precision").Visible and contains(card("Precision"),"40.0s") and not h.buffs.visible)
+	assert(card("Precision").Visible and contains(card("Precision"),"40.00s") and not h.buffs.visible)
 	assert(not card("Focus").Visible)
 	assert(contains(card("Precise Mark"),"1/3"))
 	buttons[">"]()
@@ -187,7 +195,7 @@ do
 	assert(contains(h.smileyAlert.live,"+301") and not gameAlerts.ChildAdded.fn)
 	fire("CollectibleEvent","Spawn",{ID="abc",Icon="1472256444",SpawnTime=100098,Dur=3})
 	step()
-	assert(board(normal) and contains(board(normal),"1.0s"))
+	assert(board(normal) and contains(board(normal),"1.00s"))
 	clock=102
 	step()
 	assert(not board(normal))

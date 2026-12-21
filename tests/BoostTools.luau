@@ -38,10 +38,10 @@ do
 	assert(notes.lineAlert==1 and contains(h.lineup.live,"28/30"))
 	pct=90
 	pulse()
-	assert(contains(h.bag.live,"+20.0%/s   ~0.5s to full") and notes.bagAlert==1)
+	assert(contains(h.bag.live,"+20.0%/s   ~0.50s to full") and notes.bagAlert==1)
 	cap=200
 	pulse()
-	assert(not contains(h.bag.live,"+20.0%/s   ~0.5s to full") and notes.bagAlert==1 and notes.lineAlert==1)
+	assert(not contains(h.bag.live,"+20.0%/s   ~0.50s to full") and notes.bagAlert==1 and notes.lineAlert==1)
 	pct=40
 	charge={}
 	pulse()
