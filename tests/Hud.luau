@@ -95,7 +95,18 @@ s.handle.begin(origin)(point(12000,12000))
 assert(s.x==math.round(s.dx) and s.y==math.round(s.dy))
 s.handle.begin(origin)(point(45-s.x,84-s.y))
 assert(s.x==45 and s.y==84)
-s.grip.begin(origin)(point(105,0))
+local resize=s.grip.begin(origin)
+-- A one-pixel change across the diagonal must not switch resize axes.
+resize(point(40,-39))
+local previous=s.zoom.Scale
+resize(point(40,-40))
+assert(math.abs(s.zoom.Scale-previous)<0.005,"resize jumped at diagonal")
+assert(s.x==45 and s.y==84)
+resize(point(9000,9000))
+assert(s.x==45 and s.y==84 and s.zoom.Scale<=1.8*1.16+0.001)
+resize(origin)
+assert(math.abs(s.zoom.Scale-1.16)<0.001)
+resize(point(s.width*0.5,s.height*0.5))
 assert(math.abs(s.zoom.Scale-1.66)<0.001 and s.x==45 and s.y==84)
 buttons.Fill()
 entries[2].Text="74%"
@@ -144,6 +155,15 @@ assert(w:ConfigurePositions())
 local ax,bx=a.x,b.x
 a.handle.begin(origin)(point(100,0))
 assert(a.x-ax==100 and b.x-bx==100)
+local ay=a.y
+for _,card in {b,a} do
+	local drag=card.grip.begin(origin)
+	drag(point((card.x-a.x+card.width)*0.2,card.height*0.2))
+	assert(math.abs(card.zoom.Scale-1.2)<0.001 and a.x==ax+100 and a.y==ay)
+	assert(b.x-a.x==108)
+	drag(origin)
+	assert(b.x-a.x==90 and a.x==ax+100 and a.y==ay)
+end
 buttons.Detach()
 local bx=b.x
 a.handle.begin(origin)(point(100,0))

@@ -2848,8 +2848,9 @@ local Hud = (function()
 			for i,h in cards do
 				h.zoom.Scale=s
 				h.dx,h.dy=a-h.width*s,b-h.height*s
-				h.x=grid.x+math.round((i-1)%cols*90*s)
-				h.y=grid.y+math.round(math.floor((i-1)/cols)*106*s)
+				h.gridX,h.gridY=(i-1)%cols*90,math.floor((i-1)/cols)*106
+				h.x=grid.x+math.round(h.gridX*s)
+				h.y=grid.y+math.round(h.gridY*s)
 				h.frame.Position=O(h.x,h.y)
 			end
 		end
@@ -2976,15 +2977,26 @@ local Hud = (function()
 			local d,x,y = layout(h),target.x,target.y
 			if d.locked then return end
 			local scale = h.zoom.Scale
+			-- Project motion onto the grabbed corner's diagonal, even inside a grid.
+			-- Freeze its unscaled offset for this drag so rounding cannot feed back.
+			local right = h.width + (grouped(h) and h.gridX or 0)
+			local bottom = h.height + (grouped(h) and h.gridY or 0)
+			local lengthSquared = right*right + bottom*bottom
 			return function(now)
 				if not draft or selected ~= h or layout(h) ~= d or d.locked then return end
 				local dx,dy = now.X-pos.X,now.Y-pos.Y
 				if resize then
 					local a,b = viewport()
-					local delta = math.abs(dx)>math.abs(dy) and dx/target.width or dy/target.height
-					d.scale = math.clamp(math.min(scale+delta,(a-x)/target.width,(b-y)/target.height)/multiplier(h),0.55,1.8)
-					if grouped(h) then redraw() else draw(h) end
-					place(h,x,y,false)
+					local delta = (dx*right+dy*bottom)/lengthSquared
+					local factor = multiplier(h)
+					local limit = math.min((a-x)/target.width,(b-y)/target.height)
+					d.scale = math.clamp(math.min(scale+delta,limit)/factor,0.55,1.8)
+					-- Anchor the top left before drawing; never render an intermediate position.
+					local nextScale = math.min(d.scale*factor,a/target.width,b/target.height)
+					local spanX,spanY = a-target.width*nextScale,b-target.height*nextScale
+					if spanX>0 then d.x=math.clamp(x/spanX,0,1) end
+					if spanY>0 then d.y=math.clamp(y/spanY,0,1) end
+					if grouped(h) then arrange() refresh() else draw(h) end
 				else
 					place(h,x+dx,y+dy,snap)
 				end
