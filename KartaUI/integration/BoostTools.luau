@@ -1,6 +1,6 @@
 -- Manual boost session. Only rules are persisted. Arm state belongs to this window.
 local Tools={}
--- Display name, default interval, minimum interval, minimum bag %, attempts per start.
+-- Display name, default interval, minimum interval, minimum bag %, uses per start.
 local items={
 	{"Stinger",30,1,0,10},{"Gumdrops",2,1,0,100},{"Coconut",5,3,0,30},
 	{"Jelly Beans",30,30,0,5},{"Snowflake",5,3,0,20},{"Cloud Vial",60,1,0,3},
@@ -17,13 +17,15 @@ local function rules(item)
 	local k=item[1]
 	return {
 		{k.."Delay","Interval (s)",item[2],item[3],math.max(120,item[2]*2)},
-		{k.."Keep","Keep in stock",0,0,500},
-		{k.."Limit","Attempts per start",item[5],1,500},
+		{k.."Limit","Use up to",item[5],1,1000000000},
 		{k.."Bag","Minimum bag (%)",item[4],item[4]>0 and 1 or 0,100},
 		{k.."Field","Only in a field",needsField[k]==true},
 		{k.."Star","Scorching Star",false},
 		{k.."Pop","Pop Star",false},
 		{k.."Gummy","Gummy Star",false},
+		{k.."Saw","Star Saw starts",false},
+		{k.."Guiding","Guiding Star starts",false},
+		{k.."Shower","Star Shower starts",false},
 	}
 end
 -- Only display abilities represented by an equipped passive tile.
@@ -79,7 +81,7 @@ end
 function Tools.new(env,o,w,h,notify,persist)
 	local T={}
 	local armed,character,field,selected=false,nil,nil,{}
-	local attempts,last,pending={},{},{}
+	local sent,last,pending={},{},{}
 	local busy=false
 	local choose,refreshEditor,refreshRun
 	local running={}
@@ -132,14 +134,29 @@ function Tools.new(env,o,w,h,notify,persist)
 		field=f
 		return c==character
 	end
+	local budgets,previousCD={},{}
+	local function onStart(k)
+		return o[k.."Saw"] or o[k.."Guiding"] or o[k.."Shower"]
+	end
+	function T.stock(k)
+		if not env.inventory then return 0 end
+		local ok,counts=pcall(env.inventory,{k})
+		return ok and counts and math.max(0,math.floor(tonumber(counts[k]) or 0)) or 0
+	end
 	local function toggle(k,fromSlot)
 		if not lookup[k] or w.editingHud or w.dead or w.gui.Enabled==false then return end
 		if not o.enabled or not o.hotbar then explain("Enable Boost Helper and Macro hotbar first.") return end
 		if armed and not valid() then stop() return end
+		if not running[k] then
+			local stock=T.stock(k)
+			if stock==0 then explain(k.." is out of stock.") return end
+			budgets[k]=math.min(stock,o[k.."Limit"])
+		end
 		if not armed then
 			local c,f=env.manual()
 			if not c then explain("Enable Stop Everything and finish other activities first.") return end
 			armed,character,field=true,c,f
+			table.clear(previousCD)
 		end
 		if running[k] then
 			running[k],inline[k]=nil,nil
@@ -147,7 +164,7 @@ function Tools.new(env,o,w,h,notify,persist)
 			if #selected==0 then stop() return end
 		elseif #selected<7 then
 			table.insert(selected,k)
-			running[k],inline[k],attempts[k]=true,fromSlot,nil
+			running[k],inline[k],sent[k]=true,fromSlot,nil
 		else
 			explain("Seven items already active")
 		end
@@ -168,7 +185,7 @@ function Tools.new(env,o,w,h,notify,persist)
 	T.toggle=toggle
 	local function fieldOnly(k) return needsField[k] or o[k.."Field"] end
 	local function custom(k)
-		return k=="Stinger" and o.autoSaw or o[k.."Star"] or o[k.."Pop"] or o[k.."Gummy"] or o[k.."Bag"]>0
+		return onStart(k) or k=="Stinger" and o.autoSaw or o[k.."Star"] or o[k.."Pop"] or o[k.."Gummy"] or o[k.."Bag"]>0
 	end
 	local function editDelay(k,raw)
 		if not lookup[k] or custom(k) then return end
@@ -314,6 +331,7 @@ function Tools.new(env,o,w,h,notify,persist)
 	end
 	local frame
 	local readEquipped
+	local refreshStock,lastStock
 	local function run()
 		if armed and not valid() then stop("Manual control ended. Macros stopped.") end
 		showStop()
@@ -326,12 +344,23 @@ function Tools.new(env,o,w,h,notify,persist)
 		local automatic=dock(order)
 		if not armed then return end
 		local ready={}
-		local exhausted=true
+		local finished={}
 		local pct=env.percent()
 		local active,pop,gummy
+		local fired={}
+		for _,k in selected do
+			if not onStart(k) then continue end
+			local tiles=readEquipped()
+			for i,key in {"Saw","Guiding","Shower"} do
+				local tile=tiles[passives[i+3][1]]
+				fired[key]=tile and tile.cooldown and previousCD[key]==false
+				previousCD[key]=if tile then tile.cooldown else nil
+			end
+			break
+		end
 		for _,k in selected do
 			local n=counts[k] or 0
-			if (attempts[k] or 0)<o[k.."Limit"] or pending[k] then exhausted=false end
+			local cap=math.min(budgets[k],o[k.."Limit"])
 			local used=math.max(times[k] or 0,last[k] or 0)
 			local saw=k=="Stinger" and o.autoSaw
 			local wait=used+(saw and 10 or o[k.."Delay"])-now
@@ -343,29 +372,39 @@ function Tools.new(env,o,w,h,notify,persist)
 				stop("Use not confirmed for "..k)
 				return
 			end
-			if automatic[k] or n<=o[k.."Keep"] or (attempts[k] or 0)>=o[k.."Limit"] or wait>0 then continue end
+			if n<=0 or (sent[k] or 0)>=cap then
+				table.insert(finished,k)
+				continue
+			end
+			if automatic[k] or wait>0 then continue end
 			if fieldOnly(k) and not field then continue end
 			if o[k.."Bag"]>0 and (not pct or pct<o[k.."Bag"]) then continue end
 			if saw then
 				local tile=readEquipped()["Star Saw"]
 				if not tile or tile.cooldown then continue end
 			end
-			if saw or o[k.."Star"] or o[k.."Pop"] or o[k.."Gummy"] then
+			if saw or onStart(k) or o[k.."Star"] or o[k.."Pop"] or o[k.."Gummy"] then
 				if active==nil then
 					active=(frame or env.analytics.read(true)).active==true
 					if env.otherStars then pop,gummy=env.otherStars() end
 				end
-				local anyStar=saw and not (o[k.."Star"] or o[k.."Pop"] or o[k.."Gummy"])
-				if not (anyStar and (active or pop or gummy) or o[k.."Star"] and active or o[k.."Pop"] and pop or o[k.."Gummy"] and gummy) then continue end
+				local triggered=o[k.."Saw"] and fired.Saw or o[k.."Guiding"] and fired.Guiding or o[k.."Shower"] and fired.Shower
+				local anyStar=saw and not (onStart(k) or o[k.."Star"] or o[k.."Pop"] or o[k.."Gummy"])
+				if not (triggered or anyStar and (active or pop or gummy) or o[k.."Star"] and active or o[k.."Pop"] and pop or o[k.."Gummy"] and gummy) then continue end
 			end
 			table.insert(ready,k)
 		end
-		if exhausted then stop("Attempt limits reached") return end
+		for _,k in finished do
+			running[k],inline[k]=nil,nil
+			table.remove(selected,table.find(selected,k))
+		end
+		if #selected==0 then stop() return end
+		if #finished>0 and refreshRun then refreshRun() end
 		for _,k in ready do
 			if not valid() then stop() return end
 			if not running[k] or fieldOnly(k) and not field then continue end
 			last[k]=now
-			attempts[k]=(attempts[k] or 0)+1
+			sent[k]=(sent[k] or 0)+1
 			pending[k]={time=now,stock=counts[k],stamp=confirmed[k] or 0}
 			if not env.use(k) then stop("Failed: "..k) return end
 		end
@@ -391,6 +430,16 @@ function Tools.new(env,o,w,h,notify,persist)
 		if c.scorch then out.Scorch={count=c.scorch} end
 		if c.x then out["X-Flame"]={count=c.x} end
 		return out
+	end
+	function T.hasSaw() return readEquipped()["Star Saw"]~=nil end
+	function T.stars()
+		local available=readEquipped()
+		local result={}
+		for i,suffix in {"Star","Pop","Gummy","Saw","Guiding","Shower"} do
+			local d=passives[i]
+			if available[d[1]] then table.insert(result,{suffix,d[2]}) end
+		end
+		return result
 	end
 	function T.selector(parent,width,set,resize)
 		local buttons={}
@@ -537,6 +586,10 @@ function Tools.new(env,o,w,h,notify,persist)
 	end
 	function T.tick(safe,sample)
 		frame=sample
+		if refreshStock and (not lastStock or env.clock()-lastStock>=1) then
+			lastStock=env.clock()
+			safe(refreshStock,"stockError")
+		end
 		if o.lineup or refreshSelector then safe(lineup,"lineError") end
 		if o.overfill then safe(overfill,"bagError") end
 		if w.editingHud then
@@ -551,6 +604,12 @@ function Tools.new(env,o,w,h,notify,persist)
 		end
 	end
 	function T.navigate(fn) choose=fn end
+	function T.watchStock(parent,refresh)
+		refreshStock=function()
+			if not parent.Parent then refreshStock=nil return end
+			refresh()
+		end
+	end
 	function T.editing(parent,refresh)
 		refreshEditor=function()
 			if parent.Parent and refresh then refresh() end

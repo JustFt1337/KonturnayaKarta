@@ -20,7 +20,7 @@ do
 	Tools.settings(fields)
 	for _,s in fields do if s[2] then o[s[1]]=s[3] end end
 	o.enabled,o.notifications,o.hotbar,o.lineAlert=true,true,true,true
-	o.StingerKeep,o.StingerLimit=2,2
+	o.StingerLimit=2
 	local now,pct,cap=10000,80,100
 	local stock,times,confirmed={Stinger=4},{},{}
 	local sent,notes={},{}
@@ -89,9 +89,11 @@ do
 	assert(#sent==3,"attempt limit")
 	t.stop()
 	t.toggle("Stinger")
-	stock.Stinger=2
+	stock.Stinger=0
 	pulse()
-	assert(#sent==3,"reserve")
+	assert(#sent==3 and not t.running("Stinger"),"empty stock")
+	stock.Stinger=4
+	t.toggle("Stinger")
 	stock.Stinger=4
 	w.editingHud=true
 	pulse()
@@ -235,6 +237,25 @@ do
 	assert(#sent==10)
 	pulse(1)
 	assert(#sent==11)
+	t.stop()
+	local stars=t.stars()
+	assert(#stars==1 and stars[1][1]=="Saw" and stars[1][2]=="5101566678")
+	local saw=passive("5101566678","2",0)
+	env.screen=function() return {GetChildren=function() return {{Name="TileGrid",GetChildren=function() return {saw,passive("5101327864","2",0)} end}} end} end
+	assert(#t.stars()==2)
+	stock.Glue=1
+	o.GlueLimit=99
+	o.GlueSaw=true
+	t.toggle("Glue")
+	pulse()
+	assert(#sent==11)
+	saw.BG.Icon.ImageTransparency=0.7
+	pulse()
+	assert(sent[12]=="Glue")
+	stock.Glue=5
+	confirmed.Glue=now+1
+	pulse()
+	assert(not t.running("Glue"),"restocking must not extend a running budget")
 	t.stop()
 	w.label=oldLabel
 	o.enabled=false

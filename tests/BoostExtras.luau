@@ -102,7 +102,7 @@ do
 	env.fieldIcons={["3835712489"]="Pepper Patch"}
 	api.env.tokenCatalog={Honey={id="1952683491",texture="1472135114",category="resource"}}
 	install(api,env)
-	assert(extras.category("Tokens","Honey")=="Resources")
+	assert(not extras.category("Tokens","Honey"))
 	assert(extras.category("Buffs","Pepper Patch")=="Fields")
 	assert(extras.category("Buffs","Super Smoothie")=="Materials")
 	assert(extras.category("Buffs","Blue Petal")=="Blooms")
@@ -225,7 +225,7 @@ do
 	step()
 	assert(not board(normal) and not board(smile))
 	assert(contains(h.smiley.live,"2 payouts  ·  1501") and contains(h.smiley.live,"1 activated  ·  events"))
-	assert(contains(h.smileyAlert.live,"+301") and not gameAlerts.ChildAdded.fn)
+	assert(not h.smileyAlert.visible and not gameAlerts.ChildAdded.fn)
 	fire("CollectibleEvent","Spawn",{ID="abc",Icon="1472256444",SpawnTime=100098,Dur=3})
 	step()
 	assert(board(normal) and contains(board(normal),"1.0s"))
@@ -265,6 +265,35 @@ do
 	assert(board(orphan),"pooled body can be reused")
 	buttons.General()
 	buttons["Clear logs"]()
+	feed=true
+	buttons["Hive: Red"]()
+	buttons["Hive: Red"]()
+	buttons.Trackers()
+	controls["Show Gummy logs"](true)
+	step()
+	local aura=tileFor("5101329457","x12")
+	step()
+	localPlayer.CoreStats.Honey.Value+=500000
+	step()
+	aura.Visible=false
+	step()
+	fire("ServerItemPackEvent","GiveBatch",{{C="Honey",S="Honey Token",A=480},{C="Honey",S="Conversion",A=20000}})
+	for i=1,4 do step() end
+	assert(contains(h.scorch.live,"Collecting"))
+	clock+=11
+	step()
+	assert(contains(h.scorch.live,"≈+480"))
+	aura.Visible=true
+	step()
+	step()
+	aura.Visible=false
+	step()
+	fire("ServerItemPackEvent","GiveBatch",{{C="Honey",S="Honey Token",A=999},{C="Honey",S="Gummy Star",A=632}})
+	for i=1,4 do step() end
+	clock+=11
+	step()
+	assert(contains(h.scorch.live,"+632"))
+	buttons.General()
 	assert(contains(h.smiley.live,"Waiting for Smiley"))
 	controls["Enable Boost Helper"](false)
 	assert(not heartbeat.fn and not gameAlerts.ChildAdded.fn and not board(orphan))

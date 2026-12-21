@@ -5335,7 +5335,7 @@ return function(api, env)
 		if key:sub(1,9)=="lobNotice" and previous.lobAlert==false then value=false end
 		if key=="tracker" and previous.logs==false or key=="smile" and previous.smileLog==false then value=false end
 		if type(value) ~= type(default) or value ~= value then value = default end
-		options[key] = lo and math.clamp(key=="smileMinT" and math.round(value*1000)/1000 or key=="lift" and math.round(value*2)/2 or math.round(value),lo,hi) or value
+		options[key] = lo and math.clamp(key=="lift" and math.round(value*2)/2 or math.round(value),lo,hi) or value
 	end
 	-- Keep existing list layouts unless the user switches to cards.
 	if env.extras and previous.cards==nil and next(previous) then options.cards=false end
@@ -5350,6 +5350,14 @@ return function(api, env)
 	local scroll,live,details,summary
 	local demoRows={}
 	local historyDirty,lastStar=true,nil
+	local payout
+	-- A confirmed end lags the first missing aura sample. Capture the first
+	-- payouts during that gap, then discard them if the tile reappears.
+	env.gummyCredit=function(amount,tagged)
+		if not payout or env.clock()>payout.ends then return end
+		if tagged then payout.tagged+=amount else payout.generic+=amount end
+		historyDirty=true
+	end
 	local pink = Color3.fromRGB(255,130,201)
 	local function icon(p,id,x,y,size)
 		if id=="5877939956" then w:box(p,x,y,size,size,size/2,"White") end
@@ -5496,7 +5504,7 @@ return function(api, env)
 			scroll.Size=UDim2.fromOffset(187,94-top+22*(options.lines+(options.summary and 0 or 1)))
 		end
 		if r then
-			live.Text="#"..r.id.."   "..honey(r.honeyDelta)
+			live.Text="#"..r.id.."   "..(options.preset==3 and "Active" or honey(r.honeyDelta))
 			details.Text=string.format("%.1fs   ·   %s   ·   Full %.1fs",r.seconds,r.lastRaw or "?",r.fullSeconds)
 		elseif status then
 			live.Text="Waiting for "..preset[2]
@@ -5508,11 +5516,11 @@ return function(api, env)
 		for i=#stars,1,-1 do
 			local star=stars[i]
 			if count>=options.history then break end
-			if star.complete then
+			if star.complete and not star.collecting then
 				total+=star.honeyDelta
 				best=math.max(best or -math.huge,star.honeyDelta)
 				n+=1
-			elseif not options.partial then continue end
+			elseif not star.complete and not options.partial then continue end
 			count+=1
 			if not rows[count] then
 				local y=(count-1)*22
@@ -5520,7 +5528,7 @@ return function(api, env)
 			end
 			local row=rows[count]
 			row[1].Text="#"..star.id..(star.complete and "" or " *")
-			row[2].Text=honey(star.honeyDelta)
+			row[2].Text=star.collecting and "Collecting" or (star.estimated and "≈" or "")..honey(star.honeyDelta)
 		end
 		for i,row in rows do
 			row[1].Visible=i<=count
@@ -5562,10 +5570,36 @@ return function(api, env)
 				end
 			end
 		end
+		if options.preset==3 then
+			if old and reading.active==false and not payout then
+				payout={star=old,ends=env.clock()+10,tagged=0,generic=0}
+			elseif payout and payout.star==old and reading.active~=false then
+				payout=nil
+			end
+			reading.honey=0
+		end
 		A.step(session,reading)
+		if payout then
+			local star=payout.star
+			if star.reason and star.reason~="ended" then
+				payout=nil
+			elseif star.reason=="ended" then
+				star.collecting=true
+				if env.clock()>=payout.ends or session.open then
+					star.collecting=false
+					star.estimated=payout.tagged==0
+					star.honeyDelta=star.estimated and payout.generic or payout.tagged
+					if options.finish and (star.complete or options.partial) then
+						notify("scorchAlert","Gummy #"..star.id,(star.estimated and "≈" or "")..honey(star.honeyDelta).." · Honey Tokens")
+					end
+					payout=nil
+					historyDirty=true
+				end
+			end
+		end
 		local current=session.open
 		if old~=current then
-			if old and old.reason=="ended" and options.finish and (old.complete or options.partial) then
+			if options.preset~=3 and old and old.reason=="ended" and options.finish and (old.complete or options.partial) then
 				notify("scorchAlert",preset[2].." #"..old.id,honey(old.honeyDelta)..(old.complete and "  ·  "..(options.preset==1 and math.abs(old.seconds-45)<1 and "45s" or string.format("%.1fs",old.seconds)) or "  ·  Partial"))
 			end
 			if current and not current.partialStart and options.start then
@@ -5797,13 +5831,23 @@ return function(api, env)
 	function B.disarm()
 		if tools then tools.stop() end
 	end
+	local function cancelPayout()
+		if payout and payout.star.collecting then
+			payout.star.collecting=false
+			payout.star.complete=false
+			payout.star.estimated=true
+			payout.star.honeyDelta=payout.tagged>0 and payout.tagged or payout.generic
+		end
+		payout=nil
+	end
 	local function sync()
+		if not options.enabled or not options.tracker then cancelPayout() end
 		local scale=options.scaleAuto and 0 or options.hudScale
 		if B.scale~=scale or B.columns~=options.columns then
 			w:SetHudScale(scale,options.columns)
 			B.scale,B.columns=scale,options.columns
 		end
-		if env.watchDupes then env.watchDupes(options.enabled and options.tokens and options.dupes) end
+		if env.watchDupes then env.watchDupes(options.enabled and options.tokens) end
 		if env.watchBlooms then env.watchBlooms(options.enabled and options.pink) end
 		if not options.enabled or not (options.pink or options.lobs) then clearPink() end
 		if not options.enabled or not options.tracker then
@@ -5816,7 +5860,7 @@ return function(api, env)
 				session=nextSession
 			end
 		end
-		local extended=options.tokens or options.buffs or options.smile
+		local extended=options.tokens or options.buffs or options.smile or env.extras and options.tracker and options.preset==3
 		local manual=env.tools and (options.hotbar or options.lineup or options.overfill)
 		local running=options.enabled and (options.tracker or options.pink or options.lobs or extended or manual)
 		if manual and running then ensureTools() end
@@ -5860,6 +5904,7 @@ return function(api, env)
 	local function set(key,value)
 		if options[key]==value then return end
 		if key=="preset" then
+			cancelPayout()
 			if session then sessions[options.preset]={data=session.data.stars,serial=session.serial} end
 			preset=presets[value]
 			session=nil
@@ -5902,6 +5947,7 @@ return function(api, env)
 		if tools then tools.preview() end
 	end
 	local function clear()
+		cancelPayout()
 		table.clear(sessions)
 		if extra then extra.clear() end
 		if session then table.clear(session.data.stars) historyDirty=true render() end
@@ -5926,12 +5972,17 @@ return function(api, env)
 		local function tabs(parent,names,current,change)
 			app:Segments(parent,width,names,current,change)
 		end
-		local function control(p,y,a,key,text,changed)
+		local function control(p,y,a,key,text,changed,iconId)
 			local spec=assert(specs[key],key)
 			local lo,hi=spec[4],spec[5]
 			local row=app:box(p,0,y,a,lo and 58 or 34)
 			local master=p.Name=="Master"
-			local label=app:label(row,text or (spec[2]:gsub("Scorch",preset[2])),2,0,a-68,lo and 26 or 34,master and "SectionTitle" or "Description",master and "Accent" or "Text")
+			local inset=iconId and 36 or 2
+			if iconId then
+				local img=app:box(row,2,4,26,26,nil,nil,nil,"ImageLabel")
+				img.Image="rbxassetid://"..iconId
+			end
+			local label=app:label(row,text or (iconId and spec[2] or spec[2]:gsub("Scorch",preset[2])),inset,0,a-66-inset,lo and 26 or 34,master and "SectionTitle" or "Description",master and "Accent" or "Text")
 			label.TextTruncate=Enum.TextTruncate.AtEnd
 			if app.Tooltip and key=="partial" then
 				app:Tooltip(label,"Stars observed for only part of their duration. Excluded from average and best.")
@@ -5950,12 +6001,11 @@ return function(api, env)
 			if lo then
 				local entry=app:box(row,a-62,1,60,25,8,"Surface",0.12)
 				local function formatNumber()
-					if key=="smileMinT" then return (string.format("%.3f",get()):gsub("0+$",""):gsub("%.$","")) end
 					return tostring(get())
 				end
 				local n=app:label(entry,formatNumber(),2,0,56,25,"Description","Accent","Center",true)
 				n.ClearTextOnFocus=false
-				local render=app:Slider(row,10,39,a-20,lo,hi,key=="smileMinT" and 0.001 or key=="lift" and 0.5 or 1,get,function(value)
+				local render=app:Slider(row,10,39,a-20,lo,hi,key=="lift" and 0.5 or 1,get,function(value)
 					update(value)
 					n.Text=formatNumber()
 				end)
@@ -5967,7 +6017,7 @@ return function(api, env)
 					if not row.Parent or n.Text==formatNumber() then return end
 					local value=tonumber((n.Text:gsub(",",".")))
 					if value and math.abs(value)<math.huge then
-						local step=key=="smileMinT" and 0.001 or key=="lift" and 0.5 or 1
+						local step=key=="lift" and 0.5 or 1
 						update(math.clamp(math.round(value/step)*step,lo,hi))
 					end
 					refresh()
@@ -6059,7 +6109,7 @@ return function(api, env)
 			control(top,0,left-18,master,title)
 			app:box(rail,10,41,left-20,1,nil,"Muted",0.7)
 			local startY=46
-			local categories=kind=="Buffs" and {"All","Abilities","Blooms","Materials","Fields"} or kind=="Tokens" and {"All","Abilities","Resources"}
+			local categories=kind=="Buffs" and {"All","Abilities","Blooms","Materials","Fields"}
 			if categories then startY+=32 end
 			if kind=="Macros" then
 				app:Action(rail,"Stop all",6,45,left-12,function() tools.stop() end,false,28)
@@ -6096,8 +6146,8 @@ return function(api, env)
 					if kind=="Tokens" and name~="Smiley" then more={"regular"..name,"dupe"..name}
 					elseif kind=="Lobs" then more={"lobLight"..name,"lobNotice"..name}
 					elseif kind=="Blooms" then more={"glow"..name,"alert"..name}
-					elseif kind=="Macros" then more={name.."Delay",name.."Keep",name.."Limit",name.."Bag"}
-						if name=="Stinger" then
+					elseif kind=="Macros" then more={name.."Delay",name.."Limit",name.."Bag"}
+						if name=="Stinger" and tools.hasSaw() then
 							dy=control(body,dy,size,"autoSaw",nil,function() selectItem(index) end)
 							if options.autoSaw then
 								table.remove(more,1)
@@ -6111,7 +6161,41 @@ return function(api, env)
 					local refresh
 					for _,k in more do
 						local update
-						dy,update=control(body,dy,size,k)
+						if kind=="Macros" and k==name.."Limit" then
+							local stock=tools.stock(name)
+							local row=app:box(body,0,dy,size,58)
+							local title=app:label(row,"Use up to",2,0,size-92,26,"Description","Text")
+							local box=app:box(row,size-86,1,84,25,8,"Surface",0.12)
+							local n=app:label(box,"",2,0,80,25,"Description","Accent","Center",true)
+							n.ClearTextOnFocus=false
+							local function amount() return math.min(stock,options[k]) end
+							local function fraction() return stock>1 and (amount()-1)/(stock-1) or 0 end
+							local draw
+							local function refreshLimit()
+								if not row.Parent then return end
+								stock=tools.stock(name)
+								title.Text="Use up to ("..stock.." owned)"
+								n.Text=tostring(amount())
+								n.TextEditable=stock>0
+								if draw then draw(fraction()) end
+							end
+							local function commit(value)
+								stock=tools.stock(name)
+								if stock>0 and value then set(k,math.clamp(math.round(value),1,stock)) end
+								refreshLimit()
+							end
+							n.FocusLost:Connect(function() commit(tonumber(n.Text)) end)
+							draw=app:Slider(row,10,39,size-20,0,1,0.000001,fraction,function(v)
+								commit(1+v*(stock-1))
+							end)
+							refreshLimit()
+							tools.watchStock(row,function()
+								if not n:IsFocused() and tools.stock(name)~=stock then refreshLimit() end
+							end)
+							dy+=58
+						else
+							dy,update=control(body,dy,size,k)
+						end
 						if k==name.."Delay" then refresh=update end
 					end
 					if kind=="Macros" then tools.editing(body,refresh) end
@@ -6124,13 +6208,20 @@ return function(api, env)
 				end
 				local bottom=block(content,0,0,cw,name,{},detail)
 				if kind=="Macros" then
-					bottom=block(content,0,bottom,cw,"Require any selected star (optional)",{name.."Star",name.."Pop",name.."Gummy"})
+					local stars=tools.stars()
+					if #stars>0 then
+						bottom=block(content,0,bottom,cw,"Star conditions",{},function(body,dy,size)
+							for _,star in stars do
+								dy=control(body,dy,size,name..star[1],nil,nil,star[2])
+							end
+							return dy
+						end)
+					end
 				elseif kind=="Buffs" then
 					bottom=block(content,0,bottom,cw,"Overlay",{"cards","columns","buffTime","buffBar","buffLow"})
 					bottom=block(content,0,bottom,cw,"List view",{"buffRows"})
 				elseif kind=="Tokens" then
-					bottom=block(content,0,bottom,cw,"All tokens",{"normal","dupes","tokenField","radius","limit"})
-					bottom=block(content,0,bottom,cw,"Appearance",{"timers","distance","tokenNames","size","lift","alpha","urgent"})
+					bottom=block(content,0,bottom,cw,"Token overlay",{"radius","limit","timers","distance","tokenNames","size","lift","alpha","urgent"})
 				elseif kind=="Blooms" then
 					bottom=block(content,0,bottom,cw,"All colors",{"field","cooldown","pinkDuration"})
 				elseif kind=="Lobs" then
@@ -6387,6 +6478,7 @@ local function extend(catalog,palette,env)
 		table.insert(byIcon[d[2]],d)
 	end
 	for name,d in catalog or {} do
+		if d.category=="resource" then continue end
 		local id=asset(d.id)
 		if not id then continue end
 		local key=tokens[id] or name
@@ -6394,14 +6486,14 @@ local function extend(catalog,palette,env)
 			tokens[id],Extra.tokenIds[name]=name,id
 			table.insert(extraTokens,name)
 		end
-		if d.category=="resource" then groups["token"..key]="Resources" end
+
 		local texture=asset(d.texture)
 		if texture and not tokens[texture] then tokens[texture]=key end
 	end
 	table.sort(extraTokens)
 end
 function Extra.category(kind,name)
-	if kind=="Tokens" then return groups["token"..name] or "Abilities" end
+	if kind=="Tokens" then return Extra.tokenIds[name] and "Abilities" end
 	return groups[name] or (name:match(" Petal$") and "Blooms" or "Abilities")
 end
 function Extra.settings(fields,catalog,palette,env)
@@ -6409,9 +6501,6 @@ function Extra.settings(fields,catalog,palette,env)
 	local function add(...) table.insert(fields,{...}) end
 	add("Token Overlay")
 	add("tokens","Token icons",false)
-	add("normal","Regular tokens",true)
-	add("dupes","Duplicated tokens",true)
-	add("tokenField","Current field only",true)
 	add("timers","Expiry timers",true)
 	add("distance","Distance in studs",false)
 	add("tokenNames","Token names",false)
@@ -6440,7 +6529,7 @@ function Extra.settings(fields,catalog,palette,env)
 	add("smileRows","Visible rows",5,2,18)
 	add("smileLimit","History limit",20,1,100)
 	add("smileStats","Average and best",true)
-	add("smileMinT","Minimum honey (T)",0,0,100)
+	add("smileMinT","Minimum honey (T)",1,1,999)
 	add("Buff Overlay")
 	add("buffs","Show active buffs",true)
 	add("cards","Movable buff cards",true)
@@ -6614,10 +6703,28 @@ function Extra.new(api,env,o,w,h,notify)
 			notify("smileyAlert","+"..money(amount),"#"..count.."  ·  Total "..money(total))
 		end
 	end
+	local function white()
+		return o.enabled and o.tracker and o.preset==3
+	end
+	local function credit(value,source,visible,isAlert)
+		local amount=positive(value)
+		if not amount then return end
+		if isSmile(source) or isSmile(visible) then
+			if isAlert or not o.alertSource then payout(amount) end
+		elseif white() and env.gummyCredit then
+			local function kind(s)
+				local key=tostring(s):lower():gsub("%s+","")
+				if key=="gummystar" or key=="gummystartoken" then return 2 end
+				if key=="honeytoken" or key=="honeytokens" then return 1 end
+				return 0
+			end
+			local tag=math.max(kind(source),kind(visible))
+			if tag>0 then env.gummyCredit(amount,tag==2) end
+		end
+	end
 	local function pack(p)
-		if type(p)=="table" and (p.Category or p.C)=="Honey"
-			and (isSmile(p.Source or p.S) or isSmile(p.VisibleSource or p.V)) then
-			payout(p.Amount or p.A)
+		if type(p)=="table" and (p.Category or p.C)=="Honey" then
+			credit(p.Amount or p.A,p.Source or p.S,p.VisibleSource or p.V,false)
 		end
 	end
 	local function receive(action,p)
@@ -6630,7 +6737,7 @@ function Extra.new(api,env,o,w,h,notify)
 		if not label:IsA("TextLabel") then return end
 		local s=label.Text:gsub("<[^>]*>","")
 		local amount,source=s:match("^%s*%+([%d, ]+)%s+Honey%s+%(from ([^%)]+)%)%s*$")
-		if amount and isSmile(source) then payout((amount:gsub("[, ]",""))) end
+		if amount and (isSmile(source) or not e.packages) then credit((amount:gsub("[, ]","")),source,nil,true) end
 	end
 
 	-- The two token systems use different clocks. Never start a lifetime at first sight.
@@ -6640,7 +6747,7 @@ function Extra.new(api,env,o,w,h,notify)
 		-- An unknown clock domain cannot establish a deadline.
 		if now and math.abs(row.expires-now)<600 then return row.expires-now end
 	end
-	local boards,parts,roots,locations={},{},{},setmetatable({},{__mode="k"})
+	local boards,parts,roots={},{},{}
 	local function drop(part)
 		local b=boards[part]
 		if b then b.gui:Destroy() boards[part]=nil end
@@ -6727,15 +6834,16 @@ function Extra.new(api,env,o,w,h,notify)
 			bind(key,signal,fn)
 			return signal
 		end
-		local dup=o.smile or o.tokens and o.dupes
+		local dup=o.smile or o.tokens
 		remote("DupedTokenCreate",dup,function(p) spawn(p,true) end)
 		remote("DupedTokenDestroy",dup,function(id,got) retire(id,true,got) end)
-		remote("CollectibleEvent",o.tokens and o.normal,collectible)
+		remote("CollectibleEvent",o.tokens,collectible)
 		remote("ServerBuffEvent",o.buffs,buffEvent)
-		local packages=remote("ServerItemPackEvent",o.smile and not o.alertSource,receive)
-		local alerts=o.smile and not packages and env.alerts() or nil
+		local packages=remote("ServerItemPackEvent",white() or o.smile and not o.alertSource,receive)
+		e.packages=packages
+		local alerts=((white() and not packages) or (o.smile and (o.alertSource or not packages))) and env.alerts and env.alerts() or nil
 		bind("alerts",alerts and alerts.ChildAdded,alert)
-		local source=packages and "events" or alerts and "alerts" or "no feed"
+		local source=packages and not o.alertSource and "events" or alerts and "alerts" or "no feed"
 		if e.source~=source then e.source=source dirty=true end
 	end
 
@@ -6745,7 +6853,7 @@ function Extra.new(api,env,o,w,h,notify)
 		if old then
 			old.add:Disconnect()
 			old.remove:Disconnect()
-			for part,v in parts do if v==index then drop(part) parts[part]=nil locations[part]=nil retired[part]=nil end end
+			for part,v in parts do if v==index then drop(part) parts[part]=nil retired[part]=nil end end
 			roots[index]=nil
 		end
 		if root then
@@ -6753,7 +6861,7 @@ function Extra.new(api,env,o,w,h,notify)
 				if part:IsA("BasePart") then parts[part]=index end
 			end
 			roots[index]={root=root,add=root.ChildAdded:Connect(add),remove=root.ChildRemoved:Connect(function(part)
-				if parts[part]==index then parts[part]=nil locations[part]=nil retired[part]=nil drop(part) end
+				if parts[part]==index then parts[part]=nil retired[part]=nil drop(part) end
 			end)}
 			for _,part in root:GetChildren() do add(part) end
 		end
@@ -6831,8 +6939,8 @@ function Extra.new(api,env,o,w,h,notify)
 	end
 	local function drawTokens()
 		local camera=o.tokens and env.camera()
-		track(1,not env.collectibles and o.tokens and o.normal and world:FindFirstChild("Collectibles") or nil)
-		track(2,not env.dupes and o.tokens and o.dupes and camera and camera:FindFirstChild("DupedTokens") or nil)
+		track(1,not env.collectibles and o.tokens and world:FindFirstChild("Collectibles") or nil)
+		track(2,not env.dupes and o.tokens and camera and camera:FindFirstChild("DupedTokens") or nil)
 		local now=env.clock()
 		local spatial={}
 		local clocks={}
@@ -6856,9 +6964,8 @@ function Extra.new(api,env,o,w,h,notify)
 				table.insert(index[key],r)
 			end
 		end
-		local field=origin and o.tokenField and env.field()
 		local candidates,shown={},{}
-		if origin and (field or not o.tokenField) then
+		if origin then
 			local function consider(part,index)
 				local decal=part:FindFirstChild("FrontDecal")
 				local id=decal and asset(decal.Texture)
@@ -6879,12 +6986,12 @@ function Extra.new(api,env,o,w,h,notify)
 					priority=id==smile and 0 or dupe and 1 or 2,decal=decal})
 			end
 			for part,index in parts do consider(part,index) end
-			if o.dupes and env.dupes then
+			if env.dupes then
 				for part in env.dupes() do
 					if part:IsA("BasePart") then consider(part,2) end
 				end
 			end
-			if o.normal and env.collectibles then
+			if env.collectibles then
 				local regular,links,collected=env.collectibles()
 				for _,set in {regular,links} do
 					for part in set do
@@ -6904,15 +7011,6 @@ function Extra.new(api,env,o,w,h,notify)
 			if row and row.dead then retired[r.part]=row continue end
 			if row and row.left and row.left<=0 then continue end
 			r.left=row and row.left
-			if field then
-				local pos=r.part.Position
-				local cached=locations[r.part]
-				if not cached or cached.pos~=pos or now-cached.t>2 then
-					cached={pos=pos,t=now,field=env.fieldAt(pos)}
-					locations[r.part]=cached
-				end
-				if field~=cached.field then continue end
-			end
 			count+=1
 			shown[r.part]=true
 			local bear=r.name=="Bear Morph"
@@ -7321,16 +7419,16 @@ function Extra.new(api,env,o,w,h,notify)
 		h.smiley:SetVisible(enabled and o.smile)
 		if not enabled or not o.smile or not o.smilePopup or not o.notifications then h.smileyAlert:SetVisible(false) end
 		if not enabled or not o.buffs then h.buffs:SetVisible(false) table.clear(active) end
-		if not enabled or not o.tokens or not o.normal then track(1,nil) end
-		if not enabled or not o.tokens or not o.dupes then track(2,nil) end
+		if not enabled or not o.tokens then track(1,nil) end
+		if not enabled or not o.tokens then track(2,nil) end
 		if not enabled or not (o.smile or o.tokens) then table.clear(records) end
-		if enabled and (o.tokens or o.smile or o.buffs) then listen() else
+		if enabled and (o.tokens or o.smile or o.buffs or white()) then listen() else
 			for k in connections do bind(k,nil) end
 		end
 		e.resize()
 	end
 	function e.tick(safe)
-		if not (o.tokens or o.smile or o.buffs) then return end
+		if not (o.tokens or o.smile or o.buffs or white()) then return end
 		safe(listen,"feedError")
 		if o.tokens or o.smile then safe(drawTokens,"tokensError") end
 		if o.smile then safe(refreshLog,"smileyError") end
@@ -7350,7 +7448,7 @@ end)()
 local Tools = (function()
 -- Manual boost session. Only rules are persisted. Arm state belongs to this window.
 local Tools={}
--- Display name, default interval, minimum interval, minimum bag %, attempts per start.
+-- Display name, default interval, minimum interval, minimum bag %, uses per start.
 local items={
 	{"Stinger",30,1,0,10},{"Gumdrops",2,1,0,100},{"Coconut",5,3,0,30},
 	{"Jelly Beans",30,30,0,5},{"Snowflake",5,3,0,20},{"Cloud Vial",60,1,0,3},
@@ -7367,13 +7465,15 @@ local function rules(item)
 	local k=item[1]
 	return {
 		{k.."Delay","Interval (s)",item[2],item[3],math.max(120,item[2]*2)},
-		{k.."Keep","Keep in stock",0,0,500},
-		{k.."Limit","Attempts per start",item[5],1,500},
+		{k.."Limit","Use up to",item[5],1,1000000000},
 		{k.."Bag","Minimum bag (%)",item[4],item[4]>0 and 1 or 0,100},
 		{k.."Field","Only in a field",needsField[k]==true},
 		{k.."Star","Scorching Star",false},
 		{k.."Pop","Pop Star",false},
 		{k.."Gummy","Gummy Star",false},
+		{k.."Saw","Star Saw starts",false},
+		{k.."Guiding","Guiding Star starts",false},
+		{k.."Shower","Star Shower starts",false},
 	}
 end
 -- Only display abilities represented by an equipped passive tile.
@@ -7429,7 +7529,7 @@ end
 function Tools.new(env,o,w,h,notify,persist)
 	local T={}
 	local armed,character,field,selected=false,nil,nil,{}
-	local attempts,last,pending={},{},{}
+	local sent,last,pending={},{},{}
 	local busy=false
 	local choose,refreshEditor,refreshRun
 	local running={}
@@ -7482,14 +7582,29 @@ function Tools.new(env,o,w,h,notify,persist)
 		field=f
 		return c==character
 	end
+	local budgets,previousCD={},{}
+	local function onStart(k)
+		return o[k.."Saw"] or o[k.."Guiding"] or o[k.."Shower"]
+	end
+	function T.stock(k)
+		if not env.inventory then return 0 end
+		local ok,counts=pcall(env.inventory,{k})
+		return ok and counts and math.max(0,math.floor(tonumber(counts[k]) or 0)) or 0
+	end
 	local function toggle(k,fromSlot)
 		if not lookup[k] or w.editingHud or w.dead or w.gui.Enabled==false then return end
 		if not o.enabled or not o.hotbar then explain("Enable Boost Helper and Macro hotbar first.") return end
 		if armed and not valid() then stop() return end
+		if not running[k] then
+			local stock=T.stock(k)
+			if stock==0 then explain(k.." is out of stock.") return end
+			budgets[k]=math.min(stock,o[k.."Limit"])
+		end
 		if not armed then
 			local c,f=env.manual()
 			if not c then explain("Enable Stop Everything and finish other activities first.") return end
 			armed,character,field=true,c,f
+			table.clear(previousCD)
 		end
 		if running[k] then
 			running[k],inline[k]=nil,nil
@@ -7497,7 +7612,7 @@ function Tools.new(env,o,w,h,notify,persist)
 			if #selected==0 then stop() return end
 		elseif #selected<7 then
 			table.insert(selected,k)
-			running[k],inline[k],attempts[k]=true,fromSlot,nil
+			running[k],inline[k],sent[k]=true,fromSlot,nil
 		else
 			explain("Seven items already active")
 		end
@@ -7518,7 +7633,7 @@ function Tools.new(env,o,w,h,notify,persist)
 	T.toggle=toggle
 	local function fieldOnly(k) return needsField[k] or o[k.."Field"] end
 	local function custom(k)
-		return k=="Stinger" and o.autoSaw or o[k.."Star"] or o[k.."Pop"] or o[k.."Gummy"] or o[k.."Bag"]>0
+		return onStart(k) or k=="Stinger" and o.autoSaw or o[k.."Star"] or o[k.."Pop"] or o[k.."Gummy"] or o[k.."Bag"]>0
 	end
 	local function editDelay(k,raw)
 		if not lookup[k] or custom(k) then return end
@@ -7664,6 +7779,7 @@ function Tools.new(env,o,w,h,notify,persist)
 	end
 	local frame
 	local readEquipped
+	local refreshStock,lastStock
 	local function run()
 		if armed and not valid() then stop("Manual control ended. Macros stopped.") end
 		showStop()
@@ -7676,12 +7792,23 @@ function Tools.new(env,o,w,h,notify,persist)
 		local automatic=dock(order)
 		if not armed then return end
 		local ready={}
-		local exhausted=true
+		local finished={}
 		local pct=env.percent()
 		local active,pop,gummy
+		local fired={}
+		for _,k in selected do
+			if not onStart(k) then continue end
+			local tiles=readEquipped()
+			for i,key in {"Saw","Guiding","Shower"} do
+				local tile=tiles[passives[i+3][1]]
+				fired[key]=tile and tile.cooldown and previousCD[key]==false
+				previousCD[key]=if tile then tile.cooldown else nil
+			end
+			break
+		end
 		for _,k in selected do
 			local n=counts[k] or 0
-			if (attempts[k] or 0)<o[k.."Limit"] or pending[k] then exhausted=false end
+			local cap=math.min(budgets[k],o[k.."Limit"])
 			local used=math.max(times[k] or 0,last[k] or 0)
 			local saw=k=="Stinger" and o.autoSaw
 			local wait=used+(saw and 10 or o[k.."Delay"])-now
@@ -7693,29 +7820,39 @@ function Tools.new(env,o,w,h,notify,persist)
 				stop("Use not confirmed for "..k)
 				return
 			end
-			if automatic[k] or n<=o[k.."Keep"] or (attempts[k] or 0)>=o[k.."Limit"] or wait>0 then continue end
+			if n<=0 or (sent[k] or 0)>=cap then
+				table.insert(finished,k)
+				continue
+			end
+			if automatic[k] or wait>0 then continue end
 			if fieldOnly(k) and not field then continue end
 			if o[k.."Bag"]>0 and (not pct or pct<o[k.."Bag"]) then continue end
 			if saw then
 				local tile=readEquipped()["Star Saw"]
 				if not tile or tile.cooldown then continue end
 			end
-			if saw or o[k.."Star"] or o[k.."Pop"] or o[k.."Gummy"] then
+			if saw or onStart(k) or o[k.."Star"] or o[k.."Pop"] or o[k.."Gummy"] then
 				if active==nil then
 					active=(frame or env.analytics.read(true)).active==true
 					if env.otherStars then pop,gummy=env.otherStars() end
 				end
-				local anyStar=saw and not (o[k.."Star"] or o[k.."Pop"] or o[k.."Gummy"])
-				if not (anyStar and (active or pop or gummy) or o[k.."Star"] and active or o[k.."Pop"] and pop or o[k.."Gummy"] and gummy) then continue end
+				local triggered=o[k.."Saw"] and fired.Saw or o[k.."Guiding"] and fired.Guiding or o[k.."Shower"] and fired.Shower
+				local anyStar=saw and not (onStart(k) or o[k.."Star"] or o[k.."Pop"] or o[k.."Gummy"])
+				if not (triggered or anyStar and (active or pop or gummy) or o[k.."Star"] and active or o[k.."Pop"] and pop or o[k.."Gummy"] and gummy) then continue end
 			end
 			table.insert(ready,k)
 		end
-		if exhausted then stop("Attempt limits reached") return end
+		for _,k in finished do
+			running[k],inline[k]=nil,nil
+			table.remove(selected,table.find(selected,k))
+		end
+		if #selected==0 then stop() return end
+		if #finished>0 and refreshRun then refreshRun() end
 		for _,k in ready do
 			if not valid() then stop() return end
 			if not running[k] or fieldOnly(k) and not field then continue end
 			last[k]=now
-			attempts[k]=(attempts[k] or 0)+1
+			sent[k]=(sent[k] or 0)+1
 			pending[k]={time=now,stock=counts[k],stamp=confirmed[k] or 0}
 			if not env.use(k) then stop("Failed: "..k) return end
 		end
@@ -7741,6 +7878,16 @@ function Tools.new(env,o,w,h,notify,persist)
 		if c.scorch then out.Scorch={count=c.scorch} end
 		if c.x then out["X-Flame"]={count=c.x} end
 		return out
+	end
+	function T.hasSaw() return readEquipped()["Star Saw"]~=nil end
+	function T.stars()
+		local available=readEquipped()
+		local result={}
+		for i,suffix in {"Star","Pop","Gummy","Saw","Guiding","Shower"} do
+			local d=passives[i]
+			if available[d[1]] then table.insert(result,{suffix,d[2]}) end
+		end
+		return result
 	end
 	function T.selector(parent,width,set,resize)
 		local buttons={}
@@ -7887,6 +8034,10 @@ function Tools.new(env,o,w,h,notify,persist)
 	end
 	function T.tick(safe,sample)
 		frame=sample
+		if refreshStock and (not lastStock or env.clock()-lastStock>=1) then
+			lastStock=env.clock()
+			safe(refreshStock,"stockError")
+		end
 		if o.lineup or refreshSelector then safe(lineup,"lineError") end
 		if o.overfill then safe(overfill,"bagError") end
 		if w.editingHud then
@@ -7901,6 +8052,12 @@ function Tools.new(env,o,w,h,notify,persist)
 		end
 	end
 	function T.navigate(fn) choose=fn end
+	function T.watchStock(parent,refresh)
+		refreshStock=function()
+			if not parent.Parent then refreshStock=nil return end
+			refresh()
+		end
+	end
 	function T.editing(parent,refresh)
 		refreshEditor=function()
 			if parent.Parent and refresh then refresh() end

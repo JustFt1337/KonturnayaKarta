@@ -126,6 +126,7 @@ local function extend(catalog,palette,env)
 		table.insert(byIcon[d[2]],d)
 	end
 	for name,d in catalog or {} do
+		if d.category=="resource" then continue end
 		local id=asset(d.id)
 		if not id then continue end
 		local key=tokens[id] or name
@@ -133,14 +134,14 @@ local function extend(catalog,palette,env)
 			tokens[id],Extra.tokenIds[name]=name,id
 			table.insert(extraTokens,name)
 		end
-		if d.category=="resource" then groups["token"..key]="Resources" end
+
 		local texture=asset(d.texture)
 		if texture and not tokens[texture] then tokens[texture]=key end
 	end
 	table.sort(extraTokens)
 end
 function Extra.category(kind,name)
-	if kind=="Tokens" then return groups["token"..name] or "Abilities" end
+	if kind=="Tokens" then return Extra.tokenIds[name] and "Abilities" end
 	return groups[name] or (name:match(" Petal$") and "Blooms" or "Abilities")
 end
 function Extra.settings(fields,catalog,palette,env)
@@ -148,9 +149,6 @@ function Extra.settings(fields,catalog,palette,env)
 	local function add(...) table.insert(fields,{...}) end
 	add("Token Overlay")
 	add("tokens","Token icons",false)
-	add("normal","Regular tokens",true)
-	add("dupes","Duplicated tokens",true)
-	add("tokenField","Current field only",true)
 	add("timers","Expiry timers",true)
 	add("distance","Distance in studs",false)
 	add("tokenNames","Token names",false)
@@ -179,7 +177,7 @@ function Extra.settings(fields,catalog,palette,env)
 	add("smileRows","Visible rows",5,2,18)
 	add("smileLimit","History limit",20,1,100)
 	add("smileStats","Average and best",true)
-	add("smileMinT","Minimum honey (T)",0,0,100)
+	add("smileMinT","Minimum honey (T)",1,1,999)
 	add("Buff Overlay")
 	add("buffs","Show active buffs",true)
 	add("cards","Movable buff cards",true)
@@ -353,10 +351,28 @@ function Extra.new(api,env,o,w,h,notify)
 			notify("smileyAlert","+"..money(amount),"#"..count.."  ·  Total "..money(total))
 		end
 	end
+	local function white()
+		return o.enabled and o.tracker and o.preset==3
+	end
+	local function credit(value,source,visible,isAlert)
+		local amount=positive(value)
+		if not amount then return end
+		if isSmile(source) or isSmile(visible) then
+			if isAlert or not o.alertSource then payout(amount) end
+		elseif white() and env.gummyCredit then
+			local function kind(s)
+				local key=tostring(s):lower():gsub("%s+","")
+				if key=="gummystar" or key=="gummystartoken" then return 2 end
+				if key=="honeytoken" or key=="honeytokens" then return 1 end
+				return 0
+			end
+			local tag=math.max(kind(source),kind(visible))
+			if tag>0 then env.gummyCredit(amount,tag==2) end
+		end
+	end
 	local function pack(p)
-		if type(p)=="table" and (p.Category or p.C)=="Honey"
-			and (isSmile(p.Source or p.S) or isSmile(p.VisibleSource or p.V)) then
-			payout(p.Amount or p.A)
+		if type(p)=="table" and (p.Category or p.C)=="Honey" then
+			credit(p.Amount or p.A,p.Source or p.S,p.VisibleSource or p.V,false)
 		end
 	end
 	local function receive(action,p)
@@ -369,7 +385,7 @@ function Extra.new(api,env,o,w,h,notify)
 		if not label:IsA("TextLabel") then return end
 		local s=label.Text:gsub("<[^>]*>","")
 		local amount,source=s:match("^%s*%+([%d, ]+)%s+Honey%s+%(from ([^%)]+)%)%s*$")
-		if amount and isSmile(source) then payout((amount:gsub("[, ]",""))) end
+		if amount and (isSmile(source) or not e.packages) then credit((amount:gsub("[, ]","")),source,nil,true) end
 	end
 
 	-- The two token systems use different clocks. Never start a lifetime at first sight.
@@ -379,7 +395,7 @@ function Extra.new(api,env,o,w,h,notify)
 		-- An unknown clock domain cannot establish a deadline.
 		if now and math.abs(row.expires-now)<600 then return row.expires-now end
 	end
-	local boards,parts,roots,locations={},{},{},setmetatable({},{__mode="k"})
+	local boards,parts,roots={},{},{}
 	local function drop(part)
 		local b=boards[part]
 		if b then b.gui:Destroy() boards[part]=nil end
@@ -466,15 +482,16 @@ function Extra.new(api,env,o,w,h,notify)
 			bind(key,signal,fn)
 			return signal
 		end
-		local dup=o.smile or o.tokens and o.dupes
+		local dup=o.smile or o.tokens
 		remote("DupedTokenCreate",dup,function(p) spawn(p,true) end)
 		remote("DupedTokenDestroy",dup,function(id,got) retire(id,true,got) end)
-		remote("CollectibleEvent",o.tokens and o.normal,collectible)
+		remote("CollectibleEvent",o.tokens,collectible)
 		remote("ServerBuffEvent",o.buffs,buffEvent)
-		local packages=remote("ServerItemPackEvent",o.smile and not o.alertSource,receive)
-		local alerts=o.smile and not packages and env.alerts() or nil
+		local packages=remote("ServerItemPackEvent",white() or o.smile and not o.alertSource,receive)
+		e.packages=packages
+		local alerts=((white() and not packages) or (o.smile and (o.alertSource or not packages))) and env.alerts and env.alerts() or nil
 		bind("alerts",alerts and alerts.ChildAdded,alert)
-		local source=packages and "events" or alerts and "alerts" or "no feed"
+		local source=packages and not o.alertSource and "events" or alerts and "alerts" or "no feed"
 		if e.source~=source then e.source=source dirty=true end
 	end
 
@@ -484,7 +501,7 @@ function Extra.new(api,env,o,w,h,notify)
 		if old then
 			old.add:Disconnect()
 			old.remove:Disconnect()
-			for part,v in parts do if v==index then drop(part) parts[part]=nil locations[part]=nil retired[part]=nil end end
+			for part,v in parts do if v==index then drop(part) parts[part]=nil retired[part]=nil end end
 			roots[index]=nil
 		end
 		if root then
@@ -492,7 +509,7 @@ function Extra.new(api,env,o,w,h,notify)
 				if part:IsA("BasePart") then parts[part]=index end
 			end
 			roots[index]={root=root,add=root.ChildAdded:Connect(add),remove=root.ChildRemoved:Connect(function(part)
-				if parts[part]==index then parts[part]=nil locations[part]=nil retired[part]=nil drop(part) end
+				if parts[part]==index then parts[part]=nil retired[part]=nil drop(part) end
 			end)}
 			for _,part in root:GetChildren() do add(part) end
 		end
@@ -570,8 +587,8 @@ function Extra.new(api,env,o,w,h,notify)
 	end
 	local function drawTokens()
 		local camera=o.tokens and env.camera()
-		track(1,not env.collectibles and o.tokens and o.normal and world:FindFirstChild("Collectibles") or nil)
-		track(2,not env.dupes and o.tokens and o.dupes and camera and camera:FindFirstChild("DupedTokens") or nil)
+		track(1,not env.collectibles and o.tokens and world:FindFirstChild("Collectibles") or nil)
+		track(2,not env.dupes and o.tokens and camera and camera:FindFirstChild("DupedTokens") or nil)
 		local now=env.clock()
 		local spatial={}
 		local clocks={}
@@ -595,9 +612,8 @@ function Extra.new(api,env,o,w,h,notify)
 				table.insert(index[key],r)
 			end
 		end
-		local field=origin and o.tokenField and env.field()
 		local candidates,shown={},{}
-		if origin and (field or not o.tokenField) then
+		if origin then
 			local function consider(part,index)
 				local decal=part:FindFirstChild("FrontDecal")
 				local id=decal and asset(decal.Texture)
@@ -618,12 +634,12 @@ function Extra.new(api,env,o,w,h,notify)
 					priority=id==smile and 0 or dupe and 1 or 2,decal=decal})
 			end
 			for part,index in parts do consider(part,index) end
-			if o.dupes and env.dupes then
+			if env.dupes then
 				for part in env.dupes() do
 					if part:IsA("BasePart") then consider(part,2) end
 				end
 			end
-			if o.normal and env.collectibles then
+			if env.collectibles then
 				local regular,links,collected=env.collectibles()
 				for _,set in {regular,links} do
 					for part in set do
@@ -643,15 +659,6 @@ function Extra.new(api,env,o,w,h,notify)
 			if row and row.dead then retired[r.part]=row continue end
 			if row and row.left and row.left<=0 then continue end
 			r.left=row and row.left
-			if field then
-				local pos=r.part.Position
-				local cached=locations[r.part]
-				if not cached or cached.pos~=pos or now-cached.t>2 then
-					cached={pos=pos,t=now,field=env.fieldAt(pos)}
-					locations[r.part]=cached
-				end
-				if field~=cached.field then continue end
-			end
 			count+=1
 			shown[r.part]=true
 			local bear=r.name=="Bear Morph"
@@ -1060,16 +1067,16 @@ function Extra.new(api,env,o,w,h,notify)
 		h.smiley:SetVisible(enabled and o.smile)
 		if not enabled or not o.smile or not o.smilePopup or not o.notifications then h.smileyAlert:SetVisible(false) end
 		if not enabled or not o.buffs then h.buffs:SetVisible(false) table.clear(active) end
-		if not enabled or not o.tokens or not o.normal then track(1,nil) end
-		if not enabled or not o.tokens or not o.dupes then track(2,nil) end
+		if not enabled or not o.tokens then track(1,nil) end
+		if not enabled or not o.tokens then track(2,nil) end
 		if not enabled or not (o.smile or o.tokens) then table.clear(records) end
-		if enabled and (o.tokens or o.smile or o.buffs) then listen() else
+		if enabled and (o.tokens or o.smile or o.buffs or white()) then listen() else
 			for k in connections do bind(k,nil) end
 		end
 		e.resize()
 	end
 	function e.tick(safe)
-		if not (o.tokens or o.smile or o.buffs) then return end
+		if not (o.tokens or o.smile or o.buffs or white()) then return end
 		safe(listen,"feedError")
 		if o.tokens or o.smile then safe(drawTokens,"tokensError") end
 		if o.smile then safe(refreshLog,"smileyError") end

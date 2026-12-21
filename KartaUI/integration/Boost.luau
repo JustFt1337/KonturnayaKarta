@@ -98,7 +98,7 @@ return function(api, env)
 		if key:sub(1,9)=="lobNotice" and previous.lobAlert==false then value=false end
 		if key=="tracker" and previous.logs==false or key=="smile" and previous.smileLog==false then value=false end
 		if type(value) ~= type(default) or value ~= value then value = default end
-		options[key] = lo and math.clamp(key=="smileMinT" and math.round(value*1000)/1000 or key=="lift" and math.round(value*2)/2 or math.round(value),lo,hi) or value
+		options[key] = lo and math.clamp(key=="lift" and math.round(value*2)/2 or math.round(value),lo,hi) or value
 	end
 	-- Keep existing list layouts unless the user switches to cards.
 	if env.extras and previous.cards==nil and next(previous) then options.cards=false end
@@ -113,6 +113,14 @@ return function(api, env)
 	local scroll,live,details,summary
 	local demoRows={}
 	local historyDirty,lastStar=true,nil
+	local payout
+	-- A confirmed end lags the first missing aura sample. Capture the first
+	-- payouts during that gap, then discard them if the tile reappears.
+	env.gummyCredit=function(amount,tagged)
+		if not payout or env.clock()>payout.ends then return end
+		if tagged then payout.tagged+=amount else payout.generic+=amount end
+		historyDirty=true
+	end
 	local pink = Color3.fromRGB(255,130,201)
 	local function icon(p,id,x,y,size)
 		if id=="5877939956" then w:box(p,x,y,size,size,size/2,"White") end
@@ -259,7 +267,7 @@ return function(api, env)
 			scroll.Size=UDim2.fromOffset(187,94-top+22*(options.lines+(options.summary and 0 or 1)))
 		end
 		if r then
-			live.Text="#"..r.id.."   "..honey(r.honeyDelta)
+			live.Text="#"..r.id.."   "..(options.preset==3 and "Active" or honey(r.honeyDelta))
 			details.Text=string.format("%.1fs   ·   %s   ·   Full %.1fs",r.seconds,r.lastRaw or "?",r.fullSeconds)
 		elseif status then
 			live.Text="Waiting for "..preset[2]
@@ -271,11 +279,11 @@ return function(api, env)
 		for i=#stars,1,-1 do
 			local star=stars[i]
 			if count>=options.history then break end
-			if star.complete then
+			if star.complete and not star.collecting then
 				total+=star.honeyDelta
 				best=math.max(best or -math.huge,star.honeyDelta)
 				n+=1
-			elseif not options.partial then continue end
+			elseif not star.complete and not options.partial then continue end
 			count+=1
 			if not rows[count] then
 				local y=(count-1)*22
@@ -283,7 +291,7 @@ return function(api, env)
 			end
 			local row=rows[count]
 			row[1].Text="#"..star.id..(star.complete and "" or " *")
-			row[2].Text=honey(star.honeyDelta)
+			row[2].Text=star.collecting and "Collecting" or (star.estimated and "≈" or "")..honey(star.honeyDelta)
 		end
 		for i,row in rows do
 			row[1].Visible=i<=count
@@ -325,10 +333,36 @@ return function(api, env)
 				end
 			end
 		end
+		if options.preset==3 then
+			if old and reading.active==false and not payout then
+				payout={star=old,ends=env.clock()+10,tagged=0,generic=0}
+			elseif payout and payout.star==old and reading.active~=false then
+				payout=nil
+			end
+			reading.honey=0
+		end
 		A.step(session,reading)
+		if payout then
+			local star=payout.star
+			if star.reason and star.reason~="ended" then
+				payout=nil
+			elseif star.reason=="ended" then
+				star.collecting=true
+				if env.clock()>=payout.ends or session.open then
+					star.collecting=false
+					star.estimated=payout.tagged==0
+					star.honeyDelta=star.estimated and payout.generic or payout.tagged
+					if options.finish and (star.complete or options.partial) then
+						notify("scorchAlert","Gummy #"..star.id,(star.estimated and "≈" or "")..honey(star.honeyDelta).." · Honey Tokens")
+					end
+					payout=nil
+					historyDirty=true
+				end
+			end
+		end
 		local current=session.open
 		if old~=current then
-			if old and old.reason=="ended" and options.finish and (old.complete or options.partial) then
+			if options.preset~=3 and old and old.reason=="ended" and options.finish and (old.complete or options.partial) then
 				notify("scorchAlert",preset[2].." #"..old.id,honey(old.honeyDelta)..(old.complete and "  ·  "..(options.preset==1 and math.abs(old.seconds-45)<1 and "45s" or string.format("%.1fs",old.seconds)) or "  ·  Partial"))
 			end
 			if current and not current.partialStart and options.start then
@@ -560,13 +594,23 @@ return function(api, env)
 	function B.disarm()
 		if tools then tools.stop() end
 	end
+	local function cancelPayout()
+		if payout and payout.star.collecting then
+			payout.star.collecting=false
+			payout.star.complete=false
+			payout.star.estimated=true
+			payout.star.honeyDelta=payout.tagged>0 and payout.tagged or payout.generic
+		end
+		payout=nil
+	end
 	local function sync()
+		if not options.enabled or not options.tracker then cancelPayout() end
 		local scale=options.scaleAuto and 0 or options.hudScale
 		if B.scale~=scale or B.columns~=options.columns then
 			w:SetHudScale(scale,options.columns)
 			B.scale,B.columns=scale,options.columns
 		end
-		if env.watchDupes then env.watchDupes(options.enabled and options.tokens and options.dupes) end
+		if env.watchDupes then env.watchDupes(options.enabled and options.tokens) end
 		if env.watchBlooms then env.watchBlooms(options.enabled and options.pink) end
 		if not options.enabled or not (options.pink or options.lobs) then clearPink() end
 		if not options.enabled or not options.tracker then
@@ -579,7 +623,7 @@ return function(api, env)
 				session=nextSession
 			end
 		end
-		local extended=options.tokens or options.buffs or options.smile
+		local extended=options.tokens or options.buffs or options.smile or env.extras and options.tracker and options.preset==3
 		local manual=env.tools and (options.hotbar or options.lineup or options.overfill)
 		local running=options.enabled and (options.tracker or options.pink or options.lobs or extended or manual)
 		if manual and running then ensureTools() end
@@ -623,6 +667,7 @@ return function(api, env)
 	local function set(key,value)
 		if options[key]==value then return end
 		if key=="preset" then
+			cancelPayout()
 			if session then sessions[options.preset]={data=session.data.stars,serial=session.serial} end
 			preset=presets[value]
 			session=nil
@@ -665,6 +710,7 @@ return function(api, env)
 		if tools then tools.preview() end
 	end
 	local function clear()
+		cancelPayout()
 		table.clear(sessions)
 		if extra then extra.clear() end
 		if session then table.clear(session.data.stars) historyDirty=true render() end
@@ -689,12 +735,17 @@ return function(api, env)
 		local function tabs(parent,names,current,change)
 			app:Segments(parent,width,names,current,change)
 		end
-		local function control(p,y,a,key,text,changed)
+		local function control(p,y,a,key,text,changed,iconId)
 			local spec=assert(specs[key],key)
 			local lo,hi=spec[4],spec[5]
 			local row=app:box(p,0,y,a,lo and 58 or 34)
 			local master=p.Name=="Master"
-			local label=app:label(row,text or (spec[2]:gsub("Scorch",preset[2])),2,0,a-68,lo and 26 or 34,master and "SectionTitle" or "Description",master and "Accent" or "Text")
+			local inset=iconId and 36 or 2
+			if iconId then
+				local img=app:box(row,2,4,26,26,nil,nil,nil,"ImageLabel")
+				img.Image="rbxassetid://"..iconId
+			end
+			local label=app:label(row,text or (iconId and spec[2] or spec[2]:gsub("Scorch",preset[2])),inset,0,a-66-inset,lo and 26 or 34,master and "SectionTitle" or "Description",master and "Accent" or "Text")
 			label.TextTruncate=Enum.TextTruncate.AtEnd
 			if app.Tooltip and key=="partial" then
 				app:Tooltip(label,"Stars observed for only part of their duration. Excluded from average and best.")
@@ -713,12 +764,11 @@ return function(api, env)
 			if lo then
 				local entry=app:box(row,a-62,1,60,25,8,"Surface",0.12)
 				local function formatNumber()
-					if key=="smileMinT" then return (string.format("%.3f",get()):gsub("0+$",""):gsub("%.$","")) end
 					return tostring(get())
 				end
 				local n=app:label(entry,formatNumber(),2,0,56,25,"Description","Accent","Center",true)
 				n.ClearTextOnFocus=false
-				local render=app:Slider(row,10,39,a-20,lo,hi,key=="smileMinT" and 0.001 or key=="lift" and 0.5 or 1,get,function(value)
+				local render=app:Slider(row,10,39,a-20,lo,hi,key=="lift" and 0.5 or 1,get,function(value)
 					update(value)
 					n.Text=formatNumber()
 				end)
@@ -730,7 +780,7 @@ return function(api, env)
 					if not row.Parent or n.Text==formatNumber() then return end
 					local value=tonumber((n.Text:gsub(",",".")))
 					if value and math.abs(value)<math.huge then
-						local step=key=="smileMinT" and 0.001 or key=="lift" and 0.5 or 1
+						local step=key=="lift" and 0.5 or 1
 						update(math.clamp(math.round(value/step)*step,lo,hi))
 					end
 					refresh()
@@ -822,7 +872,7 @@ return function(api, env)
 			control(top,0,left-18,master,title)
 			app:box(rail,10,41,left-20,1,nil,"Muted",0.7)
 			local startY=46
-			local categories=kind=="Buffs" and {"All","Abilities","Blooms","Materials","Fields"} or kind=="Tokens" and {"All","Abilities","Resources"}
+			local categories=kind=="Buffs" and {"All","Abilities","Blooms","Materials","Fields"}
 			if categories then startY+=32 end
 			if kind=="Macros" then
 				app:Action(rail,"Stop all",6,45,left-12,function() tools.stop() end,false,28)
@@ -859,8 +909,8 @@ return function(api, env)
 					if kind=="Tokens" and name~="Smiley" then more={"regular"..name,"dupe"..name}
 					elseif kind=="Lobs" then more={"lobLight"..name,"lobNotice"..name}
 					elseif kind=="Blooms" then more={"glow"..name,"alert"..name}
-					elseif kind=="Macros" then more={name.."Delay",name.."Keep",name.."Limit",name.."Bag"}
-						if name=="Stinger" then
+					elseif kind=="Macros" then more={name.."Delay",name.."Limit",name.."Bag"}
+						if name=="Stinger" and tools.hasSaw() then
 							dy=control(body,dy,size,"autoSaw",nil,function() selectItem(index) end)
 							if options.autoSaw then
 								table.remove(more,1)
@@ -874,7 +924,41 @@ return function(api, env)
 					local refresh
 					for _,k in more do
 						local update
-						dy,update=control(body,dy,size,k)
+						if kind=="Macros" and k==name.."Limit" then
+							local stock=tools.stock(name)
+							local row=app:box(body,0,dy,size,58)
+							local title=app:label(row,"Use up to",2,0,size-92,26,"Description","Text")
+							local box=app:box(row,size-86,1,84,25,8,"Surface",0.12)
+							local n=app:label(box,"",2,0,80,25,"Description","Accent","Center",true)
+							n.ClearTextOnFocus=false
+							local function amount() return math.min(stock,options[k]) end
+							local function fraction() return stock>1 and (amount()-1)/(stock-1) or 0 end
+							local draw
+							local function refreshLimit()
+								if not row.Parent then return end
+								stock=tools.stock(name)
+								title.Text="Use up to ("..stock.." owned)"
+								n.Text=tostring(amount())
+								n.TextEditable=stock>0
+								if draw then draw(fraction()) end
+							end
+							local function commit(value)
+								stock=tools.stock(name)
+								if stock>0 and value then set(k,math.clamp(math.round(value),1,stock)) end
+								refreshLimit()
+							end
+							n.FocusLost:Connect(function() commit(tonumber(n.Text)) end)
+							draw=app:Slider(row,10,39,size-20,0,1,0.000001,fraction,function(v)
+								commit(1+v*(stock-1))
+							end)
+							refreshLimit()
+							tools.watchStock(row,function()
+								if not n:IsFocused() and tools.stock(name)~=stock then refreshLimit() end
+							end)
+							dy+=58
+						else
+							dy,update=control(body,dy,size,k)
+						end
 						if k==name.."Delay" then refresh=update end
 					end
 					if kind=="Macros" then tools.editing(body,refresh) end
@@ -887,13 +971,20 @@ return function(api, env)
 				end
 				local bottom=block(content,0,0,cw,name,{},detail)
 				if kind=="Macros" then
-					bottom=block(content,0,bottom,cw,"Require any selected star (optional)",{name.."Star",name.."Pop",name.."Gummy"})
+					local stars=tools.stars()
+					if #stars>0 then
+						bottom=block(content,0,bottom,cw,"Star conditions",{},function(body,dy,size)
+							for _,star in stars do
+								dy=control(body,dy,size,name..star[1],nil,nil,star[2])
+							end
+							return dy
+						end)
+					end
 				elseif kind=="Buffs" then
 					bottom=block(content,0,bottom,cw,"Overlay",{"cards","columns","buffTime","buffBar","buffLow"})
 					bottom=block(content,0,bottom,cw,"List view",{"buffRows"})
 				elseif kind=="Tokens" then
-					bottom=block(content,0,bottom,cw,"All tokens",{"normal","dupes","tokenField","radius","limit"})
-					bottom=block(content,0,bottom,cw,"Appearance",{"timers","distance","tokenNames","size","lift","alpha","urgent"})
+					bottom=block(content,0,bottom,cw,"Token overlay",{"radius","limit","timers","distance","tokenNames","size","lift","alpha","urgent"})
 				elseif kind=="Blooms" then
 					bottom=block(content,0,bottom,cw,"All colors",{"field","cooldown","pinkDuration"})
 				elseif kind=="Lobs" then
