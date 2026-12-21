@@ -520,6 +520,7 @@ return function(w, make)
 		if draft or self.dead then return false end
 		for _,h in list do if eligible(h) and not h.fixed then selected = h break end end
 		if not selected then return false end
+		if self.FinishFold then self:FinishFold() end
 		self:Close()
 		self.drag,self.afterDrag = nil,nil
 		draft,self.editingHud = clone(saved),true

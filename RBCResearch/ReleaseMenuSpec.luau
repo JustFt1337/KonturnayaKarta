@@ -1617,79 +1617,203 @@ do
 	end
 end
 do
-	local restore,finish,beginDrag,positionDone
-	local root,reveal={Position="center"},{Position="moved"}
-	local w={W=864,H=584,running={},scale={Scale=1},glass=function() return {} end,icon=function() end,
-		button=function(_,_,_,_,_,_,fn) restore=fn return {} end,Close=function() end,
-		dragOn=function(_,hit,fn) assert(hit) beginDrag=fn end,
-		animate=function(self,obj,props,motion)
-			for k,v in pairs(props) do obj[k]=v end
-			self.running[obj]=nil
-			if motion~=0 then
-				assert(obj==reveal)
-				self.running[obj]={
-					Size={Completed={Once=function(_,fn) finish=fn end}},
-					Position={Completed={Once=function(_,fn) positionDone=fn end}},
-				}
+	-- Exercise the shared animation on a manually advanced render clock.
+	local render,frame={},nil
+	function render:Connect(callback)
+		assert(not frame,"Duplicate fold animation")
+		frame=callback
+		return {Disconnect=function() if frame==callback then frame=nil end end}
+	end
+	local game={GetService=function(_,service)
+		assert(service=="RunService")
+		return {RenderStepped=render}
+	end}
+	local function advance(seconds)
+		for _=1,math.round(seconds*60) do
+			if not frame then break end
+			frame(1/60)
+		end
+	end
+	local UDim2={}
+	function UDim2.new(x,ox,y,oy)
+		return {X={Scale=x,Offset=ox},Y={Scale=y,Offset=oy}}
+	end
+	function UDim2.fromScale(x,y) return UDim2.new(x,0,y,0) end
+	function UDim2.fromOffset(x,y) return UDim2.new(0,x,0,y) end
+	local UDim={new=function(scale,offset) return {Scale=scale,Offset=offset} end}
+	local data={new=function(value) return value end}
+	local NumberSequence,NumberSequenceKeypoint,Path2DControlPoint=data,data,data
+	local paths=0
+	local function make(class,parent,props)
+		local node=props or {}
+		node.ClassName=class
+		node.Parent=parent
+		function node:Destroy() self.Parent=nil end
+		if class=="Path2D" then
+			function node:SetControlPoints(points)
+				assert(#points>1)
+				paths+=1
 			end
-		end}
-	local icon=mountLauncher(w,root,{AbsoluteSize={X=800,Y=600}},reveal)
+		end
+		return node
+	end
+	-- INSERT WORKSPACE LAUNCHER
+	local restore,beginDrag,plate
+	local reduced=false
+	local w={W=640,H=520,scale={Scale=1}}
+	function w:box(parent,x,y,a,h,_,_,_,class)
+		return make(class or "Frame",parent,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(a,h),Visible=true})
+	end
+	function w:gradient(parent) return make("UIGradient",parent) end
+	function w:rim(parent) return make("UIStroke",parent) end
+	function w:color() end
+	function w:cancel() end
+	function w:animate(node,props,duration)
+		assert(duration==0)
+		for key,value in props do node[key]=value end
+	end
+	function w:icon() end
+	function w:button(parent,x,y,a,h,fn)
+		restore,plate=fn,parent
+		local hit=self:box(parent,x,y,a,h)
+		for _,key in {"MouseEnter","MouseLeave","MouseButton1Down","MouseButton1Up"} do
+			hit[key]={Connect=function(self,callback) self.fire=callback end}
+		end
+		return hit
+	end
+	function w:Close() end
+	function w:dragOn(hit,fn) assert(hit) beginDrag=fn end
+	function w:duration() return reduced and 0 or .28 end
+	local size=setmetatable({X=800,Y=600},{__sub=function(a,b)
+		return setmetatable({X=a.X-b.X,Y=a.Y-b.Y},{__div=function(v,n) return Vector2.new(v.X/n,v.Y/n) end})
+	end})
+	local gui={AbsoluteSize=size,AbsolutePosition=Vector2.new(0,0),Enabled=true,Destroying={Once=function(self,callback) self.fire=callback end}}
+	local origin,full=UDim2.new(.5,10,.5,5),UDim2.fromScale(1,1)
+	local reveal=make("Frame",gui,{Position=origin,Size=full,Visible=true,ClipsDescendants=false})
+	local center=UDim2.fromScale(.5,.5)
+	local root=make("Frame",reveal,{Position=center,AbsolutePosition=Vector2.new(90,45),
+		AbsoluteSize=Vector2.new(640,520),Visible=true,Interactable=true})
+	local icon=mountLauncher(w,root,gui,reveal,make)
+	icon.AbsolutePosition=Vector2.new(12,274)
+	local function stable()
+		eq(reveal.Position,origin)
+		eq(reveal.Size,full)
+		eq(reveal.ClipsDescendants,false)
+		eq(root.Position,center)
+		eq(w.scale.Scale,1)
+	end
+	local function settled(minimized)
+		eq(frame,nil)
+		eq(w.minimized,minimized)
+		eq(root.Visible,not minimized)
+		eq(root.Interactable,not minimized)
+		eq(icon.Visible,minimized and not w.editingHud)
+		stable()
+	end
 	eq(icon.Visible,false)
+	eq(icon.Size.X.Offset,52)
+	eq(icon.Size.Y.Offset,52)
+	eq(paths,0)
 	w:Minimize(true)
+	assert(frame)
 	eq(root.Interactable,false)
-	eq(w.scale.Scale,1)
-	eq(reveal.Size.x,52)
-	eq(reveal.ClipsDescendants,true)
-	positionDone()
-	eq(icon.Visible,false)
-	finish()
-	eq(root.Visible,false)
+	eq(root.Visible,true)
 	eq(icon.Visible,true)
+	advance(.10)
+	stable()
+	local geometry=paths
+	assert(geometry>0)
+	advance(.25)
+	eq(root.Visible,false)
+	local width=plate.Size.X.Scale*52+plate.Size.X.Offset
+	assert(width>52 and width<root.AbsoluteSize.X)
+	advance(.40)
+	settled(true)
 	local move=beginDrag({X=38,Y=300})
 	move({X=1000,Y=-100})
 	local placed=icon.Position
 	eq(placed.X.Scale*800+placed.X.Offset,770)
 	eq(placed.Y.Scale*600+placed.Y.Offset,30)
 	eq(placed.X.Scale*360+placed.X.Offset,330)
-	eq(reveal.Position,placed)
+	icon.AbsolutePosition=Vector2.new(744,4)
 	restore()
-	eq(w.minimized,true)
-	eq(icon.Visible,true)
+	settled(true)
 	beginDrag({X=770,Y=30})({X=772,Y=33})
 	eq(icon.Position,placed)
 	restore()
+	assert(frame)
 	eq(root.Interactable,false)
-	eq(reveal.ClipsDescendants,true)
-	eq(reveal.Size.x,868)
-	eq(root.Position,"center")
-	finish()
-	eq(root.Interactable,false)
-	positionDone()
-	eq(reveal.ClipsDescendants,false)
-	eq(root.Visible,true)
-	eq(reveal.Position,"moved")
-	eq(root.Interactable,true)
-	eq(w.scale.Scale,1)
-	eq(icon.Visible,false)
+	eq(icon.Visible,true)
+	advance(.75)
+	settled(false)
+
+	-- Reversals and instant completion must leave the original window untouched.
 	w:Minimize(true)
-	eq(reveal.Position,placed)
-	local late,latePosition=finish,positionDone
+	advance(.35)
+	local flight,position=frame,plate.Position
+	w:Minimize(false)
+	eq(frame,flight)
+	eq(plate.Position.X.Scale,position.X.Scale)
+	eq(plate.Position.Y.Scale,position.Y.Scale)
+	advance(.4)
+	settled(false)
+	w:Minimize(true,true)
+	settled(true)
+	w:Minimize(false)
+	advance(.2)
+	w:Minimize(true)
+	advance(.25)
+	settled(true)
+	eq(icon.Position,placed)
 	w:Minimize(false,true)
-	late()
-	latePosition()
+	w:Minimize(true)
+	local late=assert(frame)
+	w:Minimize(false,true)
+	settled(false)
+	w:Minimize(true)
+	local active=assert(frame)
+	late(.75)
+	eq(frame,active)
 	eq(root.Visible,true)
-	eq(icon.Visible,false)
-	local size=setmetatable({},{__sub=function() return setmetatable({},{__div=function() return {X=80,Y=40} end}) end})
-	local panel={Position={X={Offset=10},Y={Offset=5}}}
-	mountLauncher(w,root,{AbsoluteSize=size},panel)
+	w:FinishFold()
+	settled(true)
+	w:Minimize(false)
+	advance(.1)
+	reduced=true
+	advance(.05)
+	settled(false)
+	w:Minimize(true)
+	settled(true)
+	w:Minimize(false)
+	settled(false)
+	reduced=false
+	w.editingHud=true
+	w:Minimize(true)
+	settled(false)
+	w.editingHud=false
+	gui.Enabled=false
+	reveal.Visible=false
+	w:Minimize(true)
+	settled(true)
+	w:Minimize(false)
+	settled(false)
+	eq(reveal.Visible,false)
+	reveal.Visible=true
+	gui.Enabled=true
+	eq(paths,geometry)
+
 	w:DragWindow({})
 	local drag=beginDrag({X=5,Y=8})
 	drag({X=25,Y=15})
-	eq(panel.Position.X.Offset,30)
-	eq(panel.Position.Y.Offset,12)
+	eq(reveal.Position.X.Offset,30)
+	eq(reveal.Position.Y.Offset,12)
 	drag({X=-500,Y=500})
-	eq(panel.Position.X.Offset,-80)
-	eq(panel.Position.Y.Offset,40)
+	eq(reveal.Position.X.Offset,-80)
+	eq(reveal.Position.Y.Offset,40)
+	w:Minimize(true)
+	assert(frame)
+	gui.Destroying.fire()
+	eq(frame,nil)
 end
 do
 	local clicks,done,search,scroll={},nil,nil,{}

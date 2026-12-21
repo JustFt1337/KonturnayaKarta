@@ -1,8 +1,8 @@
 local O = UDim2.fromOffset
 local input = game:GetService("UserInputService")
-return function(w, make, o)
+return function(w, make, o, WindowFold)
 	local gui = w.gui
-	-- Only the reveal frame changes size. The window keeps its final text metrics.
+	-- The host owns the resting position. Minimize never moves this frame.
 	local reveal = w:box(gui, 0, 0, 0, 0)
 	reveal.Name = "WindowReveal"
 	reveal.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -72,7 +72,7 @@ return function(w, make, o)
 			return prev
 		end
 		w:Close()
-		if w.minimized and prev then
+		if w.minimized and prev and prev.key ~= key then
 			w:Minimize(false)
 		end
 		local direction = prev and (prev.tab > tab or prev.tab == tab and prev.section > section) and -1 or 1
@@ -353,87 +353,18 @@ return function(w, make, o)
 			x += a
 		end
 	end
-	-- One themed restore target, outside the Roblox top bar and independent of window scale.
-	local anchor = UDim2.new(0,38,0.5,0)
-	local launcher = w:glass(gui,0,0,52,52,17,"Background","Panel",0.02)
-	launcher.Name = "RestoreKarta"
-	launcher.AnchorPoint = Vector2.new(0.5,0.5)
-	launcher.Position = anchor
-	launcher.ZIndex = 6
-	launcher.Visible = false
-	local fallback = w:icon(launcher,"Map",10,10,32,"Accent")
-	if w.assets and w.assets.manifest["button/Restore"] then
-		local image = w:box(launcher,0,0,52,52,nil,nil,nil,"ImageLabel")
-		image.ScaleType = Enum.ScaleType.Fit
-		w.assets:Bind(image,"button/Restore",fallback,nil,true)
-	end
-	local moved = false
-	local hit = w:button(launcher,0,0,52,52,function()
-		if not moved then w:Minimize(false) end
-	end,17)
-	-- Store the position as a fraction of the available travel, excluding the edges.
-	local function axis(value, size)
-		local margin = math.min(30, size/2)
-		local travel = size - 2*margin
-		local fraction = travel > 0 and math.clamp((value-margin)/travel,0,1) or 0.5
-		return fraction, margin*(1-2*fraction)
-	end
-	w:dragOn(hit,function(start)
-		moved = false
-		local size = gui.AbsoluteSize
-		local x = anchor.X.Scale*size.X + anchor.X.Offset
-		local y = anchor.Y.Scale*size.Y + anchor.Y.Offset
-		return function(pos)
-			local dx,dy = pos.X-start.X,pos.Y-start.Y
-			if not moved and dx*dx+dy*dy < 36 then return end
-			moved = true
-			local sx,ox = axis(x+dx,size.X)
-			local sy,oy = axis(y+dy,size.Y)
-			anchor = UDim2.new(sx,ox,sy,oy)
-			launcher.Position = anchor
-			reveal.Position = anchor
-		end
-	end)
-	local origin, targetScale, ticket = reveal.Position,1,0
+	local fold = WindowFold(w, make, root, function() w:Minimize(not w.minimized) end)
+	w.restoreButton = fold.launcher
+	local targetScale = 1
 	function w:Minimize(value,instant)
-		if value == w.minimized and not instant then return end
-		w:Close()
-		ticket += 1
-		local id = ticket
-		if value and not w.minimized then origin = reveal.Position end
-		w.minimized = value
-		w.drag = nil
-		local motion = instant and 0 or "Normal"
-		-- Use even dimensions so the center stays on a whole pixel at rest.
-		local expanded = O(2*math.ceil(w.W*targetScale/2)+4, 2*math.ceil(w.H*targetScale/2)+4)
-		local folded = O(52,52)
-		if not reveal.ClipsDescendants then
-			reveal.Size = value and expanded or folded
-		end
-		reveal.ClipsDescendants = true
-		root.Visible = true
-		root.Interactable = false
-		launcher.Visible = false
-		w:animate(w.scale,{Scale=targetScale},0)
-		w:animate(reveal,{Position=value and anchor or origin,Size=value and folded or expanded},motion)
-		local function finish()
-			if w.dead or ticket ~= id then return end
-			root.Visible = not value
-			root.Interactable = not value
-			reveal.ClipsDescendants = false
-			launcher.Visible = value
-		end
-		local slots = w.running[reveal]
-		local pending = 0
-		local function completed()
-			pending -= 1
-			if pending == 0 then finish() end
-		end
-		for _,tween in pairs(slots or {}) do
-			pending += 1
-			tween.Completed:Once(completed)
-		end
-		if pending == 0 then finish() end
+		if self.dead or self.editingHud or (value == self.minimized and not instant) then return end
+		self:Close()
+		self.minimized = value
+		self:animate(self.scale,{Scale=targetScale},0)
+		fold:Set(value,instant,targetScale)
+	end
+	function w:FinishFold()
+		if fold.running then fold:Finish() end
 	end
 	function w:DragWindow(handle)
 		w:dragOn(handle, function(start)
@@ -468,12 +399,9 @@ return function(w, make, o)
 			self.drag = nil
 		end
 		local folded = w.minimized
-		if folded then
-			origin = UDim2.fromScale(0.5,0.5)
-			w:Minimize(true,true)
-		elseif reveal.ClipsDescendants then
-			origin = UDim2.fromScale(0.5,0.5)
-			w:Minimize(false,true)
+		if folded or fold.running then
+			w:FinishFold()
+			w:animate(self.scale,{Scale=target},0)
 		elseif w.W and w.W == W and w.H == H then
 			w:animate(self.scale, { Scale = target }, "Normal")
 		else
@@ -533,7 +461,7 @@ return function(w, make, o)
 				else
 					w:Destroy()
 				end
-			end, 13)
+			end, 13).Name = j == 1 and "Minimize" or "Close"
 		end
 		w.bw = W - m * 2
 		w.bh = H - 180
@@ -542,9 +470,6 @@ return function(w, make, o)
 		w.body = body
 		buildDock()
 		w:Show(tab)
-		if folded then
-			w:Minimize(true,true)
-		end
 	end
 	function w:SetDensity(mode)
 		w.density = mode

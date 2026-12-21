@@ -47,14 +47,27 @@ function demo.stage(name)
         repeat task.wait() until script:GetAttribute("Stage")~=name
     end
 end
+function demo.followWindow(screen,panel)
+    local tile=screen:FindFirstChild("RestoreKarta")
+    local function sync() panel.Visible=not tile.Visible end
+    local conn=tile:GetPropertyChangedSignal("Visible"):Connect(sync)
+    panel.Destroying:Once(function() conn:Disconnect() end)
+    sync()
+end
 local function launch()
 approved=false
 function demo.controls(w,screen,restart,submit,action)
     local bar=w:box(screen,0,0,160,88,14,"Panel",.05)
+    demo.followWindow(screen,bar)
     bar.Position=UDim2.new(1,-174,0,66)
     action(bar,"Replay","Replay intro",6,6,148,function()
+        -- Retire the old CanvasGroups before allocating the next intro.
+        screen.Enabled=false
         restart()
-        task.defer(launch)
+        task.defer(function()
+            game:GetService("RunService").RenderStepped:Wait()
+            launch()
+        end)
     end,false,34)
     action(bar,"Demo","Demo sign-in",6,46,148,submit,true,36)
     return bar
@@ -103,7 +116,9 @@ local function settings(w,v)
         replay(w)
     end)
 end
+local assets=UI.AssetProvider.new({["button/Restore"]={id="rbxassetid://125707477959809"}})
 local window=UI:CreateApp({Theme=UI.LaunchTheme,UseBlur=false,SearchHint="Search settings…",
+    Assets=assets,Cleanup=function() assets:Destroy() end,
     Pages={
         {name="Home",icon="Home",sections={{name="Studio",build=home}}},
         {name="KK Account",icon="Map",sections={{name="Profile",build=summary}}},

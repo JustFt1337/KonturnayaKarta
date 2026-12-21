@@ -11,6 +11,7 @@ local Motion = require(script.MotionEngine)
 local S = require(script.Settings)
 local Typography = require(script.Typography)
 local Assets = require(script.Assets)
+local WindowFold = require(script.WindowFold)
 local Workspace = require(script.Workspace)
 local Hud = require(script.Hud)
 local Widgets = require(script.Widgets)
@@ -68,7 +69,7 @@ function KartaUI:CreateApp(o)
 	Typography(w)
 	Widgets(w, make, S)
 	Collections(w)
-	Workspace(w, make, o)
+	Workspace(w, make, o, WindowFold)
 	Hud(w, make)
 	return w
 end
@@ -179,6 +180,6 @@ function KartaUI:CreateWindow(options)
 end
 -- Keep the optional sign-in view on the same component and theme instances.
 function KartaUI.InstallAccount(factory)
-    factory(KartaUI, Core, Themes, GlassMaterial, Typography, Icons, Motion)
+    factory(KartaUI, Core, Themes, GlassMaterial, Typography, Icons, Motion, WindowFold)
 end
 return KartaUI

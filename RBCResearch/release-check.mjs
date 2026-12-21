@@ -56,9 +56,21 @@ if (!bound.has("preset") || !uiBlock.includes('AddDropdown("Preset", { "Blue", "
 console.log(keys.size + " RBC settings checked (" + bound.size + " direct bindings)");
 const views = readFileSync(new URL("../KartaUI/integration/Views.luau", import.meta.url), "utf8");
 const workspaceUI = readFileSync(new URL("../KartaUI/src/Workspace.luau", import.meta.url), "utf8");
-const launcher = workspaceUI.slice(workspaceUI.indexOf("local anchor = UDim2.new"),workspaceUI.indexOf("function w:resize()"));
+const windowFold = readFileSync(new URL("../KartaUI/src/WindowFold.luau", import.meta.url), "utf8");
+const launchStart = workspaceUI.indexOf("local fold = WindowFold(w, make, root,");
+const launchEnd = workspaceUI.indexOf("function w:resize()", launchStart);
+if (launchStart < 0 || launchEnd <= launchStart) throw new Error("Missing workspace launcher");
+const launcher = workspaceUI.slice(launchStart, launchEnd);
 if (!launcher.includes("function w:Minimize") || workspaceUI.includes("spring.Scale")) throw new Error("Workspace transition regression");
-const launchSpec = "local function mountLauncher(w,root,gui,reveal) local O=UDim2.fromOffset local UDim2={new=function(x,ox,y,oy) return {X={Scale=x,Offset=ox},Y={Scale=y,Offset=oy}} end}\n"+launcher+"\nreturn launcher end\n";
+const launchSpec = `local WindowFold = (function()
+${windowFold}
+end)()
+local function mountLauncher(w, root, gui, reveal, make)
+    local O = UDim2.fromOffset
+    w.gui = gui
+${launcher}
+    return fold.launcher
+end`;
 const widgets = readFileSync(new URL("../KartaUI/src/Widgets.luau", import.meta.url), "utf8");
 const overlay = "local function mountOverlay(w,make) local O=UDim2.fromOffset\n" + widgets.slice(widgets.indexOf("function w:Overlay("),widgets.indexOf("function w:Modal(")) + "\nend\n";
 const picker = "local function mountPicker(w) local S={fold=string.lower} local O=UDim2.fromOffset\n" + widgets.slice(widgets.indexOf("function w:Choose("),widgets.indexOf("function w:Jump(")) + "\nend\n";
@@ -92,11 +104,12 @@ const vm = await LuauState.createAsync();
 try {
     vm.loadstring(source, "ReleaseCompileOnly", true);
     console.log("Release compiled (not executed)");
-    const fixtures = readFileSync(new URL("./ReleaseMenuSpec.luau", import.meta.url), "utf8");
+    const fixtures = readFileSync(new URL("./ReleaseMenuSpec.luau", import.meta.url), "utf8")
+        .replace("-- INSERT WORKSPACE LAUNCHER", () => launchSpec);
     const run = vm.loadstring(
         "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal position,vector,getHumanoid,TweenService,TweenInfo,Enum,CFrame\nlocal getRootPart, Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\nlocal connections, watchRbcMobs, currentField, setField, goToField, farmStep, convertHoney\n" + watcher + "\n" + toys + "\nrbc = {\n" +
         helpers + "\n" + handlers + "\n}\n" +
-        controller + "\n" + cog + "\n" + stubs + launchSpec + overlay + picker + groupPage + itemEditor + "\n" + fixtures,
+        controller + "\n" + cog + "\n" + stubs + overlay + picker + groupPage + itemEditor + "\n" + fixtures,
         "ReleaseMenuSynthetic", true);
     const [count] = await run();
     console.log(count + " release menu assertions passed");

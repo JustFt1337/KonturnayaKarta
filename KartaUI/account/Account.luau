@@ -133,26 +133,19 @@ function KartaUI.Account(host, onReady, owner)
     local controls=w:box(root,0,9,87,42,nil,nil,nil,"CanvasGroup")
     controls.ZIndex=7
     local motion=accountAnimator(w,root,brand,subtitle,divider,controls)
-    local launcher=w:box(screen,0,0,52,52,17,"Panel")
-    launcher.Name="RestoreKarta"
-    launcher.AnchorPoint=Vector2.new(.5,.5)
-    launcher.Position=UDim2.new(0,38,.5,0)
-    launcher.Visible=false
-    w:rim(launcher,.7)
-    lucide(w,launcher,"map",10,10,32,"Accent")
-    local function fold(value)
-        if value and conceal then conceal() end
-        if value then motion.finish() end
-        minimized=value
-        w.drag=nil
-        launcher.Visible=value
-        shell.Visible=not value
-        if not value then
-            shell.GroupTransparency=1
-            w:animate(shell,{GroupTransparency=0},"Entrance")
-        end
+    local fold
+    local tile=WindowFold(w,Core.make,shell,function() fold(not minimized) end)
+    if owner and owner.restoreButton then tile.launcher.Position=owner.restoreButton.Position end
+    local function settle()
+        motion.finish()
+        if tile.running then tile:Finish() end
     end
-    w:button(launcher,0,0,52,52,function() fold(false) end,17).Name="Restore"
+    function fold(value)
+        if value and conceal then conceal() end
+        motion.finish()
+        minimized=value
+        tile:Set(value,false,scale.Scale)
+    end
     for i,icon in {"Min","Close"} do
         local x=(i-1)*45
         w:icon(controls,icon,x+12,12,18,"Text")
@@ -189,7 +182,7 @@ function KartaUI.Account(host, onReady, owner)
         tween:Play()
         return tween
     end
-    local logoMove,logoZoom
+    local logoMove
     local contourFade,revealDelay=.32,1.35
     local function arrangeContours(W,H,side)
         topFade.Size=offset(W*.4,H*.4)
@@ -203,7 +196,6 @@ function KartaUI.Account(host, onReady, owner)
         revision+=1
         if opening then return end
         if logoMove then logoMove:Cancel() logoMove=nil end
-        if logoZoom then logoZoom:Cancel() logoZoom=nil end
         local v=viewport
         local W,H,k,mobile=windowMetrics(v,{},w)
         shell.Size=offset(W,H)
@@ -233,13 +225,15 @@ function KartaUI.Account(host, onReady, owner)
         local x=math.floor(W*(split and not mobile and .725 or .5)-(split and 200 or 270)*s)
         if split then x-=gutter*s end
         local y=math.floor(H/2-250*s+(mobile and split and 78 or (split and 10 or 0)))
+        -- Text is rasterised at whole font sizes. Keep the same metrics from
+        -- the initial trace to the side column and only translate the logo.
+        local initial=y+180*s-(mobile and 12 or 0)
         local target=UDim2.fromScale(split and not mobile and .225 or .5,
-            (split and (mobile and y-53 or H/2+6) or y+180*s)/H)
-        local zoom=split and (mobile and .88 or 1) or 1.22*s
+            (split and (mobile and y-53 or H/2+6) or initial)/H)
+        brandScale.Scale=mobile and .88 or 1
         if transition then
             local ticket=revision
             logoMove=glide(brand,{Position=target},revealDelay)
-            logoZoom=glide(brandScale,{Scale=zoom},revealDelay)
             task.delay(contourFade,function()
                 if w.dead or ticket~=revision then return end
                 arrangeContours(W,H,split)
@@ -247,7 +241,6 @@ function KartaUI.Account(host, onReady, owner)
             end)
         else
             w:animate(brand,{Position=target},0)
-            w:animate(brandScale,{Scale=zoom},0)
         end
         if content then
             pageScale.Scale=s
@@ -259,14 +252,14 @@ function KartaUI.Account(host, onReady, owner)
         if screen.AbsoluteSize==viewport then return end
         viewport=screen.AbsoluteSize
         w.drag=nil
-        motion.finish()
+        settle()
         layout()
     end)
     local skipIntro=false
     local function page(name,side)
         if conceal then conceal() conceal=nil end
         stopDrift()
-        motion.finish()
+        settle()
         local old=content
         local first=side and not split
         local instant=minimized or first and skipIntro
@@ -714,6 +707,7 @@ function KartaUI.Account(host, onReady, owner)
             if browser and host.open and not host.preview then visit(false) end
             if host.preview then
                 local demo=w:box(screen,0,0,146,34,10,"Panel",.1)
+                host.followWindow(screen,demo)
                 demo.Position=UDim2.new(1,-156,1,-37)
                 link(demo,"Approve","Approve demo",0,0,146,host.approve)
                 p.Destroying:Once(function() demo:Destroy() end)
@@ -1055,6 +1049,7 @@ function KartaUI.Account(host, onReady, owner)
         skipLabel.Text="Open now"
         local function finish()
             if not window.dead and window.root.Parent==frame then
+                if tile.placed and window.restoreButton then window.restoreButton.Position=tile.launcher.Position end
                 if minimized and not window.minimized and window.Minimize then window:Minimize(true,true) end
                 frame.Visible=true
             end

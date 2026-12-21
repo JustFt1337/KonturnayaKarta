@@ -6,7 +6,8 @@ local function signal()
         Once=function(self,f) self.fn=f end}
 end
 local function make(class)
-    local obj={ClassName=class, ZIndex=1, AbsoluteSize={X=390,Y=844}, Interactable=true,
+    local obj={ClassName=class, ZIndex=1, AbsoluteSize={X=390,Y=844}, AbsolutePosition={X=0,Y=0},
+        Interactable=true,Enabled=true,
         GetAttribute=function(self,name) return self[name] end,
         SetAttribute=function(self,name,v) self[name]=v end,
         GetPropertyChangedSignal=signal, Destroy=function(self) self.Parent=nil end}
@@ -140,7 +141,7 @@ local function latestPage(name)
 end
 local function advance(dt)
     elapsed+=dt
-    assert(frame,"Expected a running transition")()
+    assert(frame,"Expected a running transition")(dt)
 end
 onWait=function(dt)
     phase+=1
@@ -157,8 +158,10 @@ onWait=function(dt)
         advance(.19)
         assert(not browser.Interactable and not latestPage("Authentication").Interactable)
         click("Minimize")
+        advance(.71)
         assert(not frame and browser.Interactable and not latestPage("Authentication"))
         click("Restore")
+        advance(.71)
         click("Back")
     else
         advance(.45)
@@ -380,8 +383,13 @@ onWait=function()
     assert(pass.TextTransparency==0)
     click("Minimize")
     assert(pass.TextTransparency==1)
+    advance(.17)
+    assert(not window.Interactable and window.Visible)
+    advance(.54)
     assert(launcher.Visible and not window.Visible)
     click("Restore")
+    advance(.71)
+    assert(window.Interactable and not frame)
     assert(window.Visible and not launcher.Visible and user.Text=="draft")
     for id,route in {Register="register",Activate="activate",Recover="recover"} do
         local count=#objects
