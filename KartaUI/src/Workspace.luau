@@ -233,7 +233,16 @@ return function(w, make, o)
 			end
 			w.cache[key] = view
 			w.current = view
-			sub.build(w, view)
+			-- Never reuse an invisible, partially built section after a render error.
+			local ok, err = xpcall(sub.build, debug.traceback, w, view)
+			if not ok then
+				if w.current == view then w.current = nil end
+				if w.cache[key] == view then w.cache[key] = nil end
+				view.disposed = true
+				frame:Destroy()
+				error(err, 0)
+			end
+			if view.disposed or w.current ~= view or w.dead then return view end
 			local saved = positions[key]
 			if saved then
 				task.defer(function()
@@ -554,6 +563,18 @@ return function(w, make, o)
 	end)
 	w:listen(input.InputBegan, function(key, handled)
 		if key.KeyCode == Enum.KeyCode.Escape then
+			local editing = w.textEditing
+			if editing and editing.Parent then
+				if w.textCancel then
+					pcall(w.textCancel)
+				end
+				return
+			end
+			if (w.textCancelGuard and os.clock() - w.textCancelGuard < 0.25) or input:GetFocusedTextBox() then
+				return
+			end
+			w.textEditing = nil
+			w.textCancel = nil
 			w:Close()
 			return
 		end

@@ -1268,7 +1268,7 @@ function E.profiles(api,K,state,history)
 		local ok,message=pcall(fn)
 		busy=false
 		history.record(label,original or "Session",not ok and "Operation failed" or nil)
-		if not ok then api.Notify("Config",tostring(message)) return end
+		if not ok then api.Notify("Settings",tostring(message)) return end
 		if w.popup~=layer then return end
 		confirm=nil
 		if message then w:Notify(message) end

@@ -2625,7 +2625,16 @@ local Workspace = (function()
 				end
 				w.cache[key] = view
 				w.current = view
-				sub.build(w, view)
+				-- Never reuse an invisible, partially built section after a render error.
+				local ok, err = xpcall(sub.build, debug.traceback, w, view)
+				if not ok then
+					if w.current == view then w.current = nil end
+					if w.cache[key] == view then w.cache[key] = nil end
+					view.disposed = true
+					frame:Destroy()
+					error(err, 0)
+				end
+				if view.disposed or w.current ~= view or w.dead then return view end
 				local saved = positions[key]
 				if saved then
 					task.defer(function()
@@ -75940,20 +75949,20 @@ local function formatDuration(seconds)
 	return string.format("%d:%02d", minutes, secs)
 end
 
-local function cooldownLeft(entry)
+local function cooldownLeft(entry, now)
 	local cooldown = tonumber(entry.Cooldown) or 0
 	if cooldown <= 0 or type(entry.LastUsed) ~= "number" then
 		return 0
 	end
-	return math.max(0, entry.LastUsed + cooldown - osTime())
+	return math.max(0, entry.LastUsed + cooldown - (now or osTime()))
 end
 
-function Anomaly.DescribeRunes()
+function Anomaly.DescribeRunes(now)
 	local entries = Anomaly.GetRunes()
 	if #entries == 0 then
 		return "No rune data yet."
 	end
-	local now = osTime()
+	now = now or osTime()
 	local lines = {}
 	for _, entry in ipairs(entries) do
 		local parts = {}
@@ -75964,7 +75973,7 @@ function Anomaly.DescribeRunes()
 				parts[#parts + 1] = left > 0 and (formatDuration(left) .. " left") or "expired"
 			end
 		else
-			local left = cooldownLeft(entry)
+			local left = cooldownLeft(entry, now)
 			parts[#parts + 1] = left > 0 and (formatDuration(left) .. " cooldown") or "ready"
 		end
 		if entry.Busy then parts[#parts + 1] = "busy" end
@@ -77961,7 +77970,8 @@ function Engine.RuneText()
 	if not hasAnomalies or not Anomaly or Anomaly.Destroyed then
 		return "Anomalies unavailable"
 	end
-	local ok, text = pcall(Anomaly.DescribeRunes)
+	-- UI reads the rune snapshot without calling the game clock module.
+	local ok, text = pcall(Anomaly.DescribeRunes, os.time())
 	if ok and type(text) == "string" then return text end
 	return "No rune data yet."
 end
@@ -78029,18 +78039,13 @@ local KUCore = Engine.Core
 assert(KUCore, "Karta Unlocker UI requires Engine.Core")
 local KUAnomaly = Engine.Anomaly
 
-local KUClientStatCache, KUEvents, KUBeeTypes, KUEggTypes, KUEggBeeFace, KUPieceMod, KUAutoJellyTools
+local KUClientStatCache, KUEvents
 pcall(function() KUClientStatCache = require(KUReplicatedStorage.ClientStatCache) end)
 pcall(function() KUEvents = require(KUReplicatedStorage.Events) end)
-pcall(function() KUBeeTypes = require(KUReplicatedStorage.BeeTypes) end)
-pcall(function() KUEggTypes = require(KUReplicatedStorage.EggTypes) end)
-pcall(function() KUEggBeeFace = require(KUReplicatedStorage.Gui.EggBeeFace) end)
-pcall(function() KUPieceMod = require(KUReplicatedStorage.Gui.HiveComboPiece) end)
-pcall(function() KUAutoJellyTools = require(KUReplicatedStorage.AutoJellyTools) end)
+local KUAutoJellyTools = Engine.AutoJellyTools
 
 local KUJarIcon = "rbxassetid://1471882621"
 local KUAtlasCheck = "rbxassetid://11478378840"
-local KUEggBeeFaceBroken = false
 local KUHiveColumns, KUHiveRows = 5, 10
 local KUHiveCell, KUHiveGap = 40, 4
 local KUFont = Enum.Font.BuilderSans
@@ -78087,14 +78092,8 @@ local function kuMeasureHeight(text, role, width)
 	return math.ceil(#tostring(text or "") / math.max(10, width / (size * 0.55))) * (size + 3)
 end
 
-local KUBeeDefs = KUCore.beeInfo
-if type(KUBeeDefs) ~= "table" then
-	KUBeeDefs = {}
-	if KUBeeTypes and type(KUBeeTypes.GetTypes) == "function" then
-		local ok, res = pcall(KUBeeTypes.GetTypes)
-		if ok and type(res) == "table" then KUBeeDefs = res end
-	end
-end
+-- Only plain definitions cross into the UI. All instances belong to this window.
+local KUBeeDefs = KUCore.beeInfo or {}
 
 local function kuThumbFor(bee, gifted)
 	local d = KUBeeDefs[bee]
@@ -78172,26 +78171,8 @@ end
 
 local function kuMakeComboIcon(w, parent, combo, size, x, y)
 	local holder = w:box(parent, x, y, size, size)
-	holder.BackgroundTransparency = 1
-	local made = false
-	if KUPieceMod then
-		local ok, res = pcall(KUPieceMod.Make, combo.def, {
-			MaxCell = math.max(6, math.floor(size / 3)),
-			MaxWidth = size,
-			MaxHeight = size,
-			Shadow = false,
-		})
-		if ok and res and res.Obj then
-			res.Obj.AnchorPoint = Vector2.new(0.5, 0.5)
-			res.Obj.Position = UDim2.fromScale(0.5, 0.5)
-			res.Obj.Parent = holder
-			made = true
-		end
-	end
-	if not made then
-		local fallback = kuMakeShapeIcon(combo, size, size)
-		fallback.Parent = holder
-	end
+	local shape = kuMakeShapeIcon(combo, size, size)
+	shape.Parent = holder
 	return holder
 end
 
@@ -78200,20 +78181,6 @@ local function kuIconOf(entry)
 	local icon = entry.Icon or entry.Image or entry.IconID or entry.IconId
 	if type(icon) == "number" then return "rbxassetid://" .. tostring(icon) end
 	if type(icon) == "string" and icon ~= "" then return icon end
-	return nil
-end
-
-local function kuEggInfo(itemName)
-	if KUEggTypes then
-		if type(KUEggTypes.Get) == "function" then
-			local ok, res = pcall(KUEggTypes.Get, itemName)
-			if ok then return res end
-		end
-		if type(KUEggTypes.GetTypes) == "function" then
-			local ok, types = pcall(KUEggTypes.GetTypes)
-			if ok and type(types) == "table" then return types[itemName] end
-		end
-	end
 	return nil
 end
 
@@ -78653,21 +78620,9 @@ local function kuRefreshDetails(resetScroll)
 
 	local iconHolder = w:box(scroll, 0, 0, 84, 84, 14, "Panel", 0.22)
 	w:rim(iconHolder, 0.78)
-	local madePiece = false
-	if KUPieceMod then
-		local ok, res = pcall(KUPieceMod.Make, combo.def, { MaxCell = 26, MaxWidth = 80, MaxHeight = 80, Shadow = false })
-		if ok and res and res.Obj then
-			res.Obj.AnchorPoint = Vector2.new(0.5, 0.5)
-			res.Obj.Position = UDim2.fromScale(0.5, 0.5)
-			res.Obj.Parent = iconHolder
-			madePiece = true
-		end
-	end
-	if not madePiece then
-		local fallback = kuMakeShapeIcon(combo, 80, 80)
-		fallback.Parent = iconHolder
-		fallback.Position = UDim2.fromOffset(2, 2)
-	end
+	local shape = kuMakeShapeIcon(combo, 80, 80)
+	shape.Position = UDim2.fromOffset(2, 2)
+	shape.Parent = iconHolder
 
 	local tx = 94
 	local tw = width - tx
@@ -79717,43 +79672,26 @@ local function kuAddEventIcon(w, parent, name, x, y, size)
 	img.ScaleType = Enum.ScaleType.Fit
 	img.Parent = parent
 	local itemName = kuEventJellyName(name)
-	local jar = KUJarIcon
-	local eggInfo = kuEggInfo(itemName)
-	local icon = kuIconOf(eggInfo)
-	if type(icon) == "string" and icon ~= "" then
-		jar = icon
+	img.Image = kuIconOf(KUCore.eggInfo and KUCore.eggInfo[itemName]) or KUJarIcon
+	local info = KUBeeDefs[name]
+	local faceImage = type(info) == "table" and (info.FaceOutline or info.Thumbnail) or nil
+	if type(faceImage) ~= "string" or faceImage == "" then
+		faceImage = kuThumbFor(name, false)
 	end
-	img.Image = jar
-	local attached = false
-	if not KUEggBeeFaceBroken and KUEggBeeFace and type(KUEggBeeFace.AttachForItem) == "function" then
-		local ok = pcall(KUEggBeeFace.AttachForItem, img, { Category = "Eggs", Type = itemName }, 2)
-		attached = ok and #img:GetChildren() > 0
-		if not attached then KUEggBeeFaceBroken = true end
-	end
-	if not attached then
-		-- The game's EggBeeFace helper can fail when its internal modules
-		-- cannot be required in the executor context. Keep the jar icon and
-		-- compose the bee face ourselves so the list still looks like jellies.
-		local info = KUBeeDefs[name]
-		local faceImage = type(info) == "table" and (info.FaceOutline or info.Thumbnail) or nil
-		if type(faceImage) ~= "string" or faceImage == "" then
-			faceImage = kuThumbFor(name, false)
+	if type(faceImage) == "string" and faceImage ~= "" then
+		local face = Instance.new("ImageLabel")
+		face.Name = "BeeFace"
+		face.BackgroundTransparency = 1
+		face.BorderSizePixel = 0
+		face.AnchorPoint = Vector2.new(0.5, 0.5)
+		face.Position = UDim2.fromScale(0.5, 0.52)
+		face.Size = UDim2.fromScale(0.55, 0.55)
+		face.ScaleType = Enum.ScaleType.Fit
+		face.Image = faceImage
+		if type(info) == "table" and info.FaceOutline then
+			face.ImageColor3 = kuFaceTint(info)
 		end
-		if type(faceImage) == "string" and faceImage ~= "" then
-			local face = Instance.new("ImageLabel")
-			face.Name = "BeeFace"
-			face.BackgroundTransparency = 1
-			face.BorderSizePixel = 0
-			face.AnchorPoint = Vector2.new(0.5, 0.5)
-			face.Position = UDim2.fromScale(0.5, 0.52)
-			face.Size = UDim2.fromScale(0.55, 0.55)
-			face.ScaleType = Enum.ScaleType.Fit
-			face.Image = faceImage
-			if type(info) == "table" and info.FaceOutline then
-				face.ImageColor3 = kuFaceTint(info)
-			end
-			face.Parent = img
-		end
+		face.Parent = img
 	end
 	return img
 end
@@ -79909,6 +79847,9 @@ local function kuAutoJellyRarityNames()
 	return available
 end
 
+-- Resolve static filter data once, outside page creation and refresh callbacks.
+local KUTypeNames, KURarityNames = kuAutoJellyTypeNames(), kuAutoJellyRarityNames()
+
 local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 	page.mode = "Auto Jelly"
 	local narrow = W < 640
@@ -80011,7 +79952,7 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 
 	w:label(sc, "Target bee types", 0, y, cw, 24, "ControlLabel", "Accent")
 	y += 26
-	local typeNames = kuAutoJellyTypeNames()
+	local typeNames = KUTypeNames
 	if #typeNames == 0 then
 		w:label(sc, "No targetable bee types are available.", 0, y, cw, 24, "Caption", "Muted")
 		y += 30
@@ -80038,7 +79979,7 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 	if features.rarities then
 		w:label(sc, "Target rarities", 0, y, cw, 24, "ControlLabel", "Accent")
 		y += 26
-		local rarities = kuAutoJellyRarityNames()
+		local rarities = KURarityNames
 		local cols = cw >= 360 and 3 or (cw >= 220 and 2 or 1)
 		local colW = math.floor((cw - (cols - 1) * 8) / cols)
 		local startY = y
@@ -80316,20 +80257,11 @@ function Engine.AddWorldEventControls(folder, availableFields)
 		label.TextWrapped = true
 		label.TextTruncate = Enum.TextTruncate.None
 		label.TextYAlignment = Enum.TextYAlignment.Top
-		local function readText()
-			if type(Engine.RuneText) == "function" then
-				local ok, text = pcall(Engine.RuneText)
-				if ok and type(text) == "string" then return text end
-			end
-			local mod = Engine.Anomaly or KUAnomaly
-			if mod and type(mod.DescribeRunes) == "function" then
-				local ok, text = pcall(mod.DescribeRunes)
-				if ok and type(text) == "string" then return text end
-			end
-			return "No rune data yet."
-		end
 		local function update()
-			if kuAlive(label) then label.Text = readText() end
+			if not kuAlive(label) then return end
+			local ok, text = pcall(Engine.RuneText)
+			if not ok or type(text) ~= "string" then text = "No rune data yet." end
+			if kuAlive(label) and label.Text ~= text then label.Text = text end
 		end
 		update()
 		local previous = view.refreshLocal

@@ -2414,7 +2414,16 @@ local Workspace = (function()
 				end
 				w.cache[key] = view
 				w.current = view
-				sub.build(w, view)
+				-- Never reuse an invisible, partially built section after a render error.
+				local ok, err = xpcall(sub.build, debug.traceback, w, view)
+				if not ok then
+					if w.current == view then w.current = nil end
+					if w.cache[key] == view then w.cache[key] = nil end
+					view.disposed = true
+					frame:Destroy()
+					error(err, 0)
+				end
+				if view.disposed or w.current ~= view or w.dead then return view end
 				local saved = positions[key]
 				if saved then
 					task.defer(function()
@@ -2735,6 +2744,18 @@ local Workspace = (function()
 		end)
 		w:listen(input.InputBegan, function(key, handled)
 			if key.KeyCode == Enum.KeyCode.Escape then
+				local editing = w.textEditing
+				if editing and editing.Parent then
+					if w.textCancel then
+						pcall(w.textCancel)
+					end
+					return
+				end
+				if (w.textCancelGuard and os.clock() - w.textCancelGuard < 0.25) or input:GetFocusedTextBox() then
+					return
+				end
+				w.textEditing = nil
+				w.textCancel = nil
 				w:Close()
 				return
 			end
@@ -2755,6 +2776,7 @@ local Widgets = (function()
 	local O = UDim2.fromOffset
 	return function(w, make, S)
 		local reg = w.registry
+		local UIS = game:GetService("UserInputService")
 		function w:Watch(parent, id, fn)
 			local off = reg:Subscribe(id, function(...)
 				if parent.Parent and not w.dead then
@@ -3258,18 +3280,39 @@ local Widgets = (function()
 					return d.secret and v ~= "" and "••••••••" or tostring(v)
 				end
 				local before
+				local placeholder = edit.PlaceholderText
+				local cancelled = false
 				edit.Focused:Connect(function()
 					before = tostring(get())
-					edit.Text = before
+					cancelled = false
+					w.textEditing = edit
+					w.textCancel = function()
+						if not edit.Parent then return end
+						cancelled = true
+						edit.Text = display(before or get())
+						edit:ReleaseFocus()
+					end
+					edit.PlaceholderText = d.secret and "Enter new value" or display(before)
+					edit.Text = ""
 				end)
 				edit.FocusLost:Connect(function(enter)
 					if edit.Parent and b.Parent and not w.dead and before then
-						if edit.Text ~= before or enter then
+						local cancel = cancelled or (not enter and (UIS:IsKeyDown(Enum.KeyCode.Escape) or edit.Text == ""))
+						if enter or not cancel then
 							set(edit.Text)
+						end
+						if cancel then
+							w.textCancelGuard = os.clock()
 						end
 						before = nil
 						edit.Text = display(get())
 					end
+					cancelled = false
+					if w.textEditing == edit then
+						w.textEditing = nil
+						w.textCancel = nil
+					end
+					edit.PlaceholderText = placeholder
 				end)
 				render = function(v)
 					if not edit:IsFocused() then

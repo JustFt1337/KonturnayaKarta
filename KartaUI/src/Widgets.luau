@@ -1,6 +1,7 @@
 local O = UDim2.fromOffset
 return function(w, make, S)
 	local reg = w.registry
+	local UIS = game:GetService("UserInputService")
 	function w:Watch(parent, id, fn)
 		local off = reg:Subscribe(id, function(...)
 			if parent.Parent and not w.dead then
@@ -504,18 +505,39 @@ return function(w, make, S)
 				return d.secret and v ~= "" and "••••••••" or tostring(v)
 			end
 			local before
+			local placeholder = edit.PlaceholderText
+			local cancelled = false
 			edit.Focused:Connect(function()
 				before = tostring(get())
-				edit.Text = before
+				cancelled = false
+				w.textEditing = edit
+				w.textCancel = function()
+					if not edit.Parent then return end
+					cancelled = true
+					edit.Text = display(before or get())
+					edit:ReleaseFocus()
+				end
+				edit.PlaceholderText = d.secret and "Enter new value" or display(before)
+				edit.Text = ""
 			end)
 			edit.FocusLost:Connect(function(enter)
 				if edit.Parent and b.Parent and not w.dead and before then
-					if edit.Text ~= before or enter then
+					local cancel = cancelled or (not enter and (UIS:IsKeyDown(Enum.KeyCode.Escape) or edit.Text == ""))
+					if enter or not cancel then
 						set(edit.Text)
+					end
+					if cancel then
+						w.textCancelGuard = os.clock()
 					end
 					before = nil
 					edit.Text = display(get())
 				end
+				cancelled = false
+				if w.textEditing == edit then
+					w.textEditing = nil
+					w.textCancel = nil
+				end
+				edit.PlaceholderText = placeholder
 			end)
 			render = function(v)
 				if not edit:IsFocused() then
