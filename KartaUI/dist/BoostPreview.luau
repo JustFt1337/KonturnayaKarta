@@ -5743,6 +5743,11 @@ return function(api, env)
 	if env.tools then env.tools.settings(fields) end
 	local extra,tools
 	local previous = type(prefs.boostHelperV1)=="table" and prefs.boostHelperV1 or {}
+	-- Upgrade the former default once. Preserve custom radii and future manual choices.
+	if previous.front~=nil and previous.radius==80 then
+		previous=table.clone(previous)
+		previous.radius=nil
+	end
 	local options = {}
 	for _,spec in fields do
 		local key,_,default,lo,hi = table.unpack(spec)
@@ -6311,11 +6316,10 @@ function Extra.settings(fields)
 	add("normal","Regular tokens",true)
 	add("dupes","Duplicated tokens",true)
 	add("tokenField","Current field only",true)
-	add("front","Through objects",false)
 	add("timers","Expiry timers",true)
 	add("distance","Distance in studs",false)
 	add("tokenNames","Token names",false)
-	add("radius","View distance",80,10,200)
+	add("radius","View distance",200,10,500)
 	add("size","Icon size",42,22,86)
 	add("lift","Height in studs",3,0,12)
 	add("limit","Maximum icons",16,1,48)
@@ -6622,6 +6626,8 @@ function Extra.new(api,env,o,w,h,notify)
 		gui.Name="KartaToken"
 		gui.Adornee=part
 		gui.LightInfluence=0
+		gui.AlwaysOnTop=true
+		gui.MaxDistance=math.huge
 		gui.ClipsDescendants=false
 		local disk=w:box(gui,0,0,1,1,100)
 		disk.AnchorPoint=Vector2.new(0.5,0.5)
@@ -6734,7 +6740,6 @@ function Extra.new(api,env,o,w,h,notify)
 			shown[r.part]=true
 			local b=boards[r.part] or board(r.part)
 			local size=o.size
-			b.gui.AlwaysOnTop=o.front
 			b.gui.Size=UDim2.fromOffset(144,size+44)
 			b.gui.StudsOffsetWorldSpace=Vector3.new(0,o.lift,0)
 			b.disk.Size=UDim2.fromOffset(size,size)
@@ -6887,7 +6892,7 @@ function Extra.new(api,env,o,w,h,notify)
 		local root=card.panel.live
 		if mode>=2 then
 			if not card.flag then
-				local flag=image(root,5,5,29)
+				local flag=image(root,8,7,42)
 				flag.AnchorPoint=Vector2.new(0.5,0.5)
 				flag.Image="rbxassetid://15482489782"
 				flag.ZIndex=5

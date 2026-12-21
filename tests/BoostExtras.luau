@@ -95,7 +95,7 @@ do
 	local pink=tileFor("79506050397237","x90","FF82C9")
 	local red=tileFor("79506050397237","x60","F92222")
 	tileFor("79506050397237","x99","0000FF")
-	store.prefs.boostHelperV1={enabled=true,tokens=true,tracker=false,pink=false,limit=3}
+	store.prefs.boostHelperV1={enabled=true,tokens=true,front=false,radius=80,tracker=false,pink=false,limit=3}
 	install(api,env)
 	api.boost.start()
 	api.BoostPage(w,{host=gui,width=340})
@@ -106,6 +106,12 @@ do
 	fire("DupedTokenCreate",{ID=9,Pos=vector(19.9),Icon="5877939956",EndTime=108})
 	fire("CollectibleEvent","SpawnMany",{{ID="abc",Icon="1472256444",SpawnTime=100098,Dur=12}})
 	step()
+	for _,distance in {200,201,2} do
+		orphan.Position=vector(distance)
+		step()
+		assert((board(orphan)~=nil)==(distance<=200),"legacy radius upgrade")
+	end
+	assert(board(smile).AlwaysOnTop and board(smile).MaxDistance==math.huge)
 	assert(state.stop and board(smile) and contains(board(smile),"8.0s"),"match across spatial cells")
 	fire("DupedTokenCreate",{ID=10,Pos=vector(20.2),Icon="5877939956",EndTime=103})
 	step()

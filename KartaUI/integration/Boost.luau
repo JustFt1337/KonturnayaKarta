@@ -36,6 +36,11 @@ return function(api, env)
 	if env.tools then env.tools.settings(fields) end
 	local extra,tools
 	local previous = type(prefs.boostHelperV1)=="table" and prefs.boostHelperV1 or {}
+	-- Upgrade the former default once. Preserve custom radii and future manual choices.
+	if previous.front~=nil and previous.radius==80 then
+		previous=table.clone(previous)
+		previous.radius=nil
+	end
 	local options = {}
 	for _,spec in fields do
 		local key,_,default,lo,hi = table.unpack(spec)
