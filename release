@@ -3350,7 +3350,7 @@ local Widgets = (function()
 			update(get())
 			return update
 		end
-		function w:Toggle(p, x, y, get, set)
+		function w:Toggle(p, x, y, get, set, quiet)
 			local base = w:box(p, x, y, 49, 26, 13, "Inactive")
 			local active = w:box(base, 0, 0, 49, 26, 13, "White", 1)
 			w:gradient(active, "Accent", "Secondary")
@@ -3364,7 +3364,7 @@ local Widgets = (function()
 			w:button(base, -6, -9, 61, 44, function()
 				set(not get())
 				render(get())
-			end, 15)
+			end, 15, quiet)
 			return render
 		end
 		function w:Tooltip(obj, message)
@@ -73617,8 +73617,8 @@ local function updateAfterConstruct(item, r1, r2, r3, r4, r5)
 		if r5 ~= nil then cacheSet({ "Totals", "EggUses" }, r5) end
 	end
 end
-local function constructCell(x, y, item, amount)
-	local ok, r1, r2, r3, r4, r5 = remoteEvent("ConstructHiveCellFromEgg", x, y, item, amount or 1, false)
+local function constructCell(x, y, item, amount, untilMutation)
+	local ok, r1, r2, r3, r4, r5 = remoteEvent("ConstructHiveCellFromEgg", x, y, item, amount or 1, untilMutation and "Mutation" or false)
 	if not ok then return false, "remote error: " .. tostring(r1) end
 	updateAfterConstruct(item, r1, r2, r3, r4, r5)
 	if r2 ~= true then return false, "r1=" .. tostring(r1) .. " r2=" .. tostring(r2) end
@@ -73813,9 +73813,9 @@ Core.expectedRolls = expectedRolls
 -- Analysis / planning
 -- ============================================================
 
-local function buildContext(opts)
-	local c = C()
-	local ctx = { cache = c, cells = {}, byKey = {}, unlocked = unlockedCount(), opts = opts }
+local function buildContext(opts, snapshot)
+	local c = snapshot or C()
+	local ctx = { cache = c, cells = {}, byKey = {}, unlocked = tonumber(c and c.UnlockedCells) or 0, opts = opts }
 	local h = c and c.Honeycomb or {}
 	for x = 1, 5 do
 		for y = 1, 10 do
@@ -73825,7 +73825,7 @@ local function buildContext(opts)
 			local rec = {
 				x = x, y = y, key = key(x, y), bee = bee,
 				protected = bee ~= nil and isProtectedBee(bee, opts.protect),
-				unlocked = isUnlocked(x, y),
+				unlocked = ctx.unlocked >= (y-1)*5+x,
 			}
 			ctx.cells[#ctx.cells + 1] = rec
 			ctx.byKey[rec.key] = rec
@@ -74639,8 +74639,8 @@ end
 -- swapped into that footprint and rolled in place. Slot-Swapper use is handled
 -- during execution; the planner itself is reused for classification, resource
 -- checks and placement scoring.
-local function analyzeTokenCombo(combo, opts)
-	local ctx = buildContext(opts)
+local function analyzeTokenCombo(combo, opts, snapshot)
+	local ctx = buildContext(opts, snapshot)
 	local selected = {}
 	local selectedKeys = {}
 	if type(opts.allowed) == "table" then
@@ -74846,9 +74846,9 @@ local function analyzeTokenCombo(combo, opts)
 end
 
 Core.analyzeTokenCombo = analyzeTokenCombo
-Core.analyzeCombo = function(combo, opts)
+Core.analyzeCombo = function(combo, opts, snapshot)
 	if opts and opts.tokenMode then
-		return analyzeTokenCombo(combo, opts)
+		return analyzeTokenCombo(combo, opts, snapshot)
 	end
 	return analyzeCombo(combo, opts)
 end
@@ -74868,7 +74868,10 @@ local function discoveredSet()
 	local c = C()
 	local hc = c and c.HiveCombos
 	if type(hc) == "table" and type(hc.Discovered) == "table" then
-		for _, n in ipairs(hc.Discovered) do set[n] = true end
+		for key, value in pairs(hc.Discovered) do
+			if type(value)=="string" then set[value]=true
+			elseif value==true and type(key)=="string" then set[key]=true end
+		end
 	end
 	return set
 end
@@ -78148,7 +78151,9 @@ local function kuMakeShapeIcon(combo, width, height)
 		icon.BorderSizePixel = 0
 		icon.Position = UDim2.fromOffset(math.floor(left), math.floor(top))
 		icon.Size = UDim2.fromOffset(math.ceil(cell), math.ceil(cell * 1.08))
-		icon.Image = kuThumbFor(s.bee, s.gifted)
+		local info=KUBeeDefs[s.bee]
+		icon.Image = info and info.FaceOutline or kuThumbFor(s.bee, s.gifted)
+		if info and info.FaceOutline then icon.ImageColor3=kuFaceTint(info) end
 		icon.ScaleType = Enum.ScaleType.Fit
 		icon.Parent = root
 		local corner = Instance.new("UICorner")
@@ -78169,10 +78174,61 @@ local function kuMakeShapeIcon(combo, width, height)
 	return root
 end
 
+-- Build game art off the live GUI. Only mount a finished copy; never hand
+-- a KartaUI parent to a game module. Leave local art if creation fails.
+local artQueue={}
+local function kuNativeArt(parent, fallback, build)
+	table.insert(artQueue,function()
+		if not parent:IsDescendantOf(game) then return end
+		local ok, object
+		-- A renderer only sees its own temporary instances.
+		local worker=coroutine.create(function() ok,object=pcall(build) end)
+		task.spawn(worker)
+		while coroutine.status(worker)~="dead" do
+			if not parent.Parent then task.cancel(worker) return end
+			task.wait()
+		end
+		if not ok or not object then return end
+		pcall(function()
+			if not parent:IsDescendantOf(game) then return end
+			local copy = object:Clone()
+			copy.Parent = parent
+			if fallback then fallback:Destroy() end
+		end)
+		pcall(function() object:Destroy() end)
+	end)
+	if #artQueue==1 then
+		task.defer(function()
+			local i=1
+			while i<=#artQueue do
+				task.spawn(artQueue[i])
+				if i%8==0 then task.wait() end
+				i+=1
+			end
+			table.clear(artQueue)
+		end)
+	end
+end
+
+local function kuComboArt(holder,combo,size)
+	local shape=kuMakeShapeIcon(combo,size,size)
+	shape.AnchorPoint=Vector2.new(0.5,0.5)
+	shape.Position=UDim2.fromScale(0.5,0.5)
+	shape.Parent=holder
+	if not combo.def then return end
+	kuNativeArt(holder,shape,function()
+		local piece=require(KUReplicatedStorage.Gui.HiveComboPiece).Make(combo.def,{
+			MaxCell=math.floor(size/3),MaxWidth=size,MaxHeight=size,Shadow=false,
+		}).Obj
+		piece.AnchorPoint=Vector2.new(0.5,0.5)
+		piece.Position=UDim2.fromScale(0.5,0.5)
+		return piece
+	end)
+end
+
 local function kuMakeComboIcon(w, parent, combo, size, x, y)
 	local holder = w:box(parent, x, y, size, size)
-	local shape = kuMakeShapeIcon(combo, size, size)
-	shape.Parent = holder
+	kuComboArt(holder,combo,size)
 	return holder
 end
 
@@ -78312,6 +78368,11 @@ local function kuSetStopEverything(value)
 		local ok, err = pcall(function() ctrl.Set(value == true) end)
 		if not ok then kuLog("Stop Everything update failed: " .. tostring(err)) end
 	end
+end
+
+local function kuSlot(key)
+	local x,y=tostring(key):match("^(%d+),(%d+)$")
+	return x and ("Slot "..((tonumber(y)-1)*KUHiveColumns+tonumber(x))) or "none"
 end
 
 local function kuSelectedCellKey()
@@ -78540,12 +78601,24 @@ local function kuRefreshComboRows()
 	kuUpdateDetailHighlight()
 end
 
+local function kuSyncDiscovered()
+	if not KUCore.discoveredSet then return end
+	local fresh=KUCore.discoveredSet()
+	for name in pairs(fresh) do KUState.selected[name]=nil end
+	KUState.discovered=fresh
+end
+
 local function kuApplyFilter(autoSelectFirst)
 	local page = KUState.ui.combos
 	if not page or not kuAlive(page.host) then return end
 	local q = tostring(KUState.search or ""):lower()
 	local filter = KUState.filter
 	local visible, firstCombo, currentVisible = 0, nil, false
+	table.sort(page.rows,function(a,b)
+		local x,y=KUState.discovered[a.combo.name]==true,KUState.discovered[b.combo.name]==true
+		if x~=y then return not x end
+		return a.combo.index<b.combo.index
+	end)
 	for _, row in ipairs(page.rows) do
 		local ok = true
 		if q ~= "" and not row.search:find(q, 1, true) then ok = false end
@@ -78563,11 +78636,8 @@ local function kuApplyFilter(autoSelectFirst)
 				if not KUState.selected[combo.name] then ok = false end
 			end
 		end
-		if not kuAlive(row.tile) then
-			row.tile.Visible = ok
-		else
-			row.tile.Visible = ok
-		end
+		if not kuAlive(row.tile) then continue end
+		row.tile.Visible = ok
 		if ok then
 			row.tile.Position = UDim2.fromOffset(0, visible * 36)
 			if not firstCombo then firstCombo = row.combo end
@@ -78577,6 +78647,14 @@ local function kuApplyFilter(autoSelectFirst)
 	end
 	if kuAlive(page.list) then
 		page.list.CanvasSize = UDim2.fromOffset(0, math.max(1, visible) * 36 + 4)
+	end
+	page.empty.Visible=visible==0
+	if visible==0 then
+		local all=#page.rows>0
+		for _,row in ipairs(page.rows) do if not KUState.discovered[row.combo.name] then all=false break end end
+		page.emptyText.Text=q~="" and "No matches. Try another name." or
+			filter=="selected" and "Select a combo in All." or filter=="discovered" and "No combos unlocked yet." or
+			all and "You unlocked every combo!" or filter=="feasible" and "No matches. Check your Hive slots and settings." or "No combos found."
 	end
 	if kuAlive(page.filterLabel) then
 		page.filterLabel.Text = KUFilterText[filter] or "All"
@@ -78620,9 +78698,7 @@ local function kuRefreshDetails(resetScroll)
 
 	local iconHolder = w:box(scroll, 0, 0, 84, 84, 14, "Panel", 0.22)
 	w:rim(iconHolder, 0.78)
-	local shape = kuMakeShapeIcon(combo, 80, 80)
-	shape.Position = UDim2.fromOffset(2, 2)
-	shape.Parent = iconHolder
+	kuComboArt(iconHolder,combo,80)
 
 	local tx = 94
 	local tw = width - tx
@@ -78715,8 +78791,20 @@ end
 
 local function kuToggleSelection(combo, value)
 	if KUState.running then return end
-	if KUState.discovered[combo.name] then return end
+	kuSyncDiscovered()
+	if KUState.discovered[combo.name] then kuRefreshComboRows() kuApplyFilter(false) return end
 	if value == nil then value = not (KUState.selected[combo.name] == true) end
+	if value then
+		local ok,plan=pcall(KUCore.analyzeCombo,combo,KUComboOptions)
+		KUState.analysis[combo.name]=ok and plan or nil
+		if not ok or not plan or not plan.feasible then
+			local reason=ok and plan and plan.reasons and plan.reasons[1] or "Check your Hive selection and settings."
+			if not next(KUState.ephemeral.allowed) then reason="Select rollable cells in Hive first." end
+			kuShowDetails(combo,true)
+			kuNotify(combo.plainName,reason)
+			return
+		end
+	end
 	KUState.selected[combo.name] = value and true or nil
 	if not value and KUState.filter == "selected" and next(KUState.selected) == nil then
 		KUState.filter = "all"
@@ -78775,12 +78863,14 @@ local function kuRecomputeAnalysis()
 		if disc[name] then KUState.selected[name] = nil end
 	end
 	if KUState.filter == "selected" and next(KUState.selected) == nil then KUState.filter = "all" end
+	-- Read once per pass, but give each plan its own mutable cell records.
+	local snapshot=cacheGet()
 	for _, combo in ipairs(KUCore.combos) do
 		if disc[combo.name] then
 			KUState.analysis[combo.name] = nil
 		else
-			local ok, plan = pcall(KUCore.analyzeCombo, combo, KUComboOptions)
-			if ok then KUState.analysis[combo.name] = plan end
+			local ok, plan = pcall(KUCore.analyzeCombo, combo, KUComboOptions, snapshot)
+			KUState.analysis[combo.name] = ok and plan or nil
 		end
 	end
 	KUState.analysisStale = false
@@ -79229,6 +79319,8 @@ end
 local function kuBuildCombosSection(w, view)
 	KUState.app = w
 	kuEnsureComboConfig()
+	kuSyncDiscovered()
+	if KUState.filter=="feasible" and KUState.analysisStale then kuRequestAnalysis(0) end
 	local pageW = math.max(240, view.width - 9)
 	local H = view.height
 	local compactToolbar = pageW < 600
@@ -79289,10 +79381,22 @@ local function kuBuildCombosSection(w, view)
 	page.filterLabel = w:Action(left, KUFilterText[KUState.filter] or "All", leftW - 8 - filterW, 6, filterW, function()
 		local idx = table.find(KUFilters, KUState.filter) or 1
 		KUState.filter = KUFilters[(idx % #KUFilters) + 1]
+		if KUState.filter=="feasible" and not KUState.running then kuRecomputeAnalysis() end
+		page.list.CanvasPosition=Vector2.zero
 		kuApplyFilter(true)
 	end, false, 28)
 	page.list = w:Scroll(left, 6, 38, leftW - 12, browserH - 44)
 	local list = page.list
+	local emptyH=browserH-44
+	page.empty=w:box(left,6,38,leftW-12,emptyH)
+	page.empty.Visible=false
+	local center=math.floor(emptyH/2)
+	local sticker=w:box(page.empty,math.floor((leftW-12)/2)-29,center-64,58,58,nil,nil,nil,"ImageLabel")
+	sticker.Image="rbxassetid://15460479124"
+	sticker.ScaleType=Enum.ScaleType.Fit
+	page.emptyText=w:label(page.empty,"",8,center,leftW-28,60,"Description","Accent","Center")
+	page.emptyText.TextWrapped=true
+	page.emptyText.TextTruncate=Enum.TextTruncate.None
 	local rowW = leftW - 22
 	local rowH = 34
 
@@ -79314,7 +79418,7 @@ local function kuBuildCombosSection(w, view)
 				return
 			end
 			KUState.toggleSelection(combo, value)
-		end)
+		end,true)
 		local check = w:label(tile, "✓", rowW - 24, 0, 20, rowH, "Description", "Accent", "Center")
 		check.Visible = false
 		w:button(tile, 0, 0, math.max(1, rowW - 58), rowH, function()
@@ -79492,7 +79596,16 @@ local function kuBuildCombosSection(w, view)
 	view.refreshLocal = function(...)
 		if previousRefresh then pcall(previousRefresh, ...) end
 		kuRefreshSettings()
+		local old=KUState.discovered
+		kuSyncDiscovered()
 		kuRefreshComboRows()
+		for _,row in ipairs(page.rows) do
+			if old[row.combo.name]~=KUState.discovered[row.combo.name] then
+				kuApplyFilter(false)
+				kuRefreshDetails(false)
+				break
+			end
+		end
 	end
 	view.resume = view.refreshLocal
 end
@@ -79644,7 +79757,7 @@ local function kuRefreshHive()
 		page.allowedLabel.Text = "Rollable: " .. tostring(allowedCount)
 	end
 	if kuAlive(page.selectedLabel) then
-		page.selectedLabel.Text = "Selected: " .. (selectedKey or "none")
+		page.selectedLabel.Text = "Selected: " .. kuSlot(selectedKey)
 	end
 	for _, update in ipairs(page.updaters or {}) do pcall(update) end
 end
@@ -79684,15 +79797,24 @@ local function kuAddEventIcon(w, parent, name, x, y, size)
 		face.BackgroundTransparency = 1
 		face.BorderSizePixel = 0
 		face.AnchorPoint = Vector2.new(0.5, 0.5)
-		face.Position = UDim2.fromScale(0.5, 0.52)
-		face.Size = UDim2.fromScale(0.55, 0.55)
+		face.Position = UDim2.fromScale(0.51, 0.672)
+		face.Size = UDim2.fromScale(0.44, 0.44)
+		face.BackgroundColor3=info and info.BodyColor or kuRarityColor(name)
+		face.BackgroundTransparency=0
+		Instance.new("UICorner",face).CornerRadius=UDim.new(0.1,0)
+		local border=Instance.new("UIStroke")
+		local c=face.BackgroundColor3
+		border.Color=(0.299*c.R+0.587*c.G+0.114*c.B<=0.27) and Color3.fromRGB(241,241,241) or Color3.fromRGB(27,42,53)
+		border.Thickness=math.max(1,size*0.042)
+		border.Parent=face
 		face.ScaleType = Enum.ScaleType.Fit
 		face.Image = faceImage
 		if type(info) == "table" and info.FaceOutline then
-			face.ImageColor3 = kuFaceTint(info)
+			face.ImageColor3 = info.FaceColor or kuFaceTint(info)
 		end
 		face.Parent = img
 	end
+
 	return img
 end
 
@@ -79746,7 +79868,7 @@ local function kuBuildComboHiveView(w, host, W, H, page, view)
 	local function addEvent(name, x, y, width, rowH)
 		local row = w:box(rightScroll, x, y, width, rowH, 6, "Surface", 0.7)
 		kuAddEventIcon(w, row, name, 4, 2, rowH - 4)
-		local label = w:label(row, name, 24, 0, width - 66, rowH, "Caption", "Text")
+		local label = w:label(row, name, 32, 0, width - 74, rowH, "Caption", "Text")
 		label.TextTruncate = Enum.TextTruncate.AtEnd
 		local value = w:label(row, "", width - 40, 0, 34, rowH, "Caption", "Accent", "Right")
 		eventRows[#eventRows + 1] = { label = value, getter = function() return kuFormatInt(kuInvCount(kuEventJellyName(name))) end }
@@ -79773,9 +79895,9 @@ local function kuBuildComboHiveView(w, host, W, H, page, view)
 		end
 		w:label(rightScroll, "Event Jellies", evX, 4, evW, 24, "SectionTitle")
 		for i, name in ipairs(eventNames) do
-			addEvent(name, evX, 30 + (i - 1) * 20, evW, 20)
+			addEvent(name, evX, 30 + (i - 1) * 28, evW, 28)
 		end
-		contentH = math.max(34 + #resourceDefs * 24, 30 + #eventNames * 20) + 8
+		contentH = math.max(34 + #resourceDefs * 24, 30 + #eventNames * 28) + 8
 	else
 		local resX, resW = 4, math.max(80, contentW - 8)
 		w:label(rightScroll, "Resources", resX, 4, resW, 24, "SectionTitle")
@@ -79795,9 +79917,9 @@ local function kuBuildComboHiveView(w, host, W, H, page, view)
 		w:label(rightScroll, "Event Jellies", resX, eventY, resW, 24, "SectionTitle")
 		eventY += 26
 		for i, name in ipairs(eventNames) do
-			addEvent(name, resX, eventY + (i - 1) * 20, resW, 20)
+			addEvent(name, resX, eventY + (i - 1) * 28, resW, 28)
 		end
-		contentH = eventY + #eventNames * 20 + 10
+		contentH = eventY + #eventNames * 28 + 10
 	end
 	page.resourceRows = resourceRows
 	page.eventRows = eventRows
@@ -79850,6 +79972,39 @@ end
 -- Resolve static filter data once, outside page creation and refresh callbacks.
 local KUTypeNames, KURarityNames = kuAutoJellyTypeNames(), kuAutoJellyRarityNames()
 
+local function kuFeedBerries(w,page,untilMutation,amount)
+	local function busy()
+		return KUState.feeding or KUState.running or kuFindConflict() or kuEngineBool("IsAutoJellyRunning") or kuEngineBool("IsAutoGiftedBasicRunning")
+	end
+	if busy() then kuNotify("Bitterberry","Stop the active hive task first.") return end
+	local bee,key=kuSelectedCellBee()
+	if not bee then kuNotify("Bitterberry","Select an occupied hive slot first.") return end
+	local stock=kuInvCount("Bitterberry")
+	local limit=untilMutation and stock or amount
+	if limit<1 or limit>stock then kuNotify("Bitterberry","Not enough Bitterberries.") return end
+	local target=bee.Type
+	local x,y=key:match("^(%d+),(%d+)$")
+	local message=untilMutation and ("Feed until mutation? This can spend all "..kuFormatInt(limit).." Bitterberries.")
+		or ("Feed "..kuFormatInt(limit).." Bitterberries once?")
+	w:Modal({Title=target.." Bee  ·  "..kuSlot(key),Message=message,Confirm="Feed",Callback=function(yes)
+		if not yes or w.dead or KUState.ui.hive~=page or not kuAlive(page.host) or busy() then return end
+		local current,slot=kuSelectedCellBee()
+		local available=kuInvCount("Bitterberry")
+		if busy() or key~=slot or not current or current.Type~=target or available<limit or (untilMutation and available~=stock) then
+			kuNotify("Bitterberry","Bee or stock changed. Check the slot and try again.")
+			return
+		end
+		KUState.feeding=true
+		local ok,success,left=pcall(KUCore.constructCell,tonumber(x),tonumber(y),"Bitterberry",limit,untilMutation)
+		KUState.feeding=false
+		if w.dead then return end
+		if not ok or not success then kuNotify("Bitterberry","Feeding failed. Check the hive and your inventory.") return end
+		kuNotify("Bitterberry",kuSlot(key).."  ·  "..kuFormatInt(left).." left")
+		KUState.analysisStale=true
+		kuRefreshHive()
+	end})
+end
+
 local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 	page.mode = "Auto Jelly"
 	local narrow = W < 640
@@ -79899,13 +80054,14 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 	w:label(sc, "Auto Jelly", 0, y, cw, 24, "SectionTitle")
 	y += 28
 
-	local previewHolder = w:box(sc, 0, y, 44, 44, 10, "Surface", 0.4)
+	local previewHolder = w:box(sc, 0, y, 44, 44, 8)
 	local previewImage = Instance.new("ImageLabel")
 	previewImage.BackgroundTransparency = 1
 	previewImage.BorderSizePixel = 0
-	previewImage.Position = UDim2.fromOffset(2, 2)
-	previewImage.Size = UDim2.fromOffset(40, 40)
-	previewImage.ScaleType = Enum.ScaleType.Fit
+	previewImage.Position = UDim2.fromOffset(0, 0)
+	previewImage.Size = UDim2.fromScale(1,1)
+	Instance.new("UICorner",previewImage).CornerRadius=UDim.new(0,8)
+	previewImage.ScaleType = Enum.ScaleType.Stretch
 	previewImage.Parent = previewHolder
 	page.previewImage = previewImage
 	local previewLabel = w:label(sc, "?", 54, y, math.max(50, cw - 54), 44, "Description", "Text")
@@ -79929,7 +80085,9 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 		end
 		if bee then
 			local info = KUBeeDefs[bee.Type]
-			previewLabel.Text = tostring(bee.Type or "?") .. "  ·  Lv " .. tostring(bee.Lvl or 1) .. "  ·  slot " .. tostring(cellKey) .. (kuIsGifted(bee) and "  ★" or "")
+			previewImage.BackgroundTransparency=0
+			previewImage.BackgroundColor3=info and info.RarityColor3 or kuRarityColor(bee.Type)
+			previewLabel.Text = tostring(bee.Type or "?") .. "  ·  Lv " .. tostring(bee.Lvl or 1) .. "  ·  " .. kuSlot(cellKey) .. (kuIsGifted(bee) and "  ★" or "")
 			if info and info.FaceOutline then
 				previewImage.Image = info.FaceOutline
 				previewImage.ImageColor3 = kuFaceTint(info)
@@ -79938,8 +80096,9 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 				previewImage.ImageColor3 = Color3.fromRGB(255, 255, 255)
 			end
 		else
-			previewLabel.Text = "?  " .. (type(key) == "string" and ("slot " .. key) or "Select one occupied hive cell")
+			previewLabel.Text = "?  " .. (type(key) == "string" and kuSlot(key) or "Select one occupied hive cell")
 			previewImage.Image = ""
+			previewImage.BackgroundTransparency=1
 		end
 		if kuAlive(autoStatus) then
 			local running = kuEngineBool("IsAutoJellyRunning")
@@ -79950,31 +80109,30 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 	end
 	page.updaters[#page.updaters + 1] = updateAutoInfo
 
-	w:label(sc, "Target bee types", 0, y, cw, 24, "ControlLabel", "Accent")
-	y += 26
-	local typeNames = KUTypeNames
-	if #typeNames == 0 then
-		w:label(sc, "No targetable bee types are available.", 0, y, cw, 24, "Caption", "Muted")
-		y += 30
-	else
-		local cols = cw >= 460 and 2 or 1
-		local colW = math.floor((cw - (cols - 1) * 8) / cols)
-		local startY = y
-		for i, name in ipairs(typeNames) do
-			local col = (i - 1) % cols
-			local rowIndex = math.floor((i - 1) / cols)
-			local render, row = kuToggleRow(w, sc, col * (colW + 8), startY + rowIndex * 26, colW, name, function()
-				return autoCfg().types[name] == true
-			end, function(value)
-				autoCfg().types[name] = value and true or nil
-				kuSaveConfig()
-			end, "Caption")
-			page.updaters[#page.updaters + 1] = function()
-				if kuAlive(row) then render(autoCfg().types[name] == true) end
-			end
+	local choose
+	local function choices()
+		local rows={}
+		local count=0
+		for _,name in ipairs(KUTypeNames) do
+			local selected=autoCfg().types[name]==true
+			if selected then count+=1 end
+			local info=KUBeeDefs[name]
+			table.insert(rows,{name=name,image="bee/"..name,background=info and info.RarityColor3 or kuRarityColor(name),
+				tint=kuFaceTint(info),grade=selected and "✓" or nil,color=w.colors.Accent})
 		end
-		y = startY + math.ceil(#typeNames / cols) * 26 + 8
+		choose.Text="Configure bee types ("..count..")"
+		return rows
 	end
+	choose=w:Action(sc,"Configure bee types",0,y,cw,function()
+		w:Choose(choices(),function(item)
+			local types=autoCfg().types
+			types[item.name]=not types[item.name] or nil
+			kuSaveConfig()
+			return choices()
+		end,"Choose bee types",true,false,nil,true)
+	end,false,34)
+	choices()
+	y+=42
 
 	if features.rarities then
 		w:label(sc, "Target rarities", 0, y, cw, 24, "ControlLabel", "Accent")
@@ -80081,6 +80239,32 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 		w:label(sc, "Legacy Auto Gifted Basic is not available.", 0, y, cw, 28, "Caption", "Muted")
 		y += 32
 	end
+	w:label(sc,"Bitterberries",0,y,cw,26,"ControlLabel","Accent")
+	y+=30
+	local function amount()
+		return math.clamp(math.floor(tonumber(autoCfg().berryAmount) or tonumber(cfg.hive.amount) or 50),1,1000000000)
+	end
+	local batch=kuNumberRow(w,sc,0,y+30,cw,"Feed amount",amount,function(n)
+		autoCfg().berryAmount=math.clamp(n,1,1000000000)
+		kuSaveConfig()
+	end,nil,page.updaters)
+	local info=w:label(sc,"Uses up to your entire stock",2,y+30,cw-4,32,"Caption","Accent")
+	local feed=w:Action(sc,"Feed Bitterberries",0,y+67,cw,function()
+		kuFeedBerries(w,page,autoCfg().untilMutation==true,amount())
+	end,false,34)
+	local function syncBerry()
+		local untilMutation=autoCfg().untilMutation==true
+		info.Visible=untilMutation
+		batch.Visible=not untilMutation
+		feed.Text=untilMutation and "Feed until mutation" or "Feed Bitterberries"
+	end
+	kuToggleRow(w,sc,0,y,cw,"Until Mutation",function() return autoCfg().untilMutation==true end,function(on)
+		autoCfg().untilMutation=on
+		kuSaveConfig()
+		syncBerry()
+	end,"Description")
+	syncBerry()
+	y+=106
 	sc.CanvasSize = UDim2.fromOffset(0, y + 8)
 	if outer then outer.CanvasSize = UDim2.fromOffset(0, rightY + rightH + 4) end
 end
@@ -81158,10 +81342,10 @@ Engine.OpenMutationSettings = function(w)
 				local okGifted, result = pcall(core.isGifted, bee)
 				gifted = okGifted and result == true
 			end
-			beeSub = "Lvl " .. tostring(level or 1) .. " · Slot " .. tostring(selectedCell and selectedCell.key or "?") .. (gifted and " · ★ Gifted" or "")
+			beeSub = "Lvl " .. tostring(level or 1) .. " · " .. kuSlot(selectedCell and selectedCell.key) .. (gifted and " · ★ Gifted" or "")
 			mutationText = "Mutation: " .. mutationSummary(bee)
 		elseif selectedCell then
-			beeSub = "No bee in slot " .. tostring(selectedCell.key)
+			beeSub = "No bee in " .. kuSlot(selectedCell.key)
 		end
 		w:label(card, "SELECTED BEE", 80, 6, width - 90, 16, "Caption", "Muted")
 		local titleLabel = w:label(card, beeTitle, 80, 20, width - 90, 24, "Body", "Text")

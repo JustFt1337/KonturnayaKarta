@@ -364,7 +364,7 @@ return function(w, make, S)
 		update(get())
 		return update
 	end
-	function w:Toggle(p, x, y, get, set)
+	function w:Toggle(p, x, y, get, set, quiet)
 		local base = w:box(p, x, y, 49, 26, 13, "Inactive")
 		local active = w:box(base, 0, 0, 49, 26, 13, "White", 1)
 		w:gradient(active, "Accent", "Secondary")
@@ -378,7 +378,7 @@ return function(w, make, S)
 		w:button(base, -6, -9, 61, 44, function()
 			set(not get())
 			render(get())
-		end, 15)
+		end, 15, quiet)
 		return render
 	end
 	function w:Tooltip(obj, message)
