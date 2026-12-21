@@ -19,6 +19,7 @@ return function(api, logger)
 				img.ImageColor3=Color3.fromHex("fcfd0a")
 			end
 			if id == petal then img.ImageColor3 = Color3.fromHex("ff82c9") end
+			return img
 		end
 		local function add(id,name,x,y,a,b,preview,fixed,alert)
 			local helper=id=="lineup" or id=="bag"
@@ -43,8 +44,11 @@ return function(api, logger)
 		end
 		local function log(id,name,image,y,first,values)
 			add(id,name,0.975,y,210,166,function(p)
-				icon(p,image,12,10,24)
-				w:label(p,name,43,7,163,30,"Body","Text")
+				local img=icon(p,image,12,10,24)
+				local title=w:label(p,name,43,7,163,30,"Body","Text")
+				if id=="scorch" then
+					api.starPreview=function(asset,text) img.Image=asset title.Text=text end
+				end
 				w:box(p,12,42,186,1,nil,"Muted",0.65)
 				for i,value in values do
 					local row = 48+(i-1)*27

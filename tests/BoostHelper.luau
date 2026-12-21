@@ -121,6 +121,30 @@ particles.ChildRemoved.fn(flying)
 for i=1,4 do tick() end
 assert(contains(h.scorch.live,"+1134") and contains(h.scorch.live,"Avg 1134   Best 1134"))
 assert(lights()==1 and #report.stars==0 and not analytics.session and state.stop)
+buttons.General()
+local auraId
+local function child(self,k) return self[k] end
+env.grid=function()
+	return {Visible=true,GetChildren=function()
+		if not auraId then return {} end
+		return {{Visible=true,FindFirstChild=child,BG={Visible=true,FindFirstChild=child,
+			Icon={Visible=true,Image="rbxassetid://"..auraId},Text={Text="x2"}}}}
+	end}
+end
+for _,pair in {{"Pop","5101328809"},{"Gummy","5101329457"}} do
+	buttons["Hive: Red"]()
+	tick()
+	assert(contains(h.scorch.live,"Waiting for "..pair[1]))
+	auraId=pair[2]
+	tick()
+	assert(contains(h.scorchAlert.live,pair[1].." #1"))
+	auraId=nil
+	for i=1,4 do tick() end
+end
+buttons["Hive: Red"]()
+tick()
+assert(contains(h.scorch.live,"+1134"))
+env.grid=nil
 here=nil
 tick()
 assert(lights()==0)

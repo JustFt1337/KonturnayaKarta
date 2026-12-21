@@ -99,7 +99,13 @@ do
 	local red=tileFor("79506050397237","x60","F92222")
 	tileFor("79506050397237","x99","0000FF")
 	store.prefs.boostHelperV1={enabled=true,tokens=true,front=false,radius=80,lift=4.5,tracker=false,pink=false,limit=3}
+	env.fieldIcons={["3835712489"]="Pepper Patch"}
+	api.env.tokenCatalog={Honey={id="1952683491",texture="1472135114",category="resource"}}
 	install(api,env)
+	assert(extras.category("Tokens","Honey")=="Resources")
+	assert(extras.category("Buffs","Pepper Patch")=="Fields")
+	assert(extras.category("Buffs","Super Smoothie")=="Materials")
+	assert(extras.category("Buffs","Blue Petal")=="Blooms")
 	api.boost.start()
 	api.BoostPage(w,{host=gui,width=340})
 	local function step()
@@ -129,7 +135,7 @@ do
 	heartbeat.fn(0.061)
 	assert(contains(board(normal),"9.9s") and contains(h.buffs.live,"29.9s"))
 	step()
-	assert(contains(h.buffs.live,"30.0s") and contains(h.buffs.live,"10/10 · +20% super-crit chance"))
+	assert(contains(h.buffs.live,"30.0s") and not contains(h.buffs.live,"10/10 · +20% super-crit chance"))
 	assert(contains(h.buffs.live,"Pink Petal") and contains(h.buffs.live,"Red Petal"))
 	fire("ServerBuffEvent","Apply","Precision",90+100000,50,10)
 	step()
@@ -140,14 +146,16 @@ do
 	assert(contains(h.buffs.live,"39.8s") and not contains(h.buffs.live,"40.0s"))
 	env.clock=function() return clock end
 	buttons.Buffs()
+	for _,name in {"Blue Petal","Super Smoothie","Pepper Patch"} do
+		assert(selectRow[name],name)
+	end
 	buttons["↓"]()
 	assert(store.prefs.boostHelperV1.orderPrecision==2 and store.prefs.boostHelperV1["orderPrecise Mark"]==1)
 	buttons["↑"]()
 	for i=1,4 do buttons["Card if missing"]() end
 	assert(store.prefs.boostHelperV1.missingPrecision==4)
 	buttons["Card if missing"]()
-	assert(store.prefs.boostHelperV1.missingPrecision==5)
-	buttons["Card if missing"]()
+	assert(store.prefs.boostHelperV1.missingPrecision==0)
 	controls["Notify before expiry"](true)
 	controls["Lead seconds"](1)
 	assert(store.prefs.boostHelperV1.leadPrecision==50,"slider must use measured duration")
@@ -185,7 +193,8 @@ do
 	step()
 	assert(contains(card("Precise Mark"),"3/3") and not swing)
 	selectRow.Precision()
-	controls["Show inactive cards"](true)
+	selectRow.Focus()
+	for i=1,4 do buttons["Card if missing"]() end
 	step()
 	assert(card("Focus").Visible and contains(card("Focus"),"None"))
 	assert(w:ConfigurePositions())

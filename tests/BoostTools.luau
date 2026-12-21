@@ -172,6 +172,10 @@ do
 	stock.Coconut=20
 	pulse()
 	assert(edit.Visible and edit.Text=="5s")
+	local docked=h.hotbar.frame.Position
+	w:SetHudScale(130,3)
+	t.sync()
+	assert(h.hotbar.frame.Position==docked,"settings must preserve the live slot anchor")
 	edit.Focused.fn()
 	edit.Text="7"
 	pulse()

@@ -64,7 +64,87 @@ function Extra.tileStyle(name,id)
 	return Color3.fromHex(color),Color3.fromHex(d[6] or (dark and "141414" or name=="Field Corruption" and "ff00ff" or "ffffff"))
 end
 
-function Extra.settings(fields)
+local coreCount=#buffs
+local groups,extraTokens,byIcon={},{},{}
+local function extend(catalog,palette,env)
+	local function add(name,id,group,color,tint)
+		if byName[name] then return end
+		local duration=nil
+		if env.buffInfo and group~="Fields" and group~="Blooms" then
+			local ok,data=pcall(env.buffInfo,name)
+			if ok and type(data)=="table" then
+				id=asset(data.Icon) or id
+				duration=positive(data.Duration)
+				if typeof(data.Color)=="Color3" then color=data.Color:ToHex() end
+			end
+		end
+		local d={name,id,duration,nil,"",tint}
+		byName[name],groups[name],tileColors[name]=d,group,color or "666666"
+		table.insert(buffs,d)
+	end
+	local names={}
+	for name in palette or {} do table.insert(names,name) end
+	table.sort(names)
+	for _,name in names do
+		add(name.." Petal","79506050397237","Blooms",env.petalBackgrounds and env.petalBackgrounds[name] or palette[name],palette[name]:lower())
+	end
+	for _,entry in {{"Blue Boost","1442863423"},{"White Boost","3877732821"},{"Rage","1442700745"},{"Pollen Mark","2499540966"},{"Baby Love","1472256444"},{"Pop Star Aura","5101328809"},{"Gummy Star Aura","5101329457"},{"Scorching Star Aura","5101329167"},{"Bubble Bloat","5144723635"}} do
+		add(entry[1],entry[2],"Abilities")
+	end
+	for _,entry in {{"Stinger","2314214749"},{"Super Smoothie","5144657109"},{"Red Extract","2495935291"},{"Blue Extract","2495936060"},{"Oil","2545746569"},{"Enzymes","2584584968"},{"Glue","2504978518"},{"Tropical Drink","3835877932"},{"Purple Potion","4935580111"},{"Marshmallow Bee","3027672238"}} do
+		add(entry[1],entry[2],"Materials")
+	end
+	local fields={}
+	for id,name in env.fieldIcons or {} do table.insert(fields,{name,id}) end
+	table.sort(fields,function(a,b) return a[1]<b[1] end)
+	for _,entry in fields do add(entry[1],entry[2],"Fields","ffe451") end
+	-- Include additional game definitions only if the tile can identify them.
+	if type(env.buffTypes)=="function" and type(env.buffInfo)=="function" then
+		local ok,types=pcall(env.buffTypes)
+		if ok and type(types)=="table" then
+			local candidates,used={},{}
+			for _,d in buffs do used[d[2]]=true end
+			for key,v in types do
+				local name=type(key)=="string" and key or type(v)=="string" and v or type(v)=="table" and v.Name
+				if type(name)=="string" and not byName[name] then table.insert(candidates,name) end
+			end
+			table.sort(candidates)
+			for _,name in candidates do
+				local valid,data=pcall(env.buffInfo,name)
+				local id=valid and type(data)=="table" and asset(data.Icon)
+				if id and id~="0" and not used[id] then
+					used[id]=true
+					add(name,id,"Abilities")
+				end
+			end
+		end
+	end
+	table.clear(byIcon)
+	for i,d in buffs do
+		d.rank=i
+		byIcon[d[2]]=byIcon[d[2]] or {}
+		table.insert(byIcon[d[2]],d)
+	end
+	for name,d in catalog or {} do
+		local id=asset(d.id)
+		if not id then continue end
+		local key=tokens[id] or name
+		if not tokens[id] then
+			tokens[id],Extra.tokenIds[name]=name,id
+			table.insert(extraTokens,name)
+		end
+		if d.category=="resource" then groups["token"..key]="Resources" end
+		local texture=asset(d.texture)
+		if texture and not tokens[texture] then tokens[texture]=key end
+	end
+	table.sort(extraTokens)
+end
+function Extra.category(kind,name)
+	if kind=="Tokens" then return groups["token"..name] or "Abilities" end
+	return groups[name] or (name:match(" Petal$") and "Blooms" or "Abilities")
+end
+function Extra.settings(fields,catalog,palette,env)
+	extend(catalog,palette,env or {})
 	local function add(...) table.insert(fields,{...}) end
 	add("Token Overlay")
 	add("tokens","Token icons",false)
@@ -86,6 +166,11 @@ function Extra.settings(fields)
 		table.insert(fields,{"dupe"..name,"Duplicated",true,custom=true})
 		add("token"..name,name,name~="Focus" and name~="Melody" and name~="Inferno")
 	end
+	for _,name in extraTokens do
+		table.insert(fields,{"regular"..name,"Regular",true,custom=true})
+		table.insert(fields,{"dupe"..name,"Duplicated",true,custom=true})
+		add("token"..name,name,false)
+	end
 	add("Smiley Tracker")
 	add("smile","Show Smiley logs",true)
 	add("smilePopup","Payout alerts",true)
@@ -99,18 +184,15 @@ function Extra.settings(fields)
 	add("buffs","Show active buffs",true)
 	add("cards","Movable buff cards",true)
 	add("columns","Grid columns",4,1,8)
-	add("dimCards","Show inactive cards",false)
-	add("effects","Effect descriptions",true)
 	add("buffTime","Time remaining",true)
 	add("buffBar","Progress bars",true)
-	add("buffSort","Expiring first",true)
 	add("buffRows","Visible buffs",5,1,12)
 	add("buffLow","Urgent below (s)",5,1,20)
 	add("Buff types")
 	for i,d in buffs do
 		table.insert(fields,{"order"..d[1],"Card position",i,1,#buffs,custom=true})
-		add("buff"..d[1],d[1],true)
-		table.insert(fields,{"missing"..d[1],"Missing card",0,0,5,custom=true})
+		add("buff"..d[1],d[1],i<=coreCount)
+		table.insert(fields,{"missing"..d[1],"Missing card",0,0,4,custom=true})
 		table.insert(fields,{"ending"..d[1],"Expiring card",0,0,3,custom=true})
 		table.insert(fields,{"warn"..d[1],"Expiry warning",false,custom=true})
 		table.insert(fields,{"lead"..d[1],"Seconds left",math.min(5,d[3] or 5),1,86400,custom=true})
@@ -139,7 +221,7 @@ function Extra.warningEditor(w,p,width,o,set,instance,index)
 		return limit>1 and (math.min(o[key("lead")],limit)-1)/(limit-1) or 0
 	end
 	local modes={"Off","Pulse","Sticker","Both"}
-	local absent={"Default","Pulse","Sticker","Both","Show only","Hide"}
+	local absent={"Hide","Pulse","Sticker","Both","Show only"}
 	local function option(prefix,title,y)
 		local row=w:box(p,0,y,width,38)
 		w:label(row,title,2,0,width-130,38,"Description","Text")
@@ -312,7 +394,7 @@ function Extra.new(api,env,o,w,h,notify)
 	local function spawn(p,dupe)
 		if type(p)~="table" or p.ID==nil then return end
 		local id=asset(p.Icon)
-		if not tokens[id] or type(p.ID)~="string" and type(p.ID)~="number" then return end
+		if not tokens[id] or (id~=smile and not p.IsSmileToken and not (o.tokens and o["token"..tokens[id]])) or type(p.ID)~="string" and type(p.ID)~="number" then return end
 		local endAt=positive(p.EndTime)
 		if not endAt and positive(p.SpawnTime) and positive(p.Dur) then endAt=p.SpawnTime+p.Dur end
 		local key=(dupe and "d" or "n")..p.ID
@@ -522,7 +604,7 @@ function Extra.new(api,env,o,w,h,notify)
 				local name=tokens[id]
 				if not name or not o["token"..name] or not part.Parent then return end
 				local dupe=index==2
-				if not o[(dupe and "dupe" or "regular")..name] then return end
+				if name~="Smiley" and not o[(dupe and "dupe" or "regular")..name] then return end
 				local old=retired[part]
 				if old then
 					local current=records[old.key]
@@ -641,8 +723,13 @@ function Extra.new(api,env,o,w,h,notify)
 	end
 	local function definition(id,icon)
 		if table.find(bears,id) then return byName["Bear Morph"] end
-		for _,d in buffs do
-			if id==d[2] and (not d[6] or icon.ImageColor3:ToHex():lower()==d[6]) then return d end
+		local choices=byIcon[id]
+		if not choices then return end
+		local tint
+		for _,d in choices do
+			if not d[6] then return d end
+			tint=tint or icon.ImageColor3:ToHex():lower()
+			if tint==d[6] then return d end
 		end
 	end
 	local estimates=setmetatable({},{__mode="k"})
@@ -661,6 +748,7 @@ function Extra.new(api,env,o,w,h,notify)
 			local label=bg:FindFirstChild("Text")
 			local raw=label and label.Visible and label.Text or ""
 			local bar=bg:FindFirstChild("Bar")
+			if groups[d[1]]=="Fields" and (not bar or bar.BackgroundColor3~=Color3.fromRGB(255,228,81)) then continue end
 			local fraction=bar and bar.Visible and math.clamp(bar.Size.Y.Scale,0,1) or nil
 			local a=active[d[1]]
 			if d[1]=="Bear Morph" then
@@ -709,16 +797,12 @@ function Extra.new(api,env,o,w,h,notify)
 			if stacks and not raw:find("%%") then
 				value=d[4] and stacks.."/"..d[4] or "×"..stacks
 			end
-			local effect=d[5]
-			if stacks and d[1]=="Precision" then effect="+"..(2*stacks).."% super-crit chance"
-			elseif stacks and d[1]=="Precise Mark" then effect="+"..(7*stacks).."% crit + super-crit" end
-			table.insert(out,{rank=table.find(buffs,d),name=d[1],icon=icon.Image,tint=icon.ImageColor3,
-				value=value,effect=effect,left=seconds,fraction=fraction,duration=duration,start=a and a.start,
+			table.insert(out,{rank=d.rank,name=d[1],icon=icon.Image,tint=icon.ImageColor3,
+				value=value,left=seconds,fraction=fraction,duration=duration,start=a and a.start,
 				background=bg.BackgroundColor3,fill=not mark and bar and bar.BackgroundColor3 or Extra.tileStyle(d[1],id)})
 		end
 		table.sort(out,function(a,b)
-			if o.buffSort and a.left~=b.left then return (a.left or math.huge)<(b.left or math.huge) end
-			return a.rank<b.rank
+			return o["order"..a.name]<o["order"..b.name]
 		end)
 		return out
 	end
@@ -795,19 +879,21 @@ function Extra.new(api,env,o,w,h,notify)
 		end
 	end
 	local function prepareCards()
+		local layoutChanged=false
 		h.buffs:SetEditable(not o.cards)
 		for i,d in buffs do
 			local enabled=o.cards and o["buff"..d[1]]
 			local card=cards[i]
 			if enabled and not card then
+				layoutChanged=true
 				local panel=w:CreateOverlay({Id="boost.card."..d[1],Title=d[1],Width=82,Height=98,BaseScale=1.39,Card=o["order"..d[1]],
 					Layout={x=0.015,y=0.54,opacity=0.88},Preview=function(p) cardFace(p,d,i) end})
 				card=cardFace(panel.live,d,i)
 				card.panel=panel
 				cards[i]=card
-				if w.Tooltip then w:Tooltip(panel.live,d[5]) end
 			end
 			if card then
+				if card.panel.card~=o["order"..d[1]] then layoutChanged=true end
 				card.panel.card=o["order"..d[1]]
 				card.panel:SetEditable(enabled)
 				if not (enabled and o.enabled and o.buffs) then signalCard(card,0) card.panel:SetVisible(false) end
@@ -815,7 +901,7 @@ function Extra.new(api,env,o,w,h,notify)
 		end
 		if o.cards then
 			h.buffs:SetVisible(false)
-			w:SetHudScale(o.scaleAuto and 0 or o.hudScale,o.columns)
+			if layoutChanged then w:SetHudScale(o.scaleAuto and 0 or o.hudScale,o.columns) end
 		end
 	end
 	local timed={}
@@ -843,7 +929,7 @@ function Extra.new(api,env,o,w,h,notify)
 			local mode=0
 			if not v then mode=o["missing"..name]
 			elseif v.left and v.left>0 and v.left<=o["lead"..name] then mode=o["ending"..name] end
-			local show=o["buff"..name] and (v~=nil or mode~=5 and (o.dimCards or mode>0))
+			local show=o["buff"..name] and (v~=nil or mode>0)
 			signalCard(card,show and mode<4 and not w.editingHud and mode or 0)
 			if card.panel.visible~=show then card.panel:SetVisible(show) end
 			if not show then continue end
@@ -920,7 +1006,7 @@ function Extra.new(api,env,o,w,h,notify)
 		end
 		if o.cards then drawCards(values) return end
 		local n=math.min(#values,o.buffRows)
-		local height=o.effects and 58 or 40
+		local height=40
 		if panel.visible~=(n>0) then panel:SetVisible(n>0) end
 		if not w.editingHud then
 			panel:SetHeight(math.max(98,12+height*(n>0 and n or o.buffRows)))
@@ -930,9 +1016,9 @@ function Extra.new(api,env,o,w,h,notify)
 		for i=1,#values do
 			local v=values[i]
 			if not buffRows[i] then
-				local p=w:box(buffList,0,0,220,58)
+				local p=w:box(buffList,0,0,220,40)
 				buffRows[i]={p=p,img=image(p,9,4,26),name=text(p,"",40,0,112,30),
-					time=text(p,"",145,0,66,30,"Accent","Right"),desc=text(p,"",10,26,202,22,"Muted"),
+					time=text(p,"",145,0,66,30,"Accent","Right"),
 					bar=w:box(p,10,50,200,3,2,"Accent")}
 			end
 			local row=buffRows[i]
@@ -947,9 +1033,7 @@ function Extra.new(api,env,o,w,h,notify)
 			row.name.Text=v.name
 			row.time.Text=showTime and timeText(v.left) or v.value
 			row.time.TextColor3=showTime and v.left<=o.buffLow and Color3.fromRGB(255,123,101) or w.colors.Accent
-			row.desc.Visible=o.effects
-			row.desc.Text=(showTime and v.value~="" and v.value.." · " or "")..v.effect
-			if showTime and not o.effects then row.name.Text=v.name.." "..v.value end
+			row.name.TextTruncate=Enum.TextTruncate.AtEnd
 			row.bar.Visible=o.buffBar and v.fraction~=nil
 			row.bar.Position=UDim2.fromOffset(10,height-7)
 			trackTimer(row,v,200)
@@ -959,7 +1043,7 @@ function Extra.new(api,env,o,w,h,notify)
 	function e.resize()
 		local height=122+math.max(o.smileRows,o.lines)*22
 		h.smiley:SetHeight(height)
-		h.buffs:SetHeight(math.max(98,12+(o.effects and 58 or 40)*o.buffRows))
+		h.buffs:SetHeight(math.max(98,12+40*o.buffRows))
 		demos()
 		list.Size=UDim2.fromOffset(187,(o.smileRows+(o.smileStats and 0 or 1))*22)
 		footer.Position=UDim2.fromOffset(12,height-26)

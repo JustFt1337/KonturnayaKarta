@@ -262,8 +262,10 @@ function Tools.new(env,o,w,h,notify,persist)
 			x=math.max(0,math.round(start.X-67))
 			y=math.clamp(math.round(start.Y+first.AbsoluteSize.Y+1),0,math.max(0,layer.AbsoluteSize.Y-26))
 			if start.X<65 then y=math.max(0,start.Y-28) end
-			panel.frame.Position=UDim2.fromOffset(x,y)
+			panel.slotPosition=UDim2.fromOffset(x,y)
+			panel.frame.Position=panel.slotPosition
 		else
+			panel.slotPosition=nil
 			panel.frame.Position=UDim2.fromOffset(panel.x,panel.y)
 		end
 		for i=1,7 do
@@ -390,7 +392,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		if c.x then out["X-Flame"]={count=c.x} end
 		return out
 	end
-	function T.selector(parent,width,set)
+	function T.selector(parent,width,set,resize)
 		local buttons={}
 		local empty=w:label(parent,"Waiting for passive icons",6,0,width-12,32,"Caption")
 		refreshSelector=function()
@@ -402,28 +404,29 @@ function Tools.new(env,o,w,h,notify,persist)
 				local button=buttons[i]
 				if equipped[name] then
 					if not button then
-						local size=math.floor((width-8)/2)
-						local holder=w:box(parent,0,0,size,31)
-						local face=w:box(holder,0,0,size,31,9,"Surface",0.25)
-						local icon=w:box(face,5,4,23,23,nil,nil,nil,"ImageLabel")
+						local size=width
+						local holder=w:box(parent,0,0,size,38)
+						local face=w:box(holder,0,0,size,38,9,"Surface",0.25)
+						local icon=w:box(face,7,5,28,28,nil,nil,nil,"ImageLabel")
 						icon.Image="rbxassetid://"..d[2]
-						local label=w:label(face,name,33,0,size-51,31,"Description","Text")
+						local label=w:label(face,name,43,0,size-68,38,"Description","Text")
 						label.TextTruncate=Enum.TextTruncate.AtEnd
 						if size<154 and w.Tooltip then w:Tooltip(face,name) end
-						local dot=w:box(face,size-14,12,8,8,4,"Accent")
-						w:button(face,0,0,size,31,function()
+						local dot=w:box(face,size-19,15,8,8,4,"Accent")
+						w:button(face,0,0,size,38,function()
 							if readEquipped()[name] then set(key,not o[key]) refreshSelector() end
 						end,9)
 						button={holder=holder,dot=dot}
 						buttons[i]=button
 					end
-					button.holder.Position=UDim2.fromOffset(n%2*math.floor((width+8)/2),math.floor(n/2)*35)
+					button.holder.Position=UDim2.fromOffset(0,n*43)
 					button.dot.Visible=o[key]
 					n+=1
 				end
 				if button then button.holder.Visible=equipped[name]~=nil end
 			end
 			empty.Visible=n==0
+			resize(math.max(n,1)*43)
 		end
 		equipped=readEquipped()
 		refreshSelector()

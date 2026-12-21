@@ -2914,7 +2914,7 @@ local Hud = (function()
 				local x,y=h.dock(a,b,multiplier(h))
 				h.x,h.y=math.round(math.clamp(x,0,h.dx)),math.round(math.clamp(y,0,h.dy))
 			end
-			h.frame.Position = O(h.x,h.y)
+			h.frame.Position = h.fixed and not draft and h.slotPosition or O(h.x,h.y)
 			h.frame.Visible = (draft ~= nil and eligible(h)) or (not draft and h.visible) or false
 			h.live.Visible = not draft
 			h.preview.Visible = draft ~= nil
@@ -2941,7 +2941,8 @@ local Hud = (function()
 			arrange()
 		end
 		function w:SetHudScale(percent,cols)
-			global=percent==0 and 0 or number(percent,100,60,160)/100
+			local scale=percent==0 and 0 or number(percent,100,60,160)/100
+			global=scale
 			columns=number(cols,4,1,8)
 			redraw()
 		end
