@@ -5906,7 +5906,7 @@ function KartaUI.Account(host, onReady, owner)
         progress(260)
         local transitioning=not split
         local p=page("Welcome",true)
-        heading(p,saved and "Welcome back" or "Signed in",
+        heading(p,saved and "Welcome back!" or "Signed in",
             remembered and "This device is remembered." or "This session won’t be saved.")
         local card,edge=panel(p,0,103,400,232)
         card.BackgroundTransparency=.45
@@ -6149,7 +6149,7 @@ function KartaUI.Account(host, onReady, owner)
             ignored,second=action(p,"DeviceCode","Use device code",0,358,400,function() start(false) end)
             return
         end
-        w:label(p,"Welcome back",0,15,364,42,"Brand","White").TextSize=39
+        w:label(p,"Welcome back!",0,15,364,42,"Brand","White").TextSize=39
         local function input(name,placeholder,y)
             local box=w:box(p,0,y,400,48,11,"Panel",.48)
             local edge=w:rim(box,.69)
