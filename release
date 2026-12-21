@@ -87326,23 +87326,16 @@ Are you sure you want to enable it?]])
 							local pos,brickToken = target(root)
 							if not pos then
 								halt()
-							elseif brickToken then
+							else
 								halt()
 								run.target = pos
 								root.AssemblyLinearVelocity = Vector3.zero
 								root.AssemblyAngularVelocity = Vector3.zero
 								root.CFrame = CFrame.new(pos)
-								if cfg.detected.retroPingFreeze and not frozenBricks[brickToken] then
+								if brickToken and cfg.detected.retroPingFreeze and not frozenBricks[brickToken] then
 									frozenBricks[brickToken] = true
 									startPingFreeze(brickToken)
 								end
-							elseif (root.Position-pos).Magnitude < 0.5 then halt()
-							elseif pos ~= run.target or not run.tween or run.tween.PlaybackState ~= Enum.PlaybackState.Playing then
-								halt()
-								local duration = math.clamp((root.Position-pos).Magnitude/math.max(1,human.WalkSpeed*2.5),0.03,5)
-								run.target = pos
-								run.tween = TweenService:Create(root,TweenInfo.new(duration,Enum.EasingStyle.Linear),{CFrame=CFrame.new(pos)})
-								run.tween:Play()
 							end
 							if not state.stopdig and now >= (run.digAt or 0) then
 								run.digAt = now+0.1
