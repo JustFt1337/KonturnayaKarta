@@ -95,7 +95,9 @@ function Extra.settings(fields)
 	add("buffRows","Visible buffs",5,1,12)
 	add("buffLow","Urgent below (s)",5,1,20)
 	add("Buff types")
-	for _,d in buffs do
+	for i,d in buffs do
+		table.insert(fields,{"order"..d[1],"Card position",i,1,#buffs,custom=true})
+		table.insert(fields,{"display"..d[1],"Card visibility",0,0,2,custom=true})
 		add("buff"..d[1],d[1],true)
 		table.insert(fields,{"missing"..d[1],"Missing card",0,0,3,custom=true})
 		table.insert(fields,{"ending"..d[1],"Expiring card",0,0,3,custom=true})
@@ -145,10 +147,14 @@ function Extra.warningEditor(w,p,width,o,set,instance)
 	end
 	local missing=option("missing","Card if missing",216)
 	local ending=option("ending","Card near expiry",260)
+	local display={"Default","Pinned","Active only"}
+	local visibility,position
 	local render
 	local function refresh()
 		local limit=duration()
 		name.Text=buffs[index][1]
+		visibility.Text=display[o[key("display")]+1]
+		position.Text=o[key("order")].." / "..#buffs
 		local timed=name.Text~="Precise Mark"
 		panel.Visible=timed
 		missing(true)
@@ -162,6 +168,26 @@ function Extra.warningEditor(w,p,width,o,set,instance)
 		local limit=duration()
 		if limit>1 then set(key("lead"),1+math.round(v*(limit-1))) refresh() end
 	end)
+	w:label(p,"Show card",6,304,width-138,38,"Description")
+	visibility=w:Action(p,"Visibility",width-128,305,128,function()
+		set(key("display"),(o[key("display")]+1)%3)
+		refresh()
+	end,false,36)
+	w:label(p,"Grid position",6,349,width-180,38,"Description")
+	position=w:label(p,"",width-128,349,82,38,"Body","Accent","Center")
+	local function move(delta)
+		local old=o[key("order")]
+		local target=math.clamp(old+delta,1,#buffs)
+		if target==old then return end
+		for _,other in buffs do
+			local k="order"..other[1]
+			if o[k]==target then o[k]=old break end
+		end
+		set(key("order"),target)
+		refresh()
+	end
+	w:Action(p,"↑",width-174,349,46,function() move(-1) end,false,36)
+	w:Action(p,"↓",width-46,349,46,function() move(1) end,false,36)
 	local function change(delta)
 		index=(index+delta-1)%#buffs+1
 		refresh()
@@ -201,11 +227,13 @@ function Extra.new(api,env,o,w,h,notify)
 	local tally=text(log,"",12,47,188,21,"Accent")
 	local caption=text(log,"",12,68,188,20,"Muted")
 	local list=w:Scroll(log,12,94,187,88,0)
+	list.Active=true
 	local footer=text(log,"",12,175,187,22,"Muted")
 	local function refreshLog()
 		if not dirty then return end
 		dirty=false
-		tally.Text=string.format("%d payouts  ·  %s",count,money(total))
+		tally.Text=count==0 and "Waiting for Smiley" or string.format("%d payouts  ·  %s",count,money(total))
+		caption.Visible=count>0
 		caption.Text=string.format("%d activated  ·  %s",activations,e.source or "waiting")
 		local n=math.min(o.smileLimit,#history)
 		for i=1,n do
@@ -220,7 +248,7 @@ function Extra.new(api,env,o,w,h,notify)
 		for i,row in labels do row[1].Visible=i<=n row[2].Visible=i<=n end
 		list.CanvasSize=UDim2.fromOffset(0,n*22)
 		footer.Visible=o.smileStats
-		footer.Text=count>0 and "Avg "..money(total/count).."   Best "..money(best) or "Awaiting Smile Token"
+		footer.Text=count>0 and "Avg "..money(total/count).."   Best "..money(best) or "No complete smileys"
 	end
 	function e.clear()
 		table.clear(history)
@@ -446,11 +474,15 @@ function Extra.new(api,env,o,w,h,notify)
 		return found
 	end
 	local urgent=Color3.fromRGB(255,118,105)
+	local function timeText(left)
+		if left>=60 then return string.format("%d:%02d",math.floor(left/60),math.floor(left%60)) end
+		return string.format("%.1fs",left)
+	end
 	local function tokenTime(b,left)
 		local ticks=math.max(0,math.round(left*10))
 		if b.ticks==ticks then return end
 		b.ticks=ticks
-		b.timer.Text=string.format("%.1fs",ticks/10)..b.suffix
+		b.timer.Text=timeText(ticks/10)..b.suffix
 		b.timer.TextColor3=left<=o.urgent and urgent or w.colors.Text
 	end
 	local function drawTokens()
@@ -629,18 +661,22 @@ function Extra.new(api,env,o,w,h,notify)
 				local left=a.start+a.dur-now
 				if left>0 and left<=a.dur+1 then seconds=left end
 			end
-			if not seconds and fraction and duration and not (a and a.start and a.dur and now) then
-				local stamp=env.clock()
-				local rawLeft=fraction*duration
-				local prev=estimates[tile]
+			-- Keep one deadline for both bars even if the game repeats a sample.
+			local stamp=env.clock()
+			local prev=estimates[tile]
+			local start=a and a.start
+			local rawLeft=seconds or (fraction and duration and fraction*duration)
+			if rawLeft then
 				local deadline=stamp+rawLeft
-				if prev and prev.name==d[1] and rawLeft<=prev.raw then deadline=math.min(prev.deadline,deadline) end
-				estimates[tile]={name=d[1],raw=rawLeft,deadline=deadline}
+				if prev and prev.name==d[1] and prev.duration==duration and prev.start==start and rawLeft<=prev.raw+0.4 then
+					deadline=math.min(prev.deadline,deadline)
+				end
+				estimates[tile]={name=d[1],raw=rawLeft,deadline=deadline,duration=duration,start=start}
 				seconds=math.max(0,deadline-stamp)
+				fraction=math.clamp(seconds/duration,0,1)
 			else
 				estimates[tile]=nil
 			end
-			if seconds and duration then fraction=math.clamp(seconds/duration,0,1) end
 			local stacks=tonumber(raw:match("^[xX]?(%d+)$")) or a and a.combo
 			if not stacks and raw=="" and label and label.Visible and d[4] then stacks=1 end
 			if mark then
@@ -680,7 +716,15 @@ function Extra.new(api,env,o,w,h,notify)
 		img.ZIndex=2
 		img.Image="rbxassetid://"..d[2]
 		img.ImageColor3=tint
-		local badge=w:box(p,44,3,36,18,8,"Active",0.02)
+		if d[1]=="Bear Morph" then
+			img.Position=UDim2.fromOffset(0,0)
+			img.Size=UDim2.fromOffset(48,48)
+			img.ScaleType=Enum.ScaleType.Crop
+			local corner=Instance.new("UICorner")
+			corner.CornerRadius=UDim.new(0,5)
+			corner.Parent=img
+		end
+		local badge=w:box(p,42,4,36,18,8,"Active",0.02)
 		local count=text(badge,"×3",1,0,34,18,"Text","Center")
 		count.TextScaled=true
 		badge.Visible=d[4]~=nil and d[1]~="Precise Mark"
@@ -738,7 +782,7 @@ function Extra.new(api,env,o,w,h,notify)
 			local enabled=o.cards and o["buff"..d[1]]
 			local card=cards[i]
 			if enabled and not card then
-				local panel=w:CreateOverlay({Id="boost.card."..d[1],Title=d[1],Width=82,Height=98,BaseScale=1.39,Card=i,
+				local panel=w:CreateOverlay({Id="boost.card."..d[1],Title=d[1],Width=82,Height=98,BaseScale=1.39,Card=o["order"..d[1]],
 					Layout={x=0.015,y=0.54,opacity=0.88},Preview=function(p) cardFace(p,d,i) end})
 				card=cardFace(panel.live,d,i)
 				card.panel=panel
@@ -746,16 +790,30 @@ function Extra.new(api,env,o,w,h,notify)
 				if w.Tooltip then w:Tooltip(panel.live,d[5]) end
 			end
 			if card then
+				card.panel.card=o["order"..d[1]]
 				card.panel:SetEditable(enabled)
 				if not (enabled and o.enabled and o.buffs) then signalCard(card,0) card.panel:SetVisible(false) end
 			end
 		end
-		if o.cards then h.buffs:SetVisible(false) end
+		if o.cards then
+			h.buffs:SetVisible(false)
+			w:SetHudScale(o.scaleAuto and 0 or o.hudScale,o.columns)
+		end
 	end
 	local timed={}
+	local function paintProgress(row,ratio)
+		if row.bar.Visible then row.bar.Size=UDim2.fromOffset(math.round(row.width*ratio),3) end
+		if row.fill then
+			local height=math.round(48*ratio)
+			row.fill.Size=UDim2.fromOffset(48,height)
+			row.fill.Position=UDim2.fromOffset(0,48-height)
+		end
+	end
 	local function trackTimer(row,v,width)
+		row.width=width
+		paintProgress(row,v.fraction or 1)
 		if not (v.left and v.duration) then return end
-		row.seconds,row.duration,row.width=v.left,v.duration,width
+		row.seconds,row.duration=v.left,v.duration
 		table.insert(timed,row)
 	end
 	local function drawCards(values)
@@ -767,7 +825,8 @@ function Extra.new(api,env,o,w,h,notify)
 			local mode=0
 			if not v then mode=o["missing"..name]
 			elseif v.left and v.left>0 and v.left<=o["lead"..name] then mode=o["ending"..name] end
-			local show=o["buff"..name] and (v~=nil or o.dimCards or mode>0)
+			local display=o["display"..name]
+			local show=o["buff"..name] and (v~=nil or display==1 or display==0 and (o.dimCards or mode>0))
 			signalCard(card,show and not w.editingHud and mode or 0)
 			if card.panel.visible~=show then card.panel:SetVisible(show) end
 			if not show then continue end
@@ -790,17 +849,13 @@ function Extra.new(api,env,o,w,h,notify)
 			card.img.ImageColor3=name=="Precise Mark" and Color3.fromHex("ffffff") or v.tint
 			if v.background then card.bg.BackgroundColor3=v.background end
 			if v.fill then card.fill.BackgroundColor3=v.fill end
-			local height=math.round(48*(v.fraction or 1))
-			card.fill.Size=UDim2.fromOffset(48,height)
-			card.fill.Position=UDim2.fromOffset(0,48-height)
-			trackTimer(card,v,68)
 			local timer=o.buffTime and v.left
-			card.time.Text=timer and string.format("%.1fs",timer) or (v.value~="" and v.value or "Active")
+			card.time.Text=timer and timeText(timer) or (v.value~="" and v.value or "Active")
 			card.time.TextColor3=timer and timer<=o.buffLow and Color3.fromRGB(255,123,101) or w.colors.Accent
 			card.badge.Visible=timer~=nil and timer~=false and v.value~=""
 			card.count.Text=v.value:gsub("^(%d+)/%d+$","×%1")
 			card.bar.Visible=o.buffBar and v.fraction~=nil
-			card.bar.Size=UDim2.fromOffset(math.round(68*(v.fraction or 0)),3)
+			trackTimer(card,v,68)
 		end
 	end
 	function e.animate(dt)
@@ -810,15 +865,10 @@ function Extra.new(api,env,o,w,h,notify)
 		for _,row in timed do
 			local left=math.max(0,row.seconds-dt)
 			if o.buffTime then
-				row.time.Text=string.format("%.1fs",left)
+				row.time.Text=timeText(left)
 				row.time.TextColor3=left<=o.buffLow and urgent or w.colors.Accent
 			end
-			local ratio=math.clamp(left/row.duration,0,1)
-			if row.bar.Visible then row.bar.Size=UDim2.fromOffset(row.width*ratio,3) end
-			if row.fill then
-				row.fill.Size=UDim2.fromOffset(48,48*ratio)
-				row.fill.Position=UDim2.fromOffset(0,48*(1-ratio))
-			end
+			paintProgress(row,math.clamp(left/row.duration,0,1))
 		end
 	end
 	local function drawBuffs()
@@ -830,6 +880,7 @@ function Extra.new(api,env,o,w,h,notify)
 		for _,v in readBuffs() do
 			if o["buff"..v.name] then table.insert(values,v) end
 			local k=v.name
+			if v.left and env.buffRenewed then env.buffRenewed(v) end
 			if not (o.notifications and o["warn"..k] and v.left and v.left>0 and v.duration) then continue end
 			local threshold=math.min(v.duration,o["lead"..k])
 			if v.left>threshold then continue end
@@ -844,7 +895,7 @@ function Extra.new(api,env,o,w,h,notify)
 			local names={}
 			for _,row in alerts do table.insert(names,row.name) end
 			notify("expiryAlert",#alerts>1 and (#alerts.." buffs expiring") or v.name,
-				#alerts>1 and table.concat(names,", ") or string.format("Expires in %.1fs",v.left),false,v)
+				#alerts>1 and table.concat(names,", ") or "Expires in "..timeText(v.left),false,v)
 		end
 		if o.cards then drawCards(values) return end
 		local n=math.min(#values,o.buffRows)
@@ -867,18 +918,17 @@ function Extra.new(api,env,o,w,h,notify)
 			row.p.Visible=true
 			row.p.Position=UDim2.fromOffset(0,(i-1)*height)
 			row.img.Image,row.img.ImageColor3=v.icon,v.tint
-			trackTimer(row,v,200)
 			local showTime=o.buffTime and v.left
 			row.name.Size=UDim2.fromOffset((showTime or v.value~="") and 111 or 168,30)
 			row.name.Text=v.name
-			row.time.Text=showTime and string.format("%.1fs",v.left) or v.value
+			row.time.Text=showTime and timeText(v.left) or v.value
 			row.time.TextColor3=showTime and v.left<=o.buffLow and Color3.fromRGB(255,123,101) or w.colors.Accent
 			row.desc.Visible=o.effects
 			row.desc.Text=(showTime and v.value~="" and v.value.." · " or "")..v.effect
 			if showTime and not o.effects then row.name.Text=v.name.." "..v.value end
 			row.bar.Visible=o.buffBar and v.fraction~=nil
 			row.bar.Position=UDim2.fromOffset(10,height-7)
-			row.bar.Size=UDim2.fromOffset(math.round(200*(v.fraction or 0)),3)
+			trackTimer(row,v,200)
 		end
 		for i=#values+1,#buffRows do buffRows[i].p.Visible=false end
 	end

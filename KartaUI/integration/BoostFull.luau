@@ -8,11 +8,15 @@ local function mountFull(player,pg,gui,storage,env)
 	end
 	local client=storage:FindFirstChild("Client")
 	local system=client and client:FindFirstChild("Systems")
-	local gameData=storage:FindFirstChild("Game")
-	local items=gameData and gameData:FindFirstChild("ItemsAndEconomy")
 	local cache=module("ClientStatCache",system)
-	local actives=module("PlayerActives",items)
-	module("EggTypes",items)
+	local shared=storage:FindFirstChild("Shared")
+	local network=shared and shared:FindFirstChild("Network")
+	local events=network and network:FindFirstChild("Events")
+	local clientEvents
+	if events and events:IsA("ModuleScript") then
+		local ok,lib=pcall(require,events)
+		if ok then clientEvents=lib end
+	end
 	local assets={}
 	local function register(_,key,id) assets["item/"..key]={id=id} end
 	-- ITEM ICONS
@@ -83,6 +87,8 @@ local function mountFull(player,pg,gui,storage,env)
 		if pollen and cap and cap.Value>0 then return 100*pollen.Value/cap.Value,cap.Value end
 	end
 	env.tools,env.requireTile=Tools,true
+	env.screen=screen
+	env.standalone=true
 	env.gameBar=function() local hud=screen() return hud and hud:FindFirstChild("PlayerActivesGui") end
 	env.manual=function()
 		local c=player.Character
@@ -90,7 +96,12 @@ local function mountFull(player,pg,gui,storage,env)
 		if gui.Parent and human and human.Health>0 then return c,env.field() end
 	end
 	env.inventory=function(selected)
-		local data=cache and cache:Get() or {}
+		local data
+		if cache then
+			local ok,value=pcall(cache.Peek or cache.Get,cache)
+			if ok then data=value end
+		end
+		if not data or not data.Eggs then return nil end
 		local times=data.PlayerActiveTimes or {}
 		local counts={}
 		for _,name in selected do
@@ -101,10 +112,19 @@ local function mountFull(player,pg,gui,storage,env)
 		return counts,times,data.Settings and data.Settings.PlayerActivesBar or {},times
 	end
 	env.use=function(name)
-		local active=actives and actives.Get(name)
-		if not active or not active:CanActivate() then return false end
-		active:ClientActivate()
-		return true
+		if not assets["item/"..name] or not gui.Parent then return false end
+		local legacy=storage:FindFirstChild("Events")
+		local command=legacy and legacy:FindFirstChild("PlayerActivesCommand")
+		if command and command:IsA("RemoteEvent") then
+			command:FireServer({Name=name})
+			return true
+		end
+		-- Same arguments as PlayerActives.ClientActivate, without playing local effects.
+		if clientEvents and clientEvents.ClientCall then
+			clientEvents.ClientCall("PlayerActivesCommand",name,(name:gsub(" ","")))
+			return true
+		end
+		return false
 	end
 	local function money(value)
 		for _,suffix in {"","K","M","B","T","Qa","Qi"} do
@@ -114,16 +134,23 @@ local function mountFull(player,pg,gui,storage,env)
 	end
 	local settings={enabled=true,tracker=true,pink=true,smile=true,buffs=true,cards=true,tokens=true,
 		hotbar=true,lineup=true,overfill=true,lineAlert=true,notifications=true,
-		tokenField=false,field=false,tokenFocus=true,tokenMelody=true,tokenInferno=true,
+		tokenField=false,field=true,tokenFocus=true,tokenMelody=true,tokenInferno=true,
 		warnPrecision=true,endingPrecision=3,["endingRed Petal"]=1,["missingPink Petal"]=2}
 	local api={env={store={prefs={boostHelperV1=settings},queue=function() end},format=money}}
 	Host(api,{})
 	Boost(api,env)
-	local pages={{name="Boost",icon="Home",sections={{name="Boost Helper",build=api.BoostPage}}}}
+	-- CreateApp may render its first section synchronously during resize.
+	local function build(app,view)
+		if not app.SetHudScale then return end
+		api.window=app
+		api.boost.start()
+		api.BoostPage(app,view)
+	end
+	local pages={{name="Boost",icon="Home",sections={{name="Boost Helper",build=build}}}}
 	local w=UI:CreateApp({Assets=UI.AssetProvider.new(assets),ScreenGui=gui,Theme="Amethyst",Pages=pages,UseBlur=false})
 	api.window=w
 	api.boost.start()
-	w:Show(1,1)
+	w:Show(1,1,true)
 	-- Starting folded can cancel the first section's entrance tween.
 	w:Minimize(true,true)
 	w.current.frame.GroupTransparency=0

@@ -22,17 +22,48 @@ local function rules(item)
 		{k.."Star","During Scorch only",false},
 	}
 end
+-- Only display abilities represented by an equipped passive tile.
+local passives={
+	{"Scorch","5101327864",30},{"Pop Star","5101169717",30},{"Gummy Star","5101328118"},
+	{"Star Saw","5101566678",3},{"Guiding Star","5101690723",250},{"Star Shower","5101364168",40},
+	{"X-Flame","2594637519",25},{"Diamond Drain","2594637000",30},{"Gummy Morph","2594638214"},
+	{"Coconut Combo","17354253598",20},
+}
+local lookupPassive={}
+for _,d in passives do lookupPassive[d[2]]=d end
+function Tools.passiveTiles(screen)
+	local result={}
+	if not screen then return result end
+	for _,grid in screen:GetChildren() do
+		if grid.Name~="TileGrid" then continue end
+		for _,tile in grid:GetChildren() do
+			local bg=tile:FindFirstChild("BG")
+			local icon=bg and bg:FindFirstChild("Icon")
+			local spec=icon and lookupPassive[icon.Image:match("%d+")]
+			if not spec or not tile.Visible or not bg.Visible or not icon.Visible then continue end
+			local label=bg:FindFirstChild("Text")
+			local raw=label and label.Visible and label.Text:match("^%s*(.-)%s*$") or ""
+			local cd=icon.ImageTransparency>=0.5 or raw:find("[smh:]")
+			local count=not cd and tonumber(raw:match("^[xX]?(%d+)$") or raw:match("^(%d+)/%d+$"))
+			local seconds=cd and tonumber(raw:match("^(%d+)s$"))
+			if seconds and seconds>=60 then raw=string.format("%d:%02d",math.floor(seconds/60),seconds%60) end
+			result[spec[1]]={raw=raw,count=count,cooldown=cd and true or false}
+		end
+	end
+	return result
+end
 function Tools.settings(fields)
 	for _,spec in {
-		{"Lineup HUD"},{"lineup","Show Scorch and X-Flame",true},
+		{"Lineup HUD"},{"lineup","Show equipped passives",true},
 		{"remaining","Show remaining charges",false},{"lineHint","Show lineup hint",true},
 		{"lineWindow","Near ready (charges)",3,0,10},{"lineAlert","Notify when both are close",false},
-		{"Overfill Helper"},{"overfill","Show backpack",true},{"bagRate","Fill speed and ETA",true},
+		{"Equipped passives"},{"Overfill Helper"},{"overfill","Show backpack",true},{"bagRate","Fill speed and ETA",true},
 		{"bagWindow","Sample window (s)",3,1,10},{"bagWarn","Warning at (%)",90,50,100},
 		{"bagAlert","Notify on threshold",true},{"toolDuration","Helper alerts (s)",3,1,10},
 		{"Macro Hotbar"},{"hotbar","Inline macro controls",false},
 		{"spacing","Gap between items (0.1s)",5,2,30},
 	} do table.insert(fields,spec) end
+	for _,d in passives do table.insert(fields,{"passive"..d[1],d[1],true,custom=true}) end
 	for _,item in items do
 		for _,spec in rules(item) do spec.custom=true table.insert(fields,spec) end
 	end
@@ -289,7 +320,9 @@ function Tools.new(env,o,w,h,notify,persist)
 		showStop()
 
 		local now=env.time()
+		if not armed and env.standalone then dock({}) return end
 		local counts,times,order,confirmed=env.inventory(selected)
+		if not counts then stop("Inventory unavailable") return end
 		confirmed=confirmed or {}
 		local automatic=dock(order)
 		if not armed then return end
@@ -340,34 +373,98 @@ function Tools.new(env,o,w,h,notify,persist)
 		end
 	end
 
-	local charges={}
-	for i,row in {{"Scorch","5101327864"},{"X-Flame","2594637519"}} do
-		local y=5+(i-1)*32
-		local img=w:box(h.lineup.live,12,y,28,28,nil,nil,nil,"ImageLabel")
-		img.Image="rbxassetid://"..row[2]
-		w:label(h.lineup.live,row[1],47,y,90,28,"Body","Text")
-		charges[i]=w:label(h.lineup.live,"—",135,y,70,28,"Body","Accent","Right")
-	end
-	local hint=w:label(h.lineup.live,"",10,67,200,26,"Caption","Text","Center")
-	local near=false
-	local function lineup()
+	local equipped,refreshSelector={}
+	local function readEquipped()
+		if env.screen then return Tools.passiveTiles(env.screen()) end
 		local c=frame and frame.counters or env.charges()
-		local a,b=c.scorch,c.x
-		local function display(n,max)
-			if not n then return "—" end
-			return o.remaining and tostring(max-n).." left" or n.."/"..max
+		local out={}
+		if c.scorch then out.Scorch={count=c.scorch} end
+		if c.x then out["X-Flame"]={count=c.x} end
+		return out
+	end
+	function T.selector(parent,width,set)
+		local buttons={}
+		w:label(parent,"Equipped passives",6,0,width-12,36,"SectionTitle","Accent")
+		local empty=w:label(parent,"Waiting for passive icons",6,42,width-12,32,"Caption")
+		refreshSelector=function()
+			if not parent.Parent then return end
+			local n=0
+			for i,d in passives do
+				local name=d[1]
+				local key="passive"..name
+				local button=buttons[i]
+				if equipped[name] then
+					if not button then
+						local size=math.floor((width-8)/2)
+						local holder=w:box(parent,0,0,size,31)
+						local label=w:Action(holder,name,0,0,size,function()
+							if readEquipped()[name] then set(key,not o[key]) refreshSelector() end
+						end,false,31)
+						button={holder=holder,label=label}
+						buttons[i]=button
+					end
+					button.holder.Position=UDim2.fromOffset(n%2*math.floor((width+8)/2),36+math.floor(n/2)*35)
+					button.label.Text=(o[key] and "✓ " or "")..name
+					n+=1
+				end
+				if button then button.holder.Visible=equipped[name]~=nil end
+			end
+			empty.Visible=n==0
 		end
-		charges[1].Text,charges[2].Text=display(a,30),display(b,25)
+		equipped=readEquipped()
+		refreshSelector()
+	end
+	local rows={}
+	local lineHint=w:label(h.lineup.live,"",10,67,200,26,"Caption","Text","Center")
+	local near=false
+	local signature
+	local function lineup()
+		equipped=readEquipped()
+		local n,keys=0,""
+		local a,b
+		for i,d in passives do
+			local name,id,cap=table.unpack(d)
+			local v=equipped[name]
+			if v then keys..="/"..i end
+			if not v or not o["passive"..name] then continue end
+			n+=1
+			local row=rows[n]
+			if not row then
+				local root=w:box(h.lineup.live,0,5+(n-1)*32,220,28)
+				row={root=root,img=w:box(root,12,0,28,28,nil,nil,nil,"ImageLabel"),
+					name=w:label(root,"",47,0,114,28,"Body","Text"),
+					value=w:label(root,"",148,0,62,28,"Body","Accent","Right")}
+				rows[n]=row
+			end
+			row.root.Visible=true
+			row.img.Image="rbxassetid://"..id
+			row.name.Text=name
+			local count=v.count
+			if name=="Scorch" then a=count elseif name=="X-Flame" then b=count end
+			local value=v.raw or ""
+			if count and cap then value=o.remaining and tostring(math.max(0,cap-count)).." left" or count.."/"..cap end
+			row.value.Text=value~="" and value or (v.cooldown and "CD" or "Ready")
+		end
+		for i=n+1,#rows do rows[i].root.Visible=false end
+		if keys~=signature then signature=keys if refreshSelector then refreshSelector() end end
+		if not o.lineup or w.editingHud then return end
 		local both=a and b and math.max(30-a,25-b)<=o.lineWindow
-		local text="Waiting for counters"
+		local text=""
 		if a and b then
 			if both then text="Both near ready"
 			elseif 30-a==25-b then text="Equal charges left"
 			else text=(30-a<25-b and "Scorch" or "X-Flame").." closer by "..math.abs(5-a+b) end
 		end
-		hint.Text=o.lineHint and text or ""
-		if both and not near and o.lineAlert then notify("lineAlert",text,charges[1].Text.."  ·  "..charges[2].Text) end
-		if a and b then near=both end
+		lineHint.Text=o.lineHint and text or ""
+		lineHint.Position=UDim2.fromOffset(10,4+n*32)
+		local height=math.max(42,10+n*32+(lineHint.Text~="" and 24 or 0))
+		if n>0 and h.lineup.height~=height then
+			h.lineup:SetHeight(height)
+			if h.bag.visible then h.bag:SetVisible(true) end
+		end
+		if h.lineup.visible~=(n>0) then h.lineup:SetVisible(n>0) end
+		if both and not near and o.lineAlert then notify("lineAlert",text,a.."/30  ·  "..b.."/25") end
+		near=both or false
 	end
 	local bag=h.bag.live
 	local percent=w:label(bag,"—",105,3,100,28,"Body","Accent","Right")
@@ -378,7 +475,11 @@ function Tools.new(env,o,w,h,notify,persist)
 	local history,high,capacity={},false,nil
 	local eta,rateText
 	function T.animate(dt)
-		if eta then speed.Text=rateText..string.format("   ~%.1fs to full",math.max(0,eta-dt)) end
+		if eta then
+			local left=math.max(0,eta-dt)
+			local time=left>=60 and string.format("%d:%02d",math.floor(left/60),math.floor(left%60)) or string.format("%.1fs",left)
+			speed.Text=rateText.."   ~"..time.." to full"
+		end
 	end
 	local function overfill()
 		eta=nil
@@ -388,9 +489,9 @@ function Tools.new(env,o,w,h,notify,persist)
 		if not p or capacity~=cap or prev and (p<prev.p or t-prev.t>1) then table.clear(history) end
 		capacity=cap
 		fill.Size=UDim2.fromOffset(math.round(196*math.clamp(p or 0,0,100)/100),6)
-		percent.Text=p and string.format("%.1f%%",p) or "—"
+		percent.Text=p and p>0 and (p<0.1 and "<0.1%" or string.format("%.1f%%",p)) or ""
 		title.Text=p and p>=100 and "FULL" or p and p>=o.bagWarn and "Near full" or "Backpack"
-		speed.Text=""
+		speed.Text=o.bagRate and p and p<100 and "Waiting for boost" or ""
 		if not p then high=false return end
 		if p>=o.bagWarn and not high then
 			high=true
@@ -402,6 +503,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		local dt=t-history[1].t
 		if dt<0.4 then return end
 		local rate=(p-history[1].p)/dt
+		if rate<0.05 or p>=100 or (100-p)/rate>3600 then return end
 		speed.Text=string.format("+%.1f%%/s",rate)
 		if rate>0 and p<100 then eta,rateText=(100-p)/rate,speed.Text T.animate(0) end
 	end
@@ -420,7 +522,7 @@ function Tools.new(env,o,w,h,notify,persist)
 	end
 	function T.tick(safe,sample)
 		frame=sample
-		if o.lineup then safe(lineup,"lineError") end
+		if o.lineup or refreshSelector then safe(lineup,"lineError") end
 		if o.overfill then safe(overfill,"bagError") end
 		if w.editingHud then
 			if armed then stop() end
@@ -438,7 +540,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		w:Action(parent,"Start macros",0,y,col,function() start() end,true)
 		w:Action(parent,"Stop macros",col+8,y,col,function() stop() end)
 		status=w:label(parent,armed and "Running in "..field.Name or "Stopped",6,y+40,width-12,30,"Body","Accent")
-		local info=w:label(parent,"OFF starts one item. Start macros runs the saved batch. Requires Stop Everything and a field. Ready items are used immediately.",6,y+72,width-12,74,"Description")
+		local info=w:label(parent,env.standalone and "OFF starts one item. Start macros uses the selected items in your current field. Leave the field or press STOP to stop." or "OFF starts one item. Start macros runs the saved batch. Requires Stop Everything and a field. Ready items are used immediately.",6,y+72,width-12,74,"Description")
 		info.TextWrapped=true
 		summary=w:label(parent,"",6,y+148,width-12,58,"Caption","Text")
 		summary.TextWrapped=true

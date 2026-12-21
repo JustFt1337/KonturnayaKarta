@@ -2,6 +2,20 @@ do
 	local Tools=(function()
 -- TOOLS SOURCE
 	end)()
+	local function passive(id,value,alpha)
+		local function child(self,k) return self[k] end
+		return {Visible=true,FindFirstChild=child,BG={Visible=true,FindFirstChild=child,
+			Icon={Image="rbxassetid://"..id,Visible=true,ImageTransparency=alpha},
+			Text={Visible=true,Text=value}}}
+	end
+	local grid={Name="TileGrid",GetChildren=function() return {
+		passive("5101327864","28",0), passive("5101169717","75s",0.75),
+		passive("5101328118","",0), passive("123","15",0),
+	} end}
+	local live=Tools.passiveTiles({GetChildren=function() return {{Name="Other"},grid} end})
+	assert(live.Scorch.count==28 and not live["X-Flame"])
+	assert(live["Pop Star"].cooldown and live["Pop Star"].raw=="1:15")
+	assert(not live["Gummy Star"].cooldown and not live["Gummy Star"].count)
 	local fields,o={},{}
 	Tools.settings(fields)
 	for _,s in fields do if s[2] then o[s[1]]=s[3] end end
@@ -45,7 +59,7 @@ do
 	pct=40
 	charge={}
 	pulse()
-	assert(contains(h.lineup.live,"Waiting for counters"))
+	assert(not h.lineup.visible)
 	manual=false
 	t.start()
 	pulse()

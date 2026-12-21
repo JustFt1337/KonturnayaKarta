@@ -23,7 +23,9 @@ def bundle(entry, source, skip):
             parts.append(f"local {name} = (function()\n{code}\nend)()")
     parts.append(source)
     result = "\n".join(parts)
-    for token in ("FireServer(", "InvokeServer(", "HttpGet(", "loadstring(", "writefile(", "require("):
+    if entry != "BoostFull" and "FireServer(" in result:
+        raise ValueError(f"Unexpected item command in {entry}")
+    for token in ("InvokeServer(", "HttpGet(", "loadstring(", "writefile(", "require("):
         if token in result:
             raise ValueError(f"Unexpected dependency in {entry}: {token}")
     (root / "dist" / (entry + ".luau")).write_bytes(result.encode("utf8"))

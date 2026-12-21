@@ -25,6 +25,7 @@ do
 	local buffsGrid=folder({})
 	local tiles={}
 	function buffsGrid:GetChildren() return tiles end
+	local UDim={new=point}
 	local TweenInfo={new=function(...) return {...} end}
 	local Enum=setmetatable({EasingStyle={Sine=1},EasingDirection={InOut=1}},{__index=Enum})
 	local swing
@@ -133,6 +134,19 @@ do
 	fire("ServerBuffEvent","Apply","Precision",90+100000,50,10)
 	step()
 	assert(contains(h.buffs.live,"40.0s"))
+	-- The server clock and GUI may repeat the last reading while local time advances.
+	env.clock=function() return clock+0.25 end
+	step()
+	assert(contains(h.buffs.live,"39.8s") and not contains(h.buffs.live,"40.0s"))
+	env.clock=function() return clock end
+	buttons["↓"]()
+	assert(store.prefs.boostHelperV1.orderPrecision==2 and store.prefs.boostHelperV1["orderPrecise Mark"]==1)
+	buttons["↑"]()
+	buttons.Visibility()
+	assert(store.prefs.boostHelperV1.displayPrecision==1)
+	buttons.Visibility()
+	assert(store.prefs.boostHelperV1.displayPrecision==2)
+	buttons.Visibility()
 	controls["Notify before expiry"](true)
 	controls["Lead seconds"](1)
 	assert(store.prefs.boostHelperV1.leadPrecision==50,"slider must use measured duration")
@@ -146,6 +160,9 @@ do
 	fire("ServerBuffEvent","Apply","Precision",100049.5,51,10)
 	step()
 	assert(expiry.cancelled and contains(h.expiryAlert.live,"Expires in 0.5s"))
+	fire("ServerBuffEvent","Apply","Precision",100100,60,10)
+	step()
+	assert(not h.expiryAlert.visible or contains(h.expiryAlert.live,"Refreshed"))
 	controls["Notify before expiry"](false)
 	fire("ServerBuffEvent","Apply","Precision",90+100000,50,10)
 	controls["Movable buff cards"](true)
@@ -235,7 +252,7 @@ do
 	step()
 	assert(board(orphan),"pooled body can be reused")
 	buttons["Clear logs"]()
-	assert(contains(h.smiley.live,"0 payouts  ·  0"))
+	assert(contains(h.smiley.live,"Waiting for Smiley"))
 	controls["Enable Boost Helper"](false)
 	assert(not heartbeat.fn and not gameAlerts.ChildAdded.fn and not board(orphan))
 	for _,s in signals do assert(not s.fn) end

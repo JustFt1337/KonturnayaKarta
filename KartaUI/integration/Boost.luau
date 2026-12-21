@@ -17,8 +17,8 @@ return function(api, env)
 		{"history","History limit",20,1,100},
 		{"partial","Include partial stars",true},
 		{"summary","Average and best",true},
-		{"start","Star started",true},
-		{"finish","Star ended",true},
+		{"start","Notify on Scorch start",true},
+		{"finish","Notify on Scorch end",true},
 		{"Pink Bloom Helper"},
 		{"pink","Watch pink blooms",true},
 		{"field","Current field only",true},
@@ -110,6 +110,7 @@ return function(api, env)
 		live=w:label(p,"Waiting for star",12,46,188,24,"Body","Accent")
 		details=w:label(p,"",12,70,188,20,"Caption")
 		scroll=w:Scroll(p,12,94,187,44,0)
+		scroll.Active=true
 		summary=w:label(p,"",12,139,188,22,"Caption")
 		resize()
 		for key,id in {expiryAlert="8172818074",bagAlert="3012679515",lineAlert="5101327864",smileyAlert="5877939956",scorchAlert="5101327864",bloomAlert="79506050397237"} do
@@ -127,12 +128,41 @@ return function(api, env)
 			}
 		end
 	end
-	local expiry
+	local expiry,renewEdge,renewTween
+	local function stopRenewal()
+		if renewTween then local old=renewTween renewTween=nil old:Cancel() old:Destroy() end
+		if renewEdge then renewEdge.Enabled=false end
+	end
+	env.buffRenewed=function(v)
+		if not expiry or expiry.name~=v.name or not panels.expiryAlert.visible then return end
+		if v.left<=expiry.left-(env.clock()-expiry.at)+0.4 and v.start==expiry.start then return end
+		expiry=nil
+		local panel=panels.expiryAlert
+		if not panel.surface or not TweenInfo then panel:SetVisible(false) return end
+		stopRenewal()
+		if not renewEdge then
+			renewEdge=Instance.new("UIStroke")
+			renewEdge.Color=Color3.fromHex("58e5a1")
+			renewEdge.Thickness=2
+			renewEdge.Parent=w:box(panel.live,1,1,250,70,14)
+		end
+		renewEdge.Enabled=true
+		renewEdge.Transparency=0.85
+		renewTween=game:GetService("TweenService"):Create(renewEdge,TweenInfo.new(0.18,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,0,true),{Transparency=0})
+		local pulse=renewTween
+		pulse.Completed:Once(function()
+			if renewTween==pulse then renewEdge.Enabled=false end
+		end)
+		alerts.expiryAlert.sub.Text="Refreshed"
+		panel:ShowFor(0.4)
+		pulse:Play()
+	end
 	local function notify(key,title,sub,test,buff)
 		if w.dead or w.editingHud or not test and not (options.enabled and options.notifications) then return end
 		setup()
 		local alert=alerts[key]
 		if buff then
+			stopRenewal()
 			expiry=title==buff.name and buff or nil
 			local height=math.round(42*(buff.fraction or 1))
 			alert.bg.BackgroundColor3=buff.background or buff.fill
@@ -156,7 +186,7 @@ return function(api, env)
 		if not show then return end
 		local r=session.open
 		local info=session.data.live or {}
-		local status=r or not info.field or info.active==nil
+		local status=r or #session.data.stars==0
 		live.Visible=status and true or false
 		details.Visible=r~=nil
 		local top=r and 94 or status and 72 or 48
@@ -169,7 +199,7 @@ return function(api, env)
 			live.Text="#"..r.id.."   "..honey(r.honeyDelta)
 			details.Text=string.format("%.1fs   ·   %s   ·   Full %.1fs",r.seconds,r.lastRaw or "?",r.fullSeconds)
 		elseif status then
-			live.Text=not info.field and "Waiting for field" or "Waiting for HUD"
+			live.Text="Waiting for Scorch"
 		end
 		local stars=session.data.stars
 		-- Only the active readout changes on ordinary samples.
@@ -198,7 +228,7 @@ return function(api, env)
 		end
 		if scroll.CanvasSize.Y.Offset~=count*22 then scroll.CanvasSize=UDim2.fromOffset(0,count*22) end
 		summary.Visible=options.summary
-		summary.Text=n>0 and ("Avg "..api.env.format(total/n).."   Best "..api.env.format(best)) or "No complete stars"
+		summary.Text=n>0 and ("Avg "..api.env.format(total/n).."   Best "..api.env.format(best)) or "No complete scorches"
 		lastStar,historyDirty=stars[#stars],false
 	end
 	local frame
@@ -214,10 +244,10 @@ return function(api, env)
 		local current=session.open
 		if old~=current then
 			if old and old.reason=="ended" and options.finish and (old.complete or options.partial) then
-				notify("scorchAlert","Scorch #"..old.id,honey(old.honeyDelta)..(old.complete and "  ·  "..string.format("%.1fs",old.seconds) or "  ·  Partial"))
+				notify("scorchAlert","Scorch #"..old.id,honey(old.honeyDelta)..(old.complete and "  ·  "..(math.abs(old.seconds-45)<1 and "45s" or string.format("%.1fs",old.seconds)) or "  ·  Partial"))
 			end
 			if current and not current.partialStart and options.start then
-				notify("scorchAlert","Scorch #"..current.id,current.field)
+				notify("scorchAlert","Scorch #"..current.id,"Has just started!")
 			end
 		end
 		render()
@@ -261,7 +291,7 @@ return function(api, env)
 			return
 		end
 		local world=env.world
-		local current=options.field and env.field()
+		local current=env.field()
 		local happenings=world:FindFirstChild("Happenings")
 		local plants=happenings and happenings:FindFirstChild("PoppablePlants")
 		watch((options.petals or options.notifications and options.petalAlert) and world:FindFirstChild("Particles") or nil)
@@ -271,7 +301,7 @@ return function(api, env)
 			local field=env.fieldAt(part.Position)
 			if options.field and (not current or current~=field) then return end
 			active[item]=true
-			if not seen[item] and options[kind] then hits[kind]=field and field.Name or "Nearby" end
+			if current and field==current and not seen[item] and options[kind] then hits[kind]=field and field.Name or "Nearby" end
 			if highlight and not w.editingHud then targets[highlight]=true end
 		end
 		if plants and (options.plants or options.notifications and options.bloomAlert) then
@@ -366,7 +396,7 @@ return function(api, env)
 		if expiry and panels.expiryAlert.visible then
 			local item=alerts.expiryAlert
 			local left=math.max(0,expiry.left-(env.clock()-expiry.at))
-			item.sub.Text=string.format("Expires in %.1fs",left)
+			item.sub.Text=left>=60 and string.format("Expires in %d:%02d",math.floor(left/60),math.floor(left%60)) or string.format("Expires in %.1fs",left)
 			local height=42*math.clamp(left/expiry.duration,0,1)
 			item.fill.Size=UDim2.fromOffset(42,height)
 			item.fill.Position=UDim2.fromOffset(0,42-height)
@@ -449,6 +479,7 @@ return function(api, env)
 		w=api.window
 		local shutdown=w.shutdown
 		function w:shutdown()
+			stopRenewal()
 			if testTimer then task.cancel(testTimer) testTimer=nil end
 			if connection then connection:Disconnect() connection=nil end
 			clearPink()
@@ -468,7 +499,10 @@ return function(api, env)
 		sync()
 	end
 	function api.BoostPage(app,v)
-		local outer=app:Scroll(v.host,0,0,v.width,v.height,0)
+		local outer=app:Scroll(v.host,0,0,v.width,v.height,v.height)
+		outer.Active=true
+		outer.ScrollBarThickness=6
+		outer.ScrollingEnabled=true
 		local width=v.width-10
 		local two=width>=600
 		local col=two and math.floor((width-12)/2) or width
@@ -509,7 +543,7 @@ return function(api, env)
 			if session then table.clear(session.data.stars) historyDirty=true render() end
 		end)
 		y=two and 46 or 92
-		local description=app:label(outer,"Works during Stop Everything. Honey is the balance change during a star. * Partial stars are excluded from averages.",4,y,width-8,two and 50 or 88,"Description")
+		local description=app:label(outer,env.standalone and "Macros use real items when started. * Partial stars are excluded from averages and records." or "Works during Stop Everything. * Partial stars are excluded from averages and records.",4,y,width-8,two and 50 or 88,"Description")
 		description.TextWrapped=true
 		y+=two and 56 or 94
 		local nav=y
@@ -536,6 +570,12 @@ return function(api, env)
 					top=y
 				end
 				if key=="Lineup HUD" then shortcut("Lineup",key,0,46) end
+				if key=="Equipped passives" then
+					ensureTools()
+					tools.selector(app:box(outer,left,y,col,216),col,set)
+					y+=224
+					continue
+				end
 				if key=="Overfill Helper" then shortcut("Overfill",key,1,46) end
 				if key=="Macro Hotbar" then shortcut("Macros",key,2,46) end
 				if key=="Token Overlay" then shortcut("Tokens",key,0) end
@@ -546,9 +586,9 @@ return function(api, env)
 				end
 				if key=="Buff Overlay" then shortcut("Buffs",key,2) end
 				if key=="Buff types" then
-					local controls=app:box(outer,left,y,col,302)
+					local controls=app:box(outer,left,y,col,394)
 					env.refreshWarnings=env.extras.warningEditor(app,controls,col,options,set,function() return extra end)
-					y+=312
+					y+=404
 				end
 				headings[key]=app:label(outer,key,left+6,y,col-12,42,"SectionTitle","Accent")
 				y+=42

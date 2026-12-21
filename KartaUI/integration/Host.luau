@@ -27,7 +27,7 @@ return function(api, logger)
 				local left=width-24*unit-210*1.16*unit
 				if helper then left-=(16+220*1.15)*unit end
 				if id=="scorch" then top+=row+24*unit end
-				if id=="bag" then top+=(98*1.15+18)*unit end
+				if id=="bag" then top+=((panels.lineup and panels.lineup.height or 98)*1.15+18)*unit end
 				return left,top
 			end
 			panels[id] = w:CreateOverlay({
