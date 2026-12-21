@@ -1,0 +1,136 @@
+-- Standalone live session. No farm, profile or account adapter.
+local function mountFull(player,pg,gui,storage,env)
+	local function module(name,folder)
+		local obj=storage:FindFirstChild(name) or (folder and folder:FindFirstChild(name))
+		if not obj then return end
+		local ok,value=pcall(require,obj)
+		if ok then return value end
+	end
+	local client=storage:FindFirstChild("Client")
+	local system=client and client:FindFirstChild("Systems")
+	local gameData=storage:FindFirstChild("Game")
+	local items=gameData and gameData:FindFirstChild("ItemsAndEconomy")
+	local cache=module("ClientStatCache",system)
+	local actives=module("PlayerActives",items)
+	module("EggTypes",items)
+	local assets={}
+	local function register(_,key,id) assets["item/"..key]={id=id} end
+	-- ITEM ICONS
+	local function fieldAt(pos)
+		local zones=workspace:FindFirstChild("FlowerZones")
+		if not zones or not pos then return end
+		local params=RaycastParams.new()
+		params.FilterType=Enum.RaycastFilterType.Include
+		params.FilterDescendantsInstances={zones}
+		local hit=workspace:Raycast(pos-Vector3.new(0,35,0),Vector3.new(0,50,0),params)
+		return hit and hit.Instance.Parent==zones and hit.Instance or nil
+	end
+	local function screen() return pg:FindFirstChild("ScreenGui") end
+	local function grids()
+		local hud=screen()
+		local list={}
+		if hud then
+			for _,v in hud:GetChildren() do
+				if v.Name=="TileGrid" then table.insert(list,v) end
+			end
+		end
+		table.sort(list,function(a,b) return a.AbsolutePosition.Y<b.AbsolutePosition.Y end)
+		return list[1],list[3] or list[2]
+	end
+	local state={}
+	-- SCORCH CORE
+	local analytics=state.scorchAnalytics
+	local bears={["Brown Bear Morph"]="1472425802",["Panda Bear Morph"]="1472580249",
+		["Polar Bear Morph"]="1472532912",["Mother Bear Morph"]="2032949183",
+		["Black Bear Morph"]="1472491940",["Science Bear Morph"]="1489734171",["Gummy Bear Morph"]="1837410537"}
+	function analytics.read()
+		local pos=env.position()
+		local field=fieldAt(pos)
+		local grid,passives=grids()
+		local stats=player:FindFirstChild("CoreStats")
+		local honey=stats and stats:FindFirstChild("Honey")
+		local p=stats and stats:FindFirstChild("Pollen")
+		local cap=stats and stats:FindFirstChild("Capacity")
+		local frame={t=os.clock(),character=player.Character,field=field and field.Name,
+			counters=analytics.counters(passives),honey=honey and honey.Value,
+			full=p and cap and cap.Value>0 and p.Value>=cap.Value,objects={},x=pos and pos.X,z=pos and pos.Z}
+		if not grid or not grid.Visible or not honey then return frame end
+		frame.active=false
+		for _,tile in grid:GetChildren() do
+			local bg=tile:FindFirstChild("BG")
+			local icon=bg and bg:FindFirstChild("Icon")
+			local label=bg and bg:FindFirstChild("Text")
+			if icon and label and tile.Visible and bg.Visible and label.Visible and icon.Visible and icon.ImageTransparency<1
+				and icon.Image:match("%d+")=="5101329167" then
+				frame.active=true
+				frame.raw=label.Text
+				break
+			end
+		end
+		return frame
+	end
+	env.analytics=analytics
+	env.grid=grids
+	env.bearId=function(name) return bears[name] end
+	env.alerts=function() local hud=screen() return hud and hud:FindFirstChild("Alerts") end
+	env.fieldAt=fieldAt
+	env.field=function() return fieldAt(env.position()) end
+	env.charges=function() local _,passives=grids() return analytics.counters(passives) end
+	env.percent=function()
+		local stats=player:FindFirstChild("CoreStats")
+		local pollen=stats and stats:FindFirstChild("Pollen")
+		local cap=stats and stats:FindFirstChild("Capacity")
+		if pollen and cap and cap.Value>0 then return 100*pollen.Value/cap.Value,cap.Value end
+	end
+	env.tools,env.requireTile=Tools,true
+	env.gameBar=function() local hud=screen() return hud and hud:FindFirstChild("PlayerActivesGui") end
+	env.manual=function()
+		local c=player.Character
+		local human=c and c:FindFirstChildOfClass("Humanoid")
+		if gui.Parent and human and human.Health>0 then return c,env.field() end
+	end
+	env.inventory=function(selected)
+		local data=cache and cache:Get() or {}
+		local times=data.PlayerActiveTimes or {}
+		local counts={}
+		for _,name in selected do
+			local key=name:gsub(" ","")
+			local eggs=data.Eggs or {}
+			counts[name]=eggs[key] or eggs[name] or 0
+		end
+		return counts,times,data.Settings and data.Settings.PlayerActivesBar or {},times
+	end
+	env.use=function(name)
+		local active=actives and actives.Get(name)
+		if not active or not active:CanActivate() then return false end
+		active:ClientActivate()
+		return true
+	end
+	local function money(value)
+		for _,suffix in {"","K","M","B","T","Qa","Qi"} do
+			if math.abs(value)<1000 or suffix=="Qi" then return string.format("%.2f",value):gsub("%.?0+$","")..suffix end
+			value/=1000
+		end
+	end
+	local settings={enabled=true,tracker=true,pink=true,smile=true,buffs=true,cards=true,tokens=true,
+		hotbar=true,lineup=true,overfill=true,lineAlert=true,notifications=true,
+		tokenField=false,field=false,tokenFocus=true,tokenMelody=true,tokenInferno=true,
+		warnPrecision=true,endingPrecision=3,["endingRed Petal"]=1,["missingPink Petal"]=2}
+	local api={env={store={prefs={boostHelperV1=settings},queue=function() end},format=money}}
+	Host(api,{})
+	Boost(api,env)
+	local pages={{name="Boost",icon="Home",sections={{name="Boost Helper",build=api.BoostPage}}}}
+	local w=UI:CreateApp({Assets=UI.AssetProvider.new(assets),ScreenGui=gui,Theme="Amethyst",Pages=pages,UseBlur=false})
+	api.window=w
+	api.boost.start()
+	w:Show(1,1)
+	-- Starting folded can cancel the first section's entrance tween.
+	w:Minimize(true,true)
+	w.current.frame.GroupTransparency=0
+	local menu=w:box(gui,0,0,193,32)
+	menu.Position=UDim2.new(1,-205,0,64)
+	menu.ZIndex=8
+	w:Action(menu,"Boost Helper",0,0,121,function() w:Minimize(not w.minimized) end,true,32)
+	w:Action(menu,"Exit",125,0,68,function() w:Destroy() end,false,32)
+	return gui
+end
