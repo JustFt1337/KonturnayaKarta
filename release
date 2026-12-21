@@ -5867,7 +5867,7 @@ function KartaUI.Account(host, onReady, owner)
         local remaining=revealAt-os.clock()
         if remaining>0 then task.wait(remaining) end
     end
-    local login,readyBar,proceed
+    local login,readyBar,readyLabel,proceed
     local function verify(n, token, saved)
         progress(172)
         local data, reason, code, denied = invoke(n, device.check, token)
@@ -5906,30 +5906,33 @@ function KartaUI.Account(host, onReady, owner)
         progress(260)
         local transitioning=not split
         local p=page("Welcome",true)
-        local title=w:label(p,"Welcome, "..data.username,0,15,400,42,"Brand","White")
-        title.TextSize=37
-        title.TextScaled=true
-        Core.make("UITextSizeConstraint",title,{MinTextSize=19,MaxTextSize=37})
-        w:label(p,saved and "Your device is connected." or "Your device has been approved.",0,54,400,26,"Body","Muted")
-        local identity=panel(p,0,110,400,82)
-        local avatar=w:box(identity,18,13,56,56,28,"Accent",.44)
-        portrait(w,avatar,data,56)
-        local term = data.license.ends and os.date("!%Y-%m-%d", data.license.ends) or "Lifetime"
-        w:label(identity,data.username,88,7,300,25,"SectionTitle","White")
-        w:label(identity,"@"..data.username,88,32,300,22,"Caption","Text")
-        w:label(identity,"KK ID "..tostring(data.kkid),88,54,153,22,"Caption","Text")
+        heading(p,saved and "Welcome back" or "Signed in",
+            remembered and "This device is remembered." or "This session won’t be saved.")
+        local card,edge=panel(p,0,103,400,232)
+        card.BackgroundTransparency=.45
+        edge.Transparency=.8
+        local avatar=w:box(card,20,17,54,54,27,"Accent",.78)
+        portrait(w,avatar,data,54)
         local badges=table.concat(data.badges or {}," · ")
-        w:label(identity,roleName(data.role)..(badges~="" and " · "..badges or ""),240,54,146,22,"Caption","Accent","Right")
-        local lic=panel(p,0,202,400,96)
-        w:label(lic,"License active",22,7,354,22,"Caption","Text")
-        w:label(lic,term,22,29,354,36,"Brand","Accent")
-        w:label(lic,string.format("Profiles   %s / %s    ·    %s",data.used or "—",data.license.slots or "—",data.profile),22,66,354,25,"Body","Text")
-        w:label(p,"Preparing workspace…",0,314,400,28,"Body","Text")
-        local track=w:box(p,0,345,400,10,5,"White",.76)
-        readyBar=w:box(track,0,0,0,10,5,"Accent")
-        w:animate(readyBar,{Size=offset(174,10)},"Normal")
-        local _,go=action(p,"Continue","Continue",0,380,400,function() proceed=true end,true)
-        center(p,stored and (saved or remember) and "This device is remembered." or "This session is not saved on this device.",437,30,"Caption","Muted")
+        local role=roleName(data.role)..(badges~="" and " · "..badges or "")
+        w:label(card,data.username,90,16,290,30,"SectionTitle","White").TextSize=23
+        w:label(card,role,90,46,290,24,"Description","Accent")
+        w:box(card,20,87,360,1,nil,"Muted",.78)
+        local function detail(y,key,value,color)
+            w:label(card,key,20,y,126,31,"Description","Muted")
+            w:label(card,value,150,y,230,31,"Body",color or "Text","Right").TextSize=18
+        end
+        local ends=data.license.ends
+        detail(98,"KK ID",tostring(data.kkid))
+        detail(129,ends and "Valid until" or "License",ends and os.date("!%Y-%m-%d",ends) or "Lifetime","Accent")
+        detail(160,"Active profile",data.profile~="" and data.profile or "Unnamed")
+        detail(191,"Profiles used",string.format("%s / %s",data.used,data.license.slots))
+        readyLabel=w:label(p,"Preparing workspace…",0,354,400,28,"Description","Text")
+        local track=w:box(p,0,390,400,8,4,"White",.83)
+        readyBar=w:box(track,0,0,0,8,4,"Accent")
+        w:gradient(readyBar,"Accent","Secondary")
+        w:animate(readyBar,{Size=offset(174,8)},"Normal")
+        action(p,"Continue","Continue",0,422,400,function() proceed=true end,true,48)
         greetingEnds=os.clock()+(transitioning and w:duration(revealDelay+.54) or w:duration(.46))
         account=data
     end
@@ -6311,7 +6314,8 @@ function KartaUI.Account(host, onReady, owner)
         end
         window.root.Parent.Visible=false
         if host.preview and host.stage then host.stage("Welcome") end
-        w:animate(readyBar,{Size=offset(400,10)},"Expressive")
+        readyLabel.Text="Workspace ready"
+        w:animate(readyBar,{Size=offset(400,8)},"Expressive")
         while not proceed and not w.dead and os.clock()<greetingEnds do task.wait() end
         if not w.dead then
             w:animate(content,{GroupTransparency=1},"Exit")
