@@ -807,8 +807,9 @@ function KartaUI.Account(host, onReady, owner)
         local mask=w:label(box,"Password",16,0,314,48,"Body","Muted")
         mask.Active=false
         mask.ZIndex=password.ZIndex+1
-        local eye=lucide(w,box,"eye",362,13,22,"Text")
-        local hidden=lucide(w,box,"eye-off",362,13,22,"Text")
+        local eyeFill=w:box(box,358,8,32,32,10,"Accent",1)
+        local eye=lucide(w,eyeFill,"eye",5,5,22,"Text")
+        local hidden=lucide(w,eyeFill,"eye-off",5,5,22,"Text")
         hidden.ImageTransparency=1
         local revealed=false
         local function reveal(value)
@@ -819,9 +820,21 @@ function KartaUI.Account(host, onReady, owner)
             w:animate(hidden,{ImageTransparency=value and 0 or 1},"Fast")
         end
         conceal=function() reveal(false) end
-        w:button(box,350,2,46,44,function()
+        local eyeButton=w:button(box,351,2,46,44,function()
             if not busy then reveal(not revealed) end
-        end,10).Name="RevealPassword"
+        end,10,true)
+        eyeButton.Name="RevealPassword"
+        local hovering,selected=false,false
+        local function tintEye(pressed)
+            local alpha=pressed and .78 or (hovering or selected) and .88 or 1
+            w:animate(eyeFill,{BackgroundTransparency=alpha},"Fast")
+        end
+        eyeButton.MouseEnter:Connect(function() hovering=true tintEye() end)
+        eyeButton.MouseLeave:Connect(function() hovering=false tintEye() end)
+        eyeButton.MouseButton1Down:Connect(function() tintEye(true) end)
+        eyeButton.MouseButton1Up:Connect(function() tintEye() end)
+        eyeButton.SelectionGained:Connect(function() selected=true tintEye() end)
+        eyeButton.SelectionLost:Connect(function() selected=false tintEye() end)
         local caps=w:label(box,"CAPS",284,0,60,48,"Caption","Secondary","Center")
         caps.Visible=false
         local inputService=game:GetService("UserInputService")
