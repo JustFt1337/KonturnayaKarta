@@ -3103,27 +3103,58 @@ local Widgets = (function()
 			end
 			return p
 		end
-		function w:Notify(message)
-			if w.toast then
-				w.toast:Destroy()
+		function w:Notify(title, detail)
+			if w.toast then w.toast:Destroy() end
+			title=tostring(title or "")
+			if detail==nil then
+				local head,body=title:match("^(.-) · (.+)$")
+				title,detail=head or "Karta",body or title
 			end
-			local a = math.min(w.W - 38, 360)
-			local b = w:glass(w.root, (w.W - a) / 2, w.H - 128, a, 44, 15, "Active", "Panel", 0)
-			b.ZIndex = 50
-			w.toast = b
-			local height = math.clamp(24 * math.ceil(#message * 9 / (a - 20)) + 22, 44, 130)
-			b.Size = O(a, height)
-			local msg = w:label(b, message, 10, 0, a - 20, height, "Body", "Text", "Center")
-			msg.TextWrapped = true
-			w:animate(b, { Position = O((w.W - a) / 2, w.H - 98 - height) }, "Entrance")
-			task.delay(4, function()
-				if b.Parent then
-					w:animate(b, { Position = O((w.W - a) / 2, w.H - 125) }, "Exit")
-					task.delay(0.16, function()
-						b:Destroy()
-					end)
-				end
+			local width=math.min(w.W-38,348)
+			local x=(w.W-width)/2
+			local panel=w:box(w.root,x,w.H-98,width,78,17,"Surface")
+			panel.Name="Notification"
+			panel.ZIndex=50
+			w.toast=panel
+			w:rim(panel,0.82)
+			local sticker=w:box(panel,11,10,56,56,nil,nil,nil,"ImageLabel")
+			sticker.Image="rbxassetid://15460479124"
+			sticker.Rotation=-8
+			local textWidth=width-94
+			local content=w:Scroll(panel,78,10,textWidth+6,50)
+			local function line(text,top,role)
+				local l=w:label(content,tostring(text),0,top,textWidth,24,role,"Text")
+				l.TextWrapped=true
+				l.TextTruncate=Enum.TextTruncate.None
+				l.TextYAlignment=Enum.TextYAlignment.Top
+				local size=game:GetService("TextService"):GetTextSize(l.Text,l.TextSize,l.Font,Vector2.new(textWidth-3,100000))
+				local height=math.ceil(size.Y*l.LineHeight)+3
+				l.Size=O(textWidth,height)
+				return height
+			end
+			local header=line(title,0,"SectionTitle")
+			local total=header+line(detail,header,"Description")
+			local height=math.clamp(total+30,78,math.max(78,w.H-128))
+			content.CanvasSize=O(0,total)
+			content.Size=O(textWidth+6,height-30)
+			content.ScrollingEnabled=total>height-30
+			panel.Size=O(width,height)
+			local rail=w:box(panel,78,height-13,textWidth,3,2,"Inactive")
+			local bar=w:box(rail,0,0,textWidth,3,2,"Accent")
+			local duration=math.clamp(4+(total-48)/22,4,14)
+			w:animate(panel,{Position=O(x,w.H-98-height)},"Entrance")
+			local timer=game:GetService("TweenService"):Create(bar,TweenInfo.new(duration,Enum.EasingStyle.Linear),{Size=O(0,3)})
+			timer:Play()
+			panel.Destroying:Connect(function() timer:Cancel() end)
+			task.delay(duration,function()
+				if w.dead or w.toast~=panel or not panel.Parent then return end
+				w:animate(panel,{Position=O(x,w.H-98)},"Exit")
+				task.delay(0.16,function()
+					if w.toast==panel then w.toast=nil end
+					panel:Destroy()
+				end)
 			end)
+			return panel
 		end
 		function w:Choose(list, fn, title, search, command, observe, multiple)
 			local a = math.min(w.W - 36, command and 540 or 410)
@@ -3351,6 +3382,11 @@ local Widgets = (function()
 			return update
 		end
 		function w:Toggle(p, x, y, get, set, quiet)
+			local ancestor=p
+			while ancestor and ancestor:IsA("GuiObject") and not quiet do
+				quiet=ancestor:GetAttribute("KartaRowHover")
+				ancestor=ancestor.Parent
+			end
 			local base = w:box(p, x, y, 49, 26, 13, "Inactive")
 			local active = w:box(base, 0, 0, 49, 26, 13, "White", 1)
 			w:gradient(active, "Accent", "Secondary")
@@ -3361,7 +3397,8 @@ local Widgets = (function()
 				w:animate(knob, { Position = O(v and 26 or 3, 3) }, init and 0 or "Spring")
 			end
 			render(get(), "initial")
-			w:button(base, -6, -9, 61, 44, function()
+			local pad = quiet and 2 or 9
+			w:button(base, -6, -pad, 61, 26 + 2 * pad, function()
 				set(not get())
 				render(get())
 			end, 15, quiet)
@@ -3417,6 +3454,7 @@ local Widgets = (function()
 			end)
 		end
 		function w:RowHover(b)
+			b:SetAttribute("KartaRowHover",true)
 			local shade = self:box(b, 0, 0, b.Size.X.Offset, b.Size.Y.Offset, 9, "Accent", 1)
 			shade.Active = false
 			b.MouseEnter:Connect(function()
@@ -9759,9 +9797,9 @@ return function(UI, env, editors, views)
 			env.log(message)
 		end
 		if api.window then
-			api.window:Notify(message)
+			api.window:Notify(title,detail)
 		else
-			api.pending[1] = message
+			api.pending[1] = {title,detail}
 		end
 	end
 	api.Notify = notify
@@ -10346,7 +10384,7 @@ return function(UI, env, editors, views)
 		if not started then w:Notify("Local services: " .. reason) end
 		views.attach(api)
 		if api.pending[1] then
-			w:Notify(api.pending[1])
+			w:Notify(table.unpack(api.pending[1]))
 		end
 		return w
 	end
@@ -77546,7 +77584,19 @@ local function effectiveMutationValue(id, raw)
 	return effective
 end
 
-local function mutationThresholdConfig()
+-- Interpolate raw roll values before snapping to the mutation interval.
+local function kuMutationBounds(def,level)
+	local interval=tonumber(def.Interval) or 0
+	local t=math.clamp(((tonumber(level) or 1)-1)/24,0,1)
+	local function bound(pair)
+		local raw=pair[1]+((pair[2] or pair[1])-pair[1])*t
+		if interval>0 then raw=math.floor(raw/interval+0.5)*interval end
+		return def.Op=="Mul" and raw-1 or raw
+	end
+	return bound(def.MinValue),bound(def.MaxValue)
+end
+
+local function mutationThresholdConfig(level)
 	local thresholds, enabled, groups = {}, {}, {}
 	local table3 = cfg and cfg.hive and cfg.hive.mutas3
 	if type(table3) == "table" then
@@ -77554,7 +77604,11 @@ local function mutationThresholdConfig()
 			if type(entry) == "table" and entry[1] then
 				enabled[id] = true
 				local minimum = tonumber(entry[2])
-				if minimum ~= nil then thresholds[id] = minimum end
+				if minimum ~= nil then
+					local def=Core.mutDefs and Core.mutDefs[id]
+					if def then minimum=math.clamp(minimum,kuMutationBounds(def,level)) end
+					thresholds[id] = minimum
+				end
 				local group = (Core.mutGroupOf and Core.mutGroupOf[id])
 					or (Core.mutDefs and Core.mutDefs[id] and Core.mutDefs[id].Group)
 				if group then groups[group] = true end
@@ -77594,7 +77648,7 @@ local function buildAutoJellyPlan()
 	if not x or not y then return nil, "Select an occupied hive cell" end
 	local bee = Core.getCell(x, y)
 	if not bee then return nil, "Select an occupied hive cell" end
-	local thresholds, enabledMutations, groups = mutationThresholdConfig()
+	local thresholds, enabledMutations, groups = mutationThresholdConfig(bee.Lvl)
 	return {
 		x = x,
 		y = y,
@@ -77633,7 +77687,7 @@ local function autoJellySatisfies(bee, plan)
 					local minimum = plan.thresholds[id]
 					if minimum == nil then return true end
 					local effective = effectiveMutationValue(id, raw)
-					if effective and effective >= minimum then return true end
+					if effective and effective+1e-7 >= minimum then return true end
 				end
 			end
 			return false
@@ -78053,11 +78107,6 @@ local KUHiveColumns, KUHiveRows = 5, 10
 local KUHiveCell, KUHiveGap = 40, 4
 local KUFont = Enum.Font.BuilderSans
 local KUFontBold = Enum.Font.BuilderSansBold
-local KUPageRoleSize = {
-	Brand = 32, PageTitle = 32, SectionTitle = 19, ControlLabel = 18,
-	Body = 17, Description = 16, NavigationLabel = 15, NumericValue = 26, Caption = 15,
-}
-
 local function kuDeepCopy(value)
 	if type(value) ~= "table" then return value end
 	local out = {}
@@ -78085,14 +78134,16 @@ local function kuAlive(obj)
 	return obj ~= nil and obj.Parent ~= nil
 end
 
-local function kuMeasureHeight(text, role, width)
-	local size = KUPageRoleSize[role] or 17
-	local bold = role == "SectionTitle" or role == "PageTitle" or role == "Brand"
-	local ok, res = pcall(function()
-		return KUTextService:GetTextSize(tostring(text or ""), size, bold and KUFontBold or KUFont, Vector2.new(math.max(10, width), 100000))
-	end)
-	if ok and res then return math.ceil(res.Y) + 3 end
-	return math.ceil(#tostring(text or "") / math.max(10, width / (size * 0.55))) * (size + 3)
+-- Measure the label after KartaUI has applied the current font and HUD scale.
+local function kuWrap(label, width)
+	label.TextWrapped=true
+	label.TextTruncate=Enum.TextTruncate.None
+	label.TextYAlignment=Enum.TextYAlignment.Top
+	local size=label.TextSize
+	local bounds=KUTextService:GetTextSize(label.Text,size,label.Font,Vector2.new(math.max(1,width-3),100000))
+	local height=math.ceil(bounds.Y*label.LineHeight)+3
+	label.Size=UDim2.fromOffset(width,height)
+	return height
 end
 
 -- Only plain definitions cross into the UI. All instances belong to this window.
@@ -78120,64 +78171,10 @@ local function kuFaceTint(info)
 	return Color3.fromRGB(27, 42, 53)
 end
 
-local function kuMakeShapeIcon(combo, width, height)
-	local root = Instance.new("Frame")
-	root.Name = "ComboShape"
-	root.BackgroundTransparency = 1
-	root.BorderSizePixel = 0
-	root.Size = UDim2.fromOffset(width, height)
-	local minX, maxX, minUp, maxUp = math.huge, -math.huge, math.huge, -math.huge
-	for _, s in ipairs(combo.slots or {}) do
-		local up = s.y * 2 + ((s.x % 2 == 0) and 1 or 0)
-		minX = math.min(minX, s.x)
-		maxX = math.max(maxX, s.x)
-		minUp = math.min(minUp, up)
-		maxUp = math.max(maxUp, up)
-	end
-	if minX == math.huge then return root end
-	local layoutW = 0.75 * (maxX - minX) + 1
-	local layoutH = 0.433 * (maxUp - minUp) + 1.15
-	local cell = math.max(6, math.min(width / layoutW, height / layoutH, 50))
-	local actualW, actualH = layoutW * cell, layoutH * cell
-	local offX, offY = (width - actualW) / 2, (height - actualH) / 2
-	for _, s in ipairs(combo.slots or {}) do
-		local up = s.y * 2 + ((s.x % 2 == 0) and 1 or 0)
-		local left = offX + (s.x - minX) * 0.75 * cell
-		local top = offY + (maxUp - up) * 0.433 * cell
-		local icon = Instance.new("ImageLabel")
-		icon.Name = "Slot" .. tostring(s.index)
-		icon.BackgroundColor3 = kuRarityColor(s.bee)
-		icon.BackgroundTransparency = 0.25
-		icon.BorderSizePixel = 0
-		icon.Position = UDim2.fromOffset(math.floor(left), math.floor(top))
-		icon.Size = UDim2.fromOffset(math.ceil(cell), math.ceil(cell * 1.08))
-		local info=KUBeeDefs[s.bee]
-		icon.Image = info and info.FaceOutline or kuThumbFor(s.bee, s.gifted)
-		if info and info.FaceOutline then icon.ImageColor3=kuFaceTint(info) end
-		icon.ScaleType = Enum.ScaleType.Fit
-		icon.Parent = root
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, math.max(3, math.floor(cell * 0.28)))
-		corner.Parent = icon
-		if s.gifted then
-			local star = Instance.new("TextLabel")
-			star.BackgroundTransparency = 1
-			star.Position = UDim2.fromOffset(0, -math.floor(cell * 0.25))
-			star.Size = UDim2.fromOffset(math.ceil(cell), math.ceil(cell * 0.4))
-			star.Text = "★"
-			star.Font = KUFontBold
-			star.TextSize = math.max(8, math.floor(cell * 0.55))
-			star.TextColor3 = Color3.fromRGB(255, 220, 150)
-			star.Parent = icon
-		end
-	end
-	return root
-end
-
 -- Build game art off the live GUI. Only mount a finished copy; never hand
--- a KartaUI parent to a game module. Leave local art if creation fails.
+-- a KartaUI parent to a game module.
 local artQueue={}
-local function kuNativeArt(parent, fallback, build)
+local function kuNativeArt(parent, build)
 	table.insert(artQueue,function()
 		if not parent:IsDescendantOf(game) then return end
 		local ok, object
@@ -78193,7 +78190,6 @@ local function kuNativeArt(parent, fallback, build)
 			if not parent:IsDescendantOf(game) then return end
 			local copy = object:Clone()
 			copy.Parent = parent
-			if fallback then fallback:Destroy() end
 		end)
 		pcall(function() object:Destroy() end)
 	end)
@@ -78211,12 +78207,8 @@ local function kuNativeArt(parent, fallback, build)
 end
 
 local function kuComboArt(holder,combo,size)
-	local shape=kuMakeShapeIcon(combo,size,size)
-	shape.AnchorPoint=Vector2.new(0.5,0.5)
-	shape.Position=UDim2.fromScale(0.5,0.5)
-	shape.Parent=holder
 	if not combo.def then return end
-	kuNativeArt(holder,shape,function()
+	kuNativeArt(holder,function()
 		local piece=require(KUReplicatedStorage.Gui.HiveComboPiece).Make(combo.def,{
 			MaxCell=math.floor(size/3),MaxWidth=size,MaxHeight=size,Shadow=false,
 		}).Obj
@@ -78224,12 +78216,6 @@ local function kuComboArt(holder,combo,size)
 		piece.Position=UDim2.fromScale(0.5,0.5)
 		return piece
 	end)
-end
-
-local function kuMakeComboIcon(w, parent, combo, size, x, y)
-	local holder = w:box(parent, x, y, size, size)
-	kuComboArt(holder,combo,size)
-	return holder
 end
 
 local function kuIconOf(entry)
@@ -78337,6 +78323,7 @@ local function kuEngineBool(method)
 end
 
 local function kuEngineStart(method, label)
+	if KUState.feeding then kuNotify(label,"Stop Auto Mutations first.") return false end
 	local fn = Engine[method]
 	if type(fn) ~= "function" then
 		kuNotify(label, "Not available in this build.")
@@ -78579,13 +78566,11 @@ local function kuRefreshComboRows()
 	local w = KUState.app
 	if not w or w.dead then return end
 	local colors = w.colors
-	local selectedCount = 0
 	for _, row in ipairs(page.rows) do
 		if kuAlive(row.tile) then
 			local combo = row.combo
 			local disc = KUState.discovered[combo.name] == true
 			local selected = KUState.selected[combo.name] == true
-			if selected then selectedCount += 1 end
 			row.selected = selected
 			if row.toggleRender then row.toggleRender(selected) end
 			if row.toggleHost then row.toggleHost.Visible = not disc end
@@ -78594,9 +78579,6 @@ local function kuRefreshComboRows()
 			local feasible = plan and plan.feasible
 			row.title.TextColor3 = (disc or feasible) and colors.Text or colors.Muted
 		end
-	end
-	if kuAlive(page.selectedLabel) then
-		page.selectedLabel.Text = "Selected: " .. tostring(selectedCount)
 	end
 	kuUpdateDetailHighlight()
 end
@@ -78614,6 +78596,7 @@ local function kuApplyFilter(autoSelectFirst)
 	local q = tostring(KUState.search or ""):lower()
 	local filter = KUState.filter
 	local visible, firstCombo, currentVisible = 0, nil, false
+	table.clear(page.visibleRows)
 	table.sort(page.rows,function(a,b)
 		local x,y=KUState.discovered[a.combo.name]==true,KUState.discovered[b.combo.name]==true
 		if x~=y then return not x end
@@ -78639,6 +78622,7 @@ local function kuApplyFilter(autoSelectFirst)
 		if not kuAlive(row.tile) then continue end
 		row.tile.Visible = ok
 		if ok then
+			page.visibleRows[visible+1]=row
 			row.tile.Position = UDim2.fromOffset(0, visible * 36)
 			if not firstCombo then firstCombo = row.combo end
 			if KUState.currentCombo == row.combo then currentVisible = true end
@@ -78648,6 +78632,7 @@ local function kuApplyFilter(autoSelectFirst)
 	if kuAlive(page.list) then
 		page.list.CanvasSize = UDim2.fromOffset(0, math.max(1, visible) * 36 + 4)
 	end
+	page.loadVisibleArt()
 	page.empty.Visible=visible==0
 	if visible==0 then
 		local all=#page.rows>0
@@ -78677,11 +78662,8 @@ local function kuRefreshDetails(resetScroll)
 
 	local function addWrapped(text, x, y, a, role, colorToken)
 		role = role or "Body"
-		local h = kuMeasureHeight(text, role, a)
-		local l = w:label(scroll, text, x, y, a, h, role, colorToken)
-		l.TextWrapped = true
-		l.TextTruncate = Enum.TextTruncate.None
-		return y + h + 2
+		local l = w:label(scroll, text, x, y, a, 24, role, colorToken)
+		return y + kuWrap(l,a) + 5
 	end
 	local function heading(text, y)
 		w:label(scroll, text, 0, y, width, 24, "SectionTitle")
@@ -78703,7 +78685,7 @@ local function kuRefreshDetails(resetScroll)
 	local tx = 94
 	local tw = width - tx
 	local title = w:label(scroll, "#" .. tostring(combo.index) .. "  " .. combo.plainName, tx, 0, tw, 24, "SectionTitle")
-	title.TextTruncate = Enum.TextTruncate.AtEnd
+	local statusY=kuWrap(title,tw)+5
 
 	local disc = KUState.discovered[combo.name] == true
 	local plan = KUState.analysis[combo.name]
@@ -78717,12 +78699,8 @@ local function kuRefreshDetails(resetScroll)
 		local firstReason = plan and plan.reasons and plan.reasons[1]
 		statusText = "Unavailable" .. (firstReason and (" · " .. tostring(firstReason)) or "")
 	end
-	local statusH = kuMeasureHeight(statusText, "Caption", tw)
-	local status = w:label(scroll, statusText, tx, 26, tw, statusH, "Caption", disc and "Accent" or (feasible and "Accent" or "Muted"))
-	status.TextWrapped = true
-	status.TextTruncate = Enum.TextTruncate.None
-
-	local y = math.max(92, 26 + statusH + 4)
+	local status = w:label(scroll, statusText, tx, statusY, tw, 20, "Caption", (disc or feasible) and "Accent" or "Muted")
+	local y = math.max(84, statusY + kuWrap(status,tw)) + 10
 	y = heading("Hive Bonus", y)
 	local lines = kuSplitLines(combo.display)
 	if #lines == 0 then lines = { "—" } end
@@ -79125,6 +79103,7 @@ local function kuRunComboWorker(order, generation)
 end
 
 local function kuStartCombos()
+	if KUState.feeding then kuNotify("Combos","Stop Auto Mutations first.") return end
 	if KUState.running then return end
 	local conflict = kuFindConflict()
 	if conflict then
@@ -79326,14 +79305,14 @@ local function kuBuildCombosSection(w, view)
 	local compactToolbar = pageW < 600
 	local toolbarRowH = 28
 	local panelY = compactToolbar and 64 or 32
-	local browserH = math.clamp(H - panelY - 8, 210, 340)
-	local sc = w:Scroll(view.host, 0, 0, view.width, H)
+	local browserH = math.max(1,H - panelY - 4)
+	local sc = w:box(view.host, 0, 0, view.width, H)
 	local page = {
 		host = sc, rows = {}, rowByCombo = {}, updaters = {},
 		pageW = pageW, scroll = sc,
 	}
 	KUState.ui.combos = page
-	KUState.ui.settings = page
+	KUState.ui.settings = nil
 	local gap = 8
 	local leftW = math.floor((pageW - gap) * ((pageW < 520) and 0.50 or 0.435))
 	local rightW = pageW - leftW - gap
@@ -79345,8 +79324,8 @@ local function kuBuildCombosSection(w, view)
 	local firstRowY = 0
 	local secondRowY = compactToolbar and 31 or 0
 
-	page.selectedLabel = w:label(sc, "Selected: 0", 0, firstRowY, 88, toolbarRowH, "Description", "Muted")
-	page.selectedLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	local openSettings
+	w:Action(sc,"Settings",0,0,88,function() openSettings() end,false,28)
 	local statusX = 96
 	local statusW = compactToolbar and math.max(80, pageW - 96) or math.max(80, buttonsX - statusX - 8)
 	page.statusLabel = w:label(sc, KUState.statusText, statusX, firstRowY, statusW, toolbarRowH, "Description", "Muted")
@@ -79399,11 +79378,24 @@ local function kuBuildCombosSection(w, view)
 	page.emptyText.TextTruncate=Enum.TextTruncate.None
 	local rowW = leftW - 22
 	local rowH = 34
+	page.visibleRows={}
+	function page.loadVisibleArt()
+		local first=math.floor(list.CanvasPosition.Y/36)
+		local last=first+math.ceil((browserH-44)/36)+3
+		for i=math.max(1,first-2),math.min(last,#page.visibleRows) do
+			local row=page.visibleRows[i]
+			if row.art then
+				kuComboArt(row.art,row.combo,rowH)
+				row.art=nil
+			end
+		end
+	end
+	list:GetPropertyChangedSignal("CanvasPosition"):Connect(page.loadVisibleArt)
 
 	for _, combo in ipairs(KUCore.combos or {}) do
 		local tile = w:box(list, 0, 0, rowW, rowH, 10, "Accent", 1)
 		w:RowHover(tile)
-		kuMakeComboIcon(w, tile, combo, rowH, 0, 0)
+		local art=w:box(tile,0,0,rowH,rowH)
 		local titleX = rowH + 4
 		local titleW = math.max(20, rowW - titleX - 56)
 		local title = w:label(tile, "#" .. tostring(combo.index) .. "  " .. tostring(combo.plainName or combo.name), titleX, 0, titleW, rowH, "Body", "Text")
@@ -79433,7 +79425,7 @@ local function kuBuildCombosSection(w, view)
 			parts[#parts + 1] = (KUCore.groupDisplay and KUCore.groupDisplay[combo.mutation]) or combo.mutation
 		end
 		page.rows[#page.rows + 1] = {
-			combo = combo, tile = tile, title = title,
+			combo = combo, tile = tile, title = title, art = art,
 			toggleHost = toggleHost, toggleRender = render, check = check,
 			search = table.concat(parts, " "):lower(),
 		}
@@ -79455,141 +79447,149 @@ local function kuBuildCombosSection(w, view)
 		kuRefreshDetails(false)
 	end
 
-	local settingsTitleY = panelY + browserH + 16
-	w:label(sc, "Settings", 0, settingsTitleY, pageW, 26, "SectionTitle")
-	local settingsY = settingsTitleY + 32
-	local cards = {
-		{
-			title = "Rarities", kind = "toggle",
-			rows = {
-				{ "Common", function() return KUComboOptions.rarities.Common == true end, function(v) KUComboOptions.rarities.Common = v end },
-				{ "Rare", function() return KUComboOptions.rarities.Rare == true end, function(v) KUComboOptions.rarities.Rare = v end },
-				{ "Epic", function() return KUComboOptions.rarities.Epic == true end, function(v) KUComboOptions.rarities.Epic = v end },
-				{ "Legendary", function() return KUComboOptions.rarities.Legendary == true end, function(v) KUComboOptions.rarities.Legendary = v end },
-				{ "Mythic", function() return KUComboOptions.rarities.Mythic == true end, function(v) KUComboOptions.rarities.Mythic = v end },
-				{ "Event", function() return KUComboOptions.rarities.Event == true end, function(v) KUComboOptions.rarities.Event = v end },
+	openSettings=function()
+		local a,h=w.W-28,w.H-28
+		local popup=w:Overlay(a,h)
+		w:Action(popup,"‹  Back",12,12,84,function() w:Close() end)
+		w:label(popup,"Combo settings",110,12,a-126,39,"SectionTitle")
+		w:DragWindow(w:box(popup,100,0,a-100,58))
+		local sc=w:Scroll(popup,12,62,a-24,h-74)
+		local pageW,settingsY=a-34,0
+		local page={host=popup,updaters={}}
+		KUState.ui.settings=page
+		local cards = {
+			{
+				title = "Rarities", kind = "toggle",
+				rows = {
+					{ "Common", function() return KUComboOptions.rarities.Common == true end, function(v) KUComboOptions.rarities.Common = v end },
+					{ "Rare", function() return KUComboOptions.rarities.Rare == true end, function(v) KUComboOptions.rarities.Rare = v end },
+					{ "Epic", function() return KUComboOptions.rarities.Epic == true end, function(v) KUComboOptions.rarities.Epic = v end },
+					{ "Legendary", function() return KUComboOptions.rarities.Legendary == true end, function(v) KUComboOptions.rarities.Legendary = v end },
+					{ "Mythic", function() return KUComboOptions.rarities.Mythic == true end, function(v) KUComboOptions.rarities.Mythic = v end },
+					{ "Event", function() return KUComboOptions.rarities.Event == true end, function(v) KUComboOptions.rarities.Event = v end },
+				},
 			},
-		},
-		{
-			title = "Rolling", kind = "toggle",
-			rows = {
-				{ "Roll Gifted", function() return KUComboOptions.rollGifted == true end, function(v) KUComboOptions.rollGifted = v end },
-				{ "Roll Mutations", function() return KUComboOptions.rollMutation == true end, function(v) KUComboOptions.rollMutation = v end },
+			{
+				title = "Rolling", kind = "toggle",
+				rows = {
+					{ "Roll Gifted", function() return KUComboOptions.rollGifted == true end, function(v) KUComboOptions.rollGifted = v end },
+					{ "Roll Mutations", function() return KUComboOptions.rollMutation == true end, function(v) KUComboOptions.rollMutation = v end },
+				},
 			},
-		},
-		{
-			title = "General", kind = "toggle",
-			rows = {
-				{ "Use Existing Bees", function() return KUComboOptions.useExisting == true end, function(v) KUComboOptions.useExisting = v end },
-				{ "Use Slot-Swappers", function() return KUComboOptions.useSwappers ~= false end, function(v) KUComboOptions.useSwappers = v end },
-				{ "Auto Claim", function() return KUComboOptions.autoClaim == true end, function(v) KUComboOptions.autoClaim = v end },
+			{
+				title = "General", kind = "toggle",
+				rows = {
+					{ "Use Existing Bees", function() return KUComboOptions.useExisting == true end, function(v) KUComboOptions.useExisting = v end },
+					{ "Use Slot-Swappers", function() return KUComboOptions.useSwappers ~= false end, function(v) KUComboOptions.useSwappers = v end },
+					{ "Auto Claim", function() return KUComboOptions.autoClaim == true end, function(v) KUComboOptions.autoClaim = v end },
+				},
 			},
-		},
-		{
-			title = "Limits", kind = "number",
-			rows = {
-				{ "Royal Jelly / combo", function() return KUComboOptions.maxRjPerCombo end, function(v) KUComboOptions.maxRjPerCombo = math.clamp(v, 0, 1000000000); KUState.onOptionsChanged() end },
-				{ "Royal Jelly total", function() return KUComboOptions.maxRjTotal end, function(v) KUComboOptions.maxRjTotal = math.clamp(v, 0, 1000000000); KUState.onOptionsChanged() end },
+			{
+				title = "Limits", kind = "number",
+				rows = {
+					{ "Royal Jelly / combo", function() return KUComboOptions.maxRjPerCombo end, function(v) KUComboOptions.maxRjPerCombo = math.clamp(v, 0, 1000000000); KUState.onOptionsChanged() end },
+					{ "Royal Jelly total", function() return KUComboOptions.maxRjTotal end, function(v) KUComboOptions.maxRjTotal = math.clamp(v, 0, 1000000000); KUState.onOptionsChanged() end },
+				},
 			},
-		},
-		{
-			title = "Protection", kind = "toggle",
-			rows = {
-				{ "Protect Gifted", function() return KUComboOptions.protect.gifted == true end, function(v) KUComboOptions.protect.gifted = v end },
-				{ "Protect Mutated", function() return KUComboOptions.protect.mutated == true end, function(v) KUComboOptions.protect.mutated = v end },
-				{ "Protect Event", function() return KUComboOptions.protect.event == true end, function(v) KUComboOptions.protect.event = v end },
-				{ "Protect Mythic", function() return KUComboOptions.protect.mythic == true end, function(v) KUComboOptions.protect.mythic = v end },
+			{
+				title = "Protection", kind = "toggle",
+				rows = {
+					{ "Protect Gifted", function() return KUComboOptions.protect.gifted == true end, function(v) KUComboOptions.protect.gifted = v end },
+					{ "Protect Mutated", function() return KUComboOptions.protect.mutated == true end, function(v) KUComboOptions.protect.mutated = v end },
+					{ "Protect Event", function() return KUComboOptions.protect.event == true end, function(v) KUComboOptions.protect.event = v end },
+					{ "Protect Mythic", function() return KUComboOptions.protect.mythic == true end, function(v) KUComboOptions.protect.mythic = v end },
+				},
 			},
-		},
-		{
-			title = "Actions", kind = "action",
-			rows = {
-				{ "Restore Auto-Jelly", function()
-					if KUState.running or kuEngineBool("IsAutoJellyRunning") or kuEngineBool("IsAutoGiftedBasicRunning") then
-						kuNotify("Combo Unlocker", "Stop Auto Jelly or Auto Gifted Basic first.")
-						return
-					end
-					if type(KUCore.restoreGameSettings) == "function" then KUCore.restoreGameSettings() end
-					kuLog("Auto-Jelly settings restored.")
-				end },
-				{ "Reset Settings", function() KUState.resetOptions() end },
-				{ "Claim Rewards", function() KUState.claimAllRewards() end },
+			{
+				title = "Actions", kind = "action",
+				rows = {
+					{ "Restore Auto-Jelly", function()
+						if KUState.running or kuEngineBool("IsAutoJellyRunning") or kuEngineBool("IsAutoGiftedBasicRunning") then
+							kuNotify("Combo Unlocker", "Stop Auto Jelly or Auto Gifted Basic first.")
+							return
+						end
+						if type(KUCore.restoreGameSettings) == "function" then KUCore.restoreGameSettings() end
+						kuLog("Auto-Jelly settings restored.")
+					end },
+					{ "Reset Settings", function() KUState.resetOptions() end },
+					{ "Claim Rewards", function() KUState.claimAllRewards() end },
+				},
 			},
-		},
-	}
+		}
 
-	local function kuCardHeight(card)
-		local n = #card.rows
-		if card.kind == "toggle" then
-			return 4 + 24 + n * 26 + math.max(0, n - 1) * 2 + 4
-		elseif card.kind == "number" then
-			return 4 + 24 + n * 32 + math.max(0, n - 1) * 2 + 4
+		local function kuCardHeight(card)
+			local n = #card.rows
+			if card.kind == "toggle" then
+				return 4 + 24 + n * 26 + math.max(0, n - 1) * 6 + 4
+			elseif card.kind == "number" then
+				return 4 + 24 + n * 32 + math.max(0, n - 1) * 2 + 4
+			end
+			return 4 + 24 + n * 30 + math.max(0, n - 1) * 4 + 4
 		end
-		return 4 + 24 + n * 30 + math.max(0, n - 1) * 4 + 4
-	end
-	local cols = pageW >= 690 and 3 or (pageW >= 460 and 2 or 1)
-	local gapX = 12
-	local cardW = math.floor((pageW - gapX * (cols - 1)) / cols)
-	local assignments = {}
-	for i = 1, #cards do
-		if cols == 3 then
-			assignments[i] = (i <= 2) and 1 or (i <= 4 and 2 or 3)
-		elseif cols == 2 then
-			assignments[i] = (i == 1 or i == 2 or i == 5) and 1 or 2
-		else
-			assignments[i] = 1
+		local cols = pageW >= 690 and 3 or (pageW >= 460 and 2 or 1)
+		local gapX = 12
+		local cardW = math.floor((pageW - gapX * (cols - 1)) / cols)
+		local assignments = {}
+		for i = 1, #cards do
+			if cols == 3 then
+				assignments[i] = (i <= 2) and 1 or (i <= 4 and 2 or 3)
+			elseif cols == 2 then
+				assignments[i] = (i == 1 or i == 2 or i == 5) and 1 or 2
+			else
+				assignments[i] = 1
+			end
 		end
-	end
-	local columnY = {}
-	for i = 1, cols do columnY[i] = settingsY end
-	local maxY = settingsY
-	local function renderCard(card, x, y)
-		local h = kuCardHeight(card)
-		w:box(sc, x, y, cardW, h, 14, "Panel", 0.18)
-		w:label(sc, card.title, x + 12, y + 4, cardW - 24, 24, "SectionTitle", "Text")
-		local innerX = x + 8
-		local innerW = cardW - 16
-		local ry = y + 4 + 24
-		if card.kind == "toggle" then
-			for _, rowDef in ipairs(card.rows) do
-				local text, getter, setter = rowDef[1], rowDef[2], rowDef[3]
-				local render, row
-				render, row = kuToggleRow(w, sc, innerX, ry, innerW, text, getter, function(value)
-					if KUState.running then
-						render(getter())
-						return
+		local columnY = {}
+		for i = 1, cols do columnY[i] = settingsY end
+		local maxY = settingsY
+		local function renderCard(card, x, y)
+			local h = kuCardHeight(card)
+			w:box(sc, x, y, cardW, h, 14, "Panel", 0.18)
+			w:label(sc, card.title, x + 12, y + 4, cardW - 24, 24, "SectionTitle", "Text")
+			local innerX = x + 8
+			local innerW = cardW - 16
+			local ry = y + 4 + 24
+			if card.kind == "toggle" then
+				for _, rowDef in ipairs(card.rows) do
+					local text, getter, setter = rowDef[1], rowDef[2], rowDef[3]
+					local render, row
+					render, row = kuToggleRow(w, sc, innerX, ry, innerW, text, getter, function(value)
+						if KUState.running then
+							render(getter())
+							return
+						end
+						setter(value)
+						KUState.onOptionsChanged()
+					end, "Body")
+					page.updaters[#page.updaters + 1] = function()
+						if kuAlive(row) then render(getter()) end
 					end
-					setter(value)
-					KUState.onOptionsChanged()
-				end, "Body")
-				page.updaters[#page.updaters + 1] = function()
-					if kuAlive(row) then render(getter()) end
+					ry += 32
 				end
-				ry += 28
-			end
-		elseif card.kind == "number" then
-			for _, rowDef in ipairs(card.rows) do
-				kuNumberRow(w, sc, innerX, ry, innerW, rowDef[1], rowDef[2], rowDef[3], function() return KUState.running end, page.updaters)
-				ry += 34
-			end
-		else
-			for _, rowDef in ipairs(card.rows) do
-				w:Action(sc, rowDef[1], innerX, ry, innerW, rowDef[2], false, 30)
-				ry += 34
+			elseif card.kind == "number" then
+				for _, rowDef in ipairs(card.rows) do
+					kuNumberRow(w, sc, innerX, ry, innerW, rowDef[1], rowDef[2], rowDef[3], function() return KUState.running end, page.updaters)
+					ry += 34
+				end
+			else
+				for _, rowDef in ipairs(card.rows) do
+					w:Action(sc, rowDef[1], innerX, ry, innerW, rowDef[2], false, 30)
+					ry += 34
+				end
 			end
 		end
+		for i, card in ipairs(cards) do
+			local col = assignments[i]
+			local x = (col - 1) * (cardW + gapX)
+			local y = columnY[col]
+			renderCard(card, x, y)
+			local h = kuCardHeight(card)
+			columnY[col] = y + h + 12
+			maxY = math.max(maxY, columnY[col])
+		end
+		sc.CanvasSize = UDim2.fromOffset(0, maxY + 8)
+		kuRefreshSettings()
 	end
-	for i, card in ipairs(cards) do
-		local col = assignments[i]
-		local x = (col - 1) * (cardW + gapX)
-		local y = columnY[col]
-		renderCard(card, x, y)
-		local h = kuCardHeight(card)
-		columnY[col] = y + h + 12
-		maxY = math.max(maxY, columnY[col])
-	end
-	sc.CanvasSize = UDim2.fromOffset(0, maxY + 8)
-	kuRefreshSettings()
 	view.refreshName = view.refreshName or "KartaCombos"
 	view.refreshPeriod = math.min(tonumber(view.refreshPeriod) or 1, 1)
 	local previousRefresh = view.refreshLocal
@@ -79974,34 +79974,70 @@ local KUTypeNames, KURarityNames = kuAutoJellyTypeNames(), kuAutoJellyRarityName
 
 local function kuFeedBerries(w,page,untilMutation,amount)
 	local function busy()
-		return KUState.feeding or KUState.running or kuFindConflict() or kuEngineBool("IsAutoJellyRunning") or kuEngineBool("IsAutoGiftedBasicRunning")
+		return KUState.running or kuFindConflict() or kuEngineBool("IsAutoJellyRunning") or kuEngineBool("IsAutoGiftedBasicRunning")
 	end
-	if busy() then kuNotify("Bitterberry","Stop the active hive task first.") return end
+	local function notify(msg) kuNotify("Auto Mutations",msg) end
+	if KUState.feeding or busy() then notify("Stop the active hive task first.") return end
 	local bee,key=kuSelectedCellBee()
-	if not bee then kuNotify("Bitterberry","Select an occupied hive slot first.") return end
+	if not bee then notify("Select an occupied hive slot first.") return end
 	local stock=kuInvCount("Bitterberry")
-	local limit=untilMutation and stock or amount
-	if limit<1 or limit>stock then kuNotify("Bitterberry","Not enough Bitterberries.") return end
-	local target=bee.Type
+	if stock<1 then notify("No Bitterberries left.") return end
+	local target,level=bee.Type,bee.Lvl
 	local x,y=key:match("^(%d+),(%d+)$")
-	local message=untilMutation and ("Feed until mutation? This can spend all "..kuFormatInt(limit).." Bitterberries.")
-		or ("Feed "..kuFormatInt(limit).." Bitterberries once?")
-	w:Modal({Title=target.." Bee  ·  "..kuSlot(key),Message=message,Confirm="Feed",Callback=function(yes)
-		if not yes or w.dead or KUState.ui.hive~=page or not kuAlive(page.host) or busy() then return end
-		local current,slot=kuSelectedCellBee()
-		local available=kuInvCount("Bitterberry")
-		if busy() or key~=slot or not current or current.Type~=target or available<limit or (untilMutation and available~=stock) then
-			kuNotify("Bitterberry","Bee or stock changed. Check the slot and try again.")
-			return
+	local goals={}
+	for id,entry in pairs(cfg.hive.mutas3 or {}) do
+		if type(entry)=="table" and entry[1] then
+			local def=KUCore.mutDefs and KUCore.mutDefs[id]
+			if not def then notify("Mutation data unavailable.") return end
+			local low,high=kuMutationBounds(def,level)
+			local threshold=math.clamp(tonumber(entry[2]) or low,low,high)
+			goals[id]={threshold=threshold,mul=def.Op=="Mul"}
 		end
+	end
+	if not next(goals) then notify("Choose a target in Configure Mutations first.") return end
+	local function matches(cell)
+		for id,value in pairs(cell.Mutas or {}) do
+			local goal=goals[id]
+			if goal and value-(goal.mul and 1 or 0)+1e-7>=goal.threshold then return true end
+		end
+		return false
+	end
+	if matches(bee) then notify("This bee already meets your target.") return end
+	local mode=untilMutation and "Check after each mutation" or ("Check every "..kuFormatInt(amount).." berries")
+	w:Modal({Title=target.." Bee  ·  "..kuSlot(key),Message=mode..". Replaces existing mutations and can spend all "..kuFormatInt(stock).." Bitterberries. Stop after a target matches.",Confirm="Start",Callback=function(yes)
+		if not yes or w.dead or KUState.ui.hive~=page or not kuAlive(page.host) or KUState.feeding or busy() then return end
 		KUState.feeding=true
-		local ok,success,left=pcall(KUCore.constructCell,tonumber(x),tonumber(y),"Bitterberry",limit,untilMutation)
-		KUState.feeding=false
-		if w.dead then return end
-		if not ok or not success then kuNotify("Bitterberry","Feeding failed. Check the hive and your inventory.") return end
-		kuNotify("Bitterberry",kuSlot(key).."  ·  "..kuFormatInt(left).." left")
-		KUState.analysisStale=true
-		kuRefreshHive()
+		KUState.cancelFeed=false
+		task.spawn(function()
+			local ok,message=pcall(function()
+				local remaining=stock
+				while not w.dead and not KUState.cancelFeed do
+					local current,slot=kuSelectedCellBee()
+					if key~=slot or not current or current.Type~=target or current.Lvl~=level then return "Selected bee changed." end
+					if matches(current) then return "Target reached. "..kuFormatInt(stock-remaining).." Bitterberries used." end
+					if remaining<=0 then return "No Bitterberries left." end
+					if kuInvCount("Bitterberry")~=remaining or busy() then return "Inventory or hive task changed." end
+					if w.dead or KUState.cancelFeed then break end
+					local count=untilMutation and remaining or math.min(amount,remaining)
+					local success,left,_,hive=KUCore.constructCell(tonumber(x),tonumber(y),"Bitterberry",count,untilMutation)
+					local column=type(hive)=="table" and hive["x"..x]
+					local updated=column and column["y"..y]
+					if not success or type(left)~="number" or left<0 or left>=remaining or not updated or updated.Type~=target then
+						return "Feeding stopped. Check the hive and inventory."
+					end
+					KUState.analysisStale=true
+					remaining=left
+					if matches(updated) then return "Target reached. "..kuFormatInt(stock-left).." Bitterberries used." end
+					task.wait(0.4)
+				end
+				return "Stopped."
+			end)
+			KUState.feeding=false
+			if not w.dead then
+				notify(ok and message or "Feeding stopped. Check the selected bee.")
+				kuRefreshHive()
+			end
+		end)
 	end})
 end
 
@@ -80035,7 +80071,7 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 	page.selectedLabel.TextTruncate = Enum.TextTruncate.AtEnd
 	w:Tooltip(page.selectedLabel, "Select one occupied hive cell for Auto Jelly. The same selected cell is used by Auto Gifted Basic and the mutation settings preview.")
 	kuBuildHiveGrid(w, left, leftW, leftH, page, function(key, x, y)
-		if KUState.running or kuEngineBool("IsAutoJellyRunning") or kuEngineBool("IsAutoGiftedBasicRunning") then return end
+		if KUState.feeding or KUState.running or kuEngineBool("IsAutoJellyRunning") or kuEngineBool("IsAutoGiftedBasicRunning") then return end
 		if not kuIsUnlocked(x, y) then return end
 		if not kuGetCell(x, y) then return end
 		if cfg.hive.bee == key then
@@ -80144,7 +80180,7 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 		for i, name in ipairs(rarities) do
 			local col = (i - 1) % cols
 			local rowIndex = math.floor((i - 1) / cols)
-			local render, row = kuToggleRow(w, sc, col * (colW + 8), startY + rowIndex * 26, colW, name, function()
+			local render, row = kuToggleRow(w, sc, col * (colW + 8), startY + rowIndex * 32, colW, name, function()
 				return autoCfg().rarities[name] == true
 			end, function(value)
 				autoCfg().rarities[name] = value and true or nil
@@ -80154,7 +80190,7 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 				if kuAlive(row) then render(autoCfg().rarities[name] == true) end
 			end
 		end
-		y = startY + math.ceil(#rarities / cols) * 26 + 8
+		y = startY + math.ceil(#rarities / cols) * 32 + 8
 	end
 
 	local giftRender, giftRow, giftLabel = kuToggleRow(w, sc, 0, y, cw, "Require Gifted", function()
@@ -80180,6 +80216,7 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 
 	if type(Engine.OpenMutationSettings) == "function" then
 		w:Action(sc, "Configure Mutations", 0, y, cw, function()
+			if KUState.feeding then kuNotify("Hive","Stop Auto Mutations before editing targets.") return end
 			Engine.OpenMutationSettings(w)
 		end, false, 30)
 		y += 38
@@ -80244,25 +80281,27 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 	local function amount()
 		return math.clamp(math.floor(tonumber(autoCfg().berryAmount) or tonumber(cfg.hive.amount) or 50),1,1000000000)
 	end
-	local batch=kuNumberRow(w,sc,0,y+30,cw,"Feed amount",amount,function(n)
+	local batch=kuNumberRow(w,sc,0,y+32,cw,"Berries per roll",amount,function(n)
 		autoCfg().berryAmount=math.clamp(n,1,1000000000)
 		kuSaveConfig()
 	end,nil,page.updaters)
-	local info=w:label(sc,"Uses up to your entire stock",2,y+30,cw-4,32,"Caption","Accent")
-	local feed=w:Action(sc,"Feed Bitterberries",0,y+67,cw,function()
-		kuFeedBerries(w,page,autoCfg().untilMutation==true,amount())
-	end,false,34)
+	local info=w:label(sc,"Checks each new mutation",2,y+32,cw-4,32,"Caption","Muted")
+	local run,row=kuToggleRow(w,sc,0,y+70,cw,"Auto Mutations",function() return KUState.feeding==true end,function(on)
+		if on then kuFeedBerries(w,page,autoCfg().untilMutation==true,amount())
+		else KUState.cancelFeed=true end
+	end,"Body")
 	local function syncBerry()
 		local untilMutation=autoCfg().untilMutation==true
 		info.Visible=untilMutation
 		batch.Visible=not untilMutation
-		feed.Text=untilMutation and "Feed until mutation" or "Feed Bitterberries"
+		run(KUState.feeding==true and not KUState.cancelFeed)
 	end
 	kuToggleRow(w,sc,0,y,cw,"Until Mutation",function() return autoCfg().untilMutation==true end,function(on)
 		autoCfg().untilMutation=on
 		kuSaveConfig()
 		syncBerry()
 	end,"Description")
+	page.updaters[#page.updaters+1]=function() if kuAlive(row) then syncBerry() end end
 	syncBerry()
 	y+=106
 	sc.CanvasSize = UDim2.fromOffset(0, y + 8)
@@ -80296,6 +80335,7 @@ local function kuBuildHiveSection(w, view)
 			local active = mode == name
 			local x = 8 + (i - 1) * 116
 			w:Action(bar, name, x, 4, 110, function()
+				if KUState.feeding then kuNotify("Hive","Stop Auto Mutations first.") return end
 				if KUState.hiveMode ~= name then
 					KUState.hiveMode = name
 					render()
@@ -80464,6 +80504,7 @@ end
 local KUPreviousDestroy = Engine.Destroy
 Engine.Destroy = function(...)
 	KUState.stopRequested = true
+	KUState.cancelFeed=true
 	if KUState.running then
 		if type(KUCore.restoreGameSettings) == "function" then pcall(KUCore.restoreGameSettings) end
 	end
@@ -80673,9 +80714,6 @@ Engine.OpenMutationSettings = function(w)
 		if not module then
 			return nil
 		end
-		pcall(function()
-			module:Update("Modifiers")
-		end)
 		local ok, cache = pcall(function()
 			return module:Get()
 		end)
@@ -80762,11 +80800,6 @@ Engine.OpenMutationSettings = function(w)
 		end
 	end
 
-	local totalTypeWeight = 0
-	for _, def in pairs(defs) do
-		totalTypeWeight += tonumber(def.BaseChance) or 1
-	end
-
 	local GROUP_ORDER = {
 		["Convert Rate"] = 1,
 		["Attack"] = 2,
@@ -80794,54 +80827,6 @@ Engine.OpenMutationSettings = function(w)
 		return def and def.Op == "Add" and (tonumber(def.Interval) or 1) < 0.1
 	end
 
-	local function opName(def)
-		if def.Op == "Mul" then
-			return "multiplier (Mul)"
-		elseif def.Op == "Add" then
-			return percentAdd(def) and "additive percent (Add)" or "flat addition (Add)"
-		end
-		return tostring(def.Op or "?")
-	end
-
-	local function rawBounds(def)
-		local minValue = def.MinValue
-		local maxValue = def.MaxValue
-		local min1 = type(minValue) == "table" and tonumber(minValue[1]) or nil
-		local min2 = type(minValue) == "table" and tonumber(minValue[2]) or nil
-		local max1 = type(maxValue) == "table" and tonumber(maxValue[1]) or nil
-		local max2 = type(maxValue) == "table" and tonumber(maxValue[2]) or nil
-		min1 = min1 or 1
-		min2 = min2 or min1
-		max1 = max1 or min1
-		max2 = max2 or max1
-		if min2 < min1 then
-			min2 = min1
-		end
-		if max2 < max1 then
-			max2 = max1
-		end
-		return min1, min2, max1, max2
-	end
-
-	local function rawAtLevel(def, level, upper)
-		local min1, min2, max1, max2 = rawBounds(def)
-		local t = 0
-		if MAX_LEVEL > 1 then
-			t = math.clamp((level - 1) / (MAX_LEVEL - 1), 0, 1)
-		end
-		if upper then
-			return max1 + (max2 - max1) * t
-		end
-		return min1 + (min2 - min1) * t
-	end
-
-	local function toEffective(def, raw)
-		if def.Op == "Mul" then
-			return raw - 1
-		end
-		return raw
-	end
-
 	local function toRaw(def, effective)
 		if def.Op == "Mul" then
 			return 1 + effective
@@ -80849,54 +80834,9 @@ Engine.OpenMutationSettings = function(w)
 		return effective
 	end
 
-	local function effectiveBounds(def)
-		local min1, _min2, _max1, max2 = rawBounds(def)
-		local low = toEffective(def, min1)
-		local high = toEffective(def, max2)
-		if high < low then
-			low, high = high, low
-		end
-		return low, high
-	end
-
-	local function signedValueText(def, effective)
-		if def.Op == "Mul" then
-			return signedPercent(effective) .. " (raw x" .. fmtNumber(1 + effective) .. ")"
-		elseif percentAdd(def) then
-			return signedPercent(effective) .. " (raw " .. fmtNumber(effective) .. ")"
-		end
-		return (effective < 0 and "-" or "+") .. fmtNumber(math.abs(effective))
-	end
-
-	local function rangeText(def, level)
-		local lowRaw = rawAtLevel(def, level, false)
-		local highRaw = rawAtLevel(def, level, true)
-		local low = toEffective(def, lowRaw)
-		local high = toEffective(def, highRaw)
-		if def.Op == "Mul" then
-			return signedPercent(low) .. " to " .. signedPercent(high) .. " (x" .. fmtNumber(lowRaw) .. " to x" .. fmtNumber(highRaw) .. ")"
-		elseif percentAdd(def) then
-			return signedPercent(low) .. " to " .. signedPercent(high) .. " (raw " .. fmtNumber(lowRaw) .. " to " .. fmtNumber(highRaw) .. ")"
-		end
-		return "+" .. fmtNumber(lowRaw) .. " to +" .. fmtNumber(highRaw)
-	end
-
-	local function fullRangeLine(def)
-		return "Lvl 1: " .. rangeText(def, 1) .. "  |  Lvl " .. tostring(MAX_LEVEL) .. ": " .. rangeText(def, MAX_LEVEL)
-	end
-
-	local function neededLevel(def, threshold)
-		local _min1, _min2, max1, max2 = rawBounds(def)
-		local max1Effective = toEffective(def, max1)
-		local max2Effective = toEffective(def, max2)
-		if threshold <= max1Effective + 1e-9 then
-			return 1
-		end
-		if max2Effective <= max1Effective + 1e-9 then
-			return MAX_LEVEL
-		end
-		local t = (threshold - max1Effective) / (max2Effective - max1Effective)
-		return math.clamp(math.ceil(1 + t * (MAX_LEVEL - 1)), 1, MAX_LEVEL)
+	local function bonus(def,value)
+		if def.Op=="Mul" or percentAdd(def) then return signedPercent(value) end
+		return "+"..fmtNumber(value)
 	end
 
 	local function describe(key, def, raw)
@@ -80956,47 +80896,46 @@ Engine.OpenMutationSettings = function(w)
 		return copy
 	end
 
-	local function callStatGetter(stats, bee, cache, kind)
-		if not (stats and bee and kind) then
-			return nil
+	-- BeeStats exports plain functions. Keep both sides of a comparison on
+	-- the same basis when a getter cannot resolve player modifiers.
+	local function fullValue(stats,bee,cache,getter)
+		if not (stats and cache and getter and stats[getter]) then return end
+		local ok,v,m=pcall(stats[getter],bee,cache)
+		if not ok then return end
+		if getter=="GetGatherAmounts" then
+			if type(v)~="table" or type(m)~="table" or not v.White then return end
+			return v.White*(m.White or 1)
 		end
-		if kind == "attack" then
-			if type(stats.GetAttack) ~= "function" then return nil end
-			local ok, value = pcall(stats.GetAttack, stats, bee, cache)
-			return ok and tonumber(value) or nil
-		elseif kind == "convert" then
-			if type(stats.GetConversionRate) ~= "function" then return nil end
-			local ok, value = pcall(stats.GetConversionRate, stats, bee, cache)
-			return ok and tonumber(value) or nil
-		elseif kind == "gather" then
-			if type(stats.GetGatherAmounts) ~= "function" then return nil end
-			local ok, amounts, multipliers = pcall(stats.GetGatherAmounts, stats, bee, cache, nil, true)
-			if ok and type(amounts) == "table" and type(multipliers) == "table" then
-				return (tonumber(amounts.White) or 0) * (tonumber(multipliers.White) or 0)
-			end
-			return nil
-		elseif kind == "energy" then
-			if type(stats.GetMaxEnergy) ~= "function" then return nil end
-			local ok, value = pcall(stats.GetMaxEnergy, stats, bee, cache)
-			return ok and tonumber(value) or nil
-		elseif kind == "instant" then
-			if type(stats.GetInstantConversion) ~= "function" then return nil end
-			local ok, value = pcall(stats.GetInstantConversion, stats, bee, cache)
-			return ok and tonumber(value) or nil
-		elseif kind == "speed" then
-			if type(stats.GetMovespeed) ~= "function" then return nil end
-			local ok, value = pcall(stats.GetMovespeed, stats, bee, cache)
-			return ok and tonumber(value) or nil
-		elseif kind == "crit" then
-			if type(stats.GetCriticalChance) ~= "function" then return nil end
-			local ok, value = pcall(stats.GetCriticalChance, stats, bee, cache)
-			return ok and tonumber(value) or nil
-		elseif kind == "ability" then
-			if type(stats.GetCooldownReduction) ~= "function" then return nil end
-			local ok, value = pcall(stats.GetCooldownReduction, stats, bee, cache)
-			return ok and tonumber(value) or nil
+		return tonumber(v)
+	end
+
+	local function baseValue(stats,bee,kind)
+		local types=BeeTypes or require(rs.BeeTypes)
+		local mutations=loadBeeMutations()
+		local function stat(k) return types:GetStat(bee.Type,k) end
+		local function apply(value,k) return mutations.CalculateStat(bee,value,k) end
+		local function level(k)
+			return 1+((bee.Lvl or 1)-1)*stats.BonusesPerLevel[k]
 		end
-		return nil
+		local function gifted(k)
+			return kuIsGifted(bee) and 1+stats.GiftedBonuses[k] or 1
+		end
+		if kind=="convert" then
+			local v=apply(stat("HoneyProductionAmount"),"BaseConversionRate")*gifted("Conversion")
+			return math.floor(apply(v,"ConversionRateMultiplier")*level("Conversion")+0.5)
+		elseif kind=="attack" then
+			local v=apply(stat("AttackPower"),"AttackPowerAdd")*gifted("Attack")
+			return apply(v,"AttackPowerMul")*(stat("AttackMultiplier") or 1)
+		elseif kind=="gather" then
+			local v=stat("GatherPowers").White+apply(0,"GatherAmountAdd")
+			return math.floor(v+0.5)*(stat("GatherMultipliers").White or 1)*apply(1,"GatherAmountMul")*level("Gather")*gifted("Gather")
+		elseif kind=="energy" then return apply(stat("MaxEnergy"),"MaxEnergy")*level("Energy")
+		elseif kind=="speed" then return apply(stat("Movespeed"),"Movespeed")*level("Movespeed")
+		elseif kind=="instant" then
+			local extra=kuIsGifted(bee) and types:GetGiftedStat(bee.Type,"InstantConversion") or 0
+			return apply((stat("InstantConversion") or 0)+extra,"InstantConversion")
+		elseif kind=="crit" then return apply(stat("CriticalChance") or 0,"CriticalChance")
+		elseif kind=="ability" then return math.clamp(apply(1,"AbilityRate")-1,0,1) end
 	end
 
 	local function mutationSummary(bee)
@@ -81179,7 +81118,8 @@ Engine.OpenMutationSettings = function(w)
 	end
 
 	local function effectiveEntryValue(key, def)
-		local low, high = effectiveBounds(def)
+		local bee=currentBee()
+		local low,high=kuMutationBounds(def,bee and bee.Lvl or MAX_LEVEL)
 		local entry = getEntry(key)
 		local value = entry and tonumber(entry[2]) or nil
 		if value == nil then
@@ -81283,272 +81223,75 @@ Engine.OpenMutationSettings = function(w)
 		end
 	end
 
-	local function addBeePreview(parent, bee, x, y, size)
-		local holder = w:box(parent, x, y, size, size, 12, "Surface", 0.35)
-		if type(bee) ~= "table" or type(bee.Type) ~= "string" then
-			w:label(holder, "?", 0, 0, size, size, "SectionTitle", "Muted", "Center")
-			return holder
-		end
-		local info = core and core.beeInfo and core.beeInfo[bee.Type]
-		local body = info and info.BodyColor
-		if typeof(body) == "Color3" then
-			holder.BackgroundColor3 = body
-			holder.BackgroundTransparency = 0
-		end
-		local asset = "bee/" .. bee.Type
-		if w.assets and type(w.assets.manifest) == "table" and w.assets.manifest[asset] then
-			local face = info and info.FaceColor
-			if typeof(face) ~= "Color3" then
-				face = nil
-			end
-			w:Thumbnail(holder, asset, 2, 2, size - 4, bee.Type:sub(1, 2), face)
-		else
-			w:label(holder, bee.Type:sub(1, 2), 0, 0, size, size, "SectionTitle", "Text", "Center")
-		end
-		return holder
-	end
-
 	local function buildDetail(row)
-		local def = row.def
-		local key = row.key
-		local bee = currentBee()
-		local color = mutationColor(def, key)
-		local level = bee and math.clamp(tonumber(bee.Lvl) or 1, 1, MAX_LEVEL) or nil
-		local y = 0
-
-		local function note(text, accent)
-			text = tostring(text or "")
-			local size = 8
-			for line in (text .. "\n"):gmatch("(.-)\n") do
-				size += 24 * math.max(1, math.ceil(#line * 10 / math.max(width, 1)))
-			end
-			local label = w:label(detail, text, 0, y, width, size, "Body", accent and "Accent" or "Muted")
-			label.TextWrapped = true
-			y += size + 4
-			return label
-		end
-
-		-- Selected bee slot preview
-		local cardHeight = 94
-		local card = w:box(detail, 0, y, width, cardHeight, 12, "Surface", 0.35)
-		addBeePreview(card, bee, 10, 10, 62)
-		local beeTitle = "?"
-		local beeSub = "No hive slot selected"
-		local mutationText = "Mutation: —"
+		local def,key=row.def,row.key
+		local bee=currentBee()
+		local level=bee and bee.Lvl or MAX_LEVEL
+		local low,high=kuMutationBounds(def,level)
+		local card=w:box(detail,0,0,width,78,12,"Surface",0.35)
 		if bee then
-			beeTitle = tostring(bee.Type) .. " Bee"
-			local gifted = false
-			if core and type(core.isGifted) == "function" then
-				local okGifted, result = pcall(core.isGifted, bee)
-				gifted = okGifted and result == true
-			end
-			beeSub = "Lvl " .. tostring(level or 1) .. " · " .. kuSlot(selectedCell and selectedCell.key) .. (gifted and " · ★ Gifted" or "")
-			mutationText = "Mutation: " .. mutationSummary(bee)
-		elseif selectedCell then
-			beeSub = "No bee in " .. kuSlot(selectedCell.key)
-		end
-		w:label(card, "SELECTED BEE", 80, 6, width - 90, 16, "Caption", "Muted")
-		local titleLabel = w:label(card, beeTitle, 80, 20, width - 90, 24, "Body", "Text")
-		titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
-		local subLabel = w:label(card, beeSub, 80, 42, width - 90, 18, "Caption", "Muted")
-		subLabel.TextTruncate = Enum.TextTruncate.AtEnd
-		local mutationLabel = w:label(card, mutationText, 10, 70, width - 20, 18, "Caption", "Muted")
-		mutationLabel.TextTruncate = Enum.TextTruncate.AtEnd
-		y += cardHeight + 12
-
-		-- Mutation header
-		local swatch = w:box(detail, 0, y + 2, 40, 40, 10, "Accent", 0)
-		swatch.BackgroundColor3 = color
-		w:label(detail, tostring(def.DisplayName or key), 50, y - 2, width - 50, 24, "SectionTitle")
-		w:label(detail, tostring(def.Group or "No group") .. "  ·  " .. key, 50, y + 21, width - 50, 18, "Caption", "Muted")
-		y += 50
-
-		local typeWeight = tonumber(def.BaseChance) or 1
-		local typeChance = totalTypeWeight > 0 and typeWeight / totalTypeWeight or 0
-		note("Group " .. tostring(def.Group or "?") .. " · Op " .. opName(def)
-			.. " · stat " .. tostring(def.StatName or "?")
-			.. " · interval " .. fmtNumber(def.Interval or 1)
-			.. " · type weight " .. fmtNumber(typeWeight)
-			.. " (" .. percentValue(typeChance) .. " of mutation rolls)", false)
-		note("Roll range: " .. fullRangeLine(def), false)
-		if bee then
-			note("At Lvl " .. tostring(level) .. ": " .. rangeText(def, level), false)
+			local info=KUBeeDefs[bee.Type] or {}
+			local face=Instance.new("ImageLabel")
+			face.Name="BeeFace"
+			face.BorderSizePixel=0
+			face.Size=UDim2.fromOffset(56,56)
+			face.Position=UDim2.fromOffset(11,11)
+			face.BackgroundColor3=info.RarityColor3 or kuRarityColor(bee.Type)
+			face.Image=info.FaceOutline or kuThumbFor(bee.Type,kuIsGifted(bee))
+			if info.FaceOutline then face.ImageColor3=kuFaceTint(info) end
+			Instance.new("UICorner",face).CornerRadius=UDim.new(0,9)
+			face.Parent=card
+			w:label(card,bee.Type.." Bee",78,6,width-86,24,"SectionTitle")
+			w:label(card,kuSlot(selectedCell.key).."  ·  Lv "..level..(kuIsGifted(bee) and "  ·  ★ Gifted" or ""),78,30,width-86,19,"Description")
+			w:label(card,"Mutation: "..mutationSummary(bee),78,49,width-86,21,"Caption","Accent")
 		else
-			note("Select a bee to see its level-specific roll range.", false)
+			w:label(card,"Select a bee in Hive for a preview",0,0,width,78,"Description","Muted","Center")
 		end
-
-		-- Enabled + minimum threshold
-		w:label(detail, "Stop threshold", 0, y, width, 28, "SectionTitle")
-		y += 30
-		w:label(detail, "Enabled", 0, y, width - 64, 34, "Body")
-		local renderEnabled
-		renderEnabled = w:Toggle(detail, width - 52, y + 4, function()
-			return entryEnabled(key)
-		end, function(value)
-			setEnabledForKey(row, value)
+		local swatch=w:box(detail,0,96,8,38,4,"Accent",0)
+		swatch.BackgroundColor3=mutationColor(def,key)
+		w:label(detail,def.DisplayName or key,18,92,width-76,25,"SectionTitle")
+		w:label(detail,bonus(def,low)..(high>low and "  –  "..bonus(def,high) or "").."  ·  Lv "..level,18,117,width-76,20,"Description")
+		row.detailEnabledRender=w:Toggle(detail,width-52,101,function() return entryEnabled(key) end,function(on)
+			setEnabledForKey(row,on)
 		end)
-		row.detailEnabledRender = renderEnabled
-		y += 44
-
-		local low, high = effectiveBounds(def)
-		local step = tonumber(def.Interval) or 0.01
-		if step <= 0 then
-			step = 0.01
-		end
-		local hasSlider = high > low + 1e-12
-		local pending = nil
-		local sliderDraw = nil
-		local thresholdLabel = nil
-		local hintLabel = nil
-		local refresh = nil
-
-		local function currentThreshold()
-			if pending ~= nil then
-				return pending
+		local threshold=effectiveEntryValue(key,def)
+		w:label(detail,"Minimum bonus",0,149,width-100,26,"Body")
+		local value=w:label(detail,"",width-98,149,98,26,"SectionTitle","Accent","Right")
+		local y=high>low+1e-7 and 222 or 187
+		local kind,label,getter,pct=statSpecFor(def)
+		local stats=bee and loadBeeStats()
+		local cache=stats and getCache()
+		local current=bee and fullValue(stats,bee,cache,getter)
+		local preview=w:box(detail,0,y,width,82,12,"Surface",0.35)
+		local caption=w:label(preview,"",12,6,width-24,22,"Description")
+		local result=w:label(preview,"",12,30,width-24,25,"SectionTitle","Accent")
+		local note=w:label(preview,"",12,55,width-24,20,"Caption","Muted")
+		local function refresh()
+			value.Text=bonus(def,threshold)
+			local projected=bee and cloneWithMutation(bee,key,toRaw(def,threshold))
+			local before=current
+			local after=before and fullValue(stats,projected,cache,getter)
+			local base=not after
+			if bee and base then
+				local ok,a,b=pcall(function() return baseValue(stats,bee,kind),baseValue(stats,projected,kind) end)
+				if ok then before,after=a,b end
 			end
-			return effectiveEntryValue(key, def)
+			preview.Visible=before~=nil and after~=nil
+			if preview.Visible then
+				caption.Text=(base and "Base " or "")..label
+				result.Text=fmtStatValue(before,pct).."   →   "..fmtStatValue(after,pct).."   ("..fmtStatDelta(after-before,pct)..")"
+				note.Text=base and "Excludes gear and player bonuses" or "With current player bonuses"
+			end
+			detail.CanvasSize=UDim2.fromOffset(0,y+(preview.Visible and 90 or 0))
 		end
-
-		if hasSlider then
-			w:label(detail, "Minimum threshold", 0, y, width - 160, 28, "Body")
-			thresholdLabel = w:label(detail, "", width - 170, y, 160, 28, "ControlLabel", "Accent", "Right")
-			sliderDraw = w:Slider(detail, 10, y + 38, width - 20, low, high, step, currentThreshold, function(value)
-				pending = value
-				if refresh then
-					refresh()
-				end
-				w.afterDrag = function()
-					if pending ~= nil then
-						local committed = pending
-						pending = nil
-						writeEntry(key, entryEnabled(key), committed)
-						if refresh then
-							refresh()
-						end
-						if sliderDraw then
-							sliderDraw(effectiveEntryValue(key, def))
-						end
-					end
-				end
+		if high>low+1e-7 then
+			w:Slider(detail,10,190,width-20,low,high,def.Interval or 0.01,function() return threshold end,function(v)
+				threshold=math.clamp(v,low,high)
+				refresh()
+				w.afterDrag=function() writeEntry(key,entryEnabled(key),threshold) end
 			end)
-			y += 80
-		else
-			thresholdLabel = w:label(detail, "", 0, y, width, 28, "Body", "Accent")
-			y += 32
 		end
-		hintLabel = w:label(detail, "", 0, y, width, 42, "Caption", "Muted")
-		hintLabel.TextWrapped = true
-		y += 46
-
-		-- Stat preview
-		w:label(detail, "Stat preview", 0, y, width, 28, "SectionTitle")
-		y += 30
-		local effectLabel = w:label(detail, "", 0, y, width, 44, "Body", "Accent")
-		effectLabel.TextWrapped = true
-		y += 48
-		local affectedLabel = w:label(detail, "", 0, y, width, 20, "Caption", "Muted")
-		y += 24
-
-		local kind, statLabel, getterName, isPercent = statSpecFor(def)
-		if statLabel then
-			affectedLabel.Text = "Affected stat: " .. statLabel .. " (" .. tostring(def.StatName or "?") .. ")"
-		else
-			affectedLabel.Text = "Affected stat: " .. tostring(def.StatName or "?") .. " (no live preview mapping)"
-		end
-
-		local stats = nil
-		local cache = nil
-		local currentStat = nil
-		local canLive = false
-		if bee and kind then
-			stats = loadBeeStats()
-			if stats then
-				cache = getCache()
-				currentStat = callStatGetter(stats, bee, cache, kind)
-				if currentStat ~= nil then
-					local threshold = effectiveEntryValue(key, def)
-					local projected = cloneWithMutation(bee, key, toRaw(def, threshold))
-					local targetStat = callStatGetter(stats, projected, cache, kind)
-					canLive = targetStat ~= nil
-				end
-			end
-		end
-
-		local liveCurrent, liveTarget, liveDelta, liveNote
-		if canLive then
-			liveCurrent = w:label(detail, "", 0, y, width, 22, "Body", "Text")
-			y += 24
-			liveTarget = w:label(detail, "", 0, y, width, 22, "Body", "Text")
-			y += 24
-			liveDelta = w:label(detail, "", 0, y, width, 22, "Body", "Accent")
-			y += 24
-			liveNote = w:label(detail, "Computed with game BeeStats." .. tostring(getterName or "?") .. "; current bee vs replacing its mutation with this one at the threshold.", 0, y, width, 48, "Caption", "Muted")
-			liveNote.TextWrapped = true
-			y += 52
-		else
-			local fallbackText
-			if not bee then
-				fallbackText = "Select a bee to see current-vs-threshold values using game math. The definition-based effect above is shown regardless."
-			elseif not stats then
-				fallbackText = "Live stat preview is unavailable in this executor; the definition-based effect above and the level ranges are authoritative enough for a preview."
-			elseif not kind then
-				fallbackText = "Live preview is available only for known stats; the definition-based effect above is shown instead."
-			else
-				fallbackText = "BeeStats returned no value for this stat here; the definition-based effect above is shown instead."
-			end
-			local fallbackLabel = w:label(detail, fallbackText, 0, y, width, 48, "Caption", "Muted")
-			fallbackLabel.TextWrapped = true
-			y += 52
-		end
-
-		note("These values only control when Auto Jelly stops. A mutation roll replaces the current mutation and may unequip the Beequip; the roll type itself is random. If the selected bee is not Radioactive and a mutation target is active, Auto Jelly feeds one Neonberry automatically.", false)
-		detail.CanvasSize = UDim2.fromOffset(0, y + 8)
-
-		refresh = function()
-			local threshold = currentThreshold()
-			local raw = toRaw(def, threshold)
-			if hasSlider then
-				thresholdLabel.Text = signedValueText(def, threshold)
-			else
-				thresholdLabel.Text = "Fixed: " .. signedValueText(def, threshold)
-			end
-
-			if not hasSlider then
-				hintLabel.Text = "This mutation's roll value is fixed."
-			elseif bee then
-				local maxAtLevelRaw = rawAtLevel(def, level, true)
-				local maxAtLevel = toEffective(def, maxAtLevelRaw)
-				if threshold > maxAtLevel + 1e-9 then
-					hintLabel.Text = "Above Lvl " .. tostring(level) .. " max ("
-						.. signedValueText(def, maxAtLevel) .. "). Needs Lvl "
-						.. tostring(neededLevel(def, threshold)) .. "."
-				else
-					hintLabel.Text = "Reachable at Lvl " .. tostring(level) .. " (max " .. signedValueText(def, maxAtLevel) .. ")."
-				end
-			else
-				hintLabel.Text = "Select a bee to check reachability at its level."
-			end
-
-			effectLabel.Text = "Effect at threshold: " .. describe(key, def, raw)
-
-			if canLive and liveCurrent and liveTarget and liveDelta then
-				liveCurrent.Text = "Current: " .. fmtStatValue(currentStat, isPercent)
-				local projected = cloneWithMutation(bee, key, raw)
-				local targetStat = callStatGetter(stats, projected, cache, kind)
-				if targetStat ~= nil then
-					liveTarget.Text = "At threshold: " .. fmtStatValue(targetStat, isPercent)
-					liveDelta.Text = "Delta: " .. fmtStatDelta(targetStat - currentStat, isPercent)
-				else
-					liveTarget.Text = "At threshold: unavailable"
-					liveDelta.Text = "Delta: ?"
-					if liveNote then
-						liveNote.Text = "BeeStats getter failed for the projected state; the definition-based effect above is still valid."
-					end
-				end
-			end
-		end
-
-		row.refreshDynamic = refresh
+		row.refreshDynamic=refresh
 		refresh()
 	end
 
@@ -81618,10 +81361,7 @@ Engine.OpenMutationSettings = function(w)
 
 		local title = w:label(tile, tostring(def.DisplayName or row.key), 44, 0, rowLabelWidth, 23, "Body", "Text")
 		title.TextTruncate = Enum.TextTruncate.AtEnd
-		local captionText = tostring(def.Group or "?") .. " · "
-			.. (def.Op == "Mul" and "multiplier"
-				or def.Op == "Add" and (percentAdd(def) and "add percent" or "flat add")
-				or tostring(def.Op or "?"))
+		local captionText = def.Op=="Mul" and "Multiplier" or (percentAdd(def) and "Percentage" or "Flat bonus")
 		local caption = w:label(tile, captionText, 44, 21, rowLabelWidth, 19, "Caption", "Muted")
 		caption.TextTruncate = Enum.TextTruncate.AtEnd
 
