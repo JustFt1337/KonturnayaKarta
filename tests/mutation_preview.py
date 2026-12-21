@@ -6,6 +6,13 @@ import tempfile
 src = (Path(__file__).resolve().parents[1] / "release").read_text("utf8")
 start = src.index("local function cachedValue(stats,bee,kind,cache)")
 calculator = src[start:src.index("local function mutationSummary(bee)", start)]
+def block(a, b):
+    i = src.index(a, src.index("Engine.OpenMutationSettings = function"))
+    return src[i:src.index(b, i)]
+
+
+calculator += block("local function trimZeros", "-- Guarded game module")
+calculator += block("local function percentAdd", "local function describe(key")
 fixture = """
 local data={HoneyProductionAmount=100, ColorType="None",ColorTag="Colorless", Rarity="Epic",
     AttackPower=3, AttackMultiplier=1, GatherPowers={White=10}, MaxEnergy=50, Movespeed=10}
@@ -49,6 +56,14 @@ bee.Mutas={ConversionRateMultiplier=1.25}
 check("convert",2700)
 bee.Mutas={GatherAmountMul=1.2}
 check("gather",25.5)
+assert(bonus({Op="Mul"},0.1)=="×1.10")
+assert(bonus({Op="Add",Interval=0.01},0.1)=="+10 pp")
+assert(bonus({Op="Add",Interval=1},5)=="+5")
+assert(fmtStatValue(26137,false)=="26137")
+assert(fmtStatDelta(137,false)=='<font color="#72DFAF">(+137)</font>')
+assert(fmtStatDelta(-1.57,false)=='<font color="#FF8896">(-1.57)</font>')
+assert(fmtStatDelta(0.1,true)=='<font color="#72DFAF">(+10 pp)</font>')
+assert(fmtStatDelta(-1e-10,true)=="(No change)")
 print("Mutation preview checks passed")
 """
 with tempfile.TemporaryDirectory() as tmp:

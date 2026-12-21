@@ -80623,30 +80623,20 @@ Engine.OpenMutationSettings = function(w)
 		return (value < 0 and "-" or "") .. text .. "%"
 	end
 
-	local function signedPercent(value)
-		value = tonumber(value)
-		if not value or value ~= value then
-			return "?"
-		end
-		return (value < 0 and "-" or "+") .. percentValue(math.abs(value))
-	end
-
 	local function fmtStatValue(value, isPercent)
-		if isPercent then
-			return percentValue(value)
-		end
+		if isPercent then return percentValue(value) end
+		-- Avoid collapsing two different five-digit convert amounts to the same K value.
+		if math.abs(value)<1e6 and value==math.floor(value) then return tostring(value) end
 		return fmtNumber(value)
 	end
 
 	local function fmtStatDelta(value, isPercent)
-		if math.abs(value) < 0.000001 then
-			return "No change"
-		end
-		local sign = value < 0 and "-" or "+"
-		if isPercent then
-			return sign .. percentValue(math.abs(value))
-		end
-		return sign .. fmtNumber(math.abs(value))
+		local amount=math.abs(value)*(isPercent and 100 or 1)
+		if amount<0.005 then return "(No change)" end
+		local color=value>0 and "#72DFAF" or "#FF8896"
+		local sign=value>0 and "+" or "-"
+		local text=sign..fmtStatValue(amount,false)..(isPercent and " pp" or "")
+		return '<font color="'..color..'">('..text..')</font>'
 	end
 
 	-- ------------------------------------------------------------------
@@ -80863,7 +80853,8 @@ Engine.OpenMutationSettings = function(w)
 	end
 
 	local function bonus(def,value)
-		if def.Op=="Mul" or percentAdd(def) then return signedPercent(value) end
+		if def.Op=="Mul" then return string.format("×%.2f",toRaw(def,value)) end
+		if percentAdd(def) then return "+"..fmtNumber(value*100).." pp" end
 		return "+"..fmtNumber(value)
 	end
 
@@ -81336,22 +81327,48 @@ Engine.OpenMutationSettings = function(w)
 		local swatch=w:box(detail,0,96,8,38,4,"Accent",0)
 		swatch.BackgroundColor3=mutationColor(def,key)
 		w:label(detail,def.DisplayName or key,18,92,width-76,25,"SectionTitle")
-		w:label(detail,bonus(def,low)..(high>low and "  –  "..bonus(def,high) or "").."  ·  Lv "..level,18,117,width-76,20,"Description")
+		w:label(detail,bonus(def,low)..(high>low and " to "..bonus(def,high) or "").."  ·  Lv "..level,18,117,width-76,20,"Description")
 		row.detailEnabledRender=w:Toggle(detail,width-52,101,function() return entryEnabled(key) end,function(on)
 			setEnabledForKey(row,on)
 		end)
 		local threshold=effectiveEntryValue(key,def)
-		w:label(detail,"Minimum bonus",0,149,width-100,26,"Body")
+		local minimum=w:label(detail,def.Op=="Mul" and "Minimum multiplier" or "Minimum bonus",0,149,width-92,26,"Body")
+		if percentAdd(def) then
+			w:Tooltip(minimum,"Percentage points add directly. 20% plus 10 pp gives 30%.")
+		elseif def.Op=="Mul" then
+			w:Tooltip(minimum,"A multiplier of ×1.10 increases the affected amount by 10%.")
+		end
 		local value=w:label(detail,"",width-98,149,98,26,"SectionTitle","Accent","Right")
 		local y=high>low+1e-7 and 222 or 187
 		local kind,label,getter,pct=statSpecFor(def)
 		local stats=bee and loadBeeStats()
 		local cache=stats and getCache()
 		local current=bee and fullValue(stats,bee,cache,getter)
-		local preview=w:box(detail,0,y,width,82,12,"Surface",0.35)
-		local caption=w:label(preview,"",12,6,width-24,22,"Description")
-		local result=w:label(preview,"",12,30,width-24,25,"SectionTitle","Accent")
-		local note=w:label(preview,"",12,55,width-24,20,"Caption","Muted")
+		local stacked=width<320
+		local offset=stacked and 24 or 0
+		local height=100+offset
+		local preview=w:box(detail,0,y,width,height,12,"Surface",0.35)
+		local inner=width-28
+		local half=math.floor((inner-28)/2)
+		w:label(preview,label or def.DisplayName,14,7,stacked and inner or inner-110,24,"SectionTitle","Text")
+		local change=w:label(preview,"",stacked and 14 or width-126,7+offset,112,24,"SectionTitle","Muted",stacked and "Left" or "Right")
+		change.RichText=true
+		local values=w:box(preview,14,36+offset,inner,58)
+		w:label(values,"Current",0,0,half,19,"Description","Muted")
+		w:label(values,"Projected",inner-half,0,half,19,"Description","Muted","Right")
+		local currentText=w:label(values,"",0,19,half,32,"NumericValue","Text")
+		w:label(values,"→",half,19,inner-half*2,32,"SectionTitle","Muted","Center")
+		local projectedText=w:label(values,"",inner-half,19,half,32,"NumericValue","Accent","Right")
+		for _,number in ipairs({currentText,projectedText}) do
+			local limit=Instance.new("UITextSizeConstraint")
+			limit.MaxTextSize=number.TextSize
+			limit.MinTextSize=14
+			limit.Parent=number
+			number.TextScaled=true
+			number.TextWrapped=false
+		end
+		local unavailable=w:label(preview,"Stats unavailable",14,36,inner,32,"Body","Muted")
+		w:Tooltip(preview,"Projected at the selected minimum, replacing the current mutation. Includes player bonuses and beequips.")
 		local function refresh()
 			value.Text=bonus(def,threshold)
 			local projected=bee and cloneWithMutation(bee,key,toRaw(def,threshold))
@@ -81364,17 +81381,16 @@ Engine.OpenMutationSettings = function(w)
 				if ok then before,after=a,b end
 			end
 			preview.Visible=bee~=nil
-			if preview.Visible then
-				caption.Text=label
-				if before and after then
-					result.Text=fmtStatValue(before,pct).."   →   "..fmtStatValue(after,pct).."   ("..fmtStatDelta(after-before,pct)..")"
-					note.Text="With current player and bee bonuses"
-				else
-					result.Text="Stats unavailable"
-					note.Text="Reopen after the hive loads"
-				end
+			local available=before~=nil and after~=nil
+			values.Visible=available
+			change.Visible=available
+			unavailable.Visible=not available
+			if available then
+				currentText.Text=fmtStatValue(before,pct)
+				projectedText.Text=fmtStatValue(after,pct)
+				change.Text=fmtStatDelta(after-before,pct)
 			end
-			detail.CanvasSize=UDim2.fromOffset(0,y+(preview.Visible and 90 or 0))
+			detail.CanvasSize=UDim2.fromOffset(0,y+(preview.Visible and height+8 or 0))
 		end
 		if high>low+1e-7 then
 			w:Slider(detail,10,190,width-20,low,high,def.Interval or 0.01,function() return threshold end,function(v)
@@ -81453,7 +81469,7 @@ Engine.OpenMutationSettings = function(w)
 
 		local title = w:label(tile, tostring(def.DisplayName or row.key), 44, 0, rowLabelWidth, 23, "Body", "Text")
 		title.TextTruncate = Enum.TextTruncate.AtEnd
-		local captionText = def.Op=="Mul" and "Multiplier" or (percentAdd(def) and "Percentage" or "Flat bonus")
+		local captionText = def.Op=="Mul" and "Multiplier" or (percentAdd(def) and "Percentage points" or "Flat bonus")
 		local caption = w:label(tile, captionText, 44, 21, rowLabelWidth, 19, "Caption", "Muted")
 		caption.TextTruncate = Enum.TextTruncate.AtEnd
 
