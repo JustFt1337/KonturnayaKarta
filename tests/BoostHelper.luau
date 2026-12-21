@@ -14,18 +14,27 @@ local function signal()
 	return s
 end
 local heartbeat=signal()
-local controls={}
+local controls,selectRow,testExtras={},{},nil
+Enum.TextTruncate={AtEnd=1}
+Enum.TextYAlignment={Top=1}
+function w:setTextSize() end
+function w:button(p,x,y,width,height,fn)
+	for _,obj in p.children do
+		if obj.Text then selectRow[obj.Text]=fn end
+	end
+	return node("TextButton",p)
+end
 function w:Scroll(parent)
 	local result=node("ScrollingFrame",parent)
 	result.CanvasSize={Y={Offset=0}}
 	return result
 end
 function w:Toggle(parent,x,y,get,set)
-	controls[parent.children[2].Text]=set
+	controls[parent.children[1].Text or parent.children[2].Text]=set
 end
 function w:Slider(parent,x,y,width,lo,hi,step,get,set)
 	assert(get()>=lo and get()<=hi)
-	local label=parent.children[2] and parent.children[2].Text
+	local label=parent.children[1] and parent.children[1].Text
 	controls[label or "Lead seconds"]=set
 	return function() end
 end
@@ -84,6 +93,7 @@ end
 tick()
 local h=api.boostPanels
 assert(h.scorch.visible and h.scorch.height==122+22*18)
+buttons.Trackers()
 controls["Visible rows"](4)
 assert(h.scorch.height==210 and store.prefs.boostHelperV1.lines==4)
 assert(contains(h.bloomAlert.live,"Pink Bloom") and lights()==1)
@@ -113,6 +123,7 @@ here=nil
 tick()
 assert(lights()==0)
 here=field
+buttons.General()
 controls["Notifications"](false)
 controls["Highlight fill (%)"](70)
 tick()
@@ -126,10 +137,23 @@ tick()
 assert(not particles.ChildAdded.fn and workspace.Particles.ChildAdded.fn)
 buttons["Clear logs"]()
 assert(not contains(h.scorch.live,"+1134"))
-controls["Watch pink blooms"](false)
+buttons.Trackers()
+buttons.Blooms()
+selectRow.Red()
+controls["Track color"](true)
+leaf.Color=color("F92222")
+tick()
+assert(lights()==1)
+controls.Highlight(false)
+tick()
+assert(lights()==0)
+leaf.Color=color("FF82C9")
+controls["Bloom helper"](false)
 assert(lights()==0 and not workspace.Particles.ChildAdded.fn)
+buttons.General()
 controls["Notifications"](true)
-controls["Watch selected lobs"](true)
+buttons.Tokens()
+controls["Lob helper"](true)
 tick()
 local ball=part("Ball",0)
 ball.Parent=workspace.Particles
@@ -143,13 +167,13 @@ assert(lights()==1 and contains(h.lobAlert.live,"Inspire"))
 local toast=h.lobAlert.timeout
 tick()
 assert(toast==h.lobAlert.timeout)
-controls["Inspire lob"](false)
+controls.Enabled(false)
 tick()
 assert(lights()==0)
-controls["Watch selected lobs"](false)
+controls["Lob helper"](false)
 controls["Enable Boost Helper"](false)
 assert(not heartbeat.fn and not h.scorch.visible)
-controls["Watch pink blooms"](true)
+controls["Bloom helper"](true)
 controls["Enable Boost Helper"](true)
 tick()
 assert(lights()==1)

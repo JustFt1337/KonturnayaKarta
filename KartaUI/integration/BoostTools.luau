@@ -31,27 +31,31 @@ local passives={
 }
 local lookupPassive={}
 for _,d in passives do lookupPassive[d[2]]=d end
-function Tools.passiveTiles(screen)
+local function observe(result,tile,bg,icon)
+	local spec=icon and lookupPassive[icon.Image:match("%d+")]
+	if not spec or not tile.Visible or not bg.Visible or not icon.Visible then return end
+	local label=bg:FindFirstChild("Text")
+	local raw=label and label.Visible and label.Text:match("^%s*(.-)%s*$") or ""
+	local cd=icon.ImageTransparency>=0.5 or raw:find("[smh:]")
+	local count=not cd and tonumber(raw:match("^[xX]?(%d+)$") or raw:match("^(%d+)/%d+$"))
+	local seconds=cd and tonumber(raw:match("^(%d+)s$"))
+	if seconds and seconds>=60 then raw=string.format("%d:%02d",math.floor(seconds/60),seconds%60) end
+	result[spec[1]]={raw=raw,count=count,cooldown=cd and true or false}
+end
+function Tools.passiveTiles(screen,primary)
 	local result={}
 	if not screen then return result end
-	for _,grid in screen:GetChildren() do
+	for _,grid in (primary and primary.Parent and {primary} or screen:GetChildren()) do
 		if grid.Name~="TileGrid" then continue end
 		for _,tile in grid:GetChildren() do
 			local bg=tile:FindFirstChild("BG")
 			local icon=bg and bg:FindFirstChild("Icon")
-			local spec=icon and lookupPassive[icon.Image:match("%d+")]
-			if not spec or not tile.Visible or not bg.Visible or not icon.Visible then continue end
-			local label=bg:FindFirstChild("Text")
-			local raw=label and label.Visible and label.Text:match("^%s*(.-)%s*$") or ""
-			local cd=icon.ImageTransparency>=0.5 or raw:find("[smh:]")
-			local count=not cd and tonumber(raw:match("^[xX]?(%d+)$") or raw:match("^(%d+)/%d+$"))
-			local seconds=cd and tonumber(raw:match("^(%d+)s$"))
-			if seconds and seconds>=60 then raw=string.format("%d:%02d",math.floor(seconds/60),seconds%60) end
-			result[spec[1]]={raw=raw,count=count,cooldown=cd and true or false}
+			if icon then observe(result,tile,bg,icon) end
 		end
 	end
 	return result
 end
+Tools.items=items
 function Tools.settings(fields)
 	for _,spec in {
 		{"Lineup HUD"},{"lineup","Show equipped passives",true},
@@ -320,7 +324,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		showStop()
 
 		local now=env.time()
-		if not armed and env.standalone then dock({}) return end
+		if not armed and env.requireTile then dock({}) return end
 		local counts,times,order,confirmed=env.inventory(selected)
 		if not counts then stop("Inventory unavailable") return end
 		confirmed=confirmed or {}
@@ -374,8 +378,20 @@ function Tools.new(env,o,w,h,notify,persist)
 	end
 
 	local equipped,refreshSelector={}
+	local sampled={}
+	function T.beginPassives()
+		table.clear(sampled)
+		return function(tile,bg,icon) observe(sampled,tile,bg,icon) end
+	end
 	local function readEquipped()
-		if env.screen then return Tools.passiveTiles(env.screen()) end
+		if frame and frame.passiveSample and next(sampled) then return sampled end
+		if env.screen then
+			local grid=env.passiveGrid and env.passiveGrid()
+			local screen=env.screen()
+			local found=Tools.passiveTiles(screen,grid)
+			if grid and not next(found) then return Tools.passiveTiles(screen) end
+			return found
+		end
 		local c=frame and frame.counters or env.charges()
 		local out={}
 		if c.scorch then out.Scorch={count=c.scorch} end
@@ -384,10 +400,10 @@ function Tools.new(env,o,w,h,notify,persist)
 	end
 	function T.selector(parent,width,set)
 		local buttons={}
-		w:label(parent,"Equipped passives",6,0,width-12,36,"SectionTitle","Accent")
+		w:label(parent,"Choose which to show",6,0,width-12,36,"Description","Muted")
 		local empty=w:label(parent,"Waiting for passive icons",6,42,width-12,32,"Caption")
 		refreshSelector=function()
-			if not parent.Parent then return end
+			if not parent.Parent then refreshSelector=nil return end
 			local n=0
 			for i,d in passives do
 				local name=d[1]
@@ -535,63 +551,24 @@ function Tools.new(env,o,w,h,notify,persist)
 			safe(function() if not ok then error(err) end end,"macroError")
 		end
 	end
-	function T.page(parent,y,width,set)
+	function T.navigate(fn) choose=fn end
+	function T.editing(parent,refresh)
+		refreshEditor=function()
+			if parent.Parent and refresh then refresh() end
+		end
+	end
+	function T.page(parent,y,width,selectItem)
 		local col=math.floor((width-8)/2)
-		w:Action(parent,"Start macros",0,y,col,function() start() end,true)
-		w:Action(parent,"Stop macros",col+8,y,col,function() stop() end)
+		w:Action(parent,"Start macros",0,y,col,function() start() end,true,34)
+		w:Action(parent,"Stop macros",col+8,y,col,function() stop() end,false,34)
 		status=w:label(parent,armed and "Running in "..field.Name or "Stopped",6,y+40,width-12,30,"Body","Accent")
-		local info=w:label(parent,env.standalone and "OFF starts one item. Start macros uses the selected items in your current field. Leave the field or press STOP to stop." or "OFF starts one item. Start macros runs the saved batch. Requires Stop Everything and a field. Ready items are used immediately.",6,y+72,width-12,74,"Description")
+		local info=w:label(parent,env.standalone and "Start on a field. Ready items can be spent immediately." or "Enable Stop Everything and stand on a field. Ready items can be spent immediately.",6,y+68,width-12,60,"Description")
 		info.TextWrapped=true
-		summary=w:label(parent,"",6,y+148,width-12,58,"Caption","Text")
+		summary=w:label(parent,"",6,y+130,width-12,74,"Caption","Text")
 		summary.TextWrapped=true
 		pick()
 		y+=212
-		local index,refresh=1,{}
-		local name=w:label(parent,"",55,y,width-110,38,"Body","Accent","Center")
-		local function change(step)
-			index=(index+step-1)%#items+1
-			name.Text=index.." / "..#items.."   "..items[index][1]
-			for _,fn in refresh do fn() end
-		end
-		w:Action(parent,"<",0,y,50,function() change(-1) end)
-		w:Action(parent,">",width-50,y,50,function() change(1) end)
-		y+=46
-		for i,spec in rules(items[1]) do
-			local range=spec[4]
-			local p=w:glass(parent,0,y,width,range and 76 or 48,12,"Panel","Panel",0.14)
-			w:label(p,spec[2],12,0,width-85,range and 38 or 48,"Description","Text")
-			local function current() return rules(items[index])[i] end
-			if range then
-				local label=w:label(p,"",width-72,0,60,38,"Body","Accent","Right")
-				local function get()
-					local r=current()
-					local v=o[r[1]]
-					label.Text=tostring(v)
-					return (v-r[4])/(r[5]-r[4])
-				end
-				local render=w:Slider(p,20,52,width-40,0,1,0.0001,get,function(t)
-					local r=current()
-					set(r[1],math.round(r[4]+t*(r[5]-r[4])))
-				end)
-				refresh[i]=function() render(get()) end
-			else
-				local function get() return o[current()[1]] end
-				local render=w:Toggle(p,width-62,11,get,function(v) set(current()[1],v) end)
-				refresh[i]=function() render(get(),"initial") end
-			end
-			y+=range and 82 or 54
-		end
-		refreshEditor=function()
-			if name.Parent then change(0) end
-		end
-		choose=function(item)
-			if not name.Parent then return end
-			if item then index=item change(0) end
-			local outer=parent.Parent
-			local anchor=item and name or parent
-			outer.CanvasPosition=Vector2.new(0,math.max(0,outer.CanvasPosition.Y+anchor.AbsolutePosition.Y-outer.AbsolutePosition.Y-6))
-		end
-		change(0)
+		choose=selectItem
 		return y
 	end
 	return T

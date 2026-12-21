@@ -1,5 +1,5 @@
 -- Native sign-in uses the fixed KK origin. Never log request bodies or host errors.
-return function(host, http)
+return function(host, http, identity)
     local self = {}
     local bearer
     local site = "https://kk.michaelswarm.site"
@@ -134,14 +134,22 @@ return function(host, http)
     end
     function self.signIn(login,password)
         if site~="https://kk.michaelswarm.site" then return nil,messages.transport end
-        local result,why=post("pair",{mode="device_login",login=login,password=password,approve=true})
+        local request={mode="device_login",login=login,password=password,approve=true}
+        if identity then
+            for _,key in ipairs({"roblox","username","display","kind","name"}) do
+                if identity[key]~=nil then request[key]=identity[key] end
+            end
+        end
+        local result,why=post("pair",request)
         if not result then return nil,why end
         if valid(result.token) then return result.token end
         if result.device_code then self.cancel(result.device_code) end
         return nil,"Use browser · server update required"
     end
     function self.begin()
-        local result, message, code = post("pair")
+        -- The Roblox account is only a profile-selection hint. The browser still
+        -- confirms the comparison code and chooses or creates the matching profile.
+        local result, message, code = post("pair", identity)
         if not result then return nil, message, code end
         if type(result.device_code)=="string" and #result.device_code==43 and codeOK(result.user_code)
             and type(result.expires_in)=="number" and result.expires_in>0 and result.expires_in<=600 then return result end
@@ -168,6 +176,9 @@ return function(host, http)
             or data.state~="active" or data.license.status~="active" or type(data.profile)~="string"
             or type(data.license.features)~="table" then
             return nil, "Check access in your account", "invalid", false
+        end
+        if identity and data.roblox~=identity.roblox then
+            return nil, "Roblox profile changed", "profile", true
         end
         local function unsigned(x)
             return type(x)=="number" and x>=0 and x%1==0 and x<253402300800

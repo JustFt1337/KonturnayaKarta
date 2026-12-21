@@ -540,6 +540,7 @@ function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
 		["Mushroom Field"]="fd8965", ["Pumpkin Patch"]="ff983e", ["Sunflower Field"]="ffcd47",
 		["Pineapple Patch"]="facc67", ["Dandelion Field"]="ffecad", ["Coconut Field"]="edbc91",
 		["Spider Field"]="c3c4ea", ["Mountain Top Field"]="b6dafe",
+		["Hub Field"]="ff8a3d",
 	}
 	local function add(x,top,a,h)
 		local b=w:box(parent,x,top,a,h,13,"White",0.975)
@@ -1267,7 +1268,7 @@ function E.profiles(api,K,state,history)
 		local ok,message=pcall(fn)
 		busy=false
 		history.record(label,original or "Session",not ok and "Operation failed" or nil)
-		if not ok then api.Notify("Config",tostring(message)) return end
+		if not ok then api.Notify("Settings",tostring(message)) return end
 		if w.popup~=layer then return end
 		confirm=nil
 		if message then w:Notify(message) end

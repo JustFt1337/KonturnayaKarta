@@ -47,7 +47,7 @@ local Color3={fromHex=color,new=color}
 local TweenInfo, ColorSequence, NumberSequence, NumberSequenceKeypoint={new=pair},{new=pair},{new=pair},{new=pair}
 local http={JSONEncode=function(_,v) return v.cancel and "cancel" or "poll" end,
     JSONDecode=function(_,v) return signals[v] end}
-local player={WaitForChild=function() return {} end}
+local player={WaitForChild=function() return {} end,UserId=1,Name="Test",DisplayName="Test"}
 local game={GetService=function(_,name)
     if name=="UserInputService" then return {InputChanged=signal(),InputEnded=signal(),InputBegan=signal()} end
     if name=="GuiService" then return {GetGuiInset=function() return pair(0,0) end} end
@@ -65,7 +65,7 @@ end}
 local key="kkd_"..string.rep("k",43)
 signals.begin={expires_in=600,user_code="ABCDEF2345",device_code=string.rep("x",43)}
 signals.poll={token=key}
-signals.device={username="KonturnayaKarta",kkid=1,used=1,profile_id="pid",seen=100,expires=200,state="active",profile="Test",license={status="active",features={"stats"},slots=2}}
+signals.device={username="KonturnayaKarta",kkid=1,used=1,profile_id="pid",seen=100,expires=200,state="active",profile="Test",roblox="1",license={status="active",features={"stats"},slots=2}}
 local saved,opened,starts,cancels=nil,nil,0,0
 local host={open=function(url) opened=url end,
     vault={read=function() return saved end,save=function(v) saved=v end,clear=function() saved=nil end},
@@ -146,8 +146,9 @@ do
         assert(fresh().read(site)==site.."|"..key)
         assert(fresh().save(site.."|"..key,site))
     end
+    assert(fresh().temporary==false)
     clock+=43200
-    assert(not fresh().read(site) and not next(files))
+    assert(fresh().read(site)==site.."|"..key)
     assert(fresh().save(site.."|"..key,site))
     assert(fresh().clear(site) and not fresh().read(site))
     assert(fresh().save(site.."|"..key,site))
@@ -172,11 +173,16 @@ local folder={Inline=function() end,Refresh=function() end,
     AddLabel=function() local label={} table.insert(labels,label) return label end}
 local window={root={Parent={}},duration=function() return 0 end,
     Modal=function(_,dialog) dialog.Callback(true) end}
-local ui={window=window,AddTab=function(name)
-    assert(name=="KK Account")
-    return {AddFolder=function() return folder end}
-end}
+local folderTitles={}
+local function tab()
+    return {AddFolder=function(name)
+        folderTitles[#folderTitles+1]=name
+        return folder
+    end}
+end
+local ui={window=window,controls={config=tab(),debug=tab()}}
 api.attach(ui)
+assert(table.concat(folderTitles,", ")=="Profile, Connection")
 assert(not pcall(api.attach,ui))
 api.reveal(window)
 -- Exercise the same Profile builder as the live bridge, including reflow.

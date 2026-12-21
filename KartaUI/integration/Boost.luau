@@ -20,7 +20,8 @@ return function(api, env)
 		{"start","Notify on Scorch start",true},
 		{"finish","Notify on Scorch end",true},
 		{"Pink Bloom Helper"},
-		{"pink","Watch pink blooms",true},
+		{"pink","Watch blooms",true},
+		{"precisionLog","Track Precision",true},
 		{"field","Current field only",true},
 		{"bloomAlert","Bloom appeared",true},
 		{"cooldown","Repeat delay (s)",3,1,15},
@@ -30,14 +31,24 @@ return function(api, env)
 		{"fill","Highlight fill (%)",32,0,100},
 		{"outline","Outline opacity (%)",95,0,100},
 	}
-	local divider=#fields
+	local palette=env.petalColors or {Pink="ff82c9",Red="f92222",Blue="2142f9",White="f9f9f9",Green="23e805",Black="0b0b0b",Yellow="eecc4f",Scarlet="ab1313",Cyan="1dc4de",Grey="7f7f7f",Violet="5e26b1",Merigold="daa81c",Periwinkle="969cec"}
+	local colors,byHex={},{}
+	for name,hex in palette do
+		table.insert(colors,name)
+		byHex[hex:lower()]=name
+		table.insert(fields,{"bloom"..name,"Track color",name=="Pink",custom=true})
+		table.insert(fields,{"glow"..name,"Highlight",true,custom=true})
+		table.insert(fields,{"alert"..name,"Notify on bloom",true,custom=true})
+	end
+	table.sort(colors,function(a,b) return a~=b and (a=="Pink" or b~="Pink" and a<b) end)
 	if env.extras then env.extras.settings(fields) end
-	local lobNames={"Inspire","Focus","Rage","White Boost","Red Boost","Honey Gift","Colorless Pulse",
+	local lobNames=env.lobNames or {"Inspire","Focus","Rage","White Boost","Red Boost","Honey Gift","Colorless Pulse",
 		"Inferno","Glob","Buzz Bomb","Buzz Bomb+","Blue Bomb","Blue Bomb+","Red Bomb","Red Bomb+","Snowflake"}
 	local lobIcons={["2000457501"]="Inspire",["1442859163"]="Red Boost",["3877732821"]="White Boost",
 		["1442700745"]="Rage",["1629649299"]="Focus",["4519549299"]="Inferno",["177997841"]="Glob",
 		["1472135114"]="Honey Gift",["1952683491"]="Honey Gift",["6087969886"]="Snowflake"}
 	local function lobType(decal)
+		if env.identifyLob then return env.identifyLob({Icon=decal.Texture,IconColor=decal.Color3}) end
 		local id=decal.Texture:match("%d+")
 		local c=decal.Color3
 		if id=="1442725244" or id=="1442764904" then
@@ -55,7 +66,8 @@ return function(api, env)
 	table.insert(fields,{"lobAlert","Notify on selected lobs",true})
 	table.insert(fields,{"lobDuration","Lob alerts (s)",2,1,10})
 	for i,name in lobNames do
-		if i==7 then table.insert(fields,{"More lob types"}) end
+		table.insert(fields,{"lobLight"..name,"Highlight",true,custom=true})
+		table.insert(fields,{"lobNotice"..name,"Notify on appearance",true,custom=true})
 		table.insert(fields,{"lob"..name,name.." lob",name=="Inspire" or name=="Inferno"})
 	end
 	if env.tools then env.tools.settings(fields) end
@@ -261,6 +273,24 @@ return function(api, env)
 		lastStar,historyDirty=stars[#stars],false
 	end
 	local frame
+	local precisionLog,lastPrecision,precisionView={},nil,nil
+	local function renderPrecision()
+		if precisionView and precisionView.Parent then
+			precisionView.Text=#precisionLog>0 and table.concat(precisionLog,"\n") or "Waiting for Precision"
+		end
+	end
+	local function precision()
+		local value=frame and frame.precision
+		if (not frame or env.standalone or env.demo) and env.precision then
+			local snapshot=env.precision()
+			value=snapshot and snapshot.stacks
+		end
+		if value==lastPrecision then return end
+		lastPrecision=value
+		table.insert(precisionLog,1,os.date("%H:%M:%S").."    "..(value and ("Precision  ×"..value) or "Precision ended"))
+		if #precisionLog>7 then table.remove(precisionLog) end
+		renderPrecision()
+	end
 	local function sample()
 		local A=env.analytics
 		if not session then
@@ -268,7 +298,9 @@ return function(api, env)
 			session.hudOnly=true
 		end
 		local old=session.open
-		frame=A.read(true)
+		local observe=tools and options.lineup and env.passiveGrid and tools.beginPassives()
+		frame=A.read(true,observe)
+		if observe then frame.passiveSample=true end
 		A.step(session,frame)
 		local current=session.open
 		if old~=current then
@@ -311,8 +343,9 @@ return function(api, env)
 		removed=root.ChildRemoved:Connect(function(item) flying[item]=nil end)
 		for _,item in root:GetChildren() do insert(item) end
 	end
-	local function isPink(part)
-		return part:IsA("BasePart") and part.Color:ToHex():lower()=="ff82c9"
+	local function petal(part)
+		local name=part:IsA("BasePart") and byHex[part.Color:ToHex():lower()]
+		if name and options["bloom"..name] then return name end
 	end
 	local function scan()
 		local lobs=options.lobs and (options.lobGlow or options.notifications and options.lobAlert)
@@ -321,53 +354,75 @@ return function(api, env)
 			return
 		end
 		local world=env.world
-		local current=env.field()
-		local happenings=world:FindFirstChild("Happenings")
-		local plants=happenings and happenings:FindFirstChild("PoppablePlants")
-		watch((lobs or options.pink and options.petals) and world:FindFirstChild("Particles") or nil)
+		local current=env.field and env.field()
+		local wantPlants=options.pink and (options.plants or options.notifications and options.bloomAlert)
+		local root=world:FindFirstChild("Particles")
+		if not env.particles then watch((lobs or options.pink and options.petals) and root or nil) end
 		local now,active,targets=env.clock(),{},{}
 		local hits={}
-		local function addBloom(item,part)
-			local field=env.fieldAt(part.Position)
+		local function inspect(plant)
+			local stem=plant:FindFirstChild("Stem",true)
+			if not stem or not stem:IsA("BasePart") then return end
+			local field=env.fieldAt(stem.Position)
 			if options.field and (not current or current~=field) then return end
-			active[item]=true
-			if current and field==current and not seen[item] and options.bloomAlert then hits.bloomAlert=field.Name end
-		end
-		if options.pink and plants and (options.plants or options.notifications and options.bloomAlert) then
-			for _,plant in plants:GetChildren() do
-				local stem=plant:FindFirstChild("Stem",true)
-				if not stem or not stem:IsA("BasePart") then continue end
-				for _,part in plant:GetDescendants() do
-					if part.Name=="Petal" and isPink(part) then
-						if not active[plant] then addBloom(plant,stem) end
-						if not active[plant] or not options.plants or w.editingHud then break end
-						targets[part]=true
-					end
+			for _,part in plant:GetDescendants() do
+				local color=part.Name=="Petal" and petal(part)
+				if not color then continue end
+				active[plant]=true
+				if current and field==current and not seen[plant] and options.bloomAlert and options["alert"..color] then
+					hits[color]=field.Name
 				end
+				if options.plants and options["glow"..color] then targets[part]=color end
+			end
+		end
+		if wantPlants then
+			if env.blooms then
+				for plant in env.blooms() do inspect(plant) end
+			else
+				local happenings=world:FindFirstChild("Happenings")
+				local plants=happenings and happenings:FindFirstChild("PoppablePlants")
+				if plants then for _,plant in plants:GetChildren() do inspect(plant) end end
 			end
 		end
 		local lobHit,lobCount=nil,0
-		for part in flying do
-			if part.Parent~=particles then continue end
+		local function particle(part)
+			if not root or part.Parent~=root or not part:IsA("BasePart") then return end
 			if part.Name=="Ball" then
-				if not lobs or not current or part.Transparency>=1 then continue end
+				if not lobs or not current or part.Transparency>=1 then return end
 				local decal=part:FindFirstChild("FrontDecal")
 				local name=decal and lobType(decal)
-				if not name or not options["lob"..name] or env.fieldAt(part.Position)~=current then continue end
+				if not name or not options["lob"..name] or env.fieldAt(part.Position)~=current then return end
 				active[part]=true
-				if options.lobGlow then targets[part]=part.Color end
-				if not seen[part] then
+				if options.lobGlow and options["lobLight"..name] then targets[part]=true end
+				if not seen[part] and options["lobNotice"..name] then
 					lobCount+=1
 					lobHit={name=name,decal=decal}
 				end
-			elseif options.pink and options.petals and isPink(part) and (not options.field or current and env.fieldAt(part.Position)==current) then
-				targets[part]=true
+			elseif options.pink and options.petals and (not options.field or current and env.fieldAt(part.Position)==current) then
+				local color=petal(part)
+				if color and options["glow"..color] then targets[part]=color end
 			end
 		end
+		if env.particles then
+			if lobs then for part in env.particles("lobBalls") do particle(part) end end
+			if options.pink and options.petals then
+				for part in env.particles("petals") do if typeof(part)=="Instance" then particle(part) end end
+			end
+		else
+			for part in flying do particle(part) end
+		end
 		seen=active
-		if hits.bloomAlert and (not last.bloomAlert or now-last.bloomAlert>=options.cooldown) then
-			last.bloomAlert=now
-			notify("bloomAlert","Pink Bloom",hits.bloomAlert)
+		local matched={}
+		for _,color in colors do
+			if hits[color] and (not last[color] or now-last[color]>=options.cooldown) then
+				last[color]=now
+				table.insert(matched,color)
+			end
+		end
+		if #matched>0 then
+			local color=matched[1]
+			alerts.bloomAlert.img.ImageColor3=Color3.fromHex(palette[color])
+			notify("bloomAlert",color.." Bloom",hits[color]..(#matched>1 and "  +"..(#matched-1) or ""))
 		end
 		if lobHit and options.lobAlert and options.notifications and not w.editingHud then
 			local icon=alerts.lobAlert.img
@@ -394,9 +449,9 @@ return function(api, env)
 				end
 				light=Instance.new("Highlight")
 				light.Adornee=item
-				local lob=targets[item]~=true
-				light.FillColor=lob and targets[item] or pink
-				light.OutlineColor=lob and Color3.fromRGB(255,246,150) or Color3.fromRGB(255,221,246)
+				local lob=targets[item]==true
+				light.FillColor=item.Color
+				light.OutlineColor=lob and Color3.fromRGB(255,246,150) or Color3.fromRGB(255,255,255)
 				light.Parent=folder
 				lights[item]=light
 				count+=1
@@ -457,6 +512,7 @@ return function(api, env)
 		midSample=false
 		frame=nil
 		if options.tracker then safe(sample,"scorchError") end
+		if options.precisionLog and env.precision then safe(precision,"precisionError") end
 		if options.pink or options.lobs then safe(scan,"pinkError") end
 		if extra then extra.tick(safe) end
 		if tools then tools.tick(safe,frame) end
@@ -479,7 +535,10 @@ return function(api, env)
 	end
 	local function sync()
 		w:SetHudScale(options.scaleAuto and 0 or options.hudScale,options.columns)
+		if env.watchDupes then env.watchDupes(options.enabled and options.tokens and options.dupes) end
+		if env.watchBlooms then env.watchBlooms(options.enabled and options.pink and (options.plants or options.notifications and options.bloomAlert)) end
 		if not options.enabled or not (options.pink or options.lobs) then clearPink() end
+		if not options.enabled or not options.precisionLog then lastPrecision=nil end
 		if not options.enabled or not options.tracker then
 			-- Preserve completed rows across pauses. Never bridge a disabled interval.
 			if session and session.last then
@@ -492,7 +551,7 @@ return function(api, env)
 		end
 		local extended=options.tokens or options.buffs or options.smile
 		local manual=env.tools and (options.hotbar or options.lineup or options.overfill)
-		local running=options.enabled and (options.tracker or options.pink or options.lobs or extended or manual)
+		local running=options.enabled and (options.tracker or options.pink or options.lobs or extended or manual or options.precisionLog and env.precision~=nil)
 		if manual and running then ensureTools() end
 		if tools then tools.sync() end
 		if (options.enabled and extended or options.cards and panels) and not extra then
@@ -520,6 +579,8 @@ return function(api, env)
 		w=api.window
 		local shutdown=w.shutdown
 		function w:shutdown()
+			if env.watchBlooms then env.watchBlooms(false) end
+			if env.watchDupes then env.watchDupes(false) end
 			stopRenewal()
 			if testTimer then task.cancel(testTimer) testTimer=nil end
 			if connection then connection:Disconnect() connection=nil end
@@ -539,135 +600,347 @@ return function(api, env)
 		persist()
 		sync()
 	end
+	local function testAlerts()
+		if env.tools then
+			if testTimer then task.cancel(testTimer) end
+			w.hudLayer.ZIndex=6
+			testTimer=task.delay(math.max(options.duration,options.smileDuration or 0,options.toolDuration,options.pinkDuration),function()
+				testTimer=nil
+				if not w.dead then w.hudLayer.ZIndex=1 end
+			end)
+			notify("bagAlert","Near full","Test  ·  92%",true)
+			notify("lineAlert","Both near ready","Test  ·  28/30  ·  24/25",true)
+		end
+		notify("smileyAlert","+22.85T","Test  ·  #60",true)
+		notify("scorchAlert","Scorch #21","Test  ·  +162T",true)
+		notify("bloomAlert","Pink Bloom","Test  ·  Pepper Patch",true)
+	end
+	-- One mounted detail pane per browser. Hidden pages never keep a running feed.
+	local section,subsection,chosen="General",{},{}
+	local specs,types={},{}
+	local heading
+	for _,spec in fields do
+		if not spec[2] then heading=spec[1] types[heading]={}
+		else
+			specs[spec[1]]=spec
+			if not spec.custom then table.insert(types[heading],spec[2]) end
+		end
+	end
+	local function hudActions()
+		setup()
+		if options.cards and not extra then
+			extra=env.extras.new(api,env,options,w,panels,notify)
+			extra.sync()
+		end
+		if extra then extra.resize() end
+		B.disarm()
+		w:ConfigurePositions()
+		if tools then tools.preview() end
+	end
+	local function clear()
+		if extra then extra.clear() end
+		if session then table.clear(session.data.stars) historyDirty=true render() end
+		table.clear(precisionLog)
+		lastPrecision=nil
+		renderPrecision()
+	end
 	function api.BoostPage(app,v)
-		local outer=app:Scroll(v.host,0,0,v.width,v.height,v.height)
-		outer.Active=true
-		outer.ScrollBarThickness=6
-		outer.ScrollingEnabled=true
-		local width=v.width-10
-		local two=width>=600
-		local col=two and math.floor((width-12)/2) or width
-		local gap=two and col+12 or 0
-		local y=0
-		local function button(text,x,top,size,fn,primary)
-			app:Action(outer,text,x,top,size,fn,primary,38)
+		local width,height=v.width,v.height or 470
+		if not app.SetHudScale then return end
+		if not w then api.window=app B.start() end
+		if env.tools then ensureTools() end
+		local pages={"General","Trackers"}
+		table.insert(pages,"Tokens")
+		if env.extras then table.insert(pages,"Buffs") end
+		if tools then table.insert(pages,"Macros") end
+		local primaryScale
+		local pane
+		local function scroll(parent,x,y,a,h)
+			local p=app:Scroll(parent,x,y,a,h,h)
+			p.Active,p.ScrollingEnabled=true,true
+			p.ScrollBarThickness=4
+			return p
 		end
-		button("Configure Positions",0,0,two and col or width,function()
-			setup()
-			if options.cards and not extra then
-				extra=env.extras.new(api,env,options,w,panels,notify)
-				extra.sync()
+		local function tabs(parent,names,current,change)
+			local rail=app:box(parent,0,0,width,36,12,"Panel",0.08)
+			local step=(width-8)/#names
+			local labels={}
+			for i,name in names do
+				local label=app:Action(rail,name,math.floor(4+(i-1)*step),4,math.floor(step)-3,function()
+					change(name)
+					if rail.Parent then
+						for key,l in labels do l.Parent.BackgroundTransparency=key==name and 0.08 or 1 end
+					end
+				end,false,28)
+				label.Parent.BackgroundTransparency=name==current and 0.08 or 1
+				if step<100 then app:setTextSize(label,14,true) end
+				if step<84 then label.TextScaled=true end
+				labels[name]=label
 			end
-			if extra then extra.resize() end
-			B.disarm()
-			app:ConfigurePositions()
-			if tools then tools.preview() end
-		end,true)
-		local half=math.floor((col-8)/2)
-		button("Test alerts",gap,two and 0 or 46,half,function()
-			if env.tools then
-				if testTimer then task.cancel(testTimer) end
-				w.hudLayer.ZIndex=6
-				testTimer=task.delay(math.max(options.duration,options.smileDuration or 0,options.toolDuration,options.pinkDuration),function()
-					testTimer=nil
-					if not w.dead then w.hudLayer.ZIndex=1 end
-				end)
-				notify("bagAlert","Near full","Test  ·  92%",true)
-				notify("lineAlert","Both near ready","Test  ·  28/30  ·  24/25",true)
-			end
-			notify("smileyAlert","+22.85T","Test  ·  #60",true)
-			notify("scorchAlert","Scorch #21","Test  ·  +162T",true)
-			notify("bloomAlert","Pink Bloom","Test  ·  Pepper Patch",true)
-		end)
-		button("Clear logs",gap+half+8,two and 0 or 46,half,function()
-			if extra then extra.clear() end
-			if session then table.clear(session.data.stars) historyDirty=true render() end
-		end)
-		y=two and 46 or 92
-		local description=app:label(outer,env.standalone and "Macros use real items when started. * Partial stars are excluded from averages and records." or "Works during Stop Everything. * Partial stars are excluded from averages and records.",4,y,width-8,two and 50 or 88,"Description")
-		description.TextWrapped=true
-		y+=two and 56 or 94
-		local nav=y
-		if env.tools then y+=92 elseif env.extras then y+=46 end
-		local top=y
-		local left=0
-		local endLeft=0
-		local headings={}
-		local autoSwitch
-		local function shortcut(name,key,x,row)
-			local columns=row and 4 or 3
-			local a=math.floor((width-6*(columns-1))/columns)
-			app:Action(outer,name,(a+6)*x,nav+(row or 0),a,function()
-				local heading=headings[key]
-				local target=outer.CanvasPosition.Y+heading.AbsolutePosition.Y-outer.AbsolutePosition.Y
-				outer.CanvasPosition=Vector2.new(0,math.max(0,target-6))
-			end,false,36)
 		end
-		for index,spec in fields do
-			if spec.custom then continue end
-			local key,name,default,lo,hi=table.unpack(spec)
-			if not name then
-				if key=="Lob Helper" or index==divider+1 or key=="Smiley Tracker" or key=="Lineup HUD" or key=="Macro Hotbar" then
-					left,y=0,math.max(endLeft,y)+8
-					top=y
-				end
-				if key=="Lob Helper" and env.tools then shortcut("Lobs",key,3,46) end
-				if key=="Lineup HUD" then shortcut("Lineup",key,0,46) end
-				if key=="Equipped passives" then
-					ensureTools()
-					tools.selector(app:box(outer,left,y,col,216),col,set)
-					y+=224
-					continue
-				end
-				if key=="Overfill Helper" then shortcut("Overfill",key,1,46) end
-				if key=="Macro Hotbar" then shortcut("Macros",key,2,46) end
-				if key=="Token Overlay" then shortcut("Tokens",key,0) end
-				if key=="Smiley Tracker" then shortcut("Smiley",key,1) end
-				if two and (key=="More lob types" or key=="Pink Bloom Helper" or key=="Token types" or key=="Buff Overlay" or key=="Overfill Helper") then
-					endLeft=y
-					left,y=gap,top
-				end
-				if key=="Buff Overlay" then shortcut("Buffs",key,2) end
-				if key=="Buff types" then
-					local controls=app:box(outer,left,y,col,394)
-					env.refreshWarnings=env.extras.warningEditor(app,controls,col,options,set,function() return extra end)
-					y+=404
-				end
-				headings[key]=app:label(outer,key,left+6,y,col-12,42,"SectionTitle","Accent")
-				y+=42
-				continue
-			end
+		local function control(p,y,a,key,text,changed)
+			local spec=assert(specs[key],key)
+			local lo,hi=spec[4],spec[5]
+			local row=app:box(p,0,y,a,lo and 58 or 34)
+			local label=app:label(row,text or spec[2],2,0,a-68,lo and 26 or 34,"Description","Text")
+			label.TextTruncate=Enum.TextTruncate.AtEnd
+			if app.Tooltip and a<244 and #label.Text>17 then app:Tooltip(label,label.Text) end
 			local function get() return options[key] end
 			local function update(value)
 				if key=="hudScale" and options.scaleAuto then
-					B.disarm()
-					options.scaleAuto=false
-					if autoSwitch then autoSwitch(false) end
-					if value==options.hudScale then persist() sync() return end
+					set("scaleAuto",false)
+					if primaryScale then primaryScale(false,"initial") end
 				end
 				set(key,value)
+				if changed then changed() end
 			end
-			local panel=app:glass(outer,left,y,col,lo and 76 or 48,12,"Panel","Panel",0.14)
-			app:label(panel,name,12,0,col-84,lo and 38 or 48,"Description","Text")
 			if lo then
-				local label=app:label(panel,tostring(get()),col-63,0,48,38,"Body","Accent","Right")
-				app:Slider(panel,20,52,col-40,lo,hi,key=="lift" and 0.5 or 1,get,function(value)
+				local entry=app:box(row,a-62,1,60,25,8,"Surface",0.12)
+				local n=app:label(entry,tostring(get()),2,0,56,25,"Description","Accent","Center",true)
+				n.ClearTextOnFocus=false
+				local render=app:Slider(row,10,39,a-20,lo,hi,key=="lift" and 0.5 or 1,get,function(value)
 					update(value)
-					label.Text=tostring(get())
+					n.Text=tostring(get())
 				end)
-				y+=82
+				local function refresh()
+					n.Text=tostring(get())
+					render(get())
+				end
+				n.FocusLost:Connect(function()
+					if not row.Parent or n.Text==tostring(get()) then return end
+					local value=tonumber((n.Text:gsub(",",".")))
+					if value and math.abs(value)<math.huge then
+						local step=key=="lift" and 0.5 or 1
+						update(math.clamp(math.round(value/step)*step,lo,hi))
+					end
+					refresh()
+				end)
+				return y+58,refresh
+			end
+			local render=app:Toggle(row,a-54,4,get,update,true)
+			if key=="scaleAuto" then primaryScale=render end
+			return y+34
+		end
+		local function block(parent,x,y,a,title,keys,footer)
+			local box=app:box(parent,x,y,a,10,14,"Panel",0.14)
+			app:label(box,title,12,4,a-24,28,"SectionTitle","Text")
+			local body=app:box(box,10,34,a-20,1)
+			local dy=0
+			for _,key in keys do dy=control(body,dy,a-20,key) end
+			if footer then dy=footer(body,dy,a-20) end
+			body.Size=UDim2.fromOffset(a-20,dy)
+			box.Size=UDim2.fromOffset(a,dy+42)
+			return y+dy+52
+		end
+		local function columns(parent,a,groups)
+			local cols=math.min(#groups,math.max(1,math.floor((a+10)/254)))
+			local cw=math.floor((a+10)/cols)-10
+			local ys=table.create(cols,0)
+			for i,g in groups do
+				local col=(i-1)%cols+1
+				ys[col]=block(parent,(col-1)*(cw+10),ys[col],cw,g[1],g[2],g[3])
+			end
+			return math.max(0,table.unpack(ys))
+		end
+		local function actions(p,y,a)
+			for i,pair in {{"Configure Positions",hudActions},{"Test alerts",testAlerts},{"Clear logs",clear}} do
+				app:Action(p,pair[1],0,y,a,pair[2],i==1,34)
+				y+=40
+			end
+			return y
+		end
+		local function icon(parent,kind,name,index)
+			local id,tint,bg
+			if kind=="Buffs" then
+				id=env.extras.buffs[index][2]
+				bg,tint=env.extras.tileStyle(name,id)
+			elseif kind=="Blooms" then
+				id,tint="79506050397237",Color3.fromHex(palette[name])
+			elseif kind=="Macros" then
+				local asset=app.assets and app.assets.manifest["item/"..name]
+				id=asset and asset.id
 			else
-				local render=app:Toggle(panel,col-62,11,get,update)
-				if key=="scaleAuto" then autoSwitch=render end
-				y+=54
+				local entry=kind=="Lobs" and env.lobIcons and env.lobIcons[name] or api.env.tokenCatalog and api.env.tokenCatalog[name]
+				if entry then id,tint,bg=entry.id,entry.tint,entry.background end
+				id=id or env.extras and env.extras.tokenIds[name]
+				if not id then for key,value in lobIcons do if value==name then id=key break end end end
+				if not id then id=name=="Colorless Pulse" and "1874564120" or name:find("+",1,true) and "1442764904" or "1442725244" end
+			end
+			local tile=app:box(parent,7,5,26,26,7,"Surface",0.2)
+			if bg then
+				local color=app:box(tile,0,0,26,26,7)
+				color.BackgroundColor3,color.BackgroundTransparency=bg,0
+			end
+			if id then
+				local img=app:box(tile,1,1,24,24,5,nil,nil,"ImageLabel")
+				img.Image="rbxassetid://"..tostring(id):match("%d+")
+				if tint then img.ImageColor3=tint end
 			end
 		end
-		if env.tools then
-			ensureTools()
-			local editor=app:box(outer,gap,two and top+42 or y,col,720)
-			local bottom=tools.page(editor,0,col,set)
-			y=math.max(y,(two and top+42 or y)+bottom)
+		local function browser(parent,a,h,kind,names,prefix)
+			local slim=a<560
+			local left=slim and a or math.clamp(math.floor(a*0.34),196,310)
+			local lh=slim and math.min(144,math.floor(h*0.36)) or h
+			local x,y=slim and 0 or left+10,slim and lh+8 or 0
+			local rail=app:box(parent,0,0,left,lh,14,"Panel",0.12)
+			local master=({Tokens="tokens",Lobs="lobs",Blooms="pink",Buffs="buffs",Macros="hotbar"})[kind]
+			local title=({Tokens="Token icons",Lobs="Lob helper",Blooms="Bloom helper",Buffs="Buff overlay",Macros="Macro hotbar"})[kind]
+			local top=app:box(rail,9,4,left-18,34)
+			control(top,0,left-18,master,title)
+			app:box(rail,10,41,left-20,1,nil,"Muted",0.7)
+			local list=scroll(rail,5,46,left-10,lh-51)
+			local right=scroll(parent,x,y,a-x,h-y)
+			local rows,content={},nil
+			local function paint()
+				for i,row in rows do
+					row.box.BackgroundTransparency=chosen[kind]==i and 0.12 or 1
+					if row.dot then row.dot.Visible=options[prefix..names[i]] end
+				end
+			end
+			local function selectItem(index)
+				if not right.Parent then return end
+				env.refreshWarnings=nil
+				chosen[kind]=index
+				paint()
+				if content then content:Destroy() end
+				local name=names[index] or "Session"
+				local cw=a-x-9
+				content=app:box(right,0,0,cw,1)
+				right.CanvasPosition=Vector2.new(0,0)
+				local key=prefix..name
+				local function detail(body,dy,size)
+					dy=control(body,dy,size,key,kind=="Macros" and "Include in macro" or kind=="Blooms" and "Track color" or "Enabled",paint)
+					local more={}
+					if kind=="Tokens" then more={"regular"..name,"dupe"..name}
+					elseif kind=="Lobs" then more={"lobLight"..name,"lobNotice"..name}
+					elseif kind=="Blooms" then more={"glow"..name,"alert"..name}
+					elseif kind=="Macros" then more={name.."Delay",name.."Keep",name.."Limit",name.."Bag",name.."Star"} end
+					local refresh
+					for _,k in more do
+						local update
+						dy,update=control(body,dy,size,k)
+						if k==name.."Delay" then refresh=update end
+					end
+					if kind=="Macros" then tools.editing(body,refresh) end
+					if kind=="Buffs" then
+						local editor=app:box(body,0,dy+6,size,310)
+						env.refreshWarnings=env.extras.warningEditor(app,editor,size,options,set,function() return extra end,index)
+						dy+=316
+					end
+					return dy
+				end
+				local bottom=0
+				if index>0 then bottom=block(content,0,0,cw,name,{},detail) end
+				if kind=="Macros" and index==0 then
+					bottom=block(content,0,bottom,cw,"Session",{},function(body,dy,size)
+						local panel=app:box(body,0,dy,size,212)
+						return dy+tools.page(panel,0,size,env.openMacro)
+					end)
+					bottom=block(content,0,bottom,cw,"Timing",{"spacing"})
+				elseif kind=="Buffs" then
+					bottom=block(content,0,bottom,cw,"Overlay",{"cards","columns","dimCards","buffTime","buffBar","buffLow"})
+					bottom=block(content,0,bottom,cw,"List view",{"effects","buffSort","buffRows"})
+				elseif kind=="Tokens" then
+					bottom=block(content,0,bottom,cw,"Token overlay",{"normal","dupes","tokenField","radius","limit"})
+					bottom=block(content,0,bottom,cw,"Appearance",{"timers","distance","tokenNames","size","lift","alpha","urgent"})
+				elseif kind=="Blooms" then
+					bottom=block(content,0,bottom,cw,"Bloom helper",{"field","plants","petals","bloomAlert","cooldown","pinkDuration"})
+				elseif kind=="Lobs" then
+					bottom=block(content,0,bottom,cw,"Lob helper",{"lobGlow","lobAlert","lobDuration"})
+				end
+				content.Size=UDim2.fromOffset(cw,bottom)
+				right.CanvasSize=UDim2.fromOffset(0,bottom)
+			end
+			local shift=kind=="Macros" and 1 or 0
+			if shift==1 then
+				local button=app:Action(list,"Session",0,0,left-16,function() selectItem(0) end,false,36)
+				rows[0]={box=button.Parent}
+			end
+			for i,name in names do
+				local row=app:box(list,0,(i-1+shift)*38,left-16,36,10,"Active",1)
+				icon(row,kind,name,i)
+				local label=app:label(row,name,40,0,left-78,36,"Description","Text")
+				label.TextTruncate=Enum.TextTruncate.AtEnd
+				local dot=app:box(row,left-34,14,8,8,4,"Accent")
+				app:button(row,0,0,left-16,36,function() selectItem(i) end,10,true)
+				rows[i]={box=row,dot=dot}
+			end
+			list.CanvasSize=UDim2.fromOffset(0,(#names+shift)*38)
+			local i=chosen[kind] or (1-shift)
+			selectItem(i)
+			list.CanvasPosition=Vector2.new(0,math.max(0,(i+shift)*38-lh+51))
 		end
-		outer.CanvasSize=UDim2.fromOffset(0,math.max(endLeft,y)+12)
+		local function show(name)
+			section=name
+			if pane then pane:Destroy() end
+			primaryScale,env.refreshWarnings=nil,nil
+			pane=app:box(v.host,0,42,width,height-42)
+			local modes
+			if name=="Trackers" then
+				modes=tools and {"Scorch","Smiley","Precise","Lineup","Overfill","Blooms"} or {"Scorch","Smiley","Blooms"}
+			elseif name=="Tokens" then
+				modes=env.extras and {"Tokens","Lobs"} or {"Lobs"}
+			end
+			local area
+			local function build(mode)
+				subsection[name]=mode
+				if area then area:Destroy() end
+				env.refreshWarnings=nil
+				local y=modes and 42 or 0
+				local h=height-42-y
+				area=app:box(pane,0,y,width,h)
+				if mode=="Tokens" and env.extras then browser(area,width,h,mode,types["Token types"],"token") return end
+				if mode=="Lobs" then browser(area,width,h,mode,lobNames,"lob") return end
+				if mode=="Blooms" then browser(area,width,h,mode,colors,"bloom") return end
+				if mode=="Buffs" then browser(area,width,h,mode,types["Buff types"],"buff") return end
+				if mode=="Macros" then
+					local names={}
+					for _,item in env.tools.items do table.insert(names,item[1]) end
+					browser(area,width,h,mode,names,"")
+					return
+				end
+				local outer=scroll(area,0,0,width,h)
+				local groups={}
+				if mode=="General" then
+					groups={{"General",{"enabled","notifications","scaleAuto","hudScale"}},{"Highlights",{"through","fill","outline"}},{"Actions",{},actions}}
+				elseif mode=="Scorch" then
+					groups={{"Scorching Star",{"tracker","logs","partial","summary"}},{"History",{"lines","history"}},{"Alerts",{"start","finish","duration"}}}
+				elseif mode=="Smiley" then
+					groups={{"Smiley",{"smile","smileLog","smileStats"}},{"Payouts",{"smileRows","smileLimit"}},{"Alerts",{"smilePopup","alertSource","smileMin","smileDuration"}}}
+				elseif mode=="Overfill" then
+					groups={{"Backpack",{"overfill","bagRate","bagWindow"}},{"Alerts",{"bagAlert","bagWarn","toolDuration"}}}
+				elseif mode=="Lineup" then
+					groups={{"Lineup HUD",{"lineup","remaining","lineHint","lineAlert","lineWindow"}},{"Passives",{},function(p,dy,a)
+						tools.selector(p,a,set)
+						return 216
+					end}}
+				elseif mode=="Precise" then
+					groups={{"Precision",{"precisionLog","buffPrecision","buffPrecise Mark","warnPrecision"}},{"Recent changes",{},function(p,dy,a)
+						precisionView=app:label(p,"",0,0,a,168,"Description","Text")
+						precisionView.TextYAlignment=Enum.TextYAlignment.Top
+						renderPrecision()
+						return 170
+					end}}
+				end
+				outer.CanvasSize=UDim2.fromOffset(0,columns(outer,width-9,groups))
+			end
+			local active=modes and (subsection[name] or modes[1]) or name
+			if modes then tabs(pane,modes,active,build) end
+			build(active)
+		end
+		local nav=app:box(v.host,0,0,width,36)
+		local function mount()
+			tabs(nav,pages,section,show)
+			show(section)
+		end
+		env.openMacro=function(index)
+			if v.disposed or not nav.Parent then return end
+			chosen.Macros=index or chosen.Macros
+			section="Macros"
+			nav:ClearAllChildren()
+			mount()
+		end
+		if tools then tools.navigate(env.openMacro) end
+		mount()
 	end
 end

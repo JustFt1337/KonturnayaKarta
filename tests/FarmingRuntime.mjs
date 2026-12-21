@@ -27,7 +27,7 @@ do
  local buffs={Graph={redboost={Text="x8"}}}
  local views={tokens={},bear={},smiley={}}
  local marks={}
- local tracked={precisionStations=function() return {} end,dupeViews=function() return views end,fieldTokens=function() return {} end,
+ local tracked={tokenCollected={},precisionStations=function() return {} end,dupeViews=function() return views end,fieldTokens=function() return {} end,
   particles=function(group) return group=="precise" and marks or {} end,
   cooling=function() return false end,world=function() return {} end,
   fireView=function() return {sample={Position=position,Size=2}} end,

@@ -50,7 +50,7 @@ do
 		x.children={}
 		return x
 	end
-	env.extras=extras
+	env.extras=extras testExtras=extras
 	for name,expected in {Focus="28ff09",Melody="f0f0f0",Precision="8f4eb4"} do
 		local fill,tint=extras.tileStyle(name)
 		assert(fill==expected and tint=="141414")
@@ -139,6 +139,7 @@ do
 	step()
 	assert(contains(h.buffs.live,"39.8s") and not contains(h.buffs.live,"40.0s"))
 	env.clock=function() return clock end
+	buttons.Buffs()
 	buttons["↓"]()
 	assert(store.prefs.boostHelperV1.orderPrecision==2 and store.prefs.boostHelperV1["orderPrecise Mark"]==1)
 	buttons["↑"]()
@@ -173,7 +174,7 @@ do
 	assert(card("Precision").Visible and contains(card("Precision"),"40.0s") and not h.buffs.visible)
 	assert(not card("Focus").Visible)
 	assert(contains(card("Precise Mark"),"1/3"))
-	buttons[">"]()
+	selectRow["Precise Mark"]()
 	buttons["Card if missing"]()
 	buttons["Card if missing"]()
 	assert(store.prefs.boostHelperV1["missingPrecise Mark"]==2)
@@ -183,7 +184,7 @@ do
 	mark.BG.Text.Text="x3"
 	step()
 	assert(contains(card("Precise Mark"),"3/3") and not swing)
-	buttons["<"]()
+	selectRow.Precision()
 	controls["Show inactive cards"](true)
 	step()
 	assert(card("Focus").Visible and contains(card("Focus"),"None"))
@@ -193,11 +194,13 @@ do
 	controls["Movable buff cards"](false)
 	step()
 	assert(not card("Precision").Visible and h.buffs.visible)
-	controls["Pink Petal"](false)
+	selectRow["Pink Petal"]()
+	controls.Enabled(false)
 	precision.Visible=false
 	step()
 	assert(not contains(h.buffs.live,"Pink Petal") and not contains(h.buffs.live,"Precision"))
 	assert(contains(h.buffs.live,"Red Petal"))
+	buttons.Tokens()
 	controls["Maximum icons"](1)
 	step()
 	assert(board(smile) and not board(normal))
@@ -251,6 +254,7 @@ do
 	orphan.Name="Collectible_779"
 	step()
 	assert(board(orphan),"pooled body can be reused")
+	buttons.General()
 	buttons["Clear logs"]()
 	assert(contains(h.smiley.live,"Waiting for Smiley"))
 	controls["Enable Boost Helper"](false)

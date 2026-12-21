@@ -10,6 +10,11 @@ local function node(class,parent,props)
 	local n = props or {}
 	n.class,n.Parent,n.Visible,n.children = class,parent,true,{}
 	if parent then table.insert(parent.children,n) end
+	function n:ClearAllChildren()
+		for _,v in self.children do v:Destroy() end
+		table.clear(self.children)
+	end
+	function n:Destroy() self:ClearAllChildren() self.Parent=nil end
 	function n:GetChildren() return self.children end
 	function n:IsA(kind) return kind=="GuiObject" and class=="Frame" end
 	function n:FindFirstChildOfClass(kind)

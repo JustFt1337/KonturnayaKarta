@@ -77,9 +77,9 @@ return function(UI, env, editors, views)
 			env.log(message)
 		end
 		if api.window then
-			api.window:Notify(message)
+			api.window:Notify(title,detail)
 		else
-			api.pending[1] = message
+			api.pending[1] = {title,detail}
 		end
 	end
 	api.Notify = notify
@@ -664,7 +664,7 @@ return function(UI, env, editors, views)
 		if not started then w:Notify("Local services: " .. reason) end
 		views.attach(api)
 		if api.pending[1] then
-			w:Notify(api.pending[1])
+			w:Notify(table.unpack(api.pending[1]))
 		end
 		return w
 	end

@@ -1,6 +1,7 @@
--- Temporary KK device storage for a single running client. The private file
--- and the in-memory teleport setting are independently random shares. Neither
--- alone is a credential. Only the original HTTPS device endpoint validates it.
+-- Persistent KK device storage. Both random shares live in private local
+-- files, so a rejoin after a new Roblox launch can restore the device until
+-- the grant expires or the device is revoked on the website. Neither share
+-- alone is a credential; only the original HTTPS endpoint validates the pair.
 return function(io, origin, scope)
     if type(scope)~="string" or not scope:match("^%d+_%d+$") then return end
     for _,name in ipairs({"read","write","delete","get","set","random","time","guid"}) do
@@ -35,7 +36,7 @@ return function(io, origin, scope)
         local id,untilTime,share=setting:match("^([0-9a-f]+):(%d+):([0-9a-f]+)$")
         if id and #id==32 and #share==94 then return id,tonumber(untilTime),share end
     end
-    local storage={temporary=true}
+    local storage={temporary=false}
     function storage.clear(site)
         assert(site==origin)
         local id=parse()
@@ -48,7 +49,7 @@ return function(io, origin, scope)
         local id,expiry,first=parse()
         if not id then return end
         local ok,record=pcall(io.read,file(id))
-        if ok and type(record)=="string" and expiry>io.time() and expiry<=io.time()+43200 then
+        if ok and type(record)=="string" then
             local bound,untilTime,second=record:match("^([^|]+)|(%d+)|([0-9a-f]+)$")
             if bound==site and tonumber(untilTime)==expiry and second and #second==94 then
                 local result=mix(unhex(first),unhex(second))
@@ -64,7 +65,9 @@ return function(io, origin, scope)
         local pad=random()
         local id=io.guid()
         assert(#id==32 and id:match("^[0-9a-f]+$"))
-        local expiry=io.time()+43200
+        -- No local 12-hour expiry. The server's device grant owns revocation
+        -- and expiry; the website can invalidate the device at any time.
+        local expiry=0
         local record=site.."|"..expiry.."|"..hex(pad)
         local previous=parse()
         local ok=pcall(function()

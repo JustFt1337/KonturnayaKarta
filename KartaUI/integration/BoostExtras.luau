@@ -38,7 +38,9 @@ local function isSmile(source)
 	local s=tostring(source):lower():gsub("%s+","")
 	return s=="smiletoken" or s=="smiley" or s=="smileytoken"
 end
-local Extra={}
+local Extra={buffs=buffs,tokenIds={}}
+for id,name in tokens do Extra.tokenIds[name]=id end
+Extra.tokenIds["Bear Morph"]=bears[1]
 -- Buffs and BeeAbilityDefs. Use the live tile when available.
 local tileColors={
 	Precision="8f4eb4",["Precise Mark"]="e7e7e7",["Red Boost"]="90ff8e",["Red Petal"]="fc9191",
@@ -71,6 +73,8 @@ function Extra.settings(fields)
 	add("urgent","Urgent below (s)",3,1,10)
 	add("Token types")
 	for _,name in {"Smiley","Target Practice","Bear Morph","Inspire","Baby Love","Link","Red Boost","Focus","Melody","Inferno"} do
+		table.insert(fields,{"regular"..name,"Regular",true,custom=true})
+		table.insert(fields,{"dupe"..name,"Duplicated",true,custom=true})
 		add("token"..name,name,name~="Focus" and name~="Melody" and name~="Inferno")
 	end
 	add("Smiley Tracker")
@@ -108,11 +112,9 @@ end
 
 -- Keep the slider normalised so a live duration change never leaves an
 -- out-of-range knob. Variable-duration effects wait for a measured lifetime.
-function Extra.warningEditor(w,p,width,o,set,instance)
-	local index=1
-	local name=w:label(p,"",50,36,width-100,36,"Body","Accent","Center")
-	w:label(p,"Buff alerts",6,0,width-12,32,"SectionTitle")
-	local panel=w:glass(p,0,80,width,128,12,"Panel","Panel",0.12)
+function Extra.warningEditor(w,p,width,o,set,instance,index)
+	local name=buffs[index][1]
+	local panel=w:box(p,0,0,width,128,12,"Surface",0.28)
 	w:label(panel,"Notify before expiry",12,0,width-82,46,"Description","Text")
 	local value=w:label(panel,"",12,46,width-24,30,"Caption","Accent")
 	local rail=w:box(panel,0,78,width,48)
@@ -141,21 +143,20 @@ function Extra.warningEditor(w,p,width,o,set,instance)
 		end,false,36)
 		return function(visible)
 			row.Visible=visible
-			row.Position=UDim2.fromOffset(0,name.Text=="Precise Mark" and 80 or y)
+			row.Position=UDim2.fromOffset(0,name=="Precise Mark" and 0 or y)
 			update()
 		end
 	end
-	local missing=option("missing","Card if missing",216)
-	local ending=option("ending","Card near expiry",260)
+	local missing=option("missing","Card if missing",136)
+	local ending=option("ending","Card near expiry",180)
 	local display={"Default","Pinned","Active only"}
 	local visibility,position
 	local render
 	local function refresh()
 		local limit=duration()
-		name.Text=buffs[index][1]
 		visibility.Text=display[o[key("display")]+1]
 		position.Text=o[key("order")].." / "..#buffs
-		local timed=name.Text~="Precise Mark"
+		local timed=name~="Precise Mark"
 		panel.Visible=timed
 		missing(true)
 		ending(timed)
@@ -168,13 +169,13 @@ function Extra.warningEditor(w,p,width,o,set,instance)
 		local limit=duration()
 		if limit>1 then set(key("lead"),1+math.round(v*(limit-1))) refresh() end
 	end)
-	w:label(p,"Show card",6,304,width-138,38,"Description")
-	visibility=w:Action(p,"Visibility",width-128,305,128,function()
+	w:label(p,"Show card",6,224,width-138,38,"Description")
+	visibility=w:Action(p,"Visibility",width-128,225,128,function()
 		set(key("display"),(o[key("display")]+1)%3)
 		refresh()
 	end,false,36)
-	w:label(p,"Grid position",6,349,width-180,38,"Description")
-	position=w:label(p,"",width-128,349,82,38,"Body","Accent","Center")
+	w:label(p,"Grid position",6,269,width-180,38,"Description")
+	position=w:label(p,"",width-128,269,82,38,"Body","Accent","Center")
 	local function move(delta)
 		local old=o[key("order")]
 		local target=math.clamp(old+delta,1,#buffs)
@@ -186,14 +187,8 @@ function Extra.warningEditor(w,p,width,o,set,instance)
 		set(key("order"),target)
 		refresh()
 	end
-	w:Action(p,"↑",width-174,349,46,function() move(-1) end,false,36)
-	w:Action(p,"↓",width-46,349,46,function() move(1) end,false,36)
-	local function change(delta)
-		index=(index+delta-1)%#buffs+1
-		refresh()
-	end
-	w:Action(p,"<",0,36,46,function() change(-1) end,false,36)
-	w:Action(p,">",width-46,36,46,function() change(1) end,false,36)
+	w:Action(p,"↑",width-174,269,46,function() move(-1) end,false,36)
+	w:Action(p,"↓",width-46,269,46,function() move(1) end,false,36)
 	refresh()
 	return function()
 		if p.Parent then refresh() end
@@ -297,14 +292,14 @@ function Extra.new(api,env,o,w,h,notify)
 		-- An unknown clock domain cannot establish a deadline.
 		if now and math.abs(row.expires-now)<600 then return row.expires-now end
 	end
-	local boards,parts,roots,locations={},{},{},{}
+	local boards,parts,roots,locations={},{},{},setmetatable({},{__mode="k"})
 	local function drop(part)
 		local b=boards[part]
 		if b then b.gui:Destroy() boards[part]=nil end
 	end
 	-- A collected body can keep moving for the entire pickup animation.
 	-- Bind the terminal event to that instance until removal or a new spawn.
-	local retired={}
+	local retired=setmetatable({},{__mode="k"})
 	local function bodyKey(part)
 		local id=part:GetAttribute("CollectibleID") or part.Name:match("^Collectible_(.+)$")
 		return id and "n"..id
@@ -333,7 +328,7 @@ function Extra.new(api,env,o,w,h,notify)
 		end
 		row.dead=env.clock()
 		for part,b in boards do
-			if b.key==key or (not dupe and parts[part]==1 and bodyKey(part)==key) then
+			if b.key==key or (not dupe and not b.dupe and bodyKey(part)==key) then
 				retired[part]=row
 				drop(part)
 			end
@@ -488,8 +483,8 @@ function Extra.new(api,env,o,w,h,notify)
 	end
 	local function drawTokens()
 		local camera=o.tokens and env.camera()
-		track(1,o.tokens and o.normal and world:FindFirstChild("Collectibles") or nil)
-		track(2,o.tokens and o.dupes and camera and camera:FindFirstChild("DupedTokens") or nil)
+		track(1,not env.collectibles and o.tokens and o.normal and world:FindFirstChild("Collectibles") or nil)
+		track(2,not env.dupes and o.tokens and o.dupes and camera and camera:FindFirstChild("DupedTokens") or nil)
 		local now=env.clock()
 		local spatial={}
 		local clocks={}
@@ -516,23 +511,38 @@ function Extra.new(api,env,o,w,h,notify)
 		local field=origin and o.tokenField and env.field()
 		local candidates,shown={},{}
 		if origin and (field or not o.tokenField) then
-			for part,index in parts do
+			local function consider(part,index)
 				local decal=part:FindFirstChild("FrontDecal")
 				local id=decal and asset(decal.Texture)
 				local name=tokens[id]
-				if not name or not o["token"..name] or not part.Parent then continue end
+				if not name or not o["token"..name] or not part.Parent then return end
 				local dupe=index==2
+				if not o[(dupe and "dupe" or "regular")..name] then return end
 				local old=retired[part]
 				if old then
 					local current=records[old.key]
-					if (not current or current==old) and (dupe or not bodyKey(part) or bodyKey(part)==old.key) then continue end
+					if (not current or current==old) and (dupe or not bodyKey(part) or bodyKey(part)==old.key) then return end
 					retired[part]=nil
 				end
 				local pos=part.Position
 				local distance=(origin-pos).Magnitude
-				if distance>o.radius then continue end
+				if distance>o.radius then return end
 				table.insert(candidates,{part=part,id=id,name=name,distance=distance,dupe=dupe,
 					priority=id==smile and 0 or dupe and 1 or 2,decal=decal})
+			end
+			for part,index in parts do consider(part,index) end
+			if o.dupes and env.dupes then
+				for part in env.dupes() do
+					if part:IsA("BasePart") then consider(part,2) end
+				end
+			end
+			if o.normal and env.collectibles then
+				local regular,links,collected=env.collectibles()
+				for _,set in {regular,links} do
+					for part in set do
+						if typeof(part)=="Instance" and not collected[part] then consider(part,1) end
+					end
+				end
 			end
 		end
 		table.sort(candidates,function(a,b)
@@ -560,6 +570,7 @@ function Extra.new(api,env,o,w,h,notify)
 			local bear=r.name=="Bear Morph"
 			if boards[r.part] and boards[r.part].bear~=bear then drop(r.part) end
 			local b=boards[r.part] or board(r.part,bear)
+			b.dupe=r.dupe
 			b.key=row and row.key or (not r.dupe and bodyKey(r.part))
 			local size=o.size
 			b.gui.Size=UDim2.fromOffset(144,size+44)

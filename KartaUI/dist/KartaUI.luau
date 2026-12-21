@@ -2414,7 +2414,16 @@ local Workspace = (function()
 				end
 				w.cache[key] = view
 				w.current = view
-				sub.build(w, view)
+				-- Never reuse an invisible, partially built section after a render error.
+				local ok, err = xpcall(sub.build, debug.traceback, w, view)
+				if not ok then
+					if w.current == view then w.current = nil end
+					if w.cache[key] == view then w.cache[key] = nil end
+					view.disposed = true
+					frame:Destroy()
+					error(err, 0)
+				end
+				if view.disposed or w.current ~= view or w.dead then return view end
 				local saved = positions[key]
 				if saved then
 					task.defer(function()
@@ -2736,6 +2745,18 @@ local Workspace = (function()
 		w:listen(input.InputBegan, function(key, handled)
 			if w.editingHud then return end
 			if key.KeyCode == Enum.KeyCode.Escape then
+				local editing = w.textEditing
+				if editing and editing.Parent then
+					if w.textCancel then
+						pcall(w.textCancel)
+					end
+					return
+				end
+				if (w.textCancelGuard and os.clock() - w.textCancelGuard < 0.25) or input:GetFocusedTextBox() then
+					return
+				end
+				w.textEditing = nil
+				w.textCancel = nil
 				w:Close()
 				return
 			end
@@ -3294,6 +3315,7 @@ local Widgets = (function()
 	local O = UDim2.fromOffset
 	return function(w, make, S)
 		local reg = w.registry
+		local UIS = game:GetService("UserInputService")
 		function w:Watch(parent, id, fn)
 			local off = reg:Subscribe(id, function(...)
 				if parent.Parent and not w.dead then
@@ -3409,27 +3431,58 @@ local Widgets = (function()
 			end
 			return p
 		end
-		function w:Notify(message)
-			if w.toast then
-				w.toast:Destroy()
+		function w:Notify(title, detail)
+			if w.toast then w.toast:Destroy() end
+			title=tostring(title or "")
+			if detail==nil then
+				local head,body=title:match("^(.-) · (.+)$")
+				title,detail=head or "Karta",body or title
 			end
-			local a = math.min(w.W - 38, 360)
-			local b = w:glass(w.root, (w.W - a) / 2, w.H - 128, a, 44, 15, "Active", "Panel", 0)
-			b.ZIndex = 50
-			w.toast = b
-			local height = math.clamp(24 * math.ceil(#message * 9 / (a - 20)) + 22, 44, 130)
-			b.Size = O(a, height)
-			local msg = w:label(b, message, 10, 0, a - 20, height, "Body", "Text", "Center")
-			msg.TextWrapped = true
-			w:animate(b, { Position = O((w.W - a) / 2, w.H - 98 - height) }, "Entrance")
-			task.delay(4, function()
-				if b.Parent then
-					w:animate(b, { Position = O((w.W - a) / 2, w.H - 125) }, "Exit")
-					task.delay(0.16, function()
-						b:Destroy()
-					end)
-				end
+			local width=math.min(w.W-38,348)
+			local x=(w.W-width)/2
+			local panel=w:box(w.root,x,w.H-98,width,78,17,"Surface")
+			panel.Name="Notification"
+			panel.ZIndex=50
+			w.toast=panel
+			w:rim(panel,0.82)
+			local sticker=w:box(panel,11,10,56,56,nil,nil,nil,"ImageLabel")
+			sticker.Image="rbxassetid://15460479124"
+			sticker.Rotation=-8
+			local textWidth=width-94
+			local content=w:Scroll(panel,78,10,textWidth+6,50)
+			local function line(text,top,role)
+				local l=w:label(content,tostring(text),0,top,textWidth,24,role,"Text")
+				l.TextWrapped=true
+				l.TextTruncate=Enum.TextTruncate.None
+				l.TextYAlignment=Enum.TextYAlignment.Top
+				local size=game:GetService("TextService"):GetTextSize(l.Text,l.TextSize,l.Font,Vector2.new(textWidth-3,100000))
+				local height=math.ceil(size.Y*l.LineHeight)+3
+				l.Size=O(textWidth,height)
+				return height
+			end
+			local header=line(title,0,"SectionTitle")
+			local total=header+line(detail,header,"Description")
+			local height=math.clamp(total+30,78,math.max(78,w.H-128))
+			content.CanvasSize=O(0,total)
+			content.Size=O(textWidth+6,height-30)
+			content.ScrollingEnabled=total>height-30
+			panel.Size=O(width,height)
+			local rail=w:box(panel,78,height-13,textWidth,3,2,"Inactive")
+			local bar=w:box(rail,0,0,textWidth,3,2,"Accent")
+			local duration=math.clamp(4+(total-48)/22,4,14)
+			w:animate(panel,{Position=O(x,w.H-98-height)},"Entrance")
+			local timer=game:GetService("TweenService"):Create(bar,TweenInfo.new(duration,Enum.EasingStyle.Linear),{Size=O(0,3)})
+			timer:Play()
+			panel.Destroying:Connect(function() timer:Cancel() end)
+			task.delay(duration,function()
+				if w.dead or w.toast~=panel or not panel.Parent then return end
+				w:animate(panel,{Position=O(x,w.H-98)},"Exit")
+				task.delay(0.16,function()
+					if w.toast==panel then w.toast=nil end
+					panel:Destroy()
+				end)
 			end)
+			return panel
 		end
 		function w:Choose(list, fn, title, search, command, observe, multiple)
 			local a = math.min(w.W - 36, command and 540 or 410)
@@ -3482,7 +3535,13 @@ local Widgets = (function()
 								local tile = w:box(sc, 12, y + 8, 30, 30, 5)
 								tile.BackgroundColor3 = d.background
 								tile.BackgroundTransparency = 0
-								w:Thumbnail(tile, d.image, 2, 2, 26, tostring(d.value or d.name):sub(1,1), d.tint)
+								if d.face then
+									local face=w:box(tile,0,0,30,30,5,nil,nil,"ImageLabel")
+									face.Image=d.face
+									face.ImageColor3=d.tint or Color3.new(1,1,1)
+								else
+									w:Thumbnail(tile, d.image, 2, 2, 26, tostring(d.value or d.name):sub(1,1), d.tint)
+								end
 							else
 								w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1), d.tint)
 							end
@@ -3656,7 +3715,12 @@ local Widgets = (function()
 			update(get())
 			return update
 		end
-		function w:Toggle(p, x, y, get, set)
+		function w:Toggle(p, x, y, get, set, quiet)
+			local ancestor=p
+			while ancestor and ancestor:IsA("GuiObject") and not quiet do
+				quiet=ancestor:GetAttribute("KartaRowHover")
+				ancestor=ancestor.Parent
+			end
 			local base = w:box(p, x, y, 49, 26, 13, "Inactive")
 			local active = w:box(base, 0, 0, 49, 26, 13, "White", 1)
 			w:gradient(active, "Accent", "Secondary")
@@ -3667,10 +3731,11 @@ local Widgets = (function()
 				w:animate(knob, { Position = O(v and 26 or 3, 3) }, init and 0 or "Spring")
 			end
 			render(get(), "initial")
-			w:button(base, -6, -9, 61, 44, function()
+			local pad = quiet and 2 or 9
+			w:button(base, -6, -pad, 61, 26 + 2 * pad, function()
 				set(not get())
 				render(get())
-			end, 15)
+			end, 15, quiet)
 			return render
 		end
 		function w:Tooltip(obj, message)
@@ -3723,6 +3788,7 @@ local Widgets = (function()
 			end)
 		end
 		function w:RowHover(b)
+			b:SetAttribute("KartaRowHover",true)
 			local shade = self:box(b, 0, 0, b.Size.X.Offset, b.Size.Y.Offset, 9, "Accent", 1)
 			shade.Active = false
 			b.MouseEnter:Connect(function()
@@ -3797,18 +3863,39 @@ local Widgets = (function()
 					return d.secret and v ~= "" and "••••••••" or tostring(v)
 				end
 				local before
+				local placeholder = edit.PlaceholderText
+				local cancelled = false
 				edit.Focused:Connect(function()
 					before = tostring(get())
-					edit.Text = before
+					cancelled = false
+					w.textEditing = edit
+					w.textCancel = function()
+						if not edit.Parent then return end
+						cancelled = true
+						edit.Text = display(before or get())
+						edit:ReleaseFocus()
+					end
+					edit.PlaceholderText = d.secret and "Enter new value" or display(before)
+					edit.Text = ""
 				end)
 				edit.FocusLost:Connect(function(enter)
 					if edit.Parent and b.Parent and not w.dead and before then
-						if edit.Text ~= before or enter then
+						local cancel = cancelled or (not enter and (UIS:IsKeyDown(Enum.KeyCode.Escape) or edit.Text == ""))
+						if enter or not cancel then
 							set(edit.Text)
+						end
+						if cancel then
+							w.textCancelGuard = os.clock()
 						end
 						before = nil
 						edit.Text = display(get())
 					end
+					cancelled = false
+					if w.textEditing == edit then
+						w.textEditing = nil
+						w.textCancel = nil
+					end
+					edit.PlaceholderText = placeholder
 				end)
 				render = function(v)
 					if not edit:IsFocused() then

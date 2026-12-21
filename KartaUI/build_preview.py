@@ -31,7 +31,6 @@ def bundle(entry, source, skip):
     (root / "dist" / (entry + ".luau")).write_bytes(result.encode("utf8"))
 
 
-bundle("BoostPreview", (root / "integration/BoostPreview.luau").read_text(encoding="utf8"), set())
 live = (root / "integration/BoostLive.luau").read_text(encoding="utf8")
 bundle("BoostLive", live, {"Views", "Tools"})
 
@@ -39,6 +38,8 @@ bundle("BoostLive", live, {"Views", "Tools"})
 release = (root.parent / "release").read_text(encoding="utf8")
 core = release.split("-- BEGIN SCORCH ANALYTICS", 1)[1].split("-- Observe the visible world", 1)[0]
 icons = "for name,id in pairs({Coconut=" + release.split("for name,id in pairs({Coconut=", 1)[1].split("local function iconOf", 1)[0]
+preview = (root / "integration/BoostPreview.luau").read_text(encoding="utf8")
+bundle("BoostPreview", preview.replace("-- ITEM ICONS", icons.rstrip()), set())
 entry = (root / "integration/BoostFull.luau").read_text(encoding="utf8")
 entry = entry.replace("-- SCORCH CORE", core.strip() + "\nend").replace("-- ITEM ICONS", icons.rstrip())
 # Keep the same startup, event decoding and cleanup as the field-only loader.

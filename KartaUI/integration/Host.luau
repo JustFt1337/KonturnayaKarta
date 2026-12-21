@@ -106,18 +106,6 @@ return function(api, logger)
 		api.boostPanels = panels
 		return panels
 	end
-	function api.BoostPage(w,v)
-		local width = v.width
-		local panel = w:glass(v.host,0,0,width,242,17,"Panel","Panel",0.12)
-		w:label(panel,"Boost Helper",18,10,width-36,40,"SectionTitle")
-		local hint = w:label(panel,"Arrange sample panels and alerts over the game. Drag to move or use the corner to resize. Fill changes background opacity.",18,50,width-36,92,"Description")
-		hint.TextWrapped = true
-		w:Action(panel,"Configure Positions",18,151,math.min(236,width-36),function()
-			api.BoostPanels()
-			w:ConfigurePositions()
-		end,true,42)
-		w:label(panel,"Preview only   ·   Hotbar stays fixed",18,198,width-36,34,"Caption")
-	end
 	-- END BOOST HUD
 	-- BEGIN LOCAL CONSOLE
 	local logs, rows = {}, {}

@@ -75,6 +75,18 @@ local function mountFull(player,pg,gui,storage,env)
 	end
 	env.analytics=analytics
 	env.grid=grids
+	env.precision=function()
+		local grid=grids()
+		if not grid or not grid.Visible then return end
+		for _,tile in grid:GetChildren() do
+			local bg=tile:FindFirstChild("BG")
+			local icon=bg and bg:FindFirstChild("Icon")
+			if icon and tile.Visible and bg.Visible and icon.Visible and icon.Image:match("%d+")=="8172818074" then
+				local text=bg:FindFirstChild("Text")
+				return {stacks=text and tonumber(text.Text:match("%d+")) or 1}
+			end
+		end
+	end
 	env.bearId=function(name) return bears[name] end
 	env.alerts=function() local hud=screen() return hud and hud:FindFirstChild("Alerts") end
 	env.fieldAt=fieldAt

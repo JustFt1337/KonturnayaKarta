@@ -1,5 +1,42 @@
 # Длительный замер фарма · JustFt
 
+## Замер · build 7
+
+Уточнены три поведения build 6; формат полей сохранён, добавлено поле `limit` в записях `preciseLog`.
+
+- `Precise Refresh` теперь пропускает только обычные Precise-цели; Precise Mark-цели (violet), Convert и добивание уже начатой группы остаются доступны. В build 6 при `preciserefresh = precisemin = 30` Purple-действия не выбирались вообще; в переданных 15 интервалах build 6 было 0 действий Purple против 49 в старых build 5.
+- `Precise Speed Limit` действует только пока Karta реально выбрала и ведёт Precise-цель (`state.preciseChase`). Просто видимая Crosshair-цель, пока фермер идёт по другим делам, скорость больше не ограничивает.
+- Для `Precise2All` и Purple-маршрутов используется обход с исключением всех остальных нетронутых Precise-целей (не только обычных); `Precise2All` больше не идёт напрямую через `collectObject`; допуск достижения waypoint снижен с 6 до 2 studs.
+- `preciseLog` теперь содержит `limit` — разрешённую скорость на старте забега; `above` и `preciseAboveGame` сравнивают фактическую скорость с `limit`, а не с голой игровой скоростью. `preciseSpeedGuard` означает активный забег, а не любое наличие цели.
+
+## Замер · build 6
+
+Добавлены диагностика скорости подхода к Precise и состояние защитных настроек. Остальные поля build 5 сохранены.
+
+- `meta.precise.preciseSpeedBonus` — текущий бонус `vars.precisespeedbonus` (0–100%); `preciseSpeedGuard` — 1, если ограничение скорости сейчас активно;
+- `preciseGroup`, `precisePace`, `preciseRefresh` — состояние `Finish Precise Groups`, `Pace Precise Targets` и `Precise Refresh` (последний — секунды);
+- `preciseChases` — число завершённых Precise-забегов в текущем запуске; `preciseAboveGame` — сколько из них имели максимальную горизонтальную скорость выше игровой более чем на 5%; `preciseMaxImplied`, `preciseMaxVelocity` — максимумы implied- и фактической скорости;
+- `preciseLog` — до 12 последних забегов, по объекту на забег: `kind`, `distance` (studs), `seconds`, `implied` (studs/s), `velocity` (максимальная горизонтальная за период), `game` (игровая скорость на старте), `above` (1/0). Запись создаётся при старте выбора Precise-цели и завершается после подхода/дойда; пустой массив кодируется как `[]`.
+
+Скорость подхода измеряется только для Precise-действий; `preciseLog` — диагностика, а не подтверждение причины кика. Ограничение скорости рассчитывается от игровой скорости (PlayerMovespeed), а не от `vars.walkspeed` пользователя.
+
+## Замер · build 5
+
+LocalFX.ClientRun больше не хукается. `precise.hook` оставлен только как проверка старого хука и должен быть `0`. Добавлены:
+
+- `meta.precise.localFXFeed` — 1, если активно обычное подключение `LocalFX.OnClientEvent:Connect` (Lob/Puff/Track Mobs/другие LocalFX-наблюдатели);
+- `meta.precise.abilityFeed` — 1, если активно обычное подключение `PlayerAbilityEvent.OnClientEvent:Connect` для X-Flame;
+- `meta.precise.xflameUses`, `xflameRemoves`, `xflameLastUseAgeMs`, `xflameWindow` — счётчики и последнее окно X-Flame в текущем запуске. В оригинальной игре `X-Flame Use` приходит через `PlayerAbilityEvent`, а отрисовка 29 огней — через `LocalFX` `LocalFlames {A="N", T=8, PID=localPlayer.UserId}` в `workspace.PlayerFlames`.
+
+Остальные поля build 4 сохранены.
+
+## Замер · build 4
+
+Добавлены поля для разбора Track Precise, цветового трекера и LocalFX-hook; остальные поля build 3 сохранены.
+
+- `meta.precise` — состояние Precise на момент отправки файла. `source`: `color` (включён цветовой Track Precise), `event` (работает событийный наблюдатель без цветового режима) или `live_objects` (обычный обход Crosshair/объектов). Флаги `observer`, `color`, `hook` — 1/0. `hookTarget` — `LocalFX.ClientRun`; `hook` означает, что наш сохранённый target сейчас реально hooked, но не доказывает, какая именно функция его поставила. `trackmobs`, `autoxflame`, `trackprecise`, `farmprecise`, `farmprecisemark`, `standInPrecise` и `standInPreciseAt` — состояние соответствующих настроек. `targets` — текущие счётчики записей Precise: `total`, `open`, `mark`, `touched`, `purple`, `gone`, `event`, `color`, `groups` (группы считаются по текущим записям). Для цветовых записей `open` исключает `touched`, `purple` и `gone`; для событийных — `touched` и `gone`. `lastAction` — код последнего выбранного Precise-действия (те же 1–4, что в `events`, −1 — не было). `targetList` — до 16 текущих записей: `[color, mark, touched, purple, gone, x, y, z, ageMs]`; координаты округлены, `color` = 1 для цветовой записи, 0 для событийной. Возраст считается от первого наблюдения/создания, −1 — неизвестен. `crosshairColors` — до 8 уникальных текущих цветов Crosshair в виде `[r, g, b, sizeX]` (0–255), для калибровки цвета в оригинальной игре; это наблюдение, а не эталон состояния. `targetList`/`targets` — снимок состояния, а не подтверждение касания или выстрела.
+- `meta.preciseTrace` — кольцо до 120 отсчётов примерно раз в секунду, общее для интервалов запуска (не сбрасывается при отправке). Строка: `[секунда, colorMode, observer, hookInstalled, total, open, mark, touched, purple, gone, colorRecords, eventRecords, groups, lastAction, lastPreciseAgeMs, stop, convertRun, xflameWindow, standInPrecise, trackmobs, autoXFlame]`. Флаги — 1/0; `-1` — неизвестное/отсутствующее числовое значение. `lastPreciseAgeMs` — возраст последнего выбора Precise в миллисекундах. `preciseTrace` следует сравнивать с `rows` по времени и полю; записи `Gone` ещё 2,5 с остаются в счётчиках, но не выбираются.
+
 ## Замер · build 3
 
 Прежние поля сохранены. Для воспроизводимости не смешивай модель Michael Swarm и результаты оригинальной игры.

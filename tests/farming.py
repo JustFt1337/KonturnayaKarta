@@ -27,6 +27,10 @@ assert src.index("findMeteor, tokenFilter\n") < src.index("local function syncLo
 assert src.count("local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor, tokenFilter") == 1
 assert "pickBoostedField, tokenFilter" not in src
 assert 'Minimum Time Left To Farm Precise (secs)", nil, 0, 60, "autofarm", "precisemin"' in src
+assert 'Finish Precise Groups' in src and '"autofarm", "precisegroup"' in src
+assert 'Pace Precise Targets' in src and '"autofarm", "precisepace"' in src
+assert 'Precise Refresh (secs)' in src and '"autofarm", "preciserefresh"' in src
+assert 'Precise Speed Limit' in src and '"vars", "precisespeedbonus"' in src
 assert src.count("preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)") == 1
 assert 'local minimum = cfg.rbc.precisemin' in src
 assert 'Minimum Scorching Tokens To Line Up", nil, 0, 29, "autofarm", "xflametokens"' in src
@@ -41,7 +45,10 @@ assert 'setField(bestCandidate.field, "Boosters")' in src
 assert src.count('Predict Puffshroom Spawns (Experimental)') == 1
 assert "Generation" not in section("FARM PUFF FORECAST")
 assert "Generation" not in (root / "KartaCore/studio/PuffForecast.luau").read_text(encoding="utf-8")
-assert "state.observeLocalFX(effectName, effectData)" in section("LOCAL FX TRACKING")
+local_fx_tracking = section("LOCAL FX TRACKING")
+assert "hookfunction" not in local_fx_tracking
+assert "state.syncFlightFeed" in local_fx_tracking
+assert "state.syncAbilityFeed" in local_fx_tracking
 assert "state.observeLocalFX" in section("FARM ABILITY WINDOWS")
 assert 'local smile = farmFolder.AddSwitch("Farm Smiley Tokens"' in src
 assert 'local child = { ParentSwitch = smile }' in src

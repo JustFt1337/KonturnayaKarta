@@ -199,25 +199,33 @@ do
 	o.enabled=false
 	t.sync()
 	assert(not h.lineup.visible and not h.bag.visible and not h.hotbar.visible)
-	local toggle,slider,display
-	function w:Toggle(p,_,_,get,set)
-		if p.children[2].Text=="Include in macro" then toggle=set end
-		return function() end
+	local actions={}
+	function w:button(p,x,y,width,height,fn)
+		for _,obj in p.children do if obj.Text then actions[obj.Text]=fn end end
+		return node("TextButton",p)
 	end
-	function w:Slider(p,_,_,_,_,_,_,get,set)
-		if p.children[2].Text=="Interval (s)" then slider=set display=get end
-		return function() end
+	local testApi={window=w,env=api.env,BoostPanels=function() return h end}
+	local testEnv={extras=testExtras,tools=Tools,world=workspace,heartbeat=signal(),clock=os.clock,charges=function() return {} end}
+	store.prefs.boostHelperV1={enabled=false}
+	install(testApi,testEnv)
+	testApi.boost.start()
+	for _,width in {340,720,960} do
+		testApi.BoostPage(w,{host=gui,width=width,height=460})
+		buttons.Trackers()
+		buttons.Lineup()
+		buttons.Overfill()
+		buttons.Precise()
+		buttons.Macros()
+		actions.Gumdrops()
+		controls["Include in macro"](true)
+		controls["Interval (s)"](120)
+		actions.Stinger()
+		actions["Purple Potion"]()
+		controls["Interval (s)"](600)
+		local rules=store.prefs.boostHelperV1
+		assert(rules.Gumdrops and rules.GumdropsDelay==120 and rules.StingerDelay==30 and rules["Purple PotionDelay"]==600)
+		buttons.General()
 	end
-	t.page(node("Frame"),0,320,function(k,v) o[k]=v end)
-	buttons[">"]()
-	toggle(true)
-	slider(1)
-	assert(o.Gumdrops and o.GumdropsDelay==120 and display()==1)
-	buttons["<"]()
-	assert(o.StingerDelay==30 and display()<1)
-	buttons["<"]()
-	slider(0)
-	assert(o["Purple PotionDelay"]==600)
 	print("Boost Tools: lineup, capacity, ETA, manual arm, delayed confirmation, limits, reserve, thresholds and disarm passed")
 end
 
@@ -233,6 +241,9 @@ do
 	local cache={Materials={["Jelly Beans"]=500}}
 	local data={Eggs={JellyBeans=4,["Micro-Converter"]=3},Settings={PlayerActivesBar={"Jelly Beans"}},PlayerActiveTimes={["Jelly Beans"]=490}}
 	local gameApi={Cache=function() return data end,Event=function() error("unexpected dispatch") end}
+	local used={}
+	local inventory={Use=function(_,key) table.insert(used,key) return true end}
+	local workspace={GetServerTimeNow=function() return 520 end}
 	local adapter={
 -- MANUAL BRIDGE
 	}
@@ -253,5 +264,9 @@ do
 	local counts,times,order,confirmed=adapter.inventory({"Micro-Converter","Jelly Beans","Coconut"})
 	assert(counts["Jelly Beans"]==4 and counts["Micro-Converter"]==3 and counts.Coconut==0)
 	assert(order[1]=="Jelly Beans" and times["Jelly Beans"]==500 and confirmed["Jelly Beans"]==490)
+	assert(#used==0)
+	state.stop=true
+	state.disconnect=false
+	assert(adapter.use("Coconut") and used[1]=="Coconut" and cache.Materials.Coconut==520)
 	print("Boost release: manual ownership, competing activity, character health, snapshot and clock separation passed")
 end

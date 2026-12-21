@@ -15,14 +15,15 @@ local function gameBar()
 	return screen and screen:FindFirstChild("PlayerActivesGui")
 end
 local assets={}
-for k,id in {Stinger=2314214749,Gumdrops=1838129169,Coconut=3012679515,Snowflake=6087969886,["Jelly Beans"]=3080740120} do assets["item/"..k]={id="rbxassetid://"..id} end
+local function register(_,name,id) assets["item/"..name]={id=id} end
+-- ITEM ICONS
 local w
 local ok, info = xpcall(function()
 	cleanup()
 	gui.ResetOnSpawn=false
 	gui.Parent=pg
 	local store = {prefs={},queue=function() end}
-	local api = {env={store=store},pages={{name="Home",sections={{name="Overview",build=function() end}}}},registry=UI.SettingsRegistry.new(),Mount=function() end}
+	local api = {env={store=store},pages={{name="Home",sections={{name="Overview",build=function() end}}},{name="Misc",sections={}}},registry=UI.SettingsRegistry.new(),Mount=function() end}
 	local logger = {}
 	Host(api,logger)
 
@@ -109,13 +110,13 @@ local ok, info = xpcall(function()
 	extras=Extra,camera=function() return camera end,playerGui=studio and pg or container,grid=function() return grid end,
 		position=function() return studio and workspace.CurrentCamera.CFrame.Position or Vector3.zero end,time=function() return t+100 end,
 		signal=getRemote,dispatch=function(fn,...) return fn(...) end,alerts=function() end,
-		field=getFieldAt,fieldAt=getFieldAt,analytics=analytics,heartbeat=signal,world=world,clock=function() return t end})
+		demo=true,precision=function() return {stacks=10} end,field=getFieldAt,fieldAt=getFieldAt,analytics=analytics,heartbeat=signal,world=world,clock=function() return t end})
 	Views.extend(api)
-	assert(api.pages[1].sections[4].name=="Boost Helper")
+	assert(api.pages[2].sections[1].name=="Boost Helper")
 	w = UI:CreateApp({Assets=UI.AssetProvider.new(assets),ScreenGui=gui, Registry=api.registry, Theme="Amethyst", Pages=api.pages,UseBlur=false})
 	api.window=w
 	api.boost.start()
-	w:Show(1,4)
+	w:Show(2,1)
 
 	-- Local Studio playtest fixtures. Only the real Boost modules draw markers.
 	local samples={}
@@ -221,7 +222,7 @@ local ok, info = xpcall(function()
 	menu.Position=UDim2.new(1,-286,0,6)
 	menu.ZIndex=8
 	w:Action(menu,"Demo · Boost",0,0,112,function()
-		if w.minimized then w:Minimize(false) w:Show(1,4) else w:Minimize(true) end
+		if w.minimized then w:Minimize(false) w:Show(2,1) else w:Minimize(true) end
 	end,true,32)
 	w:Action(menu,"Console",116,0,80,function() logger.toggle(not logger.visible) end,false,32)
 	w:Action(menu,"Exit",200,0,76,function() w:Destroy() end,false,32)
