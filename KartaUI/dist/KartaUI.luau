@@ -2780,7 +2780,7 @@ local Hud = (function()
 		local snap, mode, refresh = true, nil, nil
 		local global,columns=1,4
 		local gridId="boost.grid"
-		local defaults={x=0.016,y=0.68,scale=1,opacity=0.88}
+		local defaults={x=0.016,y=0.8,scale=1,opacity=0.88}
 		saved[gridId]=table.clone(defaults)
 		local grid={}
 		local function grouped(h)
@@ -2884,6 +2884,10 @@ local Hud = (function()
 			h.zoom.Scale = s
 			h.dx,h.dy = math.max(0,a-h.width*s),math.max(0,b-h.height*s)
 			h.x,h.y = math.round(h.dx*d.x),math.round(h.dy*d.y)
+			if h.dock and d.x==h.default.x and d.y==h.default.y then
+				local x,y=h.dock(a,b,multiplier(h))
+				h.x,h.y=math.round(math.clamp(x,0,h.dx)),math.round(math.clamp(y,0,h.dy))
+			end
 			h.frame.Position = O(h.x,h.y)
 			h.frame.Visible = (draft ~= nil and eligible(h)) or (not draft and h.visible) or false
 			h.live.Visible = not draft
@@ -3142,7 +3146,7 @@ local Hud = (function()
 			assert(not draft and type(o.Id)=="string" and not saved[o.Id],"Invalid or duplicate overlay")
 			assert(o.Width>0 and o.Height>0,"Invalid overlay size")
 			if not layer then init() end
-			local h = {card=o.Card,base=o.BaseScale,id=o.Id,name=o.Title or o.Id,width=o.Width,height=o.Height,fixed=o.Fixed==true,alert=o.Alert==true,visible=o.Visible==true}
+			local h = {dock=o.DefaultPosition,card=o.Card,base=o.BaseScale,id=o.Id,name=o.Title or o.Id,width=o.Width,height=o.Height,fixed=o.Fixed==true,alert=o.Alert==true,visible=o.Visible==true}
 			h.default = read(o.Layout,{x=0.5,y=0.5,scale=1,opacity=0.86})
 			saved[h.id] = read(loaded and loaded[h.id],h.default)
 			if h.card and loaded and loaded[h.id] and not loaded[gridId] then saved[h.id].free=true end

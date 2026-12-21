@@ -16,14 +16,14 @@ local buffs={
 	{"Field Corruption",smile,nil,1000,"Dupe pollen + conversion"},
 	{"Dark Heat","4097473201",nil,100,"Super-crit power · red IC","e30000"},
 	{"Flame Heat","4097473201",nil,nil,"Red pollen · conversion","fadb09"},
-	{"Focus","1629649299",nil,nil,"Critical chance"},
+	{"Focus","1629649299",20,nil,"Critical chance"},
 	{"Baby Love","1472256444",30,nil,"×2 pollen · +50% luck"},
 	{"Inspire","2000457501",5,50,"Pollen bonus"},
 	{"Bear Morph",bears[1],nil,nil,"Morph · pollen bonus"},
 	{"Honey Mark","2499514197",nil,3,"Links + production rate"},
 	{"Coconut Combo","17362698291",30,nil,"Instant conversion"},
 	{"Haste","65867881",20,nil,"Movement speed"},
-	{"Melody","253828517",nil,nil,"Critical power"},
+	{"Melody","253828517",30,nil,"Critical power"},
 }
 local byName={}
 for _,d in buffs do byName[d[1]]=d end
@@ -39,6 +39,20 @@ local function isSmile(source)
 	return s=="smiletoken" or s=="smiley" or s=="smileytoken"
 end
 local Extra={}
+-- Buffs and BeeAbilityDefs. Use the live tile when available.
+local tileColors={
+	Precision="8f4eb4",["Precise Mark"]="e7e7e7",["Red Boost"]="90ff8e",["Red Petal"]="fc9191",
+	["Pink Petal"]="ffc1e4",["Field Corruption"]="000000",["Dark Heat"]="8f4eb4",["Flame Heat"]="e81a06",
+	Focus="28ff09",["Baby Love"]="8de4f3",Inspire="f4ef14",["Bear Morph"]="f8f6ff",
+	["Honey Mark"]="3d713b",["Coconut Combo"]="88633e",Haste="f0f0f0",Melody="f0f0f0",
+}
+function Extra.tileStyle(name,id)
+	local d=byName[name]
+	local color=name=="Bear Morph" and id=="1837410537" and "f281ff" or tileColors[name]
+	local dark=name=="Precision" or name=="Focus" or name=="Melody"
+	return Color3.fromHex(color),Color3.fromHex(d[6] or (dark and "141414" or name=="Field Corruption" and "ff00ff" or "ffffff"))
+end
+
 function Extra.settings(fields)
 	local function add(...) table.insert(fields,{...}) end
 	add("Token Overlay")
@@ -543,7 +557,7 @@ function Extra.new(api,env,o,w,h,notify)
 			elseif stacks and d[1]=="Precise Mark" then effect="+"..(7*stacks).."% crit + super-crit" end
 			table.insert(out,{rank=table.find(buffs,d),name=d[1],icon=icon.Image,tint=icon.ImageColor3,
 				value=value,effect=effect,left=seconds,fraction=fraction,duration=duration,start=a and a.start,
-				background=bg.BackgroundColor3,fill=bar and bar.BackgroundColor3})
+				background=bg.BackgroundColor3,fill=bar and bar.BackgroundColor3 or Extra.tileStyle(d[1],id)})
 		end
 		table.sort(out,function(a,b)
 			if o.buffSort and a.left~=b.left then return (a.left or math.huge)<(b.left or math.huge) end
@@ -553,19 +567,17 @@ function Extra.new(api,env,o,w,h,notify)
 	end
 	-- Cards share one buff sample with the list. Each keeps its own layout key.
 	local cards={}
-	-- Inactive cards and editor previews have no live TileDisplay to sample.
-	local colors={"8f4eb4","e7e7e7","90ff8e","fc9191","ffc1e4","000000","8f4eb4","e81a06",
-		"65b3eb","8de4f3","f4ef14","f8f6ff","3d713b","88633e","f0f0f0","c99bdd"}
 	local function cardFace(p,d,i)
 		local bg=w:box(p,17,5,48,48,5)
 		local fill=w:box(bg,0,0,48,48,4)
-		bg.BackgroundColor3=Color3.fromHex(colors[i])
+		local color,tint=Extra.tileStyle(d[1])
+		bg.BackgroundColor3=color
 		bg.BackgroundTransparency=0
 		fill.BackgroundColor3=bg.BackgroundColor3
 		fill.BackgroundTransparency=0
 		local img=image(bg,1,1,46)
 		img.Image="rbxassetid://"..d[2]
-		img.ImageColor3=Color3.fromHex(d[6] or (i==1 and "141414" or i==6 and "ff00ff" or "ffffff"))
+		img.ImageColor3=tint
 		local badge=w:box(p,44,3,36,18,8,"Active",0.02)
 		local count=text(badge,"×3",1,0,34,18,"Text","Center")
 		count.TextScaled=true
@@ -582,7 +594,7 @@ function Extra.new(api,env,o,w,h,notify)
 			local enabled=o.cards and o["buff"..d[1]]
 			local card=cards[i]
 			if enabled and not card then
-				local panel=w:CreateOverlay({Id="boost.card."..d[1],Title=d[1],Width=82,Height=98,Card=i,
+				local panel=w:CreateOverlay({Id="boost.card."..d[1],Title=d[1],Width=82,Height=98,BaseScale=1.39,Card=i,
 					Layout={x=0.015,y=0.54,opacity=0.88},Preview=function(p) cardFace(p,d,i) end})
 				card=cardFace(panel.live,d,i)
 				card.panel=panel

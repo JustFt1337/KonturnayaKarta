@@ -63,11 +63,13 @@ return function(api, env)
 		if id=="79506050397237" then img.ImageColor3=pink end
 		return img
 	end
+	local scrollTop
 	local function resize()
 		if not panels then return end
 		local count=options.lines
 		local height=122+22*math.max(count,options.smileRows or 0)
 		panels.scorch:SetHeight(height)
+		scrollTop=nil
 		scroll.Size=UDim2.fromOffset(187,22*(count+(options.summary and 0 or 1)))
 		summary.Position=UDim2.fromOffset(12,height-27)
 		for i=1,count-2 do
@@ -98,8 +100,14 @@ return function(api, env)
 		resize()
 		for key,id in {expiryAlert="8172818074",bagAlert="3012679515",lineAlert="5101327864",smileyAlert="5877939956",scorchAlert="5101327864",bloomAlert="79506050397237"} do
 			local root=panels[key].live
-			local img=icon(root,id,14,15,42)
-			alerts[key]={img=img,
+			local bg,fill
+			if key=="expiryAlert" then
+				bg=w:box(root,14,15,42,42,5)
+				fill=w:box(bg,0,0,42,42,4)
+				bg.BackgroundTransparency,fill.BackgroundTransparency=0,0
+			end
+			local img=icon(bg or root,id,bg and 0 or 14,bg and 0 or 15,42)
+			alerts[key]={img=img,bg=bg,fill=fill,
 				main=w:label(root,"",68,6,180,34,key=="expiryAlert" and "Body" or "NumericValue","Accent"),
 				sub=w:label(root,"",69,38,180,24,"Caption","Text"),
 			}
@@ -110,6 +118,11 @@ return function(api, env)
 		setup()
 		local alert=alerts[key]
 		if buff then
+			local height=math.round(42*(buff.fraction or 1))
+			alert.bg.BackgroundColor3=buff.background or buff.fill
+			alert.fill.BackgroundColor3=buff.fill
+			alert.fill.Size=UDim2.fromOffset(42,height)
+			alert.fill.Position=UDim2.fromOffset(0,42-height)
 			alert.img.Image=buff.icon
 			alert.img.ImageColor3=buff.tint
 		end
@@ -127,13 +140,20 @@ return function(api, env)
 		if not show then return end
 		local r=session.open
 		local info=session.data.live or {}
-		local counters=info.counters or {}
+		local status=r or not info.field or info.active==nil
+		live.Visible=status and true or false
+		details.Visible=r~=nil
+		local top=r and 94 or status and 72 or 48
+		if scrollTop~=top then
+			scrollTop=top
+			scroll.Position=UDim2.fromOffset(12,top)
+			scroll.Size=UDim2.fromOffset(187,94-top+22*(options.lines+(options.summary and 0 or 1)))
+		end
 		if r then
 			live.Text="#"..r.id.."   "..honey(r.honeyDelta)
 			details.Text=string.format("%.1fs   ·   %s   ·   Full %.1fs",r.seconds,r.lastRaw or "?",r.fullSeconds)
-		else
-			live.Text=not info.field and "Waiting for field" or info.active==nil and "Waiting for HUD" or "Next Scorch"
-			details.Text="Star "..(counters.scorch or "?").."/30   ·   X "..(counters.x or "?").."/25"
+		elseif status then
+			live.Text=not info.field and "Waiting for field" or "Waiting for HUD"
 		end
 		local stars=session.data.stars
 		-- Only the active readout changes on ordinary samples.

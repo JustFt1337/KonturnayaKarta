@@ -2784,7 +2784,7 @@ local Hud = (function()
 		local snap, mode, refresh = true, nil, nil
 		local global,columns=1,4
 		local gridId="boost.grid"
-		local defaults={x=0.016,y=0.68,scale=1,opacity=0.88}
+		local defaults={x=0.016,y=0.8,scale=1,opacity=0.88}
 		saved[gridId]=table.clone(defaults)
 		local grid={}
 		local function grouped(h)
@@ -2888,6 +2888,10 @@ local Hud = (function()
 			h.zoom.Scale = s
 			h.dx,h.dy = math.max(0,a-h.width*s),math.max(0,b-h.height*s)
 			h.x,h.y = math.round(h.dx*d.x),math.round(h.dy*d.y)
+			if h.dock and d.x==h.default.x and d.y==h.default.y then
+				local x,y=h.dock(a,b,multiplier(h))
+				h.x,h.y=math.round(math.clamp(x,0,h.dx)),math.round(math.clamp(y,0,h.dy))
+			end
 			h.frame.Position = O(h.x,h.y)
 			h.frame.Visible = (draft ~= nil and eligible(h)) or (not draft and h.visible) or false
 			h.live.Visible = not draft
@@ -3146,7 +3150,7 @@ local Hud = (function()
 			assert(not draft and type(o.Id)=="string" and not saved[o.Id],"Invalid or duplicate overlay")
 			assert(o.Width>0 and o.Height>0,"Invalid overlay size")
 			if not layer then init() end
-			local h = {card=o.Card,base=o.BaseScale,id=o.Id,name=o.Title or o.Id,width=o.Width,height=o.Height,fixed=o.Fixed==true,alert=o.Alert==true,visible=o.Visible==true}
+			local h = {dock=o.DefaultPosition,card=o.Card,base=o.BaseScale,id=o.Id,name=o.Title or o.Id,width=o.Width,height=o.Height,fixed=o.Fixed==true,alert=o.Alert==true,visible=o.Visible==true}
 			h.default = read(o.Layout,{x=0.5,y=0.5,scale=1,opacity=0.86})
 			saved[h.id] = read(loaded and loaded[h.id],h.default)
 			if h.card and loaded and loaded[h.id] and not loaded[gridId] then saved[h.id].free=true end
@@ -4724,9 +4728,23 @@ return function(api, logger)
 			if id == petal then img.ImageColor3 = Color3.fromHex("ff82c9") end
 		end
 		local function add(id,name,x,y,a,b,preview,fixed,alert)
+			local helper=id=="lineup" or id=="bag"
+			local logs=id=="scorch" or id=="smiley"
+			local base=helper and 1.15 or logs and 1.16 or alert and 1.24 or 1
+			-- Keep both columns aligned when the viewport or global scale changes.
+			local function dock(width,height,s)
+				local unit=s/base
+				local row=math.max(232,logs and panels[id] and panels[id].height or 232)*1.16*unit
+				local top=math.min(height*0.217,math.max(0,height-2*row-36*unit))
+				local left=width-24*unit-210*1.16*unit
+				if helper then left-=(16+220*1.15)*unit end
+				if id=="scorch" then top+=row+24*unit end
+				if id=="bag" then top+=(98*1.15+18)*unit end
+				return left,top
+			end
 			panels[id] = w:CreateOverlay({
 				Id="boost."..id, Title=name, Width=a, Height=b, Preview=preview, Fixed=fixed, Alert=alert,
-				BaseScale=alert and 1.24 or (id=="lineup" or id=="bag") and 1.06 or (id=="scorch" or id=="smiley") and 1.09 or 1,
+				BaseScale=base,DefaultPosition=(helper or logs) and dock or nil,
 				Layout={x=x,y=y,opacity=0.84},
 			})
 		end
@@ -5752,11 +5770,13 @@ return function(api, env)
 		if id=="79506050397237" then img.ImageColor3=pink end
 		return img
 	end
+	local scrollTop
 	local function resize()
 		if not panels then return end
 		local count=options.lines
 		local height=122+22*math.max(count,options.smileRows or 0)
 		panels.scorch:SetHeight(height)
+		scrollTop=nil
 		scroll.Size=UDim2.fromOffset(187,22*(count+(options.summary and 0 or 1)))
 		summary.Position=UDim2.fromOffset(12,height-27)
 		for i=1,count-2 do
@@ -5787,8 +5807,14 @@ return function(api, env)
 		resize()
 		for key,id in {expiryAlert="8172818074",bagAlert="3012679515",lineAlert="5101327864",smileyAlert="5877939956",scorchAlert="5101327864",bloomAlert="79506050397237"} do
 			local root=panels[key].live
-			local img=icon(root,id,14,15,42)
-			alerts[key]={img=img,
+			local bg,fill
+			if key=="expiryAlert" then
+				bg=w:box(root,14,15,42,42,5)
+				fill=w:box(bg,0,0,42,42,4)
+				bg.BackgroundTransparency,fill.BackgroundTransparency=0,0
+			end
+			local img=icon(bg or root,id,bg and 0 or 14,bg and 0 or 15,42)
+			alerts[key]={img=img,bg=bg,fill=fill,
 				main=w:label(root,"",68,6,180,34,key=="expiryAlert" and "Body" or "NumericValue","Accent"),
 				sub=w:label(root,"",69,38,180,24,"Caption","Text"),
 			}
@@ -5799,6 +5825,11 @@ return function(api, env)
 		setup()
 		local alert=alerts[key]
 		if buff then
+			local height=math.round(42*(buff.fraction or 1))
+			alert.bg.BackgroundColor3=buff.background or buff.fill
+			alert.fill.BackgroundColor3=buff.fill
+			alert.fill.Size=UDim2.fromOffset(42,height)
+			alert.fill.Position=UDim2.fromOffset(0,42-height)
 			alert.img.Image=buff.icon
 			alert.img.ImageColor3=buff.tint
 		end
@@ -5816,13 +5847,20 @@ return function(api, env)
 		if not show then return end
 		local r=session.open
 		local info=session.data.live or {}
-		local counters=info.counters or {}
+		local status=r or not info.field or info.active==nil
+		live.Visible=status and true or false
+		details.Visible=r~=nil
+		local top=r and 94 or status and 72 or 48
+		if scrollTop~=top then
+			scrollTop=top
+			scroll.Position=UDim2.fromOffset(12,top)
+			scroll.Size=UDim2.fromOffset(187,94-top+22*(options.lines+(options.summary and 0 or 1)))
+		end
 		if r then
 			live.Text="#"..r.id.."   "..honey(r.honeyDelta)
 			details.Text=string.format("%.1fs   ·   %s   ·   Full %.1fs",r.seconds,r.lastRaw or "?",r.fullSeconds)
-		else
-			live.Text=not info.field and "Waiting for field" or info.active==nil and "Waiting for HUD" or "Next Scorch"
-			details.Text="Star "..(counters.scorch or "?").."/30   ·   X "..(counters.x or "?").."/25"
+		elseif status then
+			live.Text=not info.field and "Waiting for field" or "Waiting for HUD"
 		end
 		local stars=session.data.stars
 		-- Only the active readout changes on ordinary samples.
@@ -6229,14 +6267,14 @@ local buffs={
 	{"Field Corruption",smile,nil,1000,"Dupe pollen + conversion"},
 	{"Dark Heat","4097473201",nil,100,"Super-crit power · red IC","e30000"},
 	{"Flame Heat","4097473201",nil,nil,"Red pollen · conversion","fadb09"},
-	{"Focus","1629649299",nil,nil,"Critical chance"},
+	{"Focus","1629649299",20,nil,"Critical chance"},
 	{"Baby Love","1472256444",30,nil,"×2 pollen · +50% luck"},
 	{"Inspire","2000457501",5,50,"Pollen bonus"},
 	{"Bear Morph",bears[1],nil,nil,"Morph · pollen bonus"},
 	{"Honey Mark","2499514197",nil,3,"Links + production rate"},
 	{"Coconut Combo","17362698291",30,nil,"Instant conversion"},
 	{"Haste","65867881",20,nil,"Movement speed"},
-	{"Melody","253828517",nil,nil,"Critical power"},
+	{"Melody","253828517",30,nil,"Critical power"},
 }
 local byName={}
 for _,d in buffs do byName[d[1]]=d end
@@ -6252,6 +6290,20 @@ local function isSmile(source)
 	return s=="smiletoken" or s=="smiley" or s=="smileytoken"
 end
 local Extra={}
+-- Buffs and BeeAbilityDefs. Use the live tile when available.
+local tileColors={
+	Precision="8f4eb4",["Precise Mark"]="e7e7e7",["Red Boost"]="90ff8e",["Red Petal"]="fc9191",
+	["Pink Petal"]="ffc1e4",["Field Corruption"]="000000",["Dark Heat"]="8f4eb4",["Flame Heat"]="e81a06",
+	Focus="28ff09",["Baby Love"]="8de4f3",Inspire="f4ef14",["Bear Morph"]="f8f6ff",
+	["Honey Mark"]="3d713b",["Coconut Combo"]="88633e",Haste="f0f0f0",Melody="f0f0f0",
+}
+function Extra.tileStyle(name,id)
+	local d=byName[name]
+	local color=name=="Bear Morph" and id=="1837410537" and "f281ff" or tileColors[name]
+	local dark=name=="Precision" or name=="Focus" or name=="Melody"
+	return Color3.fromHex(color),Color3.fromHex(d[6] or (dark and "141414" or name=="Field Corruption" and "ff00ff" or "ffffff"))
+end
+
 function Extra.settings(fields)
 	local function add(...) table.insert(fields,{...}) end
 	add("Token Overlay")
@@ -6756,7 +6808,7 @@ function Extra.new(api,env,o,w,h,notify)
 			elseif stacks and d[1]=="Precise Mark" then effect="+"..(7*stacks).."% crit + super-crit" end
 			table.insert(out,{rank=table.find(buffs,d),name=d[1],icon=icon.Image,tint=icon.ImageColor3,
 				value=value,effect=effect,left=seconds,fraction=fraction,duration=duration,start=a and a.start,
-				background=bg.BackgroundColor3,fill=bar and bar.BackgroundColor3})
+				background=bg.BackgroundColor3,fill=bar and bar.BackgroundColor3 or Extra.tileStyle(d[1],id)})
 		end
 		table.sort(out,function(a,b)
 			if o.buffSort and a.left~=b.left then return (a.left or math.huge)<(b.left or math.huge) end
@@ -6766,19 +6818,17 @@ function Extra.new(api,env,o,w,h,notify)
 	end
 	-- Cards share one buff sample with the list. Each keeps its own layout key.
 	local cards={}
-	-- Inactive cards and editor previews have no live TileDisplay to sample.
-	local colors={"8f4eb4","e7e7e7","90ff8e","fc9191","ffc1e4","000000","8f4eb4","e81a06",
-		"65b3eb","8de4f3","f4ef14","f8f6ff","3d713b","88633e","f0f0f0","c99bdd"}
 	local function cardFace(p,d,i)
 		local bg=w:box(p,17,5,48,48,5)
 		local fill=w:box(bg,0,0,48,48,4)
-		bg.BackgroundColor3=Color3.fromHex(colors[i])
+		local color,tint=Extra.tileStyle(d[1])
+		bg.BackgroundColor3=color
 		bg.BackgroundTransparency=0
 		fill.BackgroundColor3=bg.BackgroundColor3
 		fill.BackgroundTransparency=0
 		local img=image(bg,1,1,46)
 		img.Image="rbxassetid://"..d[2]
-		img.ImageColor3=Color3.fromHex(d[6] or (i==1 and "141414" or i==6 and "ff00ff" or "ffffff"))
+		img.ImageColor3=tint
 		local badge=w:box(p,44,3,36,18,8,"Active",0.02)
 		local count=text(badge,"×3",1,0,34,18,"Text","Center")
 		count.TextScaled=true
@@ -6795,7 +6845,7 @@ function Extra.new(api,env,o,w,h,notify)
 			local enabled=o.cards and o["buff"..d[1]]
 			local card=cards[i]
 			if enabled and not card then
-				local panel=w:CreateOverlay({Id="boost.card."..d[1],Title=d[1],Width=82,Height=98,Card=i,
+				local panel=w:CreateOverlay({Id="boost.card."..d[1],Title=d[1],Width=82,Height=98,BaseScale=1.39,Card=i,
 					Layout={x=0.015,y=0.54,opacity=0.88},Preview=function(p) cardFace(p,d,i) end})
 				card=cardFace(panel.live,d,i)
 				card.panel=panel
@@ -7512,24 +7562,25 @@ local ok, info = xpcall(function()
 	end
 	store.prefs.boostHelperV1={enabled=true,warnPrecision=true,cards=true,dimCards=true,tokens=true,hotbar=true,Stinger=true,StingerStar=true,Gumdrops=true,Coconut=true,CoconutBag=80,Snowflake=true,["Jelly Beans"]=true}
 
-	for _,v in {{"8173559749","x2"},{"1442859163","x10"},{"79506050397237","x13","f92222"},{"253828517","x1"},{"1629649299","x10"}} do
+	local function style(f,name)
+		local color,tint=Extra.tileStyle(name)
+		f.BG.BackgroundColor3=color:Lerp(Color3.new(),0.5)
+		f.BG.Bar.BackgroundColor3=color
+		f.BG.Icon.ImageColor3=tint
+	end
+	style(tile,"Precision")
+	for _,v in {{"8173559749","x2","Precise Mark"},{"1442859163","x10","Red Boost"},{"79506050397237","x13","Red Petal"},
+		{"253828517","x1","Melody"},{"1629649299","x10","Focus"}} do
 		local f=tile:Clone()
 		f.BG.Icon.Image="rbxassetid://"..v[1]
-		f.BG.Icon.ImageColor3=Color3.fromHex(v[3] or "ffffff")
 		f.BG.Text.Text=v[2]
+		style(f,v[3])
 		f.Parent=grid
 	end
 	for _,k in {"Field Corruption","Dark Heat","Flame Heat","Baby Love","Inspire","Bear Morph","Honey Mark","Coconut Combo","Haste"} do store.prefs.boostHelperV1["buff"..k]=false end
 	api.env.format=function(v) return string.format("%.1fT",v/1e12) end
 	local stock={Stinger=42,Gumdrops=565,Coconut=117,Snowflake=98,["Jelly Beans"]=15}
 	local times={Stinger=85,Coconut=99,Gumdrops=99,Snowflake=97,["Jelly Beans"]=90}
-	local swatches={"8f4eb4","e7e7e7","90ff8e","fc9191","c99bdd","65b3eb"}
-	for i,f in grid:GetChildren() do
-		local color=Color3.fromHex(swatches[i])
-		f.BG.BackgroundColor3=color:Lerp(Color3.new(),0.5)
-		f.BG.Bar.BackgroundColor3=color
-		if i==1 then f.BG.Icon.ImageColor3=Color3.fromRGB(20,20,20) end
-	end
 	Boost(api,{tools=Tools,gameBar=gameBar,manual=function() return world,field end,use=function(k)
 		stock[k]-=1
 		times[k]=100+t

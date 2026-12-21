@@ -66,7 +66,7 @@ launcher.Visible=false
 local panels = api.BoostPanels()
 assert(api.BoostPanels()==panels and #w.hudLayer.children==12)
 local s,hot=panels.smiley,panels.hotbar
-assert(s.zoom.Scale==0.55*1.09 and s.y==math.round(s.dy) and s.x==math.round(s.dx*0.975))
+assert(s.zoom.Scale==0.55*1.16 and s.y==math.round(s.dy) and s.x==math.round(s.dx*0.975))
 assert(hot.zoom.Scale==1 and hot.x==math.round(hot.dx*0.5))
 local before=s.x
 s:SetVisible(true)
@@ -86,13 +86,17 @@ assert(writes==0 and added.Visible and console.Visible and main.Visible and not 
 console.Visible=false
 assert(w:ConfigurePositions())
 buttons["Reset all"]()
+	assert(s.y==panels.lineup.y and s.x==panels.scorch.x)
+	assert(panels.lineup.x+panels.lineup.width*panels.lineup.zoom.Scale<s.x)
+	assert(s.y+s.height*s.zoom.Scale<panels.scorch.y)
+	assert(panels.bag.y>panels.lineup.y+panels.lineup.height*panels.lineup.zoom.Scale)
 buttons["Snap on"]()
 s.handle.begin(origin)(point(12000,12000))
 assert(s.x==math.round(s.dx) and s.y==math.round(s.dy))
 s.handle.begin(origin)(point(45-s.x,84-s.y))
 assert(s.x==45 and s.y==84)
 s.grip.begin(origin)(point(105,0))
-assert(math.abs(s.zoom.Scale-1.59)<0.001 and s.x==45 and s.y==84)
+assert(math.abs(s.zoom.Scale-1.66)<0.001 and s.x==45 and s.y==84)
 buttons.Fill()
 entries[2].Text="74%"
 entries[2].FocusLost.fire()
@@ -101,7 +105,7 @@ buttons.Lock()
 assert(s.handle.begin(origin)==nil)
 buttons.Size()
 buttons["+"]()
-assert(math.abs(s.zoom.Scale-1.59)<0.001)
+assert(math.abs(s.zoom.Scale-1.66)<0.001)
 buttons.Save()
 local data=store.prefs.boostHudV1
 assert(writes==1 and data["boost.smiley"].locked and not console.Visible)

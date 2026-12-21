@@ -75,24 +75,25 @@ local ok, info = xpcall(function()
 	end
 	store.prefs.boostHelperV1={enabled=true,warnPrecision=true,cards=true,dimCards=true,tokens=true,hotbar=true,Stinger=true,StingerStar=true,Gumdrops=true,Coconut=true,CoconutBag=80,Snowflake=true,["Jelly Beans"]=true}
 
-	for _,v in {{"8173559749","x2"},{"1442859163","x10"},{"79506050397237","x13","f92222"},{"253828517","x1"},{"1629649299","x10"}} do
+	local function style(f,name)
+		local color,tint=Extra.tileStyle(name)
+		f.BG.BackgroundColor3=color:Lerp(Color3.new(),0.5)
+		f.BG.Bar.BackgroundColor3=color
+		f.BG.Icon.ImageColor3=tint
+	end
+	style(tile,"Precision")
+	for _,v in {{"8173559749","x2","Precise Mark"},{"1442859163","x10","Red Boost"},{"79506050397237","x13","Red Petal"},
+		{"253828517","x1","Melody"},{"1629649299","x10","Focus"}} do
 		local f=tile:Clone()
 		f.BG.Icon.Image="rbxassetid://"..v[1]
-		f.BG.Icon.ImageColor3=Color3.fromHex(v[3] or "ffffff")
 		f.BG.Text.Text=v[2]
+		style(f,v[3])
 		f.Parent=grid
 	end
 	for _,k in {"Field Corruption","Dark Heat","Flame Heat","Baby Love","Inspire","Bear Morph","Honey Mark","Coconut Combo","Haste"} do store.prefs.boostHelperV1["buff"..k]=false end
 	api.env.format=function(v) return string.format("%.1fT",v/1e12) end
 	local stock={Stinger=42,Gumdrops=565,Coconut=117,Snowflake=98,["Jelly Beans"]=15}
 	local times={Stinger=85,Coconut=99,Gumdrops=99,Snowflake=97,["Jelly Beans"]=90}
-	local swatches={"8f4eb4","e7e7e7","90ff8e","fc9191","c99bdd","65b3eb"}
-	for i,f in grid:GetChildren() do
-		local color=Color3.fromHex(swatches[i])
-		f.BG.BackgroundColor3=color:Lerp(Color3.new(),0.5)
-		f.BG.Bar.BackgroundColor3=color
-		if i==1 then f.BG.Icon.ImageColor3=Color3.fromRGB(20,20,20) end
-	end
 	Boost(api,{tools=Tools,gameBar=gameBar,manual=function() return world,field end,use=function(k)
 		stock[k]-=1
 		times[k]=100+t

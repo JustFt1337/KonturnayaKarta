@@ -16,9 +16,23 @@ return function(api, logger)
 			if id == petal then img.ImageColor3 = Color3.fromHex("ff82c9") end
 		end
 		local function add(id,name,x,y,a,b,preview,fixed,alert)
+			local helper=id=="lineup" or id=="bag"
+			local logs=id=="scorch" or id=="smiley"
+			local base=helper and 1.15 or logs and 1.16 or alert and 1.24 or 1
+			-- Keep both columns aligned when the viewport or global scale changes.
+			local function dock(width,height,s)
+				local unit=s/base
+				local row=math.max(232,logs and panels[id] and panels[id].height or 232)*1.16*unit
+				local top=math.min(height*0.217,math.max(0,height-2*row-36*unit))
+				local left=width-24*unit-210*1.16*unit
+				if helper then left-=(16+220*1.15)*unit end
+				if id=="scorch" then top+=row+24*unit end
+				if id=="bag" then top+=(98*1.15+18)*unit end
+				return left,top
+			end
 			panels[id] = w:CreateOverlay({
 				Id="boost."..id, Title=name, Width=a, Height=b, Preview=preview, Fixed=fixed, Alert=alert,
-				BaseScale=alert and 1.24 or (id=="lineup" or id=="bag") and 1.06 or (id=="scorch" or id=="smiley") and 1.09 or 1,
+				BaseScale=base,DefaultPosition=(helper or logs) and dock or nil,
 				Layout={x=x,y=y,opacity=0.84},
 			})
 		end

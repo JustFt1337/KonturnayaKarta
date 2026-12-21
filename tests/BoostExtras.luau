@@ -38,6 +38,11 @@ do
 		return x
 	end
 	env.extras=extras
+	for name,expected in {Focus="28ff09",Melody="f0f0f0",Precision="8f4eb4"} do
+		local fill,tint=extras.tileStyle(name)
+		assert(fill==expected and tint=="141414")
+	end
+	assert(extras.tileStyle("Bear Morph","1837410537")=="f281ff")
 	env.camera=function() return currentCamera end
 	env.bearId=function() return nil end
 	env.time=function(dupe) return clock+(dupe and 0 or 100000) end
