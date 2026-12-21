@@ -3207,7 +3207,13 @@ local Widgets = (function()
 								local tile = w:box(sc, 12, y + 8, 30, 30, 5)
 								tile.BackgroundColor3 = d.background
 								tile.BackgroundTransparency = 0
-								w:Thumbnail(tile, d.image, 2, 2, 26, tostring(d.value or d.name):sub(1,1), d.tint)
+								if d.face then
+									local face=w:box(tile,0,0,30,30,5,nil,nil,"ImageLabel")
+									face.Image=d.face
+									face.ImageColor3=d.tint or Color3.new(1,1,1)
+								else
+									w:Thumbnail(tile, d.image, 2, 2, 26, tostring(d.value or d.name):sub(1,1), d.tint)
+								end
 							else
 								w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1), d.tint)
 							end
@@ -78504,7 +78510,7 @@ local function kuSetStatus(text)
 	KUState.statusText = tostring(text or "")
 	local page = KUState.ui.combos
 	if page and kuAlive(page.host) and kuAlive(page.statusLabel) then
-		page.statusLabel.Text = KUState.statusText
+		page.statusLabel.Text = KUState.statusText=="Ready" and "" or KUState.statusText
 	end
 end
 
@@ -79228,11 +79234,11 @@ end
 local function kuNumberRow(w, parent, x, y, width, title, getter, setter, guardFn, updaters)
 	local row = w:box(parent, x, y, width, 32)
 	w:RowHover(row)
-	local label = w:label(row, title, 2, 0, math.max(40, width - 100), 30, "Description", "Text")
+	local label = w:label(row, title, 2, 0, math.max(40, width - 100), 30, title=="" and "Body" or "Description", "Text")
 	label.TextTruncate = Enum.TextTruncate.AtEnd
 	local box = w:box(row, width - 94, 1, 92, 28, 9, "Surface", 0.4)
 	w:rim(box, 0.74)
-	local field = w:label(box, "", 0, 0, 92, 28, "Description", "Accent", "Center", true)
+	local field = w:label(box, "", 0, 0, 92, 28, title=="" and "Body" or "Description", "Accent", "Center", true)
 	field.PlaceholderText = "Enter number"
 	local beforeText
 	local cancelled = false
@@ -79325,10 +79331,10 @@ local function kuBuildCombosSection(w, view)
 	local secondRowY = compactToolbar and 31 or 0
 
 	local openSettings
-	w:Action(sc,"Settings",0,0,88,function() openSettings() end,false,28)
+	w:Action(sc,"Settings",0,0,88,function() openSettings() end,true,28)
 	local statusX = 96
 	local statusW = compactToolbar and math.max(80, pageW - 96) or math.max(80, buttonsX - statusX - 8)
-	page.statusLabel = w:label(sc, KUState.statusText, statusX, firstRowY, statusW, toolbarRowH, "Description", "Muted")
+	page.statusLabel = w:label(sc, KUState.statusText=="Ready" and "" or KUState.statusText, statusX, firstRowY, statusW, toolbarRowH, "Description", "Muted")
 	page.statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
 	page.autoBtn = w:Action(sc, "Auto Select", buttonsX, secondRowY, autoW, function()
 		KUState.autoSelect()
@@ -79928,6 +79934,13 @@ local function kuBuildComboHiveView(w, host, W, H, page, view)
 end
 
 local function kuAutoJellyTypeNames()
+	local rank={Common=1,Rare=2,Epic=3,Legendary=4,Mythic=5}
+	local function order(a,b)
+		local aa=a=="Basic" and 0 or rank[(KUBeeDefs[a] or {}).Rarity] or 6
+		local bb=b=="Basic" and 0 or rank[(KUBeeDefs[b] or {}).Rarity] or 6
+		if aa==bb then return a<b end
+		return aa<bb
+	end
 	if KUAutoJellyTools and type(KUAutoJellyTools.GetTargetableBeeTypes) == "function" then
 		local ok, list = pcall(KUAutoJellyTools.GetTargetableBeeTypes)
 		if ok and type(list) == "table" and #list > 0 then
@@ -79937,7 +79950,7 @@ local function kuAutoJellyTypeNames()
 				if type(name) == "string" then names[#names + 1] = name end
 			end
 			if #names > 0 then
-				table.sort(names)
+				table.sort(names,order)
 				return names
 			end
 		end
@@ -79948,7 +79961,7 @@ local function kuAutoJellyTypeNames()
 			names[#names + 1] = name
 		end
 	end
-	table.sort(names)
+	table.sort(names,order)
 	return names
 end
 
@@ -80100,12 +80113,12 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 	previewImage.ScaleType = Enum.ScaleType.Stretch
 	previewImage.Parent = previewHolder
 	page.previewImage = previewImage
-	local previewLabel = w:label(sc, "?", 54, y, math.max(50, cw - 54), 44, "Description", "Text")
+	local previewLabel = w:label(sc, "?", 54, y, math.max(50, cw - 54), 44, "Body", "Text")
 	previewLabel.TextWrapped = true
 	previewLabel.TextTruncate = Enum.TextTruncate.None
 	page.previewLabel = previewLabel
 	y += 52
-	local autoStatus = w:label(sc, "", 0, y, cw, 36, "Caption", "Muted")
+	local autoStatus = w:label(sc, "", 0, y, cw, 36, "Body", "Muted")
 	autoStatus.TextWrapped = true
 	autoStatus.TextTruncate = Enum.TextTruncate.None
 	page.autoStatus = autoStatus
@@ -80140,7 +80153,7 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 			local running = kuEngineBool("IsAutoJellyRunning")
 			local statusText = Engine.AutoJellyStatus
 			if type(statusText) ~= "string" or statusText == "" then statusText = running and "Running" or "Idle" end
-			autoStatus.Text = "Royal Jelly: " .. kuFormatInt(kuInvCount("RoyalJelly")) .. "   ·   " .. statusText
+			autoStatus.Text = "Royal Jelly: " .. kuFormatInt(kuInvCount("RoyalJelly")) .. ((statusText=="Ready" or statusText=="Idle") and "" or ("   ·   " .. statusText))
 		end
 	end
 	page.updaters[#page.updaters + 1] = updateAutoInfo
@@ -80153,8 +80166,10 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 			local selected=autoCfg().types[name]==true
 			if selected then count+=1 end
 			local info=KUBeeDefs[name]
-			table.insert(rows,{name=name,image="bee/"..name,background=info and info.RarityColor3 or kuRarityColor(name),
-				tint=kuFaceTint(info),grade=selected and "✓" or nil,color=w.colors.Accent})
+			local outline=info and info.FaceOutline
+			local face=outline or (info and info.Thumbnail)
+			table.insert(rows,{name=name,image="bee/"..name,face=face,background=info and info.RarityColor3 or kuRarityColor(name),
+				tint=outline and kuFaceTint(info) or nil,grade=selected and "✓" or nil,color=w.colors.Accent})
 		end
 		choose.Text="Configure bee types ("..count..")"
 		return rows
@@ -80174,7 +80189,7 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 		w:label(sc, "Target rarities", 0, y, cw, 24, "ControlLabel", "Accent")
 		y += 26
 		local rarities = KURarityNames
-		local cols = cw >= 360 and 3 or (cw >= 220 and 2 or 1)
+		local cols = cw >= 460 and 3 or (cw >= 300 and 2 or 1)
 		local colW = math.floor((cw - (cols - 1) * 8) / cols)
 		local startY = y
 		for i, name in ipairs(rarities) do
@@ -80185,7 +80200,7 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 			end, function(value)
 				autoCfg().rarities[name] = value and true or nil
 				kuSaveConfig()
-			end, "Caption")
+			end, "Body")
 			page.updaters[#page.updaters + 1] = function()
 				if kuAlive(row) then render(autoCfg().rarities[name] == true) end
 			end
@@ -80281,29 +80296,42 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 	local function amount()
 		return math.clamp(math.floor(tonumber(autoCfg().berryAmount) or tonumber(cfg.hive.amount) or 50),1,1000000000)
 	end
-	local batch=kuNumberRow(w,sc,0,y+32,cw,"Berries per roll",amount,function(n)
+	local narrowMode=cw<348
+	local modeY=narrowMode and 28 or 0
+	local modeW=math.min(cw,narrowMode and 254 or 240)
+	local modeX=cw-modeW
+	w:label(sc,"Roll mode",2,y,narrowMode and cw or modeX-4,30,"Body")
+	local batch=kuNumberRow(w,sc,cw-94,y+modeY,94,"",amount,function(n)
 		autoCfg().berryAmount=math.clamp(n,1,1000000000)
 		kuSaveConfig()
-	end,nil,page.updaters)
-	local info=w:label(sc,"Checks each new mutation",2,y+32,cw-4,32,"Caption","Muted")
-	local run,row=kuToggleRow(w,sc,0,y+70,cw,"Auto Mutations",function() return KUState.feeding==true end,function(on)
+	end,function() return KUState.feeding end,page.updaters)
+	w:Tooltip(batch,"Bitterberries per roll")
+	local mode,modeHit
+	local run,row=kuToggleRow(w,sc,0,y+modeY+40,cw,"Auto Mutations",function() return KUState.feeding==true end,function(on)
 		if on then kuFeedBerries(w,page,autoCfg().untilMutation==true,amount())
 		else KUState.cancelFeed=true end
 	end,"Body")
 	local function syncBerry()
 		local untilMutation=autoCfg().untilMutation==true
-		info.Visible=untilMutation
 		batch.Visible=not untilMutation
+		mode.Text=untilMutation and "Until Mutation  ›" or "Fixed amount  ›"
+		local width=untilMutation and modeW or modeW-100
+		mode.Parent.Size=UDim2.fromOffset(width,30)
+		mode.Size=UDim2.fromOffset(width-8,30)
+		modeHit.Size=UDim2.fromOffset(width,30)
 		run(KUState.feeding==true and not KUState.cancelFeed)
 	end
-	kuToggleRow(w,sc,0,y,cw,"Until Mutation",function() return autoCfg().untilMutation==true end,function(on)
-		autoCfg().untilMutation=on
+	local modeBox=w:box(sc,modeX,y+modeY,modeW,30,12,"Surface",0.33)
+	mode=w:label(modeBox,"",4,0,modeW-8,30,"Body","Text","Center")
+	modeHit=w:button(modeBox,0,0,modeW,30,function()
+		if KUState.feeding then kuNotify("Hive","Stop Auto Mutations first.") return end
+		autoCfg().untilMutation=not autoCfg().untilMutation
 		kuSaveConfig()
 		syncBerry()
-	end,"Description")
+	end,12)
 	page.updaters[#page.updaters+1]=function() if kuAlive(row) then syncBerry() end end
 	syncBerry()
-	y+=106
+	y+=modeY+76
 	sc.CanvasSize = UDim2.fromOffset(0, y + 8)
 	if outer then outer.CanvasSize = UDim2.fromOffset(0, rightY + rightH + 4) end
 end
@@ -80909,33 +80937,91 @@ Engine.OpenMutationSettings = function(w)
 		return tonumber(v)
 	end
 
-	local function baseValue(stats,bee,kind)
+	-- Read resolved player modifiers once per preview. BeequipMods are per bee
+	-- and enter the formulas separately, before or after the mutation.
+	local function cachedValue(stats,bee,kind,cache)
+		local caches=cache and cache.ModifierCaches
+		if not (caches and caches.Value and next(caches.Value)) then return nil end
 		local types=BeeTypes or require(rs.BeeTypes)
 		local mutations=loadBeeMutations()
-		local function stat(k) return types:GetStat(bee.Type,k) end
-		local function apply(value,k) return mutations.CalculateStat(bee,value,k) end
-		local function level(k)
-			return 1+((bee.Lvl or 1)-1)*stats.BonusesPerLevel[k]
+		local name=bee.Type
+		local function stat(k) return types:GetStat(name,k) end
+		local function apply(v,k) return mutations.CalculateStat(bee,v,k) end
+		local function mod(key,default,tag,group)
+			local bucket=caches[group or "Value"]
+			local values=bucket and bucket[key]
+			return values and values[tag or "_"] or default
 		end
-		local function gifted(k)
-			return kuIsGifted(bee) and 1+stats.GiftedBonuses[k] or 1
+		local function add(v,key) return stats._ApplyBeequipAdd(bee,v,key) end
+		local function mul(v,key) return stats._ApplyBeequipMul(bee,v,key) end
+		local function level(k) return ((bee.Lvl or 1)-1)*stats.BonusesPerLevel[k] end
+		local gifted=kuIsGifted(bee)
+		local function gift(k) return gifted and 1+stats.GiftedBonuses[k] or 1 end
+		local function drive(key)
+			local drives=require(rs.DigitalBeeConstants)
+			local count=drives.GetDriveEnhancementCount(cache,key)
+			return math.min(count,drives.MAX_DRIVE_ENHANCEMENTS)*drives.STAT_BONUS_VALUE_PER_DRIVE[key]
 		end
 		if kind=="convert" then
-			local v=apply(stat("HoneyProductionAmount"),"BaseConversionRate")*gifted("Conversion")
-			return math.floor(apply(v,"ConversionRateMultiplier")*level("Conversion")+0.5)
+			local v=add(apply(stat("HoneyProductionAmount"),"BaseConversionRate"),"CA")
+			if name=="Tabby" then v*=mod("TabbyPower",1)
+			elseif name=="Digital" then v+=drive("BlueDrive") end
+			v=mul((v+mod("BaseConversionRate",0))*gift("Conversion")*mod("BaseProductionRate",1),"CM")
+			if mutations.HasMutation(bee) then
+				v=apply(v*mod("BaseProductionRate",1,"Tag:Mutated Bee,"),"ConversionRateMultiplier")
+			end
+			local color=stat("ColorType")
+			v*=math.max(1,mod("BaseProductionRate",1,"Color:"..(color=="None" and "Colorless" or color)..","))
+			return math.floor(v+v*level("Conversion")+0.5)
 		elseif kind=="attack" then
-			local v=apply(stat("AttackPower"),"AttackPowerAdd")*gifted("Attack")
-			return apply(v,"AttackPowerMul")*(stat("AttackMultiplier") or 1)
+			local v=stat("AttackPower")
+			if not v or v==0 then return 0 end
+			v=apply(v,"AttackPowerAdd")
+			if name=="Buoyant" then v*=1+2*math.max(0,mod("BalloonBlessing",0))
+			elseif name=="Digital" then v+=drive("RedDrive") end
+			local color="Color:"..stat("ColorTag")..","
+			local rarity="Rarity:"..stat("Rarity")..","
+			v=add(v,"AA")+mod("BeeAttack",0)+mod("BeeAttack",0,color)+mod("BeeAttack",0,rarity)+mod("BeeAttack",0,"Type:"..name..",")
+			if name=="Gummy" then v+=math.max(0,mod("GummyPower",0))*150 end
+			v=mul(apply(v*gift("Attack"),"AttackPowerMul"),"AM")*stat("AttackMultiplier")
+			return v*mod("BeeAttackMultiplier",1)*mod("BeeAttackMultiplier",1,color)*mod("BeeAttackMultiplier",1,rarity)
+				*mod("BeeAttackMultiplier",1,gifted and "Tag:Gifted," or "Tag:Ungifted,")
 		elseif kind=="gather" then
 			local v=stat("GatherPowers").White+apply(0,"GatherAmountAdd")
-			return math.floor(v+0.5)*(stat("GatherMultipliers").White or 1)*apply(1,"GatherAmountMul")*level("Gather")*gifted("Gather")
-		elseif kind=="energy" then return apply(stat("MaxEnergy"),"MaxEnergy")*level("Energy")
-		elseif kind=="speed" then return apply(stat("Movespeed"),"Movespeed")*level("Movespeed")
+			local ga=add(0,"GA")
+			if ga>0 then v=math.floor(v+ga+add(0,"GWA")*stat("GatherMultipliers").White+0.5) end
+			local scale=(mul(apply(1,"GatherAmountMul"),"GM")+level("Gather"))*gift("Gather")
+			if name=="Tabby" then scale*=mod("TabbyPower",1)
+			elseif name=="Gummy" and mod("GummyPower",0)>0 then scale*=mod("GummyPower",0)*7.5
+			elseif name=="Digital" then v+=drive("WhiteDrive") end
+			return v*mul(scale,"GWM")
+		elseif kind=="energy" then
+			local v=apply(mul(add(stat("MaxEnergy"),"EA"),"EM"),"MaxEnergy")
+			return math.floor(v*(1+level("Energy"))*mod("MaxBeeEnergy",1)+0.5)
+		elseif kind=="speed" then
+			local v=stat("Movespeed")
+			if name=="Digital" then
+				local drives=require(rs.DigitalBeeConstants)
+				local count=0
+				for _,key in ipairs({"GlitchedDrive","RedDrive","BlueDrive","WhiteDrive"}) do count+=drives.GetDriveEnhancementCount(cache,key) end
+				if count>=2000 then v+=10 end
+			end
+			v=add(apply(v,"Movespeed"),"MA")*(1+level("Movespeed"))
+			v=mul(v*mod("BeeMovespeedMultiplier",1)*mod("BeeMovespeedMultiplier",1,"Type:"..name..","),"MM")
+			if name=="Gummy" and mod("GummyPower",0)>0 then v*=mod("GummyPower",0)
+			elseif name=="Spicy" then v*=1+math.max(0,mod("FlameHeat",0)) end
+			return math.max(v,0)
 		elseif kind=="instant" then
-			local extra=kuIsGifted(bee) and types:GetGiftedStat(bee.Type,"InstantConversion") or 0
-			return apply((stat("InstantConversion") or 0)+extra,"InstantConversion")
-		elseif kind=="crit" then return apply(stat("CriticalChance") or 0,"CriticalChance")
-		elseif kind=="ability" then return math.clamp(apply(1,"AbilityRate")-1,0,1) end
+			local extra=gifted and types:GetGiftedStat(name,"InstantConversion") or 0
+			return add(apply((stat("InstantConversion") or 0)+extra,"InstantConversion"),"IC")
+		elseif kind=="crit" then
+			local v=mod("CriticalChance",0,nil,"Base")+(stat("CriticalChance") or 0)
+			return add(apply(v,"CriticalChance"),"CRC")*mod("CriticalChance",1,nil,"Multiplier")
+		elseif kind=="ability" then
+			local v=1+mod("BeeAbilityRate",0)+mod("BeeAbilityRate",0,"Rarity:"..stat("Rarity")..",")
+			if name=="Digital" then v+=drive("GlitchedDrive") end
+			return math.clamp(apply(mul(v,"AR"),"AbilityRate")-1,0,1)
+		end
 	end
 
 	local function mutationSummary(bee)
@@ -81271,16 +81357,22 @@ Engine.OpenMutationSettings = function(w)
 			local projected=bee and cloneWithMutation(bee,key,toRaw(def,threshold))
 			local before=current
 			local after=before and fullValue(stats,projected,cache,getter)
-			local base=not after
-			if bee and base then
-				local ok,a,b=pcall(function() return baseValue(stats,bee,kind),baseValue(stats,projected,kind) end)
+			if bee and not after then
+				local ok,a,b=pcall(function()
+					return cachedValue(stats,bee,kind,cache),cachedValue(stats,projected,kind,cache)
+				end)
 				if ok then before,after=a,b end
 			end
-			preview.Visible=before~=nil and after~=nil
+			preview.Visible=bee~=nil
 			if preview.Visible then
-				caption.Text=(base and "Base " or "")..label
-				result.Text=fmtStatValue(before,pct).."   →   "..fmtStatValue(after,pct).."   ("..fmtStatDelta(after-before,pct)..")"
-				note.Text=base and "Excludes gear and player bonuses" or "With current player bonuses"
+				caption.Text=label
+				if before and after then
+					result.Text=fmtStatValue(before,pct).."   →   "..fmtStatValue(after,pct).."   ("..fmtStatDelta(after-before,pct)..")"
+					note.Text="With current player and bee bonuses"
+				else
+					result.Text="Stats unavailable"
+					note.Text="Reopen after the hive loads"
+				end
 			end
 			detail.CanvasSize=UDim2.fromOffset(0,y+(preview.Visible and 90 or 0))
 		end

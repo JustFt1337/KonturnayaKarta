@@ -2996,7 +2996,13 @@ local Widgets = (function()
 								local tile = w:box(sc, 12, y + 8, 30, 30, 5)
 								tile.BackgroundColor3 = d.background
 								tile.BackgroundTransparency = 0
-								w:Thumbnail(tile, d.image, 2, 2, 26, tostring(d.value or d.name):sub(1,1), d.tint)
+								if d.face then
+									local face=w:box(tile,0,0,30,30,5,nil,nil,"ImageLabel")
+									face.Image=d.face
+									face.ImageColor3=d.tint or Color3.new(1,1,1)
+								else
+									w:Thumbnail(tile, d.image, 2, 2, 26, tostring(d.value or d.name):sub(1,1), d.tint)
+								end
 							else
 								w:Thumbnail(sc, d.image, 9, y + 5, 35, tostring(d.value or d.name):sub(1,1), d.tint)
 							end

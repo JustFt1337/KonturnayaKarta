@@ -45,7 +45,7 @@ local Engine={HasHiveCombos=true,HasHiveUI=true,HasAutoJelly=true,HasAnomalies=t
         analyzeCombo=function() return {feasible=false,reasons={"Not enough slots"}} end,
         invCount=function() return stock end,mutDefs={ConvRateAdd=def},
         constructCell=constructCell,
-        beeInfo={Basic={Rarity="Common"},Baby={Rarity="Legendary"},Bear={Rarity="Event",Thumbnail="rbxassetid://1472425802"}},
+        beeInfo={Basic={Rarity="Common",FaceOutline="rbxassetid://1463188462"},Baby={Rarity="Legendary"},Bear={Rarity="Event",Thumbnail="rbxassetid://1472425802"}},
         isUnlocked=function() return true end, getCell=function() return bee end}}
 local function require() error("game modules unavailable in UI test") end
 '''
@@ -127,7 +127,8 @@ local ok,err=xpcall(function()
             assert(page.selectedLabel.Text=="Selected: Slot 50")
             local choose=w.Choose
             function w:Choose(rows,select,title,search,command,observe,multiple)
-                assert(multiple and #rows==2)
+                assert(multiple and #rows==2 and rows[1].name=="Basic" and rows[2].name=="Baby")
+                assert(rows[1].face==Engine.Core.beeInfo.Basic.FaceOutline)
                 rows=select(rows[1])
                 rows=select(rows[2])
                 assert(rows[1].grade and rows[2].grade)
