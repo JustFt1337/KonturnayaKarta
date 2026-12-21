@@ -6462,7 +6462,7 @@ local function getUrl(fileName)
 end
 
 print("[DEBUG] 09: checking PlaceId:", game.PlaceId)
-if game.PlaceId ~= 3719762683 and game.PlaceId ~= 1537690962 then
+if game.PlaceId ~= 3719762683 and game.PlaceId ~= 1537690962 and game.PlaceId ~= 17584365319 then
 	warn("[DEBUG] PlaceId rejected by existing check:", game.PlaceId)
 	local StarterGui = getService("StarterGui")
 	return StarterGui:SetCore("SendNotification", { Title = "Warning", Text = "You're not in Bee Swarm Simulator.", Duration = 5 })
