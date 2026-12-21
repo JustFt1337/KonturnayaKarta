@@ -110,7 +110,7 @@ end`);
     const startup=state.loadstring(harness.replace("-- INSERT UI",()=>ui),"startup",true);
     assert.deepEqual(await startup(),[true]);
     const nativeUI=live.split("local kk = (function()\n")[1].split("\n    return UI.Account({")[0];
-    const directHarness=harness.split('onWait=function(dt) if not dt then click("Browser")')[0]+`
+    const directHarness=harness.split('local pairCopy')[0]+`
 local password
 host.request=function(req)
     if req.Url:match("/pair$") then

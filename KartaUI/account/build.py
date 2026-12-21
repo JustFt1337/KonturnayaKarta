@@ -51,7 +51,7 @@ def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
     if preview:
         anchor = "function w:icon(parent, name, x, y, size, token)"
         ui = replace(ui, anchor, anchor + """
-        local icons = {Home="house", Map="map", Settings="layout-grid", Search="search", Min="minus", Close="x"}
+        local icons = {Home="house", Map="map", Settings="layout-grid", Search="search"}
         if icons[name] then return lucide(self, parent, icons[name], x, y, size, token) end""")
     # Use the embedded Workspace metrics verbatim in both views.
     first = ui.index("local mobile = v.Y")

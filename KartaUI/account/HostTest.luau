@@ -31,7 +31,8 @@ local task={spawn=run,defer=run,delay=function(seconds,callback)
 end,wait=function(duration)
     waits+=1
     assert(waits<30,"stalled UI")
-    if not duration or duration>=1 then onWait(duration) end
+    -- Skip presentation delays. Network retries begin at two seconds.
+    if not duration or duration>=2 then onWait(duration) end
 end}
 local function pair(x,y) return {X=x,Y=y} end
 local Vector2,UDim,UDim2={new=pair},{new=pair},{new=pair,fromOffset=pair,fromScale=pair}
@@ -77,13 +78,22 @@ local host={open=function(url) opened=url end,
         else assert(req.Headers.Authorization=="Bearer "..key) end
         return {StatusCode=200,Body=body}
     end}
-onWait=function(dt) if not dt then click("Browser") end end
+local pairCopy
+host.copy=function(value) pairCopy=value end
+onWait=function(dt)
+    if not dt then click("Browser") else click("Copy") end
+end
 assert(UI.Account(host) and saved and starts==1 and opened:match("/pair#ABCDEF2345$"))
+assert(pairCopy==opened)
 onWait=function() error("valid saved session showed login") end
 assert(UI.Account(host) and starts==1)
 saved,opened=nil,nil
-onWait=function(dt) if not dt then click("DeviceCode") end end
+onWait=function(dt)
+    if not dt then click("DeviceCode") else click("CopyCode") end
+end
 assert(UI.Account(host) and not opened and starts==2)
+assert(pairCopy=="ABCDEF2345")
+host.copy=nil
 saved=nil
 local phase=0
 onWait=function(dt)
