@@ -88,7 +88,13 @@ saved=nil
 local phase=0
 onWait=function(dt)
     phase+=1
-    if phase==1 then click("Browser") else click(phase==2 and "Back" or "Cancel") end
+    if phase==1 then
+        click("Browser")
+    elseif phase==2 then
+        click("Minimize")
+        click("Restore")
+        click("Back")
+    else click("Cancel") end
 end
 assert(not UI.Account(host) and not saved and cancels==1)
 -- Reconstruct the client twice; keep only the host's teleport and file state.
@@ -286,6 +292,17 @@ saved,opened,waits=nil,nil,0
 local copied
 host.copy=function(url) copied=url end
 onWait=function()
+    local window,launcher,user
+    for _,obj in objects do
+        if obj.Name=="Window" then window=obj end
+        if obj.Name=="RestoreKarta" then launcher=obj end
+        if obj.Name=="KK username or email" then user=obj end
+    end
+    user.Text="draft"
+    click("Minimize")
+    assert(launcher.Visible and not window.Visible)
+    click("Restore")
+    assert(window.Visible and not launcher.Visible and user.Text=="draft")
     for id,route in {Register="register",Activate="activate",Recover="recover"} do
         local count=#objects
         click(id)
