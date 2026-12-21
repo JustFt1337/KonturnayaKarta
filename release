@@ -5605,6 +5605,8 @@ function KartaUI.Account(host, onReady, owner)
         return function(pos) place(x+pos.X-start.X,y+pos.Y-start.Y) end
     end)
     local pageScale
+    -- Keep the 400px column fixed while allowing hover fills past both edges.
+    local gutter=12
     -- Keep launch easing local to this window. A resize cancels both logo tweens.
     local tweenService=game:GetService("TweenService")
     local function glide(obj,props,seconds,style,direction)
@@ -5653,6 +5655,7 @@ function KartaUI.Account(host, onReady, owner)
         local s=math.min(1,(H-64)/500,(W-32)/(split and 400 or 540))
         if mobile and split then s=math.min(s,(H-192)/500) end
         local x=math.floor(W*(split and not mobile and .725 or .5)-(split and 200 or 270)*s)
+        if split then x-=gutter*s end
         local y=math.floor(H/2-250*s+(mobile and split and 78 or (split and 10 or 0)))
         local target=offset(W*(split and not mobile and .225 or .5),
             split and (mobile and y-53 or H/2+6) or y+180*s)
@@ -5692,7 +5695,10 @@ function KartaUI.Account(host, onReady, owner)
             end)
         end
         split=side
-        content=w:box(root,0,0,side and 400 or 540,500,nil,nil,nil,"CanvasGroup")
+        content=w:box(root,0,0,side and 400+2*gutter or 540,500,nil,nil,nil,"CanvasGroup")
+        if side then
+            Core.make("UIPadding",content,{PaddingLeft=UDim.new(0,gutter),PaddingRight=UDim.new(0,gutter)})
+        end
         content.Name=name
         pageScale=Core.make("UIScale",content,{})
         content.GroupTransparency=1
@@ -5755,12 +5761,20 @@ function KartaUI.Account(host, onReady, owner)
         return caption,btn
     end
     local function link(p,id,s,x,y,width,fn)
-        local text=w:label(p,s,x,y,width,34,"Description","Text","Center")
         if id=="Register" or id=="Recover" or id=="Activate" then
-            text.TextXAlignment=id=="Register" and Enum.TextXAlignment.Left
-                or id=="Recover" and Enum.TextXAlignment.Right or Enum.TextXAlignment.Center
-            text.TextColor3=w.colors.Accent
+            local anchor=id=="Register" and 0 or id=="Recover" and 1 or .5
+            local pad=10
+            local b=w:button(p,x+anchor*width+(2*anchor-1)*pad,y,0,34,fn,9)
+            b.Name=id
+            b.AnchorPoint=Vector2.new(anchor,0)
+            b.AutomaticSize=Enum.AutomaticSize.X
+            Core.make("UIPadding",b,{PaddingLeft=UDim.new(0,pad),PaddingRight=UDim.new(0,pad)})
+            local text=w:label(b,s,0,0,0,34,"Description","Accent","Center")
+            text.TextTruncate=Enum.TextTruncate.None
+            text.AutomaticSize=Enum.AutomaticSize.X
+            return b
         end
+        w:label(p,s,x,y,width,34,"Description","Text","Center")
         local b=w:button(p,x,y,width,34,fn,9)
         b.Name=id
         return b
@@ -6039,7 +6053,8 @@ function KartaUI.Account(host, onReady, owner)
             card.BackgroundTransparency=.45
             edge.Color=w.colors.Accent
             edge.Transparency=.6
-            center(card,browser and "Confirmation code" or "Device code",12,24,"Description","Muted")
+            local caption=center(card,browser and "Confirmation code" or "Device code",16,26,"SectionTitle","Accent")
+            caption.TextSize=19
             local display=pin:sub(1,5).."  "..pin:sub(6)
             fitLabel(w:label(card,display,10,37,380,61,"Brand","White","Center"),43)
             w:box(card,18,106,364,1,nil,"Muted",.78)
