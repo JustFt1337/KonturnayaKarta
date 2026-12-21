@@ -5753,6 +5753,10 @@ return function(api, env)
 		if previous.size==42 then previous.size=nil end
 		if previous.lift==3 then previous.lift=nil end
 	end
+	if not previous.tokenLiftV3 and previous.lift==4.5 then
+		previous=table.clone(previous)
+		previous.lift=nil
+	end
 	local options = {}
 	for _,spec in fields do
 		local key,_,default,lo,hi = table.unpack(spec)
@@ -5870,7 +5874,7 @@ return function(api, env)
 		end
 		if r then
 			live.Text="#"..r.id.."   "..honey(r.honeyDelta)
-			details.Text=string.format("%.2fs   ·   %s   ·   Full %.2fs",r.seconds,r.lastRaw or "?",r.fullSeconds)
+			details.Text=string.format("%.1fs   ·   %s   ·   Full %.1fs",r.seconds,r.lastRaw or "?",r.fullSeconds)
 		elseif status then
 			live.Text=not info.field and "Waiting for field" or "Waiting for HUD"
 		end
@@ -6054,7 +6058,8 @@ return function(api, env)
 	end
 	local testTimer
 	local elapsed=0
-	-- Keep world scans and automation at 5 Hz. Between samples only animate cached readouts.
+	local midSample=false
+	-- Refresh timers once between the 5 Hz world scans.
 	local function animateTimers()
 		if elapsed>0 then
 			if extra then extra.animate(elapsed) end
@@ -6063,12 +6068,12 @@ return function(api, env)
 		local r=session and session.open
 		if r and panels.scorch.visible then
 			local full=r.fullSeconds+(frame and frame.full and elapsed or 0)
-			details.Text=string.format("%.2fs   ·   %s   ·   Full %.2fs",r.seconds+elapsed,r.lastRaw or "?",full)
+			details.Text=string.format("%.1fs   ·   %s   ·   Full %.1fs",r.seconds+elapsed,r.lastRaw or "?",full)
 		end
 		if expiry and panels.expiryAlert.visible then
 			local item=alerts.expiryAlert
 			local left=math.max(0,expiry.left-(env.clock()-expiry.at))
-			item.sub.Text=string.format("Expires in %.2fs",left)
+			item.sub.Text=string.format("Expires in %.1fs",left)
 			local height=42*math.clamp(left/expiry.duration,0,1)
 			item.fill.Size=UDim2.fromOffset(42,height)
 			item.fill.Position=UDim2.fromOffset(0,42-height)
@@ -6079,10 +6084,14 @@ return function(api, env)
 		if w.dead or not options.enabled then return end
 		elapsed+=dt
 		if elapsed<0.2 then
-			if not w.editingHud then safe(animateTimers,"timerError") end
+			if not midSample and elapsed>=0.1 then
+				midSample=true
+				if not w.editingHud then safe(animateTimers,"timerError") end
+			end
 			return
 		end
 		elapsed=0
+		midSample=false
 		frame=nil
 		if options.tracker then safe(sample,"scorchError") end
 		if options.pink then safe(scan,"pinkError") end
@@ -6093,6 +6102,7 @@ return function(api, env)
 	local function persist()
 		prefs.boostHelperV1=table.clone(options)
 		prefs.boostHelperV1.tokenStyleV2=true
+		prefs.boostHelperV1.tokenLiftV3=true
 		store.queue("ui")
 	end
 	local function ensureTools()
@@ -6355,7 +6365,7 @@ function Extra.settings(fields)
 	add("tokenNames","Token names",false)
 	add("radius","View distance",200,10,500)
 	add("size","Icon size",50,22,86)
-	add("lift","Height in studs",4.5,0,12)
+	add("lift","Height in studs",6,0,12)
 	add("limit","Maximum icons",16,1,48)
 	add("alpha","Icon opacity (%)",96,20,100)
 	add("urgent","Urgent below (s)",3,1,10)
@@ -6558,21 +6568,47 @@ function Extra.new(api,env,o,w,h,notify)
 		-- An unknown clock domain cannot establish a deadline.
 		if now and math.abs(row.expires-now)<600 then return row.expires-now end
 	end
+	local boards,parts,roots,locations={},{},{},{}
+	local function drop(part)
+		local b=boards[part]
+		if b then b.gui:Destroy() boards[part]=nil end
+	end
+	-- A collected body can keep moving for the entire pickup animation.
+	-- Bind the terminal event to that instance until removal or a new spawn.
+	local retired={}
+	local function bodyKey(part)
+		local id=part:GetAttribute("CollectibleID") or part.Name:match("^Collectible_(.+)$")
+		return id and "n"..id
+	end
 	local function spawn(p,dupe)
 		if type(p)~="table" or p.ID==nil then return end
 		local id=asset(p.Icon)
 		if not tokens[id] or type(p.ID)~="string" and type(p.ID)~="number" then return end
 		local endAt=positive(p.EndTime)
 		if not endAt and positive(p.SpawnTime) and positive(p.Dur) then endAt=p.SpawnTime+p.Dur end
-		records[(dupe and "d" or "n")..p.ID]={id=id,dupe=dupe,pos=p.Pos,expires=endAt,
+		local key=(dupe and "d" or "n")..p.ID
+		records[key]={key=key,id=id,dupe=dupe,pos=p.Pos,expires=endAt,
 			created=env.clock(),smile=p.IsSmileToken==true or id==smile}
 	end
 	local function retire(id,dupe,collected)
 		if type(id)=="table" then id=id.ID end
 		if type(id)~="string" and type(id)~="number" then return end
-		local row=records[(dupe and "d" or "n")..id]
-		if not row or row.dead then return end
+		local key=(dupe and "d" or "n")..id
+		local row=records[key]
+		if row and row.dead then return end
+		if not row then
+			-- The preview may have started after this collectible spawned.
+			if dupe or not o.tokens then return end
+			row={key=key,created=env.clock()}
+			records[key]=row
+		end
 		row.dead=env.clock()
+		for part,b in boards do
+			if b.key==key or (not dupe and parts[part]==1 and bodyKey(part)==key) then
+				retired[part]=row
+				drop(part)
+			end
+		end
 		if dupe and row.smile and collected==true and o.smile then activations+=1 dirty=true end
 	end
 	local function collectible(action,data)
@@ -6631,18 +6667,13 @@ function Extra.new(api,env,o,w,h,notify)
 		if e.source~=source then e.source=source dirty=true end
 	end
 
-	local boards,parts,roots,locations={},{},{},{}
-	local function drop(part)
-		local b=boards[part]
-		if b then b.gui:Destroy() boards[part]=nil end
-	end
 	local function track(index,root)
 		local old=roots[index]
 		if old and old.root==root then return end
 		if old then
 			old.add:Disconnect()
 			old.remove:Disconnect()
-			for part,v in parts do if v==index then drop(part) parts[part]=nil locations[part]=nil end end
+			for part,v in parts do if v==index then drop(part) parts[part]=nil locations[part]=nil retired[part]=nil end end
 			roots[index]=nil
 		end
 		if root then
@@ -6650,12 +6681,12 @@ function Extra.new(api,env,o,w,h,notify)
 				if part:IsA("BasePart") then parts[part]=index end
 			end
 			roots[index]={root=root,add=root.ChildAdded:Connect(add),remove=root.ChildRemoved:Connect(function(part)
-				if parts[part]==index then parts[part]=nil locations[part]=nil drop(part) end
+				if parts[part]==index then parts[part]=nil locations[part]=nil retired[part]=nil drop(part) end
 			end)}
 			for _,part in root:GetChildren() do add(part) end
 		end
 	end
-	local function board(part)
+	local function board(part,bear)
 		local gui=Instance.new("BillboardGui")
 		gui.Name="KartaToken"
 		gui.Adornee=part
@@ -6668,9 +6699,10 @@ function Extra.new(api,env,o,w,h,notify)
 		disk.Position=UDim2.fromScale(0.5,0.5)
 		local ring=w:rim(disk,0.15)
 		ring.Thickness=2
-		local img=image(disk,0,0,1)
-		img.Size=UDim2.fromScale(0.82,0.82)
-		img.Position=UDim2.fromScale(0.09,0.09)
+		local img=w:box(disk,0,0,1,1,bear and 100 or nil,nil,nil,"ImageLabel")
+		img.ScaleType=bear and Enum.ScaleType.Crop or Enum.ScaleType.Fit
+		img.Size=UDim2.fromScale(bear and 1 or 0.82,bear and 1 or 0.82)
+		img.Position=UDim2.fromScale(bear and 0 or 0.09,bear and 0 or 0.09)
 		local badge=w:box(gui,0,0,1,1,9,"Panel",0.05)
 		badge.AnchorPoint=Vector2.new(0.5,0)
 		local timer=text(badge,"",0,0,1,20,"Text","Center")
@@ -6678,7 +6710,7 @@ function Extra.new(api,env,o,w,h,notify)
 		local name=text(gui,"",0,0,144,20,"Text","Center")
 		name.TextStrokeTransparency=0.2
 		gui.Parent=env.playerGui
-		local b={gui=gui,disk=disk,img=img,badge=badge,timer=timer,name=name,ring=ring}
+		local b={bear=bear,gui=gui,disk=disk,img=img,badge=badge,timer=timer,name=name,ring=ring}
 		boards[part]=b
 		return b
 	end
@@ -6688,10 +6720,10 @@ function Extra.new(api,env,o,w,h,notify)
 		return x*65536+z
 	end
 	local function match(part,dupe,id,spatial)
-		local key=not dupe and part:GetAttribute("CollectibleID")
+		local key=not dupe and bodyKey(part)
 		if key then
-			local r=records["n"..key]
-			if r and r.id==id then return r end
+			local r=records[key]
+			if r and (r.dead or r.id==id) then return r end
 			return
 		end
 		local index=spatial[id]
@@ -6715,10 +6747,10 @@ function Extra.new(api,env,o,w,h,notify)
 	end
 	local urgent=Color3.fromRGB(255,118,105)
 	local function tokenTime(b,left)
-		local ticks=math.max(0,math.round(left*100))
+		local ticks=math.max(0,math.round(left*10))
 		if b.ticks==ticks then return end
 		b.ticks=ticks
-		b.timer.Text=string.format("%.2fs",ticks/100)..b.suffix
+		b.timer.Text=string.format("%.1fs",ticks/10)..b.suffix
 		b.timer.TextColor3=left<=o.urgent and urgent or w.colors.Text
 	end
 	local function drawTokens()
@@ -6757,6 +6789,12 @@ function Extra.new(api,env,o,w,h,notify)
 				local name=tokens[id]
 				if not name or not o["token"..name] or not part.Parent then continue end
 				local dupe=index==2
+				local old=retired[part]
+				if old then
+					local current=records[old.key]
+					if (not current or current==old) and (dupe or not bodyKey(part) or bodyKey(part)==old.key) then continue end
+					retired[part]=nil
+				end
 				local pos=part.Position
 				local distance=(origin-pos).Magnitude
 				if distance>o.radius then continue end
@@ -6772,7 +6810,8 @@ function Extra.new(api,env,o,w,h,notify)
 		for _,r in candidates do
 			if count>=o.limit then break end
 			local row=match(r.part,r.dupe,r.id,spatial)
-			if row and (row.dead or row.left and row.left<=0) then continue end
+			if row and row.dead then retired[r.part]=row continue end
+			if row and row.left and row.left<=0 then continue end
 			r.left=row and row.left
 			if field then
 				local pos=r.part.Position
@@ -6785,16 +6824,25 @@ function Extra.new(api,env,o,w,h,notify)
 			end
 			count+=1
 			shown[r.part]=true
-			local b=boards[r.part] or board(r.part)
+			local bear=r.name=="Bear Morph"
+			if boards[r.part] and boards[r.part].bear~=bear then drop(r.part) end
+			local b=boards[r.part] or board(r.part,bear)
+			b.key=row and row.key or (not r.dupe and bodyKey(r.part))
 			local size=o.size
 			b.gui.Size=UDim2.fromOffset(144,size+44)
 			b.gui.StudsOffsetWorldSpace=Vector3.new(0,o.lift,0)
 			b.disk.Size=UDim2.fromOffset(size,size)
 			b.img.Image="rbxassetid://"..r.id
-			b.img.ImageColor3=r.id==smile and Color3.fromHex("141414") or r.decal.Color3
-			b.disk.BackgroundColor3=r.part.Color or w.colors.Panel
+			local background,tint=r.part.Color or w.colors.Panel,r.decal.Color3
+			if r.id==smile then background,tint=Color3.fromHex("ffffff"),Color3.fromHex("000000")
+			elseif bear then tint=Color3.fromHex("ffffff")
+			elseif r.name=="Inspire" and not (r.part:GetAttribute("DebugName") or ""):find("Palette Splash",1,true) then
+				background,tint=Color3.fromHex("5f4c62"),Color3.fromHex("fcfd0a")
+			end
+			b.img.ImageColor3=tint
+			b.disk.BackgroundColor3=background
 			b.img.ImageTransparency=1-o.alpha/100
-			b.disk.BackgroundTransparency=1-o.alpha/100
+			b.disk.BackgroundTransparency=bear and 1 or 1-o.alpha/100
 			b.ring.Color=r.dupe and w.colors.Accent or w.colors.Text
 			b.name.Visible=o.tokenNames
 			b.name.Text=(r.dupe and "Dupe · " or "")..r.name
@@ -7047,7 +7095,7 @@ function Extra.new(api,env,o,w,h,notify)
 			card.fill.Position=UDim2.fromOffset(0,48-height)
 			trackTimer(card,v,68)
 			local timer=o.buffTime and v.left
-			card.time.Text=timer and string.format("%.2fs",timer) or (v.value~="" and v.value or "Active")
+			card.time.Text=timer and string.format("%.1fs",timer) or (v.value~="" and v.value or "Active")
 			card.time.TextColor3=timer and timer<=o.buffLow and Color3.fromRGB(255,123,101) or w.colors.Accent
 			card.badge.Visible=timer~=nil and timer~=false and v.value~=""
 			card.count.Text=v.value:gsub("^(%d+)/%d+$","×%1")
@@ -7062,7 +7110,7 @@ function Extra.new(api,env,o,w,h,notify)
 		for _,row in timed do
 			local left=math.max(0,row.seconds-dt)
 			if o.buffTime then
-				row.time.Text=string.format("%.2fs",left)
+				row.time.Text=string.format("%.1fs",left)
 				row.time.TextColor3=left<=o.buffLow and urgent or w.colors.Accent
 			end
 			local ratio=math.clamp(left/row.duration,0,1)
@@ -7096,7 +7144,7 @@ function Extra.new(api,env,o,w,h,notify)
 			local names={}
 			for _,row in alerts do table.insert(names,row.name) end
 			notify("expiryAlert",#alerts>1 and (#alerts.." buffs expiring") or v.name,
-				#alerts>1 and table.concat(names,", ") or string.format("Expires in %.2fs",v.left),false,v)
+				#alerts>1 and table.concat(names,", ") or string.format("Expires in %.1fs",v.left),false,v)
 		end
 		if o.cards then drawCards(values) return end
 		local n=math.min(#values,o.buffRows)
@@ -7123,7 +7171,7 @@ function Extra.new(api,env,o,w,h,notify)
 			local showTime=o.buffTime and v.left
 			row.name.Size=UDim2.fromOffset((showTime or v.value~="") and 111 or 168,30)
 			row.name.Text=v.name
-			row.time.Text=showTime and string.format("%.2fs",v.left) or v.value
+			row.time.Text=showTime and string.format("%.1fs",v.left) or v.value
 			row.time.TextColor3=showTime and v.left<=o.buffLow and Color3.fromRGB(255,123,101) or w.colors.Accent
 			row.desc.Visible=o.effects
 			row.desc.Text=(showTime and v.value~="" and v.value.." · " or "")..v.effect
@@ -7561,7 +7609,7 @@ function Tools.new(env,o,w,h,notify,persist)
 	local history,high,capacity={},false,nil
 	local eta,rateText
 	function T.animate(dt)
-		if eta then speed.Text=rateText..string.format("   ~%.2fs to full",math.max(0,eta-dt)) end
+		if eta then speed.Text=rateText..string.format("   ~%.1fs to full",math.max(0,eta-dt)) end
 	end
 	local function overfill()
 		eta=nil

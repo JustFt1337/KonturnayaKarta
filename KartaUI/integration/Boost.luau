@@ -46,6 +46,10 @@ return function(api, env)
 		if previous.size==42 then previous.size=nil end
 		if previous.lift==3 then previous.lift=nil end
 	end
+	if not previous.tokenLiftV3 and previous.lift==4.5 then
+		previous=table.clone(previous)
+		previous.lift=nil
+	end
 	local options = {}
 	for _,spec in fields do
 		local key,_,default,lo,hi = table.unpack(spec)
@@ -163,7 +167,7 @@ return function(api, env)
 		end
 		if r then
 			live.Text="#"..r.id.."   "..honey(r.honeyDelta)
-			details.Text=string.format("%.2fs   ·   %s   ·   Full %.2fs",r.seconds,r.lastRaw or "?",r.fullSeconds)
+			details.Text=string.format("%.1fs   ·   %s   ·   Full %.1fs",r.seconds,r.lastRaw or "?",r.fullSeconds)
 		elseif status then
 			live.Text=not info.field and "Waiting for field" or "Waiting for HUD"
 		end
@@ -347,7 +351,8 @@ return function(api, env)
 	end
 	local testTimer
 	local elapsed=0
-	-- Keep world scans and automation at 5 Hz. Between samples only animate cached readouts.
+	local midSample=false
+	-- Refresh timers once between the 5 Hz world scans.
 	local function animateTimers()
 		if elapsed>0 then
 			if extra then extra.animate(elapsed) end
@@ -356,12 +361,12 @@ return function(api, env)
 		local r=session and session.open
 		if r and panels.scorch.visible then
 			local full=r.fullSeconds+(frame and frame.full and elapsed or 0)
-			details.Text=string.format("%.2fs   ·   %s   ·   Full %.2fs",r.seconds+elapsed,r.lastRaw or "?",full)
+			details.Text=string.format("%.1fs   ·   %s   ·   Full %.1fs",r.seconds+elapsed,r.lastRaw or "?",full)
 		end
 		if expiry and panels.expiryAlert.visible then
 			local item=alerts.expiryAlert
 			local left=math.max(0,expiry.left-(env.clock()-expiry.at))
-			item.sub.Text=string.format("Expires in %.2fs",left)
+			item.sub.Text=string.format("Expires in %.1fs",left)
 			local height=42*math.clamp(left/expiry.duration,0,1)
 			item.fill.Size=UDim2.fromOffset(42,height)
 			item.fill.Position=UDim2.fromOffset(0,42-height)
@@ -372,10 +377,14 @@ return function(api, env)
 		if w.dead or not options.enabled then return end
 		elapsed+=dt
 		if elapsed<0.2 then
-			if not w.editingHud then safe(animateTimers,"timerError") end
+			if not midSample and elapsed>=0.1 then
+				midSample=true
+				if not w.editingHud then safe(animateTimers,"timerError") end
+			end
 			return
 		end
 		elapsed=0
+		midSample=false
 		frame=nil
 		if options.tracker then safe(sample,"scorchError") end
 		if options.pink then safe(scan,"pinkError") end
@@ -386,6 +395,7 @@ return function(api, env)
 	local function persist()
 		prefs.boostHelperV1=table.clone(options)
 		prefs.boostHelperV1.tokenStyleV2=true
+		prefs.boostHelperV1.tokenLiftV3=true
 		store.queue("ui")
 	end
 	local function ensureTools()

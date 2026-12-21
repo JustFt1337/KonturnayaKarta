@@ -378,7 +378,7 @@ function Tools.new(env,o,w,h,notify,persist)
 	local history,high,capacity={},false,nil
 	local eta,rateText
 	function T.animate(dt)
-		if eta then speed.Text=rateText..string.format("   ~%.2fs to full",math.max(0,eta-dt)) end
+		if eta then speed.Text=rateText..string.format("   ~%.1fs to full",math.max(0,eta-dt)) end
 	end
 	local function overfill()
 		eta=nil

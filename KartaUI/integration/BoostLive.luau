@@ -25,6 +25,26 @@ local function signal(name)
 	if event and (event:IsA("RemoteEvent") or event:IsA("UnreliableRemoteEvent")) then return event.OnClientEvent end
 end
 local function start()
+	local shared=storage:FindFirstChild("Shared")
+	local network=shared and shared:FindFirstChild("Network")
+	local codec
+	local function dispatch(fn,...)
+		if select("#",...)==1 and network then
+			if codec==nil then
+				local module=network:FindFirstChild("RemotePayloadCodec")
+				codec=false
+				if module then
+					local ok,value=pcall(require,module)
+					if ok and type(value)=="table" and value.IsPacket and value.UnpackArgs then codec=value end
+				end
+			end
+			if codec and codec.IsPacket(...) then
+				local args=codec.UnpackArgs(...)
+				return fn(table.unpack(args,1,args.n))
+			end
+		end
+		return fn(...)
+	end
 	local settings={enabled=true,tokens=true,tracker=false,buffs=false,smile=false,cards=false,
 		tokenField=false,field=false,pink=true,notifications=false,
 		tokenFocus=true,tokenMelody=true,tokenInferno=true}
@@ -45,7 +65,7 @@ local function start()
 			local server=workspace:FindFirstChild("ServerTime")
 			return server and server.Value
 		end,
-		signal=signal,dispatch=function(fn,...) return fn(...) end,
+		signal=signal,dispatch=dispatch,
 	})
 	local pages={{name="Boost",sections={{name="Overlay",build=function() end}}}}
 	local w=UI:CreateApp({ScreenGui=gui,Theme="Amethyst",Pages=pages,UseBlur=false})
