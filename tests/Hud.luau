@@ -2,7 +2,7 @@
 local function point(x,y) return {X=x,Y=y} end
 local Vector2 = {new=point}
 local UDim2 = {fromOffset=point,fromScale=point,new=function(x,a,y,b) return {X=x,Y=y,a=a,b=b} end}
-local Enum = {ScaleType={Fit=1},UserInputType={Keyboard=1},KeyCode={LeftShift=1}}
+local Enum = {ScaleType={Fit=1},UserInputType={Keyboard=1},KeyCode={LeftShift=1,LeftControl=2,RightControl=3}}
 local Color3 = {fromHex=function(v) return v end}
 local input = {InputBegan={},InputEnded={},GetFocusedTextBox=function() end,IsKeyDown=function() return false end}
 local game = {GetService=function() return input end}
@@ -152,34 +152,65 @@ end
 gui.AbsoluteSize=point(1280,720)
 w:SetHudScale(100,4)
 assert(w:ConfigurePositions())
-local ax,bx=a.x,b.x
-a.handle.begin(origin)(point(100,0))
-assert(a.x-ax==100 and b.x-bx==100)
-local ay=a.y
-for _,card in {b,a} do
-	local drag=card.grip.begin(origin)
-	drag(point((card.x-a.x+card.width)*0.2,card.height*0.2))
-	assert(math.abs(card.zoom.Scale-1.2)<0.001 and a.x==ax+100 and a.y==ay)
-	assert(b.x-a.x==108)
-	drag(origin)
-	assert(b.x-a.x==90 and a.x==ax+100 and a.y==ay)
-end
-buttons.Detach()
-local bx=b.x
-a.handle.begin(origin)(point(100,0))
-assert(b.x==bx and a.x==ax+200)
+local ax,bx,ay=a.x,b.x,a.y
+local size=a.grip.begin(origin)
+size(point(a.width*0.2,a.height*0.2))
+assert(math.abs(a.zoom.Scale-1.2)<0.001 and b.zoom.Scale==1 and b.x==bx and b.y==ay)
+buttons.Reset()
+assert(a.zoom.Scale==1 and a.x==ax and b.x==bx)
+local ctrl
+function input:IsKeyDown(key) return key==ctrl end
+a.handle.begin(origin)(point(30,0))
+assert(a.x==ax+30 and b.x==bx and b.y==ay,"moving one card reflowed its neighbour")
+buttons.Cancel()
+assert(a.x==ax and b.x==bx)
+assert(w:ConfigurePositions())
+a.handle.begin(origin)
+ctrl=Enum.KeyCode.LeftControl
+b.handle.begin(origin)(point(1,1))
+assert(a.x==ax and b.x==bx)
+ctrl=nil
+assert(a.outline.Enabled and b.outline.Enabled)
+local drag=a.handle.begin(origin)
+drag(point(100,-10))
+assert(a.x==ax+100 and b.x==bx+100 and a.y==ay-10 and b.y==ay-10)
+drag(point(9000,9000))
+assert(b.x==math.round(b.dx) and b.x-a.x==90 and b.y==a.y)
+drag(point(100,-10))
+w.afterDrag()
+local resize=b.grip.begin(origin)
+resize(point(b.width*0.2,b.height*0.2))
+assert(math.abs(b.zoom.Scale-1.2)<0.001 and a.zoom.Scale==1 and b.x-a.x==90)
+resize(origin)
+input.InputBegan.fire({UserInputType=1,KeyCode={Name="Right"}},false)
+assert(a.x==ax+101 and b.x==bx+101)
+ctrl=Enum.KeyCode.RightControl
+b.handle.begin(origin)
+ctrl=nil
+assert(not b.outline.Enabled and a.outline.Enabled)
+a.handle.begin(origin)(point(99,0))
+assert(a.x==ax+200 and b.x==bx+101)
 buttons.Fill()
 entries[2].Text="84%"
 entries[2].FocusLost.fire()
 buttons.Save()
 local saved=store.prefs.boostHudV1
-assert(saved[a.id].free and saved[a.id].opacity==0.84 and not saved[b.id].free)
+assert(saved[a.id].free and saved[a.id].opacity==0.84 and saved[b.id].free)
+w:LoadOverlayLayout(saved,w.onHudSave)
+assert(a.x==ax+200 and b.x==bx+101)
 assert(w:ConfigurePositions())
 a.handle.begin(origin)
-buttons.Detach()
-assert(b.x-a.x==90)
+ctrl=Enum.KeyCode.LeftControl
+panels.bag.handle.begin(origin)
+ctrl=nil
+local bag=panels.bag
+local x,y=bag.x,bag.y
+bag.handle.begin(origin)(point(-20,10))
+assert(a.x==ax+180 and bag.x==x-20 and bag.y==y+10)
+buttons.Solo()
+assert(bag.outline.Enabled and not a.outline.Enabled)
 buttons.Cancel()
-assert(a.x==ax+200)
+assert(a.x==ax+200 and bag.x==x)
 local first,second=panels.bloomAlert,panels.bagAlert
 first:ShowFor(1)
 second:ShowFor(2)

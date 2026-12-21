@@ -2766,7 +2766,7 @@ local Hud = (function()
 			x = number(d.x, default.x, 0, 1), y = number(d.y, default.y, 0, 1),
 			scale = number(d.scale, default.scale, 0.55, 1.8),
 			opacity = number(d.opacity, default.opacity, 0, 1),
-			locked = d.locked == true, free = d.free == true,
+			locked = d.locked == true, free = d.free == true, slot = d.slot == true,
 		}
 	end
 	local function clone(layout)
@@ -2782,7 +2782,7 @@ local Hud = (function()
 		local gridId="boost.grid"
 		local defaults={x=0.016,y=0.8,scale=1,opacity=0.88}
 		saved[gridId]=table.clone(defaults)
-		local grid={}
+		local marked={}
 		local function grouped(h)
 			return h.card and not (draft or saved)[h.id].free
 		end
@@ -2833,24 +2833,28 @@ local Hud = (function()
 		local function arrange()
 			local cards={}
 			for _,h in list do
-				if grouped(h) and not h.skip and (draft or h.visible) then table.insert(cards,h) end
+				-- Keep a manually moved card's old slot empty so its neighbours stay put.
+				if h.card and not h.skip and (draft or h.visible) and (grouped(h) or (draft or saved)[h.id].slot) then
+					table.insert(cards,h)
+				end
 			end
 			if #cards==0 then return end
 			table.sort(cards,function(l,r) return l.card<r.card end)
 			local a,b=viewport()
-			local d=layout(cards[1])
+			local d=(draft or saved)[gridId]
 			local cols=math.min(columns,#cards)
 			local rows=math.ceil(#cards/cols)
+			local grid={}
 			grid.width,grid.height=cols*90-8,rows*106-8
 			local s=math.min(d.scale*multiplier(cards[1]),a/grid.width,b/grid.height)
 			grid.dx,grid.dy=math.max(0,a-grid.width*s),math.max(0,b-grid.height*s)
 			grid.x,grid.y=math.round(grid.dx*d.x),math.round(grid.dy*d.y)
 			for i,h in cards do
+				if not grouped(h) then continue end
 				h.zoom.Scale=s
 				h.dx,h.dy=a-h.width*s,b-h.height*s
-				h.gridX,h.gridY=(i-1)%cols*90,math.floor((i-1)/cols)*106
-				h.x=grid.x+math.round(h.gridX*s)
-				h.y=grid.y+math.round(h.gridY*s)
+				h.x=grid.x+math.round((i-1)%cols*90*s)
+				h.y=grid.y+math.round(math.floor((i-1)/cols)*106*s)
 				h.frame.Position=O(h.x,h.y)
 			end
 		end
@@ -2899,7 +2903,7 @@ local Hud = (function()
 			stack(h)
 			local active = draft and selected == h
 			h.frame.ZIndex = active and 3 or 1
-			h.outline.Enabled = active == true
+			h.outline.Enabled = draft~=nil and marked[h]==true
 			h.grip.Visible = active == true and not d.locked
 			if active and refresh then refresh() end
 		end
@@ -2924,7 +2928,9 @@ local Hud = (function()
 			w:animate(content,{Position=O(0,8)},0)
 			w:animate(content,{Position=O(0,0)},"Entrance")
 		end
-		local function selectPanel(h)
+		local function selectPanel(h,keep)
+			if not keep then table.clear(marked) end
+			marked[h]=true
 			selected = h
 			redraw()
 			if h.alert then enter(h.preview) end
@@ -2945,7 +2951,7 @@ local Hud = (function()
 			compare(0,0)
 			compare(total,size)
 			for _,other in list do
-				if other ~= h and eligible(other) and not (grouped(h) and grouped(other)) then
+				if not marked[other] and eligible(other) then
 					local start = other[axis]
 					local edge = start + total - other["d"..axis]
 					compare(start,0)
@@ -2958,53 +2964,93 @@ local Hud = (function()
 			if point then guide.Position = axis == "x" and O(point,0) or O(0,point) end
 			return point and best or math.round(value/8)*8
 		end
-		local function place(h,x,y,magnet)
-			local d = layout(h)
-			local target=grouped(h) and grid or h
-			if d.locked or h.fixed then return end
-			if magnet then
-				x = align(h,"x",target.dx,x,vertical)
-				y = align(h,"y",target.dy,y,horizontal)
+		local function anchor(d,x,y,dx,dy)
+			if dx>0 then d.x=math.clamp(x/dx,0,1) end
+			if dy>0 then d.y=math.clamp(y/dy,0,1) end
+		end
+		-- The grid only supplies defaults. Selecting a card is not a layout change.
+		local function individual(h)
+			if not grouped(h) then return draft[h.id] end
+			local d=table.clone(layout(h))
+			d.free,d.slot=true,true
+			d.scale=math.clamp(h.zoom.Scale/multiplier(h),0.55,1.8)
+			anchor(d,h.x,h.y,h.dx,h.dy)
+			draft[h.id]=d
+			return d
+		end
+		local function movement(h)
+			local origins={}
+			local left,top,right,bottom=-math.huge,-math.huge,math.huge,math.huge
+			for item in marked do
+				if layout(item).locked or item.fixed or not eligible(item) then continue end
+				origins[item]={x=item.x,y=item.y}
+				left,top=math.max(left,-item.x),math.max(top,-item.y)
+				right,bottom=math.min(right,math.round(item.dx)-item.x),math.min(bottom,math.round(item.dy)-item.y)
 			end
-			if target.dx > 0 then d.x = math.clamp(x/target.dx,0,1) end
-			if target.dy > 0 then d.y = math.clamp(y/target.dy,0,1) end
-			if grouped(h) then redraw() else draw(h) end
+			local origin=origins[h]
+			return function(dx,dy,magnet)
+				if not origin then return end
+				if magnet then
+					dx=align(h,"x",h.dx,origin.x+dx,vertical)-origin.x
+					dy=align(h,"y",h.dy,origin.y+dy,horizontal)-origin.y
+				end
+				-- Clamp once for the selection, preserving spacing at screen edges.
+				dx=math.clamp(math.round(dx),left,right)
+				dy=math.clamp(math.round(dy),top,bottom)
+				for item,start in origins do
+					local x,y=start.x+dx,start.y+dy
+					if item.x==x and item.y==y then continue end
+					anchor(individual(item),x,y,item.dx,item.dy)
+					draw(item)
+				end
+			end
 		end
 		local function begin(h,pos,resize)
-			if not draft or not eligible(h) then return end
-			selectPanel(h)
-			local target=grouped(h) and grid or h
-			local d,x,y = layout(h),target.x,target.y
-			if d.locked then return end
-			local scale = h.zoom.Scale
-			-- Project motion onto the grabbed corner's diagonal, even inside a grid.
-			-- Freeze its unscaled offset for this drag so rounding cannot feed back.
-			local right = h.width + (grouped(h) and h.gridX or 0)
-			local bottom = h.height + (grouped(h) and h.gridY or 0)
-			local lengthSquared = right*right + bottom*bottom
-			return function(now)
-				if not draft or selected ~= h or layout(h) ~= d or d.locked then return end
-				local dx,dy = now.X-pos.X,now.Y-pos.Y
-				if resize then
-					local a,b = viewport()
-					local delta = (dx*right+dy*bottom)/lengthSquared
-					local factor = multiplier(h)
-					local limit = math.min((a-x)/target.width,(b-y)/target.height)
-					d.scale = math.clamp(math.min(scale+delta,limit)/factor,0.55,1.8)
-					-- Anchor the top left before drawing; never render an intermediate position.
-					local nextScale = math.min(d.scale*factor,a/target.width,b/target.height)
-					local spanX,spanY = a-target.width*nextScale,b-target.height*nextScale
-					if spanX>0 then d.x=math.clamp(x/spanX,0,1) end
-					if spanY>0 then d.y=math.clamp(y/spanY,0,1) end
-					if grouped(h) then arrange() refresh() else draw(h) end
-				else
-					place(h,x+dx,y+dy,snap)
+			if not draft or not eligible(h) or h.fixed then return end
+			local ctrl=not resize and (input:IsKeyDown(Enum.KeyCode.LeftControl) or input:IsKeyDown(Enum.KeyCode.RightControl))
+			if ctrl and marked[h] then
+				for _,other in list do
+					if other~=h and marked[other] then
+						marked[h]=nil
+						selectPanel(selected==h and other or selected,true)
+						return
+					end
 				end
+			end
+			local keep=ctrl or marked[h]==true
+			selectPanel(h,keep)
+			if layout(h).locked then return end
+			local move=not resize and movement(h)
+			local x,y,scale=h.x,h.y,h.zoom.Scale
+			local lengthSquared=h.width*h.width+h.height*h.height
+			local moved=false
+			if not ctrl and not resize and keep then
+				w.afterDrag=function()
+					if draft and not moved and selected==h then selectPanel(h) end
+				end
+			end
+			return function(now)
+				if not draft or selected~=h or layout(h).locked then return end
+				local dx,dy=now.X-pos.X,now.Y-pos.Y
+				if not moved and dx*dx+dy*dy<(resize and 1 or 9) then return end
+				moved=true
+				if not resize then move(dx,dy,snap) return end
+				-- A grip always edits one panel, even in a multiple selection.
+				local a,b=viewport()
+				local delta=(dx*h.width+dy*h.height)/lengthSquared
+				local factor=multiplier(h)
+				local limit=math.min((a-x)/h.width,(b-y)/h.height)
+				local d=individual(h)
+				d.scale=math.clamp(math.min(scale+delta,limit)/factor,0.55,1.8)
+				local nextScale=math.min(d.scale*factor,a/h.width,b/h.height)
+				anchor(d,x,y,a-h.width*nextScale,b-h.height*nextScale)
+				draw(h)
 			end
 		end
 		local function finish(save)
 			if not draft then return end
 			if save then saved = draft end
+			table.clear(marked)
 			draft,selected,w.editingHud,w.drag,w.afterDrag = nil,nil,nil,nil,nil
 			mode=nil
 			bar.Visible = false
@@ -3042,19 +3088,8 @@ local Hud = (function()
 				repeat i=i%#list+1 until not list[i].fixed and eligible(list[i])
 				selectPanel(list[i])
 			end)
-			local group=action(bar,"Detach",340,8,90,function()
-				if not selected.card or layout(selected).locked then return end
-				local h=selected
-				local d=draft[h.id]
-				if grouped(h) then
-					d=table.clone(layout(h))
-					draft[h.id]=d
-					d.free=true
-					d.x=h.x/math.max(1,h.dx)
-					d.y=h.y/math.max(1,h.dy)
-				else d.free=false end
-				redraw()
-			end)
+			local solo=action(bar,"Solo",340,8,90,function() selectPanel(selected) end)
+			local hint=w:label(bar,"Ctrl + click",334,8,102,34,"Caption","Muted","Center")
 			action(bar,"Cancel",436,8,80,function() finish(false) end)
 			action(bar,"Save",522,8,76,function() finish(true) end,true)
 			local function open(key)
@@ -3064,14 +3099,13 @@ local Hud = (function()
 			local size=action(bar,"Size",10,52,108,function() open("scale") end)
 			local fill=action(bar,"Fill",124,52,104,function() open("opacity") end)
 			lockLabel=action(bar,"Lock",234,52,78,function()
-				local d=layout(selected)
+				local d=individual(selected)
 				d.locked=not d.locked
 				redraw()
 			end)
 			snapLabel=action(bar,"Snap on",318,52,94,function() snap=not snap redraw() end)
 			action(bar,"Reset",418,52,74,function()
-				if grouped(selected) then draft[gridId]=table.clone(defaults)
-				else draft[selected.id]=table.clone(selected.default) end
+				draft[selected.id]=table.clone(selected.default)
 				redraw()
 			end)
 			action(bar,"Reset all",498,52,100,function()
@@ -3087,7 +3121,7 @@ local Hud = (function()
 				local function set(value)
 					if not draft or not selected then return end
 					local d=layout(selected)
-					if not d.locked and value then d[key]=math.clamp(math.round(value),lo,hi)/100 end
+					if not d.locked and value and math.round(value)~=get() then individual(selected)[key]=math.clamp(math.round(value),lo,hi)/100 end
 					redraw()
 				end
 				w:label(p,name,16,0,64,34,"Body","Accent")
@@ -3112,9 +3146,11 @@ local Hud = (function()
 			end
 			refresh=function()
 				local d=layout(selected)
-				title.Text=grouped(selected) and ("Grid  /  "..selected.name) or selected.name
-				group.Parent.Visible=selected.card~=nil
-				group.Text=grouped(selected) and "Detach" or "Join grid"
+				local count=0
+				for _ in marked do count+=1 end
+				title.Text=selected.name..(count>1 and "  (+"..(count-1)..")" or "")
+				solo.Parent.Visible=count>1
+				hint.Visible=count<=1
 				size.Text="Size  "..math.round(d.scale*100).."%"
 				fill.Text="Fill  "..math.round(d.opacity*100).."%"
 				lockLabel.Text=d.locked and "Unlock" or "Lock"
@@ -3150,8 +3186,7 @@ local Hud = (function()
 				local step = input:IsKeyDown(Enum.KeyCode.LeftShift) and 8 or 1
 				local x = k == "Left" and -step or k == "Right" and step or 0
 				local y = k == "Up" and -step or k == "Down" and step or 0
-				local target=grouped(selected) and grid or selected
-				if x ~= 0 or y ~= 0 then place(selected,target.x+x,target.y+y,false) end
+				if x~=0 or y~=0 then movement(selected)(x,y,false) end
 			end)
 		end
 		function w:CreateOverlay(o)
@@ -3242,6 +3277,7 @@ local Hud = (function()
 			self:Close()
 			self.drag,self.afterDrag = nil,nil
 			draft,self.editingHud = clone(saved),true
+			marked[selected]=true
 			if not bar then toolbar() end
 			for _,obj in self.gui:GetChildren() do suppress(obj) end
 			bar.Visible = true
