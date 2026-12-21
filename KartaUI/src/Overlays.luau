@@ -63,7 +63,7 @@ return function(w, make, Node)
 					end
 					n:Set(nextValues)
 					if not n.dead then
-						caption.Text = (picked() and "✓  " or "") .. item
+						caption.Text = (picked() and "●  " or "") .. item
 						caption.TextColor3 = picked() and self.colors.Accent or self.colors.Text
 					end
 				else
@@ -71,7 +71,7 @@ return function(w, make, Node)
 					n:Set(item)
 				end
 			end)
-			caption = self:text(b, (picked() and "✓  " or "") .. item, 8, 0, 171, 30, 12, function(t)
+			caption = self:text(b, (picked() and "●  " or "") .. item, 8, 0, 171, 30, 12, function(t)
 				return picked() and t.Accent or t.Text
 			end)
 		end

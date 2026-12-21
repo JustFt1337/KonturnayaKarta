@@ -49,6 +49,8 @@ with tempfile.TemporaryDirectory() as tmp:
         analytics = source.split("-- BEGIN SCORCH ANALYTICS")[1].split("-- END SCORCH ANALYTICS")[0]
         shell = spec_hud.split("local main,console,launcher")[0].replace("-- HUD SOURCE", hud).replace("-- BOOST SOURCE", boost)
         test = (root / "tests/BoostHelper.luau").read_text(encoding="utf-8").replace("-- LIVE SOURCE", live)
+        widgets = (root / "KartaUI/src/Widgets.luau").read_text(encoding="utf-8")
+        test = test.replace("-- SEGMENTS", widgets[widgets.index("function w:Segments"):widgets.index("function w:Action")])
         extras = (root / "KartaUI/integration/BoostExtras.luau").read_text(encoding="utf-8")
         assert source.count(extras.strip()) == 1
         extra_test = (root / "tests/BoostExtras.luau").read_text(encoding="utf-8")

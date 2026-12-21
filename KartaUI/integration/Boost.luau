@@ -8,25 +8,22 @@ return function(api, env)
 		{"notifications","Notifications",true},
 		{"scaleAuto","Auto HUD scale",true},
 		{"hudScale","Global HUD Scale (%)",100,60,160},
-		{"duration","Scorch alerts (s)",3,1,10},
-		{"pinkDuration","Pink alerts (s)",3,1,10},
+		{"duration","Alert duration (s)",3,1,10},
+		{"pinkDuration","Alert duration (s)",3,1,10},
 		{"Scorch Tracker"},
-		{"tracker","Track Scorching Star",true},
-		{"logs","Show Scorch logs",true},
+		{"tracker","Show Scorch logs",true},
 		{"lines","Visible rows",5,2,18},
 		{"history","History limit",20,1,100},
-		{"partial","Include partial stars",true},
+		{"partial","Show incomplete stars (*)",true},
 		{"summary","Average and best",true},
 		{"start","Notify on Scorch start",true},
 		{"finish","Notify on Scorch end",true},
 		{"Pink Bloom Helper"},
 		{"pink","Watch blooms",true},
-		{"precisionLog","Track Precision",true},
 		{"field","Current field only",true},
 		{"bloomAlert","Bloom appeared",true},
-		{"cooldown","Repeat delay (s)",3,1,15},
-		{"plants","Highlight blooms",true},
-		{"petals","Highlight flying petals",true},
+		{"cooldown","Same color cooldown (s)",3,1,15},
+		{"plants","Highlight blooms and petals",true},
 		{"through","Show through objects",true},
 		{"fill","Highlight fill (%)",32,0,100},
 		{"outline","Outline opacity (%)",95,0,100},
@@ -92,8 +89,15 @@ return function(api, env)
 		local key,_,default,lo,hi = table.unpack(spec)
 		if default == nil then continue end
 		local value = previous[key]
+		if key=="smileMinT" and value==nil and type(previous.smileMin)=="number" then value=previous.smileMin/1000 end
+		if key:sub(1,7)=="missing" then
+			local old=previous["display"..key:sub(8)]
+			if old==2 then value=5 elseif old==1 and (not value or value==0) then value=4 end
+		end
+		if key=="plants" and previous.petals==true then value=true end
+		if key=="tracker" and previous.logs==false or key=="smile" and previous.smileLog==false then value=false end
 		if type(value) ~= type(default) or value ~= value then value = default end
-		options[key] = lo and math.clamp(key=="lift" and math.round(value*2)/2 or math.round(value),lo,hi) or value
+		options[key] = lo and math.clamp(key=="smileMinT" and math.round(value*1000)/1000 or key=="lift" and math.round(value*2)/2 or math.round(value),lo,hi) or value
 	end
 	-- Keep existing list layouts unless the user switches to cards.
 	if env.extras and previous.cards==nil and next(previous) then options.cards=false end
@@ -107,7 +111,7 @@ return function(api, env)
 	local pink = Color3.fromRGB(255,130,201)
 	local function icon(p,id,x,y,size)
 		if id=="5877939956" then w:box(p,x,y,size,size,size/2,"White") end
-		local img=w:box(p,x,y,size,size,nil,nil,nil,"ImageLabel")
+		local img=w:box(p,x,y,size,size,id=="8172818074" and 5 or nil,nil,nil,"ImageLabel")
 		if id=="5877939956" then img.ImageColor3=Color3.fromHex("000000") end
 		img.Image="rbxassetid://"..id
 		img.ScaleType=Enum.ScaleType.Fit
@@ -210,6 +214,10 @@ return function(api, env)
 			alert.fill.BackgroundColor3=buff.fill
 			alert.fill.Size=UDim2.fromOffset(42,height)
 			alert.fill.Position=UDim2.fromOffset(0,42-height)
+			local bear=buff.name=="Bear Morph"
+			alert.bg.BackgroundTransparency=bear and 1 or 0
+			alert.fill.Visible=not bear
+			alert.img.ScaleType=bear and Enum.ScaleType.Crop or Enum.ScaleType.Fit
 			alert.img.Image=buff.icon
 			alert.img.ImageColor3=buff.tint
 		end
@@ -222,7 +230,7 @@ return function(api, env)
 	end
 	local function render()
 		if not panels then return end
-		local show=options.enabled and options.tracker and options.logs
+		local show=options.enabled and options.tracker
 		if panels.scorch.visible~=show then panels.scorch:SetVisible(show) end
 		if not show then return end
 		local r=session.open
@@ -273,24 +281,6 @@ return function(api, env)
 		lastStar,historyDirty=stars[#stars],false
 	end
 	local frame
-	local precisionLog,lastPrecision,precisionView={},nil,nil
-	local function renderPrecision()
-		if precisionView and precisionView.Parent then
-			precisionView.Text=#precisionLog>0 and table.concat(precisionLog,"\n") or "Waiting for Precision"
-		end
-	end
-	local function precision()
-		local value=frame and frame.precision
-		if (not frame or env.standalone or env.demo) and env.precision then
-			local snapshot=env.precision()
-			value=snapshot and snapshot.stacks
-		end
-		if value==lastPrecision then return end
-		lastPrecision=value
-		table.insert(precisionLog,1,os.date("%H:%M:%S").."    "..(value and ("Precision  ×"..value) or "Precision ended"))
-		if #precisionLog>7 then table.remove(precisionLog) end
-		renderPrecision()
-	end
 	local function sample()
 		local A=env.analytics
 		if not session then
@@ -349,7 +339,7 @@ return function(api, env)
 	end
 	local function scan()
 		local lobs=options.lobs and (options.lobGlow or options.notifications and options.lobAlert)
-		if not (lobs or options.pink and (options.plants or options.petals or options.notifications and options.bloomAlert)) then
+		if not (lobs or options.pink and (options.plants or options.notifications and options.bloomAlert)) then
 			if particles or folder then clearPink() end
 			return
 		end
@@ -357,7 +347,7 @@ return function(api, env)
 		local current=env.field and env.field()
 		local wantPlants=options.pink and (options.plants or options.notifications and options.bloomAlert)
 		local root=world:FindFirstChild("Particles")
-		if not env.particles then watch((lobs or options.pink and options.petals) and root or nil) end
+		if not env.particles then watch((lobs or options.pink and options.plants) and root or nil) end
 		local now,active,targets=env.clock(),{},{}
 		local hits={}
 		local function inspect(plant)
@@ -398,14 +388,14 @@ return function(api, env)
 					lobCount+=1
 					lobHit={name=name,decal=decal}
 				end
-			elseif options.pink and options.petals and (not options.field or current and env.fieldAt(part.Position)==current) then
+			elseif options.pink and options.plants and (not options.field or current and env.fieldAt(part.Position)==current) then
 				local color=petal(part)
 				if color and options["glow"..color] then targets[part]=color end
 			end
 		end
 		if env.particles then
 			if lobs then for part in env.particles("lobBalls") do particle(part) end end
-			if options.pink and options.petals then
+			if options.pink and options.plants then
 				for part in env.particles("petals") do if typeof(part)=="Instance" then particle(part) end end
 			end
 		else
@@ -428,6 +418,11 @@ return function(api, env)
 			local icon=alerts.lobAlert.img
 			icon.Image=lobHit.decal.Texture
 			icon.ImageColor3=lobHit.decal.Color3
+			icon.BackgroundTransparency=1
+			if env.extras and lobHit.name=="Inspire" then
+				icon.BackgroundColor3,icon.ImageColor3=env.extras.tileStyle("Inspire")
+				icon.BackgroundTransparency=0
+			end
 			notify("lobAlert",lobHit.name,"Lob  ·  "..current.Name..(lobCount>1 and "  +"..(lobCount-1) or ""))
 		end
 		if w.editingHud then table.clear(targets) end
@@ -512,7 +507,6 @@ return function(api, env)
 		midSample=false
 		frame=nil
 		if options.tracker then safe(sample,"scorchError") end
-		if options.precisionLog and env.precision then safe(precision,"precisionError") end
 		if options.pink or options.lobs then safe(scan,"pinkError") end
 		if extra then extra.tick(safe) end
 		if tools then tools.tick(safe,frame) end
@@ -538,7 +532,6 @@ return function(api, env)
 		if env.watchDupes then env.watchDupes(options.enabled and options.tokens and options.dupes) end
 		if env.watchBlooms then env.watchBlooms(options.enabled and options.pink and (options.plants or options.notifications and options.bloomAlert)) end
 		if not options.enabled or not (options.pink or options.lobs) then clearPink() end
-		if not options.enabled or not options.precisionLog then lastPrecision=nil end
 		if not options.enabled or not options.tracker then
 			-- Preserve completed rows across pauses. Never bridge a disabled interval.
 			if session and session.last then
@@ -551,7 +544,7 @@ return function(api, env)
 		end
 		local extended=options.tokens or options.buffs or options.smile
 		local manual=env.tools and (options.hotbar or options.lineup or options.overfill)
-		local running=options.enabled and (options.tracker or options.pink or options.lobs or extended or manual or options.precisionLog and env.precision~=nil)
+		local running=options.enabled and (options.tracker or options.pink or options.lobs or extended or manual)
 		if manual and running then ensureTools() end
 		if tools then tools.sync() end
 		if (options.enabled and extended or options.cards and panels) and not extra then
@@ -570,7 +563,7 @@ return function(api, env)
 			if not options.enabled or not options.notifications or not options.tracker or not (options.start or options.finish) then panels.scorchAlert:SetVisible(false) end
 			if not options.enabled or not options.notifications or not options.pink or not options.bloomAlert then panels.bloomAlert:SetVisible(false) end
 			if not options.enabled or not options.notifications or not options.lobs or not options.lobAlert then panels.lobAlert:SetVisible(false) end
-			if not options.enabled or not options.tracker or not options.logs then panels.scorch:SetVisible(false) end
+			if not options.enabled or not options.tracker then panels.scorch:SetVisible(false) end
 		end
 		elapsed=0.2
 	end
@@ -593,7 +586,6 @@ return function(api, env)
 	end
 	local function set(key,value)
 		if options[key]==value then return end
-		B.disarm()
 		options[key]=value
 		historyDirty=true
 		if key=="lines" or key=="summary" or key=="smileRows" then resize() end
@@ -640,9 +632,6 @@ return function(api, env)
 	local function clear()
 		if extra then extra.clear() end
 		if session then table.clear(session.data.stars) historyDirty=true render() end
-		table.clear(precisionLog)
-		lastPrecision=nil
-		renderPrecision()
 	end
 	function api.BoostPage(app,v)
 		local width,height=v.width,v.height or 470
@@ -662,29 +651,20 @@ return function(api, env)
 			return p
 		end
 		local function tabs(parent,names,current,change)
-			local rail=app:box(parent,0,0,width,36,12,"Panel",0.08)
-			local step=(width-8)/#names
-			local labels={}
-			for i,name in names do
-				local label=app:Action(rail,name,math.floor(4+(i-1)*step),4,math.floor(step)-3,function()
-					change(name)
-					if rail.Parent then
-						for key,l in labels do l.Parent.BackgroundTransparency=key==name and 0.08 or 1 end
-					end
-				end,false,28)
-				label.Parent.BackgroundTransparency=name==current and 0.08 or 1
-				if step<100 then app:setTextSize(label,14,true) end
-				if step<84 then label.TextScaled=true end
-				labels[name]=label
-			end
+			app:Segments(parent,width,names,current,change)
 		end
 		local function control(p,y,a,key,text,changed)
 			local spec=assert(specs[key],key)
 			local lo,hi=spec[4],spec[5]
 			local row=app:box(p,0,y,a,lo and 58 or 34)
-			local label=app:label(row,text or spec[2],2,0,a-68,lo and 26 or 34,"Description","Text")
+			local master=p.Name=="Master"
+			local label=app:label(row,text or spec[2],2,0,a-68,lo and 26 or 34,master and "SectionTitle" or "Description",master and "Accent" or "Text")
 			label.TextTruncate=Enum.TextTruncate.AtEnd
-			if app.Tooltip and a<244 and #label.Text>17 then app:Tooltip(label,label.Text) end
+			if app.Tooltip and key=="partial" then
+				app:Tooltip(label,"Stars observed for only part of their duration. Excluded from average and best.")
+			elseif app.Tooltip and key=="cooldown" then
+				app:Tooltip(label,"Minimum gap between alerts for different blooms of the same color.")
+			elseif app.Tooltip and a<244 and #label.Text>17 then app:Tooltip(label,label.Text) end
 			local function get() return options[key] end
 			local function update(value)
 				if key=="hudScale" and options.scaleAuto then
@@ -696,21 +676,25 @@ return function(api, env)
 			end
 			if lo then
 				local entry=app:box(row,a-62,1,60,25,8,"Surface",0.12)
-				local n=app:label(entry,tostring(get()),2,0,56,25,"Description","Accent","Center",true)
+				local function formatNumber()
+					if key=="smileMinT" then return (string.format("%.3f",get()):gsub("0+$",""):gsub("%.$","")) end
+					return tostring(get())
+				end
+				local n=app:label(entry,formatNumber(),2,0,56,25,"Description","Accent","Center",true)
 				n.ClearTextOnFocus=false
-				local render=app:Slider(row,10,39,a-20,lo,hi,key=="lift" and 0.5 or 1,get,function(value)
+				local render=app:Slider(row,10,39,a-20,lo,hi,key=="smileMinT" and 0.001 or key=="lift" and 0.5 or 1,get,function(value)
 					update(value)
-					n.Text=tostring(get())
+					n.Text=formatNumber()
 				end)
 				local function refresh()
-					n.Text=tostring(get())
+					n.Text=formatNumber()
 					render(get())
 				end
 				n.FocusLost:Connect(function()
-					if not row.Parent or n.Text==tostring(get()) then return end
+					if not row.Parent or n.Text==formatNumber() then return end
 					local value=tonumber((n.Text:gsub(",",".")))
 					if value and math.abs(value)<math.huge then
-						local step=key=="lift" and 0.5 or 1
+						local step=key=="smileMinT" and 0.001 or key=="lift" and 0.5 or 1
 						update(math.clamp(math.round(value/step)*step,lo,hi))
 					end
 					refresh()
@@ -723,7 +707,7 @@ return function(api, env)
 		end
 		local function block(parent,x,y,a,title,keys,footer)
 			local box=app:box(parent,x,y,a,10,14,"Panel",0.14)
-			app:label(box,title,12,4,a-24,28,"SectionTitle","Text")
+			app:label(box,title,12,4,a-24,28,"SectionTitle","Accent")
 			local body=app:box(box,10,34,a-20,1)
 			local dy=0
 			for _,key in keys do dy=control(body,dy,a-20,key) end
@@ -767,34 +751,43 @@ return function(api, env)
 				if not id then id=name=="Colorless Pulse" and "1874564120" or name:find("+",1,true) and "1442764904" or "1442725244" end
 			end
 			local tile=app:box(parent,7,5,26,26,7,"Surface",0.2)
-			if bg then
+			if env.extras and (name=="Inspire" or name=="Bear Morph") then bg,tint=env.extras.tileStyle(name,id) end
+			if name=="Bear Morph" then tile.BackgroundTransparency=1
+			elseif bg then
 				local color=app:box(tile,0,0,26,26,7)
 				color.BackgroundColor3,color.BackgroundTransparency=bg,0
 			end
 			if id then
-				local img=app:box(tile,1,1,24,24,5,nil,nil,"ImageLabel")
+				local img=app:box(tile,1,1,24,24,name~="Bear Morph" and 5 or nil,nil,nil,"ImageLabel")
 				img.Image="rbxassetid://"..tostring(id):match("%d+")
 				if tint then img.ImageColor3=tint end
+				if name=="Bear Morph" then env.extras.cropBear(img,26) end
 			end
 		end
 		local function browser(parent,a,h,kind,names,prefix)
 			local slim=a<560
 			local left=slim and a or math.clamp(math.floor(a*0.34),196,310)
-			local lh=slim and math.min(144,math.floor(h*0.36)) or h
+			local lh=slim and math.clamp(math.floor(h*0.36),kind=="Macros" and 122 or 90,160) or h
 			local x,y=slim and 0 or left+10,slim and lh+8 or 0
 			local rail=app:box(parent,0,0,left,lh,14,"Panel",0.12)
 			local master=({Tokens="tokens",Lobs="lobs",Blooms="pink",Buffs="buffs",Macros="hotbar"})[kind]
 			local title=({Tokens="Token icons",Lobs="Lob helper",Blooms="Bloom helper",Buffs="Buff overlay",Macros="Macro hotbar"})[kind]
 			local top=app:box(rail,9,4,left-18,34)
+			top.Name="Master"
 			control(top,0,left-18,master,title)
 			app:box(rail,10,41,left-20,1,nil,"Muted",0.7)
-			local list=scroll(rail,5,46,left-10,lh-51)
+			local startY=46
+			if kind=="Macros" then
+				app:Action(rail,"Stop all",6,45,left-12,function() tools.stop() end,false,28)
+				startY+=32
+			end
+			local list=scroll(rail,5,startY,left-10,math.max(32,lh-startY-5))
 			local right=scroll(parent,x,y,a-x,h-y)
 			local rows,content={},nil
 			local function paint()
 				for i,row in rows do
 					row.box.BackgroundTransparency=chosen[kind]==i and 0.12 or 1
-					if row.dot then row.dot.Visible=options[prefix..names[i]] end
+					if row.dot then row.dot.Visible=kind=="Macros" and tools.running(names[i]) or options[prefix..names[i]]==true end
 				end
 			end
 			local function selectItem(index)
@@ -803,18 +796,34 @@ return function(api, env)
 				chosen[kind]=index
 				paint()
 				if content then content:Destroy() end
-				local name=names[index] or "Session"
+				local name=names[index]
 				local cw=a-x-9
 				content=app:box(right,0,0,cw,1)
 				right.CanvasPosition=Vector2.new(0,0)
 				local key=prefix..name
 				local function detail(body,dy,size)
-					dy=control(body,dy,size,key,kind=="Macros" and "Include in macro" or kind=="Blooms" and "Track color" or "Enabled",paint)
+					if kind=="Macros" then
+						tools.switch(body,size,name,paint)
+						dy=36
+					else
+						dy=control(body,dy,size,key,kind=="Blooms" and "Track color" or "Enabled",paint)
+					end
 					local more={}
 					if kind=="Tokens" then more={"regular"..name,"dupe"..name}
 					elseif kind=="Lobs" then more={"lobLight"..name,"lobNotice"..name}
 					elseif kind=="Blooms" then more={"glow"..name,"alert"..name}
-					elseif kind=="Macros" then more={name.."Delay",name.."Keep",name.."Limit",name.."Bag",name.."Star"} end
+					elseif kind=="Macros" then more={name.."Delay",name.."Keep",name.."Limit",name.."Bag"}
+						if name=="Stinger" then
+							dy=control(body,dy,size,"autoSaw",nil,function() selectItem(index) end)
+							if options.autoSaw then
+								table.remove(more,1)
+								app:label(body,"Every 10s during a star, with Star Saw equipped",2,dy,size,30,"Description","Text").TextScaled=size<345
+								dy+=30
+							end
+						end
+						if not env.tools.needsField[name] then table.insert(more,name.."Field")
+						else app:label(body,"Requires a field",2,dy,size,26,"Description","Text") dy+=26 end
+					end
 					local refresh
 					for _,k in more do
 						local update
@@ -823,20 +832,15 @@ return function(api, env)
 					end
 					if kind=="Macros" then tools.editing(body,refresh) end
 					if kind=="Buffs" then
-						local editor=app:box(body,0,dy+6,size,310)
+						local editor=app:box(body,0,dy+6,size,name=="Precise Mark" and 86 or 233)
 						env.refreshWarnings=env.extras.warningEditor(app,editor,size,options,set,function() return extra end,index)
-						dy+=316
+						dy+=name=="Precise Mark" and 92 or 239
 					end
 					return dy
 				end
-				local bottom=0
-				if index>0 then bottom=block(content,0,0,cw,name,{},detail) end
-				if kind=="Macros" and index==0 then
-					bottom=block(content,0,bottom,cw,"Session",{},function(body,dy,size)
-						local panel=app:box(body,0,dy,size,212)
-						return dy+tools.page(panel,0,size,env.openMacro)
-					end)
-					bottom=block(content,0,bottom,cw,"Timing",{"spacing"})
+				local bottom=block(content,0,0,cw,name,{},detail)
+				if kind=="Macros" then
+					bottom=block(content,0,bottom,cw,"Require any selected star (optional)",{name.."Star",name.."Pop",name.."Gummy"})
 				elseif kind=="Buffs" then
 					bottom=block(content,0,bottom,cw,"Overlay",{"cards","columns","dimCards","buffTime","buffBar","buffLow"})
 					bottom=block(content,0,bottom,cw,"List view",{"effects","buffSort","buffRows"})
@@ -844,31 +848,26 @@ return function(api, env)
 					bottom=block(content,0,bottom,cw,"Token overlay",{"normal","dupes","tokenField","radius","limit"})
 					bottom=block(content,0,bottom,cw,"Appearance",{"timers","distance","tokenNames","size","lift","alpha","urgent"})
 				elseif kind=="Blooms" then
-					bottom=block(content,0,bottom,cw,"Bloom helper",{"field","plants","petals","bloomAlert","cooldown","pinkDuration"})
+					bottom=block(content,0,bottom,cw,"Bloom helper",{"field","plants","bloomAlert","cooldown","pinkDuration"})
 				elseif kind=="Lobs" then
 					bottom=block(content,0,bottom,cw,"Lob helper",{"lobGlow","lobAlert","lobDuration"})
 				end
 				content.Size=UDim2.fromOffset(cw,bottom)
 				right.CanvasSize=UDim2.fromOffset(0,bottom)
 			end
-			local shift=kind=="Macros" and 1 or 0
-			if shift==1 then
-				local button=app:Action(list,"Session",0,0,left-16,function() selectItem(0) end,false,36)
-				rows[0]={box=button.Parent}
-			end
 			for i,name in names do
-				local row=app:box(list,0,(i-1+shift)*38,left-16,36,10,"Active",1)
+				local row=app:box(list,0,(i-1)*38,left-16,36,10,"Active",1)
 				icon(row,kind,name,i)
-				local label=app:label(row,name,40,0,left-78,36,"Description","Text")
+				local label=app:label(row,name=="Target Practice" and "Target Practice (Precise)" or name,40,0,left-78,36,"Description","Text")
 				label.TextTruncate=Enum.TextTruncate.AtEnd
 				local dot=app:box(row,left-34,14,8,8,4,"Accent")
-				app:button(row,0,0,left-16,36,function() selectItem(i) end,10,true)
+				app:button(row,0,0,left-16,36,function() selectItem(i) end,10)
 				rows[i]={box=row,dot=dot}
 			end
-			list.CanvasSize=UDim2.fromOffset(0,(#names+shift)*38)
-			local i=chosen[kind] or (1-shift)
+			list.CanvasSize=UDim2.fromOffset(0,#names*38)
+			local i=chosen[kind] or 1
 			selectItem(i)
-			list.CanvasPosition=Vector2.new(0,math.max(0,(i+shift)*38-lh+51))
+			list.CanvasPosition=Vector2.new(0,math.max(0,i*38-lh+startY+5))
 		end
 		local function show(name)
 			section=name
@@ -877,7 +876,7 @@ return function(api, env)
 			pane=app:box(v.host,0,42,width,height-42)
 			local modes
 			if name=="Trackers" then
-				modes=tools and {"Scorch","Smiley","Precise","Lineup","Overfill","Blooms"} or {"Scorch","Smiley","Blooms"}
+				modes=tools and {"Scorch","Smiley","Lineup","Overfill","Blooms"} or {"Scorch","Smiley","Blooms"}
 			elseif name=="Tokens" then
 				modes=env.extras and {"Tokens","Lobs"} or {"Lobs"}
 			end
@@ -902,24 +901,17 @@ return function(api, env)
 				local outer=scroll(area,0,0,width,h)
 				local groups={}
 				if mode=="General" then
-					groups={{"General",{"enabled","notifications","scaleAuto","hudScale"}},{"Highlights",{"through","fill","outline"}},{"Actions",{},actions}}
+					groups={{"General",{"enabled","notifications","scaleAuto","hudScale",tools and "toolDuration" or nil}},{"Highlights",{"through","fill","outline"}},{"Actions",{},actions}}
 				elseif mode=="Scorch" then
-					groups={{"Scorching Star",{"tracker","logs","partial","summary"}},{"History",{"lines","history"}},{"Alerts",{"start","finish","duration"}}}
+					groups={{"Scorching Star",{"tracker","partial","summary"}},{"History",{"lines","history"}},{"Alerts",{"start","finish","duration"}}}
 				elseif mode=="Smiley" then
-					groups={{"Smiley",{"smile","smileLog","smileStats"}},{"Payouts",{"smileRows","smileLimit"}},{"Alerts",{"smilePopup","alertSource","smileMin","smileDuration"}}}
+					groups={{"Smiley",{"smile","smileStats"}},{"History",{"smileRows","smileLimit"}},{"Alerts",{"smilePopup","alertSource","smileMinT","smileDuration"}}}
 				elseif mode=="Overfill" then
-					groups={{"Backpack",{"overfill","bagRate","bagWindow"}},{"Alerts",{"bagAlert","bagWarn","toolDuration"}}}
+					groups={{"Backpack",{"overfill","bagRate","bagWindow"}},{"Alerts",{"bagAlert","bagWarn"}}}
 				elseif mode=="Lineup" then
 					groups={{"Lineup HUD",{"lineup","remaining","lineHint","lineAlert","lineWindow"}},{"Passives",{},function(p,dy,a)
 						tools.selector(p,a,set)
 						return 216
-					end}}
-				elseif mode=="Precise" then
-					groups={{"Precision",{"precisionLog","buffPrecision","buffPrecise Mark","warnPrecision"}},{"Recent changes",{},function(p,dy,a)
-						precisionView=app:label(p,"",0,0,a,168,"Description","Text")
-						precisionView.TextYAlignment=Enum.TextYAlignment.Top
-						renderPrecision()
-						return 170
 					end}}
 				end
 				outer.CanvasSize=UDim2.fromOffset(0,columns(outer,width-9,groups))

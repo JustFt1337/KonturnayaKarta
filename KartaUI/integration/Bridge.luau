@@ -515,7 +515,7 @@ return function(UI, env, editors, views)
 							local icon = o.ItemIcons and o.ItemIcons[item]
 							local image = icon and icon.image or env.image
 								and env.image(o.Field and "field" or o.Planter and "planter" or o.Item and "item" or "option", item)
-							list[i] = { name = (mark and "✓  " or "") .. (o.Labels and o.Labels[item] or tostring(item)), value = item, image = image, background = icon and icon.background, tint = icon and icon.tint, crop = icon and icon.crop, slot = o.Item }
+							list[i] = { name = (mark and "●  " or "") .. (o.Labels and o.Labels[item] or tostring(item)), value = item, image = image, background = icon and icon.background, tint = icon and icon.tint, crop = icon and icon.crop, slot = o.Item }
 						end
 						return list
 					end

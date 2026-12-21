@@ -1221,7 +1221,7 @@ local Overlays = (function()
 						end
 						n:Set(nextValues)
 						if not n.dead then
-							caption.Text = (picked() and "✓  " or "") .. item
+							caption.Text = (picked() and "●  " or "") .. item
 							caption.TextColor3 = picked() and self.colors.Accent or self.colors.Text
 						end
 					else
@@ -1229,7 +1229,7 @@ local Overlays = (function()
 						n:Set(item)
 					end
 				end)
-				caption = self:text(b, (picked() and "✓  " or "") .. item, 8, 0, 171, 30, 12, function(t)
+				caption = self:text(b, (picked() and "●  " or "") .. item, 8, 0, 171, 30, 12, function(t)
 					return picked() and t.Accent or t.Text
 				end)
 			end
@@ -3334,6 +3334,23 @@ local Widgets = (function()
 			s.ScrollingDirection = Enum.ScrollingDirection.Y
 			w:color(s, "ScrollBarImageColor3", "Accent")
 			return s
+		end
+		function w:Segments(parent,width,names,current,change)
+			local rail=self:box(parent,0,0,width,36,12,"Panel",0.08)
+			local step=(width-8)/#names
+			local function x(i) return math.floor(4+(i-1)*step) end
+			local size=math.floor(step)
+			local pill=self:box(rail,x(table.find(names,current) or 1),4,size,28,12,"Active",0.08)
+			for i,name in names do
+				local label=self:label(rail,name,x(i),4,size,28,"Body","Text","Center")
+				if size<100 then self:setTextSize(label,14,true) end
+				if size<84 then label.TextScaled=true end
+				self:button(rail,x(i),4,size,28,function()
+					if name==current or change(name)==false then return end
+					current=name
+					self:animate(pill,{Position=UDim2.fromOffset(x(i),4)},"Fast")
+				end,12)
+			end
 		end
 		function w:Action(p, name, x, y, a, fn, primary, h)
 			h = h or 38

@@ -20,7 +20,7 @@ do
 	Tools.settings(fields)
 	for _,s in fields do if s[2] then o[s[1]]=s[3] end end
 	o.enabled,o.notifications,o.hotbar,o.lineAlert=true,true,true,true
-	o.Stinger,o.StingerKeep,o.StingerLimit=true,2,2
+	o.StingerKeep,o.StingerLimit=2,2
 	local now,pct,cap=10000,80,100
 	local stock,times,confirmed={Stinger=4},{},{}
 	local sent,notes={},{}
@@ -61,11 +61,11 @@ do
 	pulse()
 	assert(not h.lineup.visible)
 	manual=false
-	t.start()
+	t.toggle("Stinger")
 	pulse()
 	assert(#sent==0)
 	manual=true
-	t.start()
+	t.toggle("Stinger")
 	assert(h.hotbar.surface.Visible and contains(h.hotbar.live,"STOP"))
 	times.Stinger=now
 	pulse()
@@ -74,7 +74,7 @@ do
 	assert(#sent==1 and sent[1]=="Stinger")
 	pulse(31)
 	assert(#sent==1,"local command is not confirmation")
-	t.start()
+	t.toggle("Stinger")
 	pulse()
 	assert(#sent==2)
 	confirmed.Stinger=now
@@ -88,7 +88,7 @@ do
 	pulse()
 	assert(#sent==3,"attempt limit")
 	t.stop()
-	t.start()
+	t.toggle("Stinger")
 	stock.Stinger=2
 	pulse()
 	assert(#sent==3,"reserve")
@@ -98,26 +98,29 @@ do
 	w.editingHud=false
 	pulse()
 	assert(#sent==3,"editor must disarm")
-	t.start()
+	t.toggle("Stinger")
 	manual=false
 	pulse()
 	manual=true
 	pulse()
 	assert(#sent==3,"leaving Stop Everything must disarm")
 	o.StingerStar=true
-	o["Micro-Converter"]=true
 	stock["Micro-Converter"]=4
 	t.sync()
-	t.start()
+	t.toggle("Stinger")
+	t.toggle("Micro-Converter")
 	pulse()
 	assert(#sent==3)
 	pct=99
 	pulse()
 	assert(sent[4]=="Micro-Converter")
-	field={Name="Rose Field"}
+	field=nil
+	o["Micro-ConverterField"]=true
 	stock["Micro-Converter"]=3
 	pulse(20)
-	assert(#sent==4,"field change must disarm")
+	assert(#sent==4,"field-only item must wait")
+	t.stop()
+	field={Name="Rose Field"}
 	-- Native slot auto-use wins even when the player disables visual sorting.
 	local label={Text="  AUTO: ON  "}
 	local holder={Visible=true,FindFirstChild=function() return label end}
@@ -127,7 +130,8 @@ do
 	env.gameBar=function() return gameBar end
 	h.hotbar.frame.Parent.AbsoluteSize={X=1280,Y=720}
 	env.inventory=function() return stock,times,{"Micro-Converter"},confirmed end
-	t.start()
+	t.toggle("Stinger")
+	t.toggle("Micro-Converter")
 	pulse()
 	assert(#sent==4,"native auto must block duplicates")
 	label.Text="AUTO: OFF"
@@ -136,7 +140,8 @@ do
 	w.gui.Enabled=true
 	pulse()
 	assert(#sent==4,"hidden screen must disarm")
-	t.start()
+	t.toggle("Stinger")
+	t.toggle("Micro-Converter")
 	pulse()
 	assert(#sent==5)
 	t.stop()
@@ -186,7 +191,7 @@ do
 	pulse()
 	click()
 	pulse()
-	assert(#sent==6 and sent[6]=="Coconut" and not o.Coconut,"single switch must not start the batch")
+	assert(#sent==6 and sent[6]=="Coconut" and t.running("Coconut"),"inline switch should start its item")
 	click()
 	stock.Coconut=19
 	pulse(10)
@@ -195,13 +200,45 @@ do
 	order[1]="nil"
 	pulse(10)
 	assert(#sent==6 and not edit.Parent.Visible,"removed slot must disarm")
+	-- Only field-bound items wait. Other eligible items share one scheduler tick.
+	field=nil
+	order[1]="Jelly Beans"
+	stock.Gumdrops,stock.Snowflake,stock["Jelly Beans"]=8,8,8
+	t.toggle("Jelly Beans",true)
+	t.toggle("Gumdrops")
+	t.toggle("Snowflake")
+	pulse()
+	assert(#sent==8 and sent[7]=="Gumdrops" and sent[8]=="Snowflake")
+	assert(t.running("Jelly Beans") and contains(h.hotbar.live,"Field"))
+	stock.Gumdrops,stock.Snowflake=7,7
+	field={Name="Rose Field"}
+	pulse()
+	assert(sent[9]=="Jelly Beans" and not contains(h.hotbar.live,"Field"))
+	t.stop()
+	o.StingerStar=false
+	o.autoSaw=true
+	stock.Stinger=5
+	confirmed.Stinger=now
+	env.otherStars=function() return true,false end
+	t.toggle("Stinger")
+	pulse(31)
+	assert(#sent==9,"Star Saw must be equipped")
+	env.screen=function() return {GetChildren=function() return {{Name="TileGrid",GetChildren=function() return {passive("5101566678","1",0)} end}} end} end
+	pulse()
+	assert(sent[10]=="Stinger")
+	stock.Stinger=4
+	pulse(9)
+	assert(#sent==10)
+	pulse(1)
+	assert(#sent==11)
+	t.stop()
 	w.label=oldLabel
 	o.enabled=false
 	t.sync()
 	assert(not h.lineup.visible and not h.bag.visible and not h.hotbar.visible)
 	local actions={}
 	function w:button(p,x,y,width,height,fn)
-		for _,obj in p.children do if obj.Text then actions[obj.Text]=fn end end
+		for _,obj in p.children do if obj.Text then actions[obj.Text]=fn if obj==p.children[#p.children] then buttons[obj.Text]=fn end end end
 		return node("TextButton",p)
 	end
 	local testApi={window=w,env=api.env,BoostPanels=function() return h end}
@@ -214,16 +251,16 @@ do
 		buttons.Trackers()
 		buttons.Lineup()
 		buttons.Overfill()
-		buttons.Precise()
+		buttons.Tokens()
 		buttons.Macros()
 		actions.Gumdrops()
-		controls["Include in macro"](true)
+		controls["Only in a field"](true)
 		controls["Interval (s)"](120)
 		actions.Stinger()
 		actions["Purple Potion"]()
 		controls["Interval (s)"](600)
 		local rules=store.prefs.boostHelperV1
-		assert(rules.Gumdrops and rules.GumdropsDelay==120 and rules.StingerDelay==30 and rules["Purple PotionDelay"]==600)
+		assert(rules.GumdropsField and rules.GumdropsDelay==120 and rules.StingerDelay==30 and rules["Purple PotionDelay"]==600)
 		buttons.General()
 	end
 	print("Boost Tools: lineup, capacity, ETA, manual arm, delayed confirmation, limits, reserve, thresholds and disarm passed")

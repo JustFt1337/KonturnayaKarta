@@ -13,6 +13,11 @@ return function(api, logger)
 			if id==smiley then img.ImageColor3=Color3.fromHex("000000") end
 			img.ScaleType = Enum.ScaleType.Fit
 			img.Image = "rbxassetid://"..id
+			if id=="2000457501" then
+				img.BackgroundTransparency=0
+				img.BackgroundColor3=Color3.fromHex("5f4c62")
+				img.ImageColor3=Color3.fromHex("fcfd0a")
+			end
 			if id == petal then img.ImageColor3 = Color3.fromHex("ff82c9") end
 		end
 		local function add(id,name,x,y,a,b,preview,fixed,alert)

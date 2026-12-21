@@ -102,6 +102,22 @@ local function mountFull(player,pg,gui,storage,env)
 	env.screen=screen
 	env.standalone=true
 	env.gameBar=function() local hud=screen() return hud and hud:FindFirstChild("PlayerActivesGui") end
+	env.otherStars=function()
+		local grid=grids()
+		local pop,gummy=false,false
+		if grid then
+			for _,tile in grid:GetChildren() do
+				local bg=tile:FindFirstChild("BG")
+				local icon=bg and bg:FindFirstChild("Icon")
+				if icon and tile.Visible and bg.Visible and icon.Visible and icon.ImageTransparency<1 then
+					local id=icon.Image:match("%d+")
+					pop=pop or id=="5101328809"
+					gummy=gummy or id=="5101329457"
+				end
+			end
+		end
+		return pop,gummy
+	end
 	env.manual=function()
 		local c=player.Character
 		local human=c and c:FindFirstChildOfClass("Humanoid")

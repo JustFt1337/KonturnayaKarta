@@ -17,10 +17,12 @@ local heartbeat=signal()
 local controls,selectRow,testExtras={},{},nil
 Enum.TextTruncate={AtEnd=1}
 Enum.TextYAlignment={Top=1}
+-- SEGMENTS
+function w:animate(obj,props) for k,v in props do obj[k]=v end end
 function w:setTextSize() end
 function w:button(p,x,y,width,height,fn)
 	for _,obj in p.children do
-		if obj.Text then selectRow[obj.Text]=fn end
+		if obj.Text and obj==p.children[#p.children] then buttons[obj.Text]=fn end if obj.Text then selectRow[obj.Text]=fn end
 	end
 	return node("TextButton",p)
 end

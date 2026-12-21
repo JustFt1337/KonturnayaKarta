@@ -45,11 +45,20 @@ Extra.tokenIds["Bear Morph"]=bears[1]
 local tileColors={
 	Precision="8f4eb4",["Precise Mark"]="e7e7e7",["Red Boost"]="90ff8e",["Red Petal"]="fc9191",
 	["Pink Petal"]="ffc1e4",["Field Corruption"]="000000",["Dark Heat"]="8f4eb4",["Flame Heat"]="e81a06",
-	Focus="28ff09",["Baby Love"]="8de4f3",Inspire="f4ef14",["Bear Morph"]="f8f6ff",
+	Focus="28ff09",["Baby Love"]="8de4f3",Inspire="5f4c62",["Bear Morph"]="f8f6ff",
 	["Honey Mark"]="3d713b",["Coconut Combo"]="88633e",Haste="f0f0f0",Melody="f0f0f0",
 }
+function Extra.cropBear(img,size)
+	img.Position=UDim2.fromOffset(0,0)
+	img.Size=UDim2.fromOffset(size,size)
+	img.ScaleType=Enum.ScaleType.Crop
+	local corner=Instance.new("UICorner")
+	corner.CornerRadius=UDim.new(0,5)
+	corner.Parent=img
+end
 function Extra.tileStyle(name,id)
 	local d=byName[name]
+	if name=="Inspire" then return Color3.fromHex(tileColors.Inspire),Color3.fromHex("fcfd0a") end
 	local color=name=="Bear Morph" and id=="1837410537" and "f281ff" or tileColors[name]
 	local dark=name=="Precision" or name=="Focus" or name=="Melody"
 	return Color3.fromHex(color),Color3.fromHex(d[6] or (dark and "141414" or name=="Field Corruption" and "ff00ff" or "ffffff"))
@@ -78,15 +87,14 @@ function Extra.settings(fields)
 		add("token"..name,name,name~="Focus" and name~="Melody" and name~="Inferno")
 	end
 	add("Smiley Tracker")
-	add("smile","Track Smiley",true)
-	add("smileLog","Show Smiley logs",true)
+	add("smile","Show Smiley logs",true)
 	add("smilePopup","Payout alerts",true)
 	add("alertSource","Use alert text only",false)
 	add("smileDuration","Alert duration (s)",3,1,10)
-	add("smileRows","Visible payouts",5,2,16)
-	add("smileLimit","History limit",30,1,100)
+	add("smileRows","Visible rows",5,2,18)
+	add("smileLimit","History limit",20,1,100)
 	add("smileStats","Average and best",true)
-	add("smileMin","Alert minimum (B)",0,0,1000)
+	add("smileMinT","Minimum honey (T)",0,0,100)
 	add("Buff Overlay")
 	add("buffs","Show active buffs",true)
 	add("cards","Movable buff cards",true)
@@ -101,9 +109,8 @@ function Extra.settings(fields)
 	add("Buff types")
 	for i,d in buffs do
 		table.insert(fields,{"order"..d[1],"Card position",i,1,#buffs,custom=true})
-		table.insert(fields,{"display"..d[1],"Card visibility",0,0,2,custom=true})
 		add("buff"..d[1],d[1],true)
-		table.insert(fields,{"missing"..d[1],"Missing card",0,0,3,custom=true})
+		table.insert(fields,{"missing"..d[1],"Missing card",0,0,5,custom=true})
 		table.insert(fields,{"ending"..d[1],"Expiring card",0,0,3,custom=true})
 		table.insert(fields,{"warn"..d[1],"Expiry warning",false,custom=true})
 		table.insert(fields,{"lead"..d[1],"Seconds left",math.min(5,d[3] or 5),1,86400,custom=true})
@@ -114,10 +121,10 @@ end
 -- out-of-range knob. Variable-duration effects wait for a measured lifetime.
 function Extra.warningEditor(w,p,width,o,set,instance,index)
 	local name=buffs[index][1]
-	local panel=w:box(p,0,0,width,128,12,"Surface",0.28)
-	w:label(panel,"Notify before expiry",12,0,width-82,46,"Description","Text")
-	local value=w:label(panel,"",12,46,width-24,30,"Caption","Accent")
-	local rail=w:box(panel,0,78,width,48)
+	local panel=w:box(p,0,0,width,90)
+	w:label(panel,"Notify before expiry",2,0,width-68,34,"Description","Text")
+	local value=w:label(panel,"",2,34,width-4,24,"Description","Text")
+	local rail=w:box(panel,0,58,width,32)
 	local function key(prefix) return prefix..buffs[index][1] end
 	local function duration()
 		local e=instance()
@@ -126,19 +133,21 @@ function Extra.warningEditor(w,p,width,o,set,instance,index)
 		return seconds and math.floor(seconds) or 0
 	end
 	local function get() return o[key("warn")] end
-	local toggle=w:Toggle(panel,width-62,10,get,function(v) set(key("warn"),v) end)
+	local toggle=w:Toggle(panel,width-54,4,get,function(v) set(key("warn"),v) end)
 	local function fraction()
 		local limit=duration()
 		return limit>1 and (math.min(o[key("lead")],limit)-1)/(limit-1) or 0
 	end
-	local modes={"Off","Pulse","Sticker","Pulse + sticker"}
+	local modes={"Off","Pulse","Sticker","Both"}
+	local absent={"Default","Pulse","Sticker","Both","Show only","Hide"}
 	local function option(prefix,title,y)
 		local row=w:box(p,0,y,width,38)
-		w:label(row,title,6,0,width-130,38,"Description","Text")
+		w:label(row,title,2,0,width-130,38,"Description","Text")
 		local label
-		local function update() label.Text=modes[o[key(prefix)]+1] end
+		local choices=prefix=="missing" and absent or modes
+		local function update() label.Text=choices[o[key(prefix)]+1] end
 		label=w:Action(row,title,width-118,1,118,function()
-			set(key(prefix),(o[key(prefix)]+1)%4)
+			set(key(prefix),(o[key(prefix)]+1)%#choices)
 			update()
 		end,false,36)
 		return function(visible)
@@ -147,35 +156,29 @@ function Extra.warningEditor(w,p,width,o,set,instance,index)
 			update()
 		end
 	end
-	local missing=option("missing","Card if missing",136)
-	local ending=option("ending","Card near expiry",180)
-	local display={"Default","Pinned","Active only"}
-	local visibility,position
+	local missing=option("missing","Card if missing",92)
+	local ending=option("ending","Card near expiry",135)
+	local position
 	local render
 	local function refresh()
 		local limit=duration()
-		visibility.Text=display[o[key("display")]+1]
 		position.Text=o[key("order")].." / "..#buffs
 		local timed=name~="Precise Mark"
 		panel.Visible=timed
 		missing(true)
 		ending(timed)
 		rail.Visible=limit>1
-		value.Text=limit>0 and ("Warn at "..math.min(o[key("lead")],limit).."s left   ·   Duration "..limit.."s") or "Waiting for a timed buff"
+		value.Text=limit>0 and ("Warning threshold: "..math.min(o[key("lead")],limit).."s") or "Waiting for a timed buff"
 		if toggle then toggle(get(),"initial") end
 		if render then render(fraction()) end
 	end
-	render=w:Slider(rail,20,22,width-40,0,1,0.0001,fraction,function(v)
+	render=w:Slider(rail,10,12,width-20,0,1,0.0001,fraction,function(v)
 		local limit=duration()
 		if limit>1 then set(key("lead"),1+math.round(v*(limit-1))) refresh() end
 	end)
-	w:label(p,"Show card",6,224,width-138,38,"Description")
-	visibility=w:Action(p,"Visibility",width-128,225,128,function()
-		set(key("display"),(o[key("display")]+1)%3)
-		refresh()
-	end,false,36)
-	w:label(p,"Grid position",6,269,width-180,38,"Description")
-	position=w:label(p,"",width-128,269,82,38,"Body","Accent","Center")
+	local orderY=name=="Precise Mark" and 43 or 178
+	w:label(p,"Grid position",2,orderY,width-180,38,"Description","Text")
+	position=w:label(p,"",width-128,orderY,82,38,"Description","Text","Center")
 	local function move(delta)
 		local old=o[key("order")]
 		local target=math.clamp(old+delta,1,#buffs)
@@ -187,8 +190,8 @@ function Extra.warningEditor(w,p,width,o,set,instance,index)
 		set(key("order"),target)
 		refresh()
 	end
-	w:Action(p,"↑",width-174,269,46,function() move(-1) end,false,36)
-	w:Action(p,"↓",width-46,269,46,function() move(1) end,false,36)
+	w:Action(p,"↑",width-174,orderY,46,function() move(-1) end,false,36)
+	w:Action(p,"↓",width-46,orderY,46,function() move(1) end,false,36)
 	refresh()
 	return function()
 		if p.Parent then refresh() end
@@ -202,13 +205,13 @@ function Extra.new(api,env,o,w,h,notify)
 	local money=api.env.format
 	local records,active,connections={},{},{}
 	local history,labels={},{}
-	local count,total,best,activations=0,0,0,0
+	local count,total,activations=0,0,0
 	local dirty=true
 	local function text(p,s,x,y,a,height,theme,align)
 		return w:label(p,s,x,y,a,height,"Caption",theme or "Text",align)
 	end
 	local function image(p,x,y,size)
-		local img=w:box(p,x,y,size,size,nil,nil,nil,"ImageLabel")
+		local img=w:box(p,x,y,size,size,size==26 and 5 or nil,nil,nil,"ImageLabel")
 		img.ScaleType=Enum.ScaleType.Fit
 		return img
 	end
@@ -232,8 +235,11 @@ function Extra.new(api,env,o,w,h,notify)
 		caption.Visible=count>0
 		caption.Text=string.format("%d activated  ·  %s",activations,e.source or "waiting")
 		local n=math.min(o.smileLimit,#history)
+		local sum,peak=0,0
 		for i=1,n do
 			local r=history[#history+1-i]
+			sum+=r.amount
+			peak=math.max(peak,r.amount)
 			local y=(i-1)*22
 			if not labels[i] then
 				labels[i]={text(list,"",0,y,72,22,"Muted"),w:label(list,"",60,y,116,22,"Body","Accent","Right")}
@@ -244,11 +250,11 @@ function Extra.new(api,env,o,w,h,notify)
 		for i,row in labels do row[1].Visible=i<=n row[2].Visible=i<=n end
 		list.CanvasSize=UDim2.fromOffset(0,n*22)
 		footer.Visible=o.smileStats
-		footer.Text=count>0 and "Avg "..money(total/count).."   Best "..money(best) or "No complete smileys"
+		footer.Text=n>0 and "Avg "..money(sum/n).."   Best "..money(peak) or "No complete smileys"
 	end
 	function e.clear()
 		table.clear(history)
-		count,total,best,activations=0,0,0,0
+		count,total,activations=0,0,0
 		dirty=true
 		h.smileyAlert:SetVisible(false)
 		refreshLog()
@@ -258,11 +264,10 @@ function Extra.new(api,env,o,w,h,notify)
 		if not amount or not o.smile or not o.enabled then return end
 		count+=1
 		total+=amount
-		best=math.max(best,amount)
 		if #history>=100 then table.remove(history,1) end
 		table.insert(history,{id=count,amount=amount})
 		dirty=true
-		if o.smilePopup and amount>=o.smileMin*1e9 then
+		if o.smilePopup and amount>=o.smileMinT*1e12 then
 			notify("smileyAlert","+"..money(amount),"#"..count.."  ·  Total "..money(total))
 		end
 	end
@@ -580,8 +585,7 @@ function Extra.new(api,env,o,w,h,notify)
 			local background,tint=r.part.Color or w.colors.Panel,r.decal.Color3
 			if r.id==smile then background,tint=Color3.fromHex("ffffff"),Color3.fromHex("000000")
 			elseif bear then tint=Color3.fromHex("ffffff")
-			elseif r.name=="Inspire" and not (r.part:GetAttribute("DebugName") or ""):find("Palette Splash",1,true) then
-				background,tint=Color3.fromHex("5f4c62"),Color3.fromHex("fcfd0a")
+			elseif r.name=="Inspire" then background,tint=Extra.tileStyle(r.name)
 			end
 			b.img.ImageColor3=tint
 			b.disk.BackgroundColor3=background
@@ -618,7 +622,11 @@ function Extra.new(api,env,o,w,h,notify)
 				local p=w:box(h.buffs.preview,0,92+(i-1)*40,220,40)
 				local img=image(p,12,4,30)
 				img.Image="rbxassetid://"..d[2]
-				if d[6] then img.ImageColor3=Color3.fromHex(d[6]) end
+				if d[1]=="Inspire" then
+					img.BackgroundTransparency=0
+					img.BackgroundColor3,img.ImageColor3=Extra.tileStyle(d[1])
+				elseif d[1]=="Bear Morph" then img.ScaleType=Enum.ScaleType.Crop
+				elseif d[6] then img.ImageColor3=Color3.fromHex(d[6]) end
 				text(p,d[1],49,0,145,38)
 				demoBuffs[i]=p
 			end
@@ -732,12 +740,7 @@ function Extra.new(api,env,o,w,h,notify)
 			-- A single rounded image layer avoids square corners and fill bleed.
 			bg.BackgroundTransparency=1
 			fill.Visible=false
-			img.Position=UDim2.fromOffset(0,0)
-			img.Size=UDim2.fromOffset(48,48)
-			img.ScaleType=Enum.ScaleType.Crop
-			local corner=Instance.new("UICorner")
-			corner.CornerRadius=UDim.new(0,5)
-			corner.Parent=img
+			Extra.cropBear(img,48)
 		end
 		local badge=w:box(p,42,4,36,18,8,"Active",0.02)
 		local count=text(badge,"×3",1,0,34,18,"Text","Center")
@@ -840,9 +843,8 @@ function Extra.new(api,env,o,w,h,notify)
 			local mode=0
 			if not v then mode=o["missing"..name]
 			elseif v.left and v.left>0 and v.left<=o["lead"..name] then mode=o["ending"..name] end
-			local display=o["display"..name]
-			local show=o["buff"..name] and (v~=nil or display==1 or display==0 and (o.dimCards or mode>0))
-			signalCard(card,show and not w.editingHud and mode or 0)
+			local show=o["buff"..name] and (v~=nil or mode~=5 and (o.dimCards or mode>0))
+			signalCard(card,show and mode<4 and not w.editingHud and mode or 0)
 			if card.panel.visible~=show then card.panel:SetVisible(show) end
 			if not show then continue end
 			card.bg.BackgroundTransparency=name=="Bear Morph" and 1 or v and 0 or 0.72
@@ -893,6 +895,10 @@ function Extra.new(api,env,o,w,h,notify)
 		local current={}
 		local alerts={}
 		for _,v in readBuffs() do
+			if v.name=="Inspire" then
+				v.fill,v.tint=Extra.tileStyle(v.name)
+				v.background=v.fill
+			end
 			if o["buff"..v.name] then table.insert(values,v) end
 			local k=v.name
 			if v.left and env.buffRenewed then env.buffRenewed(v) end
@@ -933,6 +939,9 @@ function Extra.new(api,env,o,w,h,notify)
 			row.p.Visible=true
 			row.p.Position=UDim2.fromOffset(0,(i-1)*height)
 			row.img.Image,row.img.ImageColor3=v.icon,v.tint
+			row.img.BackgroundTransparency=v.name=="Inspire" and 0 or 1
+			if v.name=="Inspire" then row.img.BackgroundColor3=v.fill end
+			row.img.ScaleType=v.name=="Bear Morph" and Enum.ScaleType.Crop or Enum.ScaleType.Fit
 			local showTime=o.buffTime and v.left
 			row.name.Size=UDim2.fromOffset((showTime or v.value~="") and 111 or 168,30)
 			row.name.Text=v.name
@@ -964,7 +973,7 @@ function Extra.new(api,env,o,w,h,notify)
 			table.clear(warned)
 			h.expiryAlert:SetVisible(false)
 		end
-		h.smiley:SetVisible(enabled and o.smile and o.smileLog)
+		h.smiley:SetVisible(enabled and o.smile)
 		if not enabled or not o.smile or not o.smilePopup or not o.notifications then h.smileyAlert:SetVisible(false) end
 		if not enabled or not o.buffs then h.buffs:SetVisible(false) table.clear(active) end
 		if not enabled or not o.tokens or not o.normal then track(1,nil) end

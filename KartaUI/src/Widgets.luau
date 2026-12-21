@@ -21,6 +21,23 @@ return function(w, make, S)
 		w:color(s, "ScrollBarImageColor3", "Accent")
 		return s
 	end
+	function w:Segments(parent,width,names,current,change)
+		local rail=self:box(parent,0,0,width,36,12,"Panel",0.08)
+		local step=(width-8)/#names
+		local function x(i) return math.floor(4+(i-1)*step) end
+		local size=math.floor(step)
+		local pill=self:box(rail,x(table.find(names,current) or 1),4,size,28,12,"Active",0.08)
+		for i,name in names do
+			local label=self:label(rail,name,x(i),4,size,28,"Body","Text","Center")
+			if size<100 then self:setTextSize(label,14,true) end
+			if size<84 then label.TextScaled=true end
+			self:button(rail,x(i),4,size,28,function()
+				if name==current or change(name)==false then return end
+				current=name
+				self:animate(pill,{Position=UDim2.fromOffset(x(i),4)},"Fast")
+			end,12)
+		end
+	end
 	function w:Action(p, name, x, y, a, fn, primary, h)
 		h = h or 38
 		local b = w:box(p, x, y, a, h, 13, primary and "Active" or "Surface", primary and 0.04 or 0.33)

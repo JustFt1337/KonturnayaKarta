@@ -1182,7 +1182,7 @@ function E.atlas(api,K)
 			if row.target and row.target~=row.name then sub=sub.." → "..row.target end
 			w:label(card,sub,28,32,span-146,22,"Description",tone)
 			if row.target then
-				w:label(card,row.status=="Imported" and "✓ Imported" or "Name taken",span-110,10,102,40,"Body",tone,"Center")
+				w:label(card,row.status=="Imported" and "● Imported" or "Name taken",span-110,10,102,40,"Body",tone,"Center")
 			else
 				w:Action(card,"Import",span-104,12,92,function() importRow(row.name) end)
 			end
@@ -1764,7 +1764,7 @@ function E.items(api, kind, names, info)
 		local entry = getItem(n)
 		list[i] = {
 			id = n,
-			name = (entry and entry[1] and "✓  " or "") .. (info and info[n][1] or n),
+			name = (entry and entry[1] and "●  " or "") .. (info and info[n][1] or n),
 			image = api.env.image("item", n), value = n,
 		}
 	end

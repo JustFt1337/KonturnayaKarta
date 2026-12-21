@@ -9,17 +9,21 @@ local items={
 	{"Enzymes",600,600,0,1},{"Glue",600,600,0,1},{"Tropical Drink",600,600,0,1},
 	{"Purple Potion",600,600,0,1},
 }
+local needsField={["Jelly Beans"]=true,["Cloud Vial"]=true,Glitter=true}
+Tools.needsField=needsField
 local lookup={}
 for i,item in items do lookup[item[1]]=i end
 local function rules(item)
 	local k=item[1]
 	return {
-		{k,"Include in macro",false},
 		{k.."Delay","Interval (s)",item[2],item[3],math.max(120,item[2]*2)},
 		{k.."Keep","Keep in stock",0,0,500},
 		{k.."Limit","Attempts per start",item[5],1,500},
 		{k.."Bag","Minimum bag (%)",item[4],item[4]>0 and 1 or 0,100},
-		{k.."Star","During Scorch only",false},
+		{k.."Field","Only in a field",needsField[k]==true},
+		{k.."Star","Scorching Star",false},
+		{k.."Pop","Pop Star",false},
+		{k.."Gummy","Gummy Star",false},
 	}
 end
 -- Only display abilities represented by an equipped passive tile.
@@ -62,10 +66,9 @@ function Tools.settings(fields)
 		{"remaining","Show remaining charges",false},{"lineHint","Show lineup hint",true},
 		{"lineWindow","Near ready (charges)",3,0,10},{"lineAlert","Notify when both are close",false},
 		{"Equipped passives"},{"Overfill Helper"},{"overfill","Show backpack",true},{"bagRate","Fill speed and ETA",true},
-		{"bagWindow","Sample window (s)",3,1,10},{"bagWarn","Warning at (%)",90,50,100},
-		{"bagAlert","Notify on threshold",true},{"toolDuration","Helper alerts (s)",3,1,10},
-		{"Macro Hotbar"},{"hotbar","Inline macro controls",false},
-		{"spacing","Gap between items (0.1s)",5,2,30},
+		{"bagWindow","Average fill over (s)",3,1,10},{"bagWarn","Warning at (%)",90,50,100},
+		{"bagAlert","Notify on threshold",true},{"toolDuration","Bag and lineup alerts (s)",3,1,10},
+		{"Macro Hotbar"},{"autoSaw","Auto Star Saw",false,custom=true},{"hotbar","Inline macro controls",false},
 	} do table.insert(fields,spec) end
 	for _,d in passives do table.insert(fields,{"passive"..d[1],d[1],true,custom=true}) end
 	for _,item in items do
@@ -77,23 +80,14 @@ function Tools.new(env,o,w,h,notify,persist)
 	local T={}
 	local armed,character,field,selected=false,nil,nil,{}
 	local attempts,last,pending={},{},{}
-	local cursor,nextUse,busy=1,0,false
-	local status,summary,choose,refreshEditor
+	local busy=false
+	local choose,refreshEditor,refreshRun
 	local running={}
 	local inline={}
 	local icons={}
 	for _,item in items do
 		local asset=w.assets and w.assets.manifest["item/"..item[1]]
 		if asset and asset.id then icons[asset.id:match("%d+")]=item[1] end
-	end
-	local function message(s)
-		if status and status.Parent then status.Text=s end
-	end
-	local function pick()
-		if armed then return end
-		selected={}
-		for _,item in items do if o[item[1]] then table.insert(selected,item[1]) end end
-		if summary and summary.Parent then summary.Text="Selected ("..#selected.."/7)  "..table.concat(selected,", ") end
 	end
 	local slots={}
 	local bar=h.hotbar.live
@@ -103,13 +97,8 @@ function Tools.new(env,o,w,h,notify,persist)
 		h.hotbar.surface.Visible=armed==true or w.editingHud==true
 	end
 	showStop()
-	local hint=w:label(bar,"",0,-25,245,23,"Caption","Accent")
-	hint.Visible=false
-	local untilTime=0
 	local function explain(reason)
-		hint.Text=reason
-		hint.Visible=true
-		untilTime=env.clock()+3
+		if w.Notify then w:Notify("Boost Helper",reason) end
 	end
 	local function settings(k)
 		local requested=lookup[k]
@@ -132,56 +121,58 @@ function Tools.new(env,o,w,h,notify,persist)
 		table.clear(inline)
 		if reason then explain(reason) end
 		showStop()
-		message(reason or "Stopped")
-		pick()
+		table.clear(selected)
+		if refreshRun then refreshRun() end
 	end
 	T.stop=stop
 	w:Action(halt,"STOP",0,0,60,function() stop() end,false,26)
-	local function start(single)
-		if armed or busy then return end
-		pick()
-		if single then selected={single} end
-		if not o.enabled or not o.hotbar then stop("Enable Boost Helper and hotbar") return end
-		if #selected==0 or #selected>7 then stop("Choose 1–7 items") return end
-		if w.dead or w.editingHud or w.gui.Enabled==false then return end
-		local c,f=env.manual()
-		if not c or not f then stop("Stop Everything + stand in a field") return end
-		armed,character,field=true,c,f
-		hint.Visible=false
-		if single then inline[single]=true end
-		attempts,cursor={},1
-		for _,k in selected do running[k]=true end
-		showStop()
-		message("Running in "..f.Name)
-	end
-	T.start=start
 	local function valid()
 		if not armed or w.dead or w.gui.Enabled==false or w.editingHud or not o.enabled or not o.hotbar then return false end
 		local c,f=env.manual()
-		return c==character and f==field
+		field=f
+		return c==character
 	end
-	-- Inline switches affect this session only. The saved batch is independent.
-	local function toggle(k)
-		if not lookup[k] or w.editingHud or w.dead or not o.enabled or not o.hotbar then return end
-		if not armed then start(k) return end
-		if not valid() then stop() return end
+	local function toggle(k,fromSlot)
+		if not lookup[k] or w.editingHud or w.dead or w.gui.Enabled==false then return end
+		if not o.enabled or not o.hotbar then explain("Enable Boost Helper and Macro hotbar first.") return end
+		if armed and not valid() then stop() return end
+		if not armed then
+			local c,f=env.manual()
+			if not c then explain("Enable Stop Everything and finish other activities first.") return end
+			armed,character,field=true,c,f
+		end
 		if running[k] then
 			running[k],inline[k]=nil,nil
 			table.remove(selected,table.find(selected,k))
-			if #selected==0 then stop() end
+			if #selected==0 then stop() return end
 		elseif #selected<7 then
 			table.insert(selected,k)
-			running[k],inline[k]=true,true
+			running[k],inline[k],attempts[k]=true,fromSlot,nil
 		else
 			explain("Seven items already active")
 		end
+		showStop()
+		if refreshRun then refreshRun() end
 	end
+	function T.switch(parent,width,k,paint)
+		local caption
+		refreshRun=function()
+			if not parent.Parent then refreshRun=nil return end
+			caption.Text=running[k] and "Stop "..k or "Start "..k
+			paint()
+		end
+		caption=w:Action(parent,"Start "..k,0,0,width,function() toggle(k) end,false,30)
+		refreshRun()
+	end
+	function T.running(k) return running[k]==true end
+	T.toggle=toggle
+	local function fieldOnly(k) return needsField[k] or o[k.."Field"] end
 	local function custom(k)
-		return o[k.."Star"] or o[k.."Bag"]>0
+		return k=="Stinger" and o.autoSaw or o[k.."Star"] or o[k.."Pop"] or o[k.."Gummy"] or o[k.."Bag"]>0
 	end
 	local function editDelay(k,raw)
 		if not lookup[k] or custom(k) then return end
-		local rule=rules(items[lookup[k]])[2]
+		local rule=rules(items[lookup[k]])[1]
 		local value=tonumber(raw:match("^%s*(%d+)%s*[sS]?%s*$"))
 		if not value then return end
 		value=math.clamp(value,rule[4],rule[5])
@@ -193,7 +184,9 @@ function Tools.new(env,o,w,h,notify,persist)
 	local function paint(slot)
 		local k=slot.key
 		if not k then return end
-		local locked=custom(k)
+		local waiting=running[k] and fieldOnly(k) and not field
+		local locked=waiting or custom(k)
+		slot.custom.Text=waiting and "Field" or "Custom"
 		local on=armed and running[k]==true
 		slot.lamp.BackgroundTransparency=on and 0.6 or 0.82
 		slot.label.TextColor3=w.colors.Text
@@ -222,7 +215,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		slot.custom=link
 		w:button(p,0,0,28,28,function()
 			if not slot.key then return end
-			toggle(slot.key)
+			toggle(slot.key,true)
 			paint(slot)
 		end,6)
 		edit.Focused:Connect(function()
@@ -318,62 +311,61 @@ function Tools.new(env,o,w,h,notify,persist)
 		dock({})
 	end
 	local frame
+	local readEquipped
 	local function run()
-		if hint.Visible and env.clock()>=untilTime then hint.Visible=false end
-		if armed and not valid() then stop("Session ended") end
+		if armed and not valid() then stop("Manual control ended. Macros stopped.") end
 		showStop()
 
 		local now=env.time()
 		if not armed and env.requireTile then dock({}) return end
 		local counts,times,order,confirmed=env.inventory(selected)
-		if not counts then stop("Inventory unavailable") return end
+		if not counts then if armed then stop("Inventory unavailable") end return end
 		confirmed=confirmed or {}
 		local automatic=dock(order)
 		if not armed then return end
-		local ready,details={},{}
+		local ready={}
 		local exhausted=true
 		local pct=env.percent()
-		local active
-		for i,k in selected do
+		local active,pop,gummy
+		for _,k in selected do
 			local n=counts[k] or 0
 			if (attempts[k] or 0)<o[k.."Limit"] or pending[k] then exhausted=false end
 			local used=math.max(times[k] or 0,last[k] or 0)
-			local wait=used+o[k.."Delay"]-now
+			local saw=k=="Stinger" and o.autoSaw
+			local wait=used+(saw and 10 or o[k.."Delay"])-now
 			local request=pending[k]
 			if request and (n<request.stock or (confirmed[k] or 0)>request.stamp) then pending[k]=nil end
-			local text
-			if pending[k] and now-request.time<3 then text="..."
-			elseif pending[k] then
+			if pending[k] then
+				if now-request.time<3 then continue end
 				pending[k]=nil
-				stop("Unconfirmed: "..k)
+				stop("Use not confirmed for "..k)
 				return
-			elseif automatic[k] then text="Auto"
-			elseif n<=o[k.."Keep"] then text="Keep"
-			elseif armed and (attempts[k] or 0)>=o[k.."Limit"] then text="Limit"
-			elseif wait>0 then text=math.ceil(wait).."s"
-			elseif o[k.."Bag"]>0 and (not pct or pct<o[k.."Bag"]) then text="Bag"
-			else
-				if o[k.."Star"] and active==nil then active=(frame or env.analytics.read(true)).active==true end
-				if o[k.."Star"] and not active then text="Star"
-				else text="Ready" ready[i]=true end
 			end
-			table.insert(details,k.." · "..text)
+			if automatic[k] or n<=o[k.."Keep"] or (attempts[k] or 0)>=o[k.."Limit"] or wait>0 then continue end
+			if fieldOnly(k) and not field then continue end
+			if o[k.."Bag"]>0 and (not pct or pct<o[k.."Bag"]) then continue end
+			if saw then
+				local tile=readEquipped()["Star Saw"]
+				if not tile or tile.cooldown then continue end
+			end
+			if saw or o[k.."Star"] or o[k.."Pop"] or o[k.."Gummy"] then
+				if active==nil then
+					active=(frame or env.analytics.read(true)).active==true
+					if env.otherStars then pop,gummy=env.otherStars() end
+				end
+				local anyStar=saw and not (o[k.."Star"] or o[k.."Pop"] or o[k.."Gummy"])
+				if not (anyStar and (active or pop or gummy) or o[k.."Star"] and active or o[k.."Pop"] and pop or o[k.."Gummy"] and gummy) then continue end
+			end
+			table.insert(ready,k)
 		end
-		if armed and summary and summary.Parent then summary.Text=table.concat(details,"   ") end
-		if armed and exhausted then stop("Attempt limits reached") end
-		if not armed or now<nextUse then return end
-		for offset=0,#selected-1 do
-			local i=(cursor+offset-1)%#selected+1
-			if not ready[i] then continue end
-			local k=selected[i]
+		if exhausted then stop("Attempt limits reached") return end
+		for _,k in ready do
 			if not valid() then stop() return end
-			cursor=i%#selected+1
-			nextUse=now+o.spacing/10
+			if not running[k] or fieldOnly(k) and not field then continue end
 			last[k]=now
 			attempts[k]=(attempts[k] or 0)+1
 			pending[k]={time=now,stock=counts[k],stamp=confirmed[k] or 0}
-			if not env.use(k) then stop("Failed: "..k) end
-			break
+			if not env.use(k) then stop("Failed: "..k) return end
 		end
 	end
 
@@ -383,7 +375,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		table.clear(sampled)
 		return function(tile,bg,icon) observe(sampled,tile,bg,icon) end
 	end
-	local function readEquipped()
+	readEquipped=function()
 		if frame and frame.passiveSample and next(sampled) then return sampled end
 		if env.screen then
 			local grid=env.passiveGrid and env.passiveGrid()
@@ -400,8 +392,7 @@ function Tools.new(env,o,w,h,notify,persist)
 	end
 	function T.selector(parent,width,set)
 		local buttons={}
-		w:label(parent,"Choose which to show",6,0,width-12,36,"Description","Muted")
-		local empty=w:label(parent,"Waiting for passive icons",6,42,width-12,32,"Caption")
+		local empty=w:label(parent,"Waiting for passive icons",6,0,width-12,32,"Caption")
 		refreshSelector=function()
 			if not parent.Parent then refreshSelector=nil return end
 			local n=0
@@ -413,14 +404,21 @@ function Tools.new(env,o,w,h,notify,persist)
 					if not button then
 						local size=math.floor((width-8)/2)
 						local holder=w:box(parent,0,0,size,31)
-						local label=w:Action(holder,name,0,0,size,function()
+						local face=w:box(holder,0,0,size,31,9,"Surface",0.25)
+						local icon=w:box(face,5,4,23,23,nil,nil,nil,"ImageLabel")
+						icon.Image="rbxassetid://"..d[2]
+						local label=w:label(face,name,33,0,size-51,31,"Description","Text")
+						label.TextTruncate=Enum.TextTruncate.AtEnd
+						if size<154 and w.Tooltip then w:Tooltip(face,name) end
+						local dot=w:box(face,size-14,12,8,8,4,"Accent")
+						w:button(face,0,0,size,31,function()
 							if readEquipped()[name] then set(key,not o[key]) refreshSelector() end
-						end,false,31)
-						button={holder=holder,label=label}
+						end,9)
+						button={holder=holder,dot=dot}
 						buttons[i]=button
 					end
-					button.holder.Position=UDim2.fromOffset(n%2*math.floor((width+8)/2),36+math.floor(n/2)*35)
-					button.label.Text=(o[key] and "✓ " or "")..name
+					button.holder.Position=UDim2.fromOffset(n%2*math.floor((width+8)/2),math.floor(n/2)*35)
+					button.dot.Visible=o[key]
 					n+=1
 				end
 				if button then button.holder.Visible=equipped[name]~=nil end
@@ -524,7 +522,6 @@ function Tools.new(env,o,w,h,notify,persist)
 		if rate>0 and p<100 then eta,rateText=(100-p)/rate,speed.Text T.animate(0) end
 	end
 	function T.sync()
-		pick()
 		h.lineup:SetVisible(o.enabled and o.lineup)
 		h.bag:SetVisible(o.enabled and o.overfill)
 		h.hotbar:SetVisible(o.enabled and o.hotbar)
@@ -532,8 +529,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		if not (o.enabled and o.notifications and o.overfill and o.bagAlert) then h.bagAlert:SetVisible(false) end
 		if not o.enabled or not o.overfill then history,high={},false end
 		if not o.enabled or not o.lineup then near=false end
-		if not o.enabled or not o.hotbar then stop() hint.Visible=false end
-		hideSlots()
+		if not o.enabled or not o.hotbar then stop() hideSlots() end
 		showStop()
 	end
 	function T.tick(safe,sample)
@@ -547,7 +543,7 @@ function Tools.new(env,o,w,h,notify,persist)
 			busy=true
 			local ok,err=pcall(run)
 			busy=false
-			if not ok then hideSlots() stop("No item data") end
+			if not ok then hideSlots() if armed then stop("No item data") end end
 			safe(function() if not ok then error(err) end end,"macroError")
 		end
 	end
@@ -556,20 +552,6 @@ function Tools.new(env,o,w,h,notify,persist)
 		refreshEditor=function()
 			if parent.Parent and refresh then refresh() end
 		end
-	end
-	function T.page(parent,y,width,selectItem)
-		local col=math.floor((width-8)/2)
-		w:Action(parent,"Start macros",0,y,col,function() start() end,true,34)
-		w:Action(parent,"Stop macros",col+8,y,col,function() stop() end,false,34)
-		status=w:label(parent,armed and "Running in "..field.Name or "Stopped",6,y+40,width-12,30,"Body","Accent")
-		local info=w:label(parent,env.standalone and "Start on a field. Ready items can be spent immediately." or "Enable Stop Everything and stand on a field. Ready items can be spent immediately.",6,y+68,width-12,60,"Description")
-		info.TextWrapped=true
-		summary=w:label(parent,"",6,y+130,width-12,74,"Caption","Text")
-		summary.TextWrapped=true
-		pick()
-		y+=212
-		choose=selectItem
-		return y
 	end
 	return T
 end
