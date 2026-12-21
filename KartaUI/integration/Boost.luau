@@ -23,7 +23,6 @@ return function(api, env)
 		{"pink","Watch pink blooms",true},
 		{"field","Current field only",true},
 		{"bloomAlert","Bloom appeared",true},
-		{"petalAlert","Pink petal released",true},
 		{"cooldown","Repeat delay (s)",3,1,15},
 		{"plants","Highlight blooms",true},
 		{"petals","Highlight flying petals",true},
@@ -33,6 +32,32 @@ return function(api, env)
 	}
 	local divider=#fields
 	if env.extras then env.extras.settings(fields) end
+	local lobNames={"Inspire","Focus","Rage","White Boost","Red Boost","Honey Gift","Colorless Pulse",
+		"Inferno","Glob","Buzz Bomb","Buzz Bomb+","Blue Bomb","Blue Bomb+","Red Bomb","Red Bomb+","Snowflake"}
+	local lobIcons={["2000457501"]="Inspire",["1442859163"]="Red Boost",["3877732821"]="White Boost",
+		["1442700745"]="Rage",["1629649299"]="Focus",["4519549299"]="Inferno",["177997841"]="Glob",
+		["1472135114"]="Honey Gift",["1952683491"]="Honey Gift",["6087969886"]="Snowflake"}
+	local function lobType(decal)
+		local id=decal.Texture:match("%d+")
+		local c=decal.Color3
+		if id=="1442725244" or id=="1442764904" then
+			local color=c.R>c.B+0.25 and "Red" or c.B>c.R+0.25 and "Blue" or "Buzz"
+			return color.." Bomb"..(id=="1442764904" and "+" or "")
+		end
+		if id=="1874564120" and math.abs(c.R-90/255)<0.02 and math.abs(c.G-c.R)<0.02 and math.abs(c.B-c.R)<0.02 then
+			return "Colorless Pulse"
+		end
+		return lobIcons[id]
+	end
+	table.insert(fields,{"Lob Helper"})
+	table.insert(fields,{"lobs","Watch selected lobs",false})
+	table.insert(fields,{"lobGlow","Highlight selected lobs",true})
+	table.insert(fields,{"lobAlert","Notify on selected lobs",true})
+	table.insert(fields,{"lobDuration","Lob alerts (s)",2,1,10})
+	for i,name in lobNames do
+		if i==7 then table.insert(fields,{"More lob types"}) end
+		table.insert(fields,{"lob"..name,name.." lob",name=="Inspire" or name=="Inferno"})
+	end
 	if env.tools then env.tools.settings(fields) end
 	local extra,tools
 	local previous = type(prefs.boostHelperV1)=="table" and prefs.boostHelperV1 or {}
@@ -113,7 +138,7 @@ return function(api, env)
 		scroll.Active=true
 		summary=w:label(p,"",12,139,188,22,"Caption")
 		resize()
-		for key,id in {expiryAlert="8172818074",bagAlert="3012679515",lineAlert="5101327864",smileyAlert="5877939956",scorchAlert="5101327864",bloomAlert="79506050397237"} do
+		for key,id in {lobAlert="2000457501",expiryAlert="8172818074",bagAlert="3012679515",lineAlert="5101327864",smileyAlert="5877939956",scorchAlert="5101327864",bloomAlert="79506050397237"} do
 			local root=panels[key].live
 			local bg,fill
 			if key=="expiryAlert" then
@@ -122,16 +147,17 @@ return function(api, env)
 				bg.BackgroundTransparency,fill.BackgroundTransparency=0,0
 			end
 			local img=icon(bg or root,id,bg and 0 or 14,bg and 0 or 15,42)
+			local compact=key=="expiryAlert" or key=="lobAlert"
 			alerts[key]={img=img,bg=bg,fill=fill,
-				main=w:label(root,"",68,6,180,34,key=="expiryAlert" and "Body" or "NumericValue","Accent"),
-				sub=w:label(root,"",69,38,180,24,"Caption","Text"),
+				main=compact and w:label(root,"",65,12,182,25,"SectionTitle","Text") or w:label(root,"",68,6,180,34,"NumericValue","Accent"),
+				sub=compact and w:label(root,"",65,36,182,22,"Description","Accent") or w:label(root,"",69,38,180,24,"Caption","Text"),
 			}
 		end
 	end
-	local expiry,renewEdge,renewTween
+	local expiry,renewEdge,renewTween,flash
 	local function stopRenewal()
 		if renewTween then local old=renewTween renewTween=nil old:Cancel() old:Destroy() end
-		if renewEdge then renewEdge.Enabled=false end
+		if flash then flash.Visible=false end
 	end
 	env.buffRenewed=function(v)
 		if not expiry or expiry.name~=v.name or not panels.expiryAlert.visible then return end
@@ -140,21 +166,24 @@ return function(api, env)
 		local panel=panels.expiryAlert
 		if not panel.surface or not TweenInfo then panel:SetVisible(false) return end
 		stopRenewal()
-		if not renewEdge then
+		if not flash then
+			flash=w:box(panel.live,2,2,248,68,13)
+			flash.BackgroundColor3=Color3.fromHex("27d982")
+			flash.ZIndex=5
 			renewEdge=Instance.new("UIStroke")
-			renewEdge.Color=Color3.fromHex("58e5a1")
+			renewEdge.Color=Color3.fromHex("6dffae")
 			renewEdge.Thickness=2
-			renewEdge.Parent=w:box(panel.live,1,1,250,70,14)
+			renewEdge.Parent=flash
 		end
-		renewEdge.Enabled=true
-		renewEdge.Transparency=0.85
-		renewTween=game:GetService("TweenService"):Create(renewEdge,TweenInfo.new(0.18,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,0,true),{Transparency=0})
-		local pulse=renewTween
+		flash.Visible=true
+		flash.BackgroundTransparency=0.94
+		local pulse=game:GetService("TweenService"):Create(flash,TweenInfo.new(0.32,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,0,true),{BackgroundTransparency=0.60})
+		renewTween=pulse
 		pulse.Completed:Once(function()
-			if renewTween==pulse then renewEdge.Enabled=false end
+			if renewTween==pulse then flash.Visible=false end
 		end)
 		alerts.expiryAlert.sub.Text="Refreshed"
-		panel:ShowFor(0.4)
+		panel:ShowFor(0.72)
 		pulse:Play()
 	end
 	local function notify(key,title,sub,test,buff)
@@ -173,7 +202,7 @@ return function(api, env)
 			alert.img.ImageColor3=buff.tint
 		end
 		alert.main.Text,alert.sub.Text=title,sub
-		panels[key]:ShowFor((key=="bagAlert" or key=="lineAlert") and options.toolDuration or key=="smileyAlert" and options.smileDuration or key=="bloomAlert" and options.pinkDuration or options.duration)
+		panels[key]:ShowFor(key=="lobAlert" and options.lobDuration or (key=="bagAlert" or key=="lineAlert") and options.toolDuration or key=="smileyAlert" and options.smileDuration or key=="bloomAlert" and options.pinkDuration or options.duration)
 	end
 	local function honey(v)
 		if not v then return "—" end
@@ -253,7 +282,7 @@ return function(api, env)
 		render()
 	end
 
-	-- Both folders can be replaced on a map refresh. Index only PetalPart children
+	-- Both folders can be replaced on a map refresh. Index petals and lob balls
 	-- and inspect the small set of live blooms for late or recolored petals.
 	local particles,added,removed,folder
 	local flying,seen,lights={},{},{}
@@ -276,7 +305,7 @@ return function(api, env)
 		particles=root
 		if not root then return end
 		local function insert(item)
-			if item.Name=="PetalPart" and item:IsA("BasePart") then flying[item]=true end
+			if (item.Name=="PetalPart" or item.Name=="Ball") and item:IsA("BasePart") then flying[item]=true end
 		end
 		added=root.ChildAdded:Connect(insert)
 		removed=root.ChildRemoved:Connect(function(item) flying[item]=nil end)
@@ -286,7 +315,8 @@ return function(api, env)
 		return part:IsA("BasePart") and part.Color:ToHex():lower()=="ff82c9"
 	end
 	local function scan()
-		if not (options.plants or options.petals or options.notifications and (options.bloomAlert or options.petalAlert)) then
+		local lobs=options.lobs and (options.lobGlow or options.notifications and options.lobAlert)
+		if not (lobs or options.pink and (options.plants or options.petals or options.notifications and options.bloomAlert)) then
 			if particles or folder then clearPink() end
 			return
 		end
@@ -294,49 +324,58 @@ return function(api, env)
 		local current=env.field()
 		local happenings=world:FindFirstChild("Happenings")
 		local plants=happenings and happenings:FindFirstChild("PoppablePlants")
-		watch((options.petals or options.notifications and options.petalAlert) and world:FindFirstChild("Particles") or nil)
+		watch((lobs or options.pink and options.petals) and world:FindFirstChild("Particles") or nil)
 		local now,active,targets=env.clock(),{},{}
 		local hits={}
-		local function add(item,part,kind,highlight)
+		local function addBloom(item,part)
 			local field=env.fieldAt(part.Position)
 			if options.field and (not current or current~=field) then return end
 			active[item]=true
-			if current and field==current and not seen[item] and options[kind] then hits[kind]=field and field.Name or "Nearby" end
-			if highlight and not w.editingHud then targets[highlight]=true end
+			if current and field==current and not seen[item] and options.bloomAlert then hits.bloomAlert=field.Name end
 		end
-		if plants and (options.plants or options.notifications and options.bloomAlert) then
+		if options.pink and plants and (options.plants or options.notifications and options.bloomAlert) then
 			for _,plant in plants:GetChildren() do
 				local stem=plant:FindFirstChild("Stem",true)
 				if not stem or not stem:IsA("BasePart") then continue end
 				for _,part in plant:GetDescendants() do
 					if part.Name=="Petal" and isPink(part) then
-						if not active[plant] then add(plant,stem,"bloomAlert",nil) end
+						if not active[plant] then addBloom(plant,stem) end
 						if not active[plant] or not options.plants or w.editingHud then break end
 						targets[part]=true
 					end
 				end
 			end
 		end
+		local lobHit,lobCount=nil,0
 		for part in flying do
-			if part.Parent==particles and isPink(part) then
-				add(part,part,"petalAlert",options.petals and part)
+			if part.Parent~=particles then continue end
+			if part.Name=="Ball" then
+				if not lobs or not current or part.Transparency>=1 then continue end
+				local decal=part:FindFirstChild("FrontDecal")
+				local name=decal and lobType(decal)
+				if not name or not options["lob"..name] or env.fieldAt(part.Position)~=current then continue end
+				active[part]=true
+				if options.lobGlow then targets[part]=part.Color end
+				if not seen[part] then
+					lobCount+=1
+					lobHit={name=name,decal=decal}
+				end
+			elseif options.pink and options.petals and isPink(part) and (not options.field or current and env.fieldAt(part.Position)==current) then
+				targets[part]=true
 			end
 		end
 		seen=active
-		-- A bloom and its first petal may arrive together. Keep both events in a single toast.
-		if hits.bloomAlert and hits.petalAlert and hits.bloomAlert==hits.petalAlert
-			and (not last.bloomAlert or now-last.bloomAlert>=options.cooldown)
-			and (not last.petalAlert or now-last.petalAlert>=options.cooldown) then
-			last.bloomAlert,last.petalAlert=now,now
-			notify("bloomAlert","Pink Bloom","Petal  ·  "..hits.bloomAlert)
+		if hits.bloomAlert and (not last.bloomAlert or now-last.bloomAlert>=options.cooldown) then
+			last.bloomAlert=now
+			notify("bloomAlert","Pink Bloom",hits.bloomAlert)
 		end
-		for _,key in {"bloomAlert","petalAlert"} do
-			if hits[key] and (not last[key] or now-last[key]>=options.cooldown) then
-				last[key]=now
-				notify("bloomAlert",key=="bloomAlert" and "Pink Bloom" or "Pink Petal",hits[key])
-				break
-			end
+		if lobHit and options.lobAlert and options.notifications and not w.editingHud then
+			local icon=alerts.lobAlert.img
+			icon.Image=lobHit.decal.Texture
+			icon.ImageColor3=lobHit.decal.Color3
+			notify("lobAlert",lobHit.name,"Lob  ·  "..current.Name..(lobCount>1 and "  +"..(lobCount-1) or ""))
 		end
+		if w.editingHud then table.clear(targets) end
 		local count=0
 		for item,light in lights do
 			if not targets[item] or light.Parent~=folder then
@@ -355,8 +394,9 @@ return function(api, env)
 				end
 				light=Instance.new("Highlight")
 				light.Adornee=item
-				light.FillColor=pink
-				light.OutlineColor=Color3.fromRGB(255,221,246)
+				local lob=targets[item]~=true
+				light.FillColor=lob and targets[item] or pink
+				light.OutlineColor=lob and Color3.fromRGB(255,246,150) or Color3.fromRGB(255,221,246)
 				light.Parent=folder
 				lights[item]=light
 				count+=1
@@ -417,7 +457,7 @@ return function(api, env)
 		midSample=false
 		frame=nil
 		if options.tracker then safe(sample,"scorchError") end
-		if options.pink then safe(scan,"pinkError") end
+		if options.pink or options.lobs then safe(scan,"pinkError") end
 		if extra then extra.tick(safe) end
 		if tools then tools.tick(safe,frame) end
 		if expiry and panels.expiryAlert.visible then safe(animateTimers,"timerError") end
@@ -439,7 +479,7 @@ return function(api, env)
 	end
 	local function sync()
 		w:SetHudScale(options.scaleAuto and 0 or options.hudScale,options.columns)
-		if not options.enabled or not options.pink then clearPink() end
+		if not options.enabled or not (options.pink or options.lobs) then clearPink() end
 		if not options.enabled or not options.tracker then
 			-- Preserve completed rows across pauses. Never bridge a disabled interval.
 			if session and session.last then
@@ -452,7 +492,7 @@ return function(api, env)
 		end
 		local extended=options.tokens or options.buffs or options.smile
 		local manual=env.tools and (options.hotbar or options.lineup or options.overfill)
-		local running=options.enabled and (options.tracker or options.pink or extended or manual)
+		local running=options.enabled and (options.tracker or options.pink or options.lobs or extended or manual)
 		if manual and running then ensureTools() end
 		if tools then tools.sync() end
 		if (options.enabled and extended or options.cards and panels) and not extra then
@@ -469,7 +509,8 @@ return function(api, env)
 		end
 		if panels then
 			if not options.enabled or not options.notifications or not options.tracker or not (options.start or options.finish) then panels.scorchAlert:SetVisible(false) end
-			if not options.enabled or not options.notifications or not options.pink or not (options.bloomAlert or options.petalAlert) then panels.bloomAlert:SetVisible(false) end
+			if not options.enabled or not options.notifications or not options.pink or not options.bloomAlert then panels.bloomAlert:SetVisible(false) end
+			if not options.enabled or not options.notifications or not options.lobs or not options.lobAlert then panels.lobAlert:SetVisible(false) end
 			if not options.enabled or not options.tracker or not options.logs then panels.scorch:SetVisible(false) end
 		end
 		elapsed=0.2
@@ -554,7 +595,8 @@ return function(api, env)
 		local headings={}
 		local autoSwitch
 		local function shortcut(name,key,x,row)
-			local a=math.floor((width-12)/3)
+			local columns=row and 4 or 3
+			local a=math.floor((width-6*(columns-1))/columns)
 			app:Action(outer,name,(a+6)*x,nav+(row or 0),a,function()
 				local heading=headings[key]
 				local target=outer.CanvasPosition.Y+heading.AbsolutePosition.Y-outer.AbsolutePosition.Y
@@ -565,10 +607,11 @@ return function(api, env)
 			if spec.custom then continue end
 			local key,name,default,lo,hi=table.unpack(spec)
 			if not name then
-				if index==divider+1 or key=="Smiley Tracker" or key=="Lineup HUD" or key=="Macro Hotbar" then
+				if key=="Lob Helper" or index==divider+1 or key=="Smiley Tracker" or key=="Lineup HUD" or key=="Macro Hotbar" then
 					left,y=0,math.max(endLeft,y)+8
 					top=y
 				end
+				if key=="Lob Helper" and env.tools then shortcut("Lobs",key,3,46) end
 				if key=="Lineup HUD" then shortcut("Lineup",key,0,46) end
 				if key=="Equipped passives" then
 					ensureTools()
@@ -580,7 +623,7 @@ return function(api, env)
 				if key=="Macro Hotbar" then shortcut("Macros",key,2,46) end
 				if key=="Token Overlay" then shortcut("Tokens",key,0) end
 				if key=="Smiley Tracker" then shortcut("Smiley",key,1) end
-				if two and (key=="Pink Bloom Helper" or key=="Token types" or key=="Buff Overlay" or key=="Overfill Helper") then
+				if two and (key=="More lob types" or key=="Pink Bloom Helper" or key=="Token types" or key=="Buff Overlay" or key=="Overfill Helper") then
 					endLeft=y
 					left,y=gap,top
 				end

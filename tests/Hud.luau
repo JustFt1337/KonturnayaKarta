@@ -64,7 +64,7 @@ local api = {window=w,env={store=store}}
 local main,console,launcher = w:box(gui),w:box(gui),w:box(gui)
 launcher.Visible=false
 local panels = api.BoostPanels()
-assert(api.BoostPanels()==panels and #w.hudLayer.children==12)
+assert(api.BoostPanels()==panels and #w.hudLayer.children==13)
 local s,hot=panels.smiley,panels.hotbar
 assert(s.zoom.Scale==0.55*1.16 and s.y==math.round(s.dy) and s.x==math.round(s.dx*0.975))
 assert(hot.zoom.Scale==1 and hot.x==math.round(hot.dx*0.5))

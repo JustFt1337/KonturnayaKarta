@@ -224,7 +224,7 @@ function Extra.new(api,env,o,w,h,notify)
 	face.ImageColor3=Color3.fromHex("000000")
 	w:label(log,"Smiley Logs",43,7,158,30,"Body")
 	w:box(log,12,42,186,1,nil,"Muted",0.65)
-	local tally=text(log,"",12,47,188,21,"Accent")
+	local tally=w:label(log,"",12,46,188,24,"Body","Accent")
 	local caption=text(log,"",12,68,188,20,"Muted")
 	local list=w:Scroll(log,12,94,187,88,0)
 	list.Active=true
@@ -232,6 +232,7 @@ function Extra.new(api,env,o,w,h,notify)
 	local function refreshLog()
 		if not dirty then return end
 		dirty=false
+		if w.setTextSize then w:setTextSize(tally,count==0 and (w.compact and 17 or 18) or 15,true) end
 		tally.Text=count==0 and "Waiting for Smiley" or string.format("%d payouts  ·  %s",count,money(total))
 		caption.Visible=count>0
 		caption.Text=string.format("%d activated  ·  %s",activations,e.source or "waiting")
@@ -717,6 +718,9 @@ function Extra.new(api,env,o,w,h,notify)
 		img.Image="rbxassetid://"..d[2]
 		img.ImageColor3=tint
 		if d[1]=="Bear Morph" then
+			-- A single rounded image layer avoids square corners and fill bleed.
+			bg.BackgroundTransparency=1
+			fill.Visible=false
 			img.Position=UDim2.fromOffset(0,0)
 			img.Size=UDim2.fromOffset(48,48)
 			img.ScaleType=Enum.ScaleType.Crop
@@ -830,8 +834,8 @@ function Extra.new(api,env,o,w,h,notify)
 			signalCard(card,show and not w.editingHud and mode or 0)
 			if card.panel.visible~=show then card.panel:SetVisible(show) end
 			if not show then continue end
-			card.bg.BackgroundTransparency=v and 0 or 0.72
-			card.fill.Visible=v~=nil
+			card.bg.BackgroundTransparency=name=="Bear Morph" and 1 or v and 0 or 0.72
+			card.fill.Visible=v~=nil and name~="Bear Morph"
 			card.img.ImageTransparency=(v or name=="Precise Mark") and 0 or 0.72
 			card.name.TextTransparency=v and 0 or 0.42
 			if not v then

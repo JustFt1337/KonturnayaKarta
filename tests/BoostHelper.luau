@@ -99,7 +99,7 @@ flying.Parent=particles
 particles.ChildAdded.fn(flying)
 buffs["Scorching Star Aura"]={Text="x120"}
 tick()
-assert(lights()==2 and first.cancelled and contains(h.bloomAlert.live,"Pink Petal"))
+assert(lights()==2 and first==h.bloomAlert.timeout and contains(h.bloomAlert.live,"Pink Bloom"))
 assert(h.scorchAlert.visible and contains(h.scorchAlert.live,"Scorch #1"))
 localPlayer.CoreStats.Honey.Value=1234
 tick()
@@ -128,6 +128,25 @@ buttons["Clear logs"]()
 assert(not contains(h.scorch.live,"+1134"))
 controls["Watch pink blooms"](false)
 assert(lights()==0 and not workspace.Particles.ChildAdded.fn)
+controls["Notifications"](true)
+controls["Watch selected lobs"](true)
+tick()
+local ball=part("Ball",0)
+ball.Parent=workspace.Particles
+ball.Color=leaf.Color
+ball.Transparency=0
+ball.FrontDecal={Texture="rbxassetid://2000457501",Color3=leaf.Color}
+ball.FindFirstChild=child
+workspace.Particles.ChildAdded.fn(ball)
+tick()
+assert(lights()==1 and contains(h.lobAlert.live,"Inspire"))
+local toast=h.lobAlert.timeout
+tick()
+assert(toast==h.lobAlert.timeout)
+controls["Inspire lob"](false)
+tick()
+assert(lights()==0)
+controls["Watch selected lobs"](false)
 controls["Enable Boost Helper"](false)
 assert(not heartbeat.fn and not h.scorch.visible)
 controls["Watch pink blooms"](true)
