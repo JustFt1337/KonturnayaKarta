@@ -310,7 +310,7 @@ do
 -- MANUAL BRIDGE
 	}
 	assert(adapter.manual()==character)
-	for _,flag in {"disconnect","retroOwner","serverHopActive","convertRun"} do
+	for _,flag in {"disconnect","serverHopActive","convertRun"} do
 		state[flag]=true
 		assert(not adapter.manual(),flag)
 		state[flag]=nil

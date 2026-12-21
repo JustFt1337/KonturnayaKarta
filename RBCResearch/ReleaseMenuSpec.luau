@@ -1503,37 +1503,6 @@ do
 		search,closed,fail=nil,false,false
 		scrolls,rows={},{}
 		local sliders={}
-		do
-			local count=0
-			api.env.config.detected={}
-			for _,item in ipairs(state.retroItems) do api.env.config.detected[item.key]=true end
-			api.env.image=function(kind,name) return kind.."/"..name end
-			function w:Thumbnail(_,image)
-				count+=1
-				eq(image,"retro/"..state.retroItems[count].name)
-			end
-			local model={active={Bloxiade=true}}
-			E.items(api,"Retro Swarm Boosts",state.retroItems,model)
-			eq(count,4)
-			eq(current,"Bloxiade")
-			rows.Pizza.click()
-			eq(current,"Pizza")
-			switches.Enabled(false)
-			eq(api.env.config.detected.retroPizza,false)
-			eq(toggles[rows.Pizza].value,false)
-			fail=true
-			toggles[rows.Pizza].set(true)
-			eq(api.env.config.detected.retroPizza,false)
-			fail=false
-			toggles[rows.Pizza].set(true)
-			eq(api.env.config.detected.retroPizza,true)
-			filter("cola")
-			eq(current,"Bloxy Cola")
-			if narrow then actions["‹  Back"]() end
-			actions["‹  Back"]()
-			eq(closed,true)
-			search,closed,scrolls,rows=nil,false,{},{}
-		end
 		function w:Thumbnail() end
 		api.env.image=function() end
 		function w:Slider(_,_,_,_,lo,hi,step,get,set)

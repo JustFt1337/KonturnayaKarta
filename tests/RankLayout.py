@@ -4,7 +4,7 @@ def section(a,b):
  i=s.index(a)
  return s[i:s.index(b,i)]
 print('local V,E,state={},{},{} local ReplicatedStorage=game:GetService("ReplicatedStorage")')
-print(section("local manifest = {}\nlocal function register(kind, name, uri)","-- BEGIN RETRO ITEMS"))
+print(section("local manifest = {}\nlocal function register(kind, name, uri)","-- BEGIN TOKEN CATALOG"))
 print(section("-- BEGIN TOKEN CATALOG","for n,id in fieldImages"))
 print(section("local function saveEdit(api)","local function model(api, rows)"))
 print(section("function E.rankList(","local namesByKind ="))

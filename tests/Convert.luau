@@ -220,8 +220,6 @@ beat=function() cfg.autofarm.enabled=false end
 convertHoney()
 assert(not state.convertRun and state.lastConvert.finish=="cancelled")
 cfg.autofarm.enabled=true beat=nil
-state.retroOwner=true convertHoney() assert(not state.convertRun and state.lastConvert.finish=="cancelled")
-state.retroOwner=nil
 c.instantToggle=true
 c.instantType={["Micro Converter"]=true}
 assert(not shouldConvert(true) and uses==1)

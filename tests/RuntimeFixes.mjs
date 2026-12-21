@@ -332,4 +332,4 @@ print("Runtime regression checks passed")
     await test();
 } finally {vm.destroy()}
 
-await import("./RetroSwarm.mjs");
+if (/mountRetro|retroOwner|retroRequested|autoRetro|hideRetro|retroItems|Retro Swarm Boosts/.test(source)) throw Error("Removed Retro automation is present");
