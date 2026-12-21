@@ -643,7 +643,7 @@ return function(UI, env, editors, views)
 		assert(not api.window)
 		views.extend(api)
 		local w = UI:CreateApp({
-			Theme = "Amethyst",
+			Theme = UI.LaunchTheme or "Amethyst",
 			ScreenGui = env.screen,
 			Registry = R,
 			Assets = api.assets,

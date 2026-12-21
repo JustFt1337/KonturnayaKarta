@@ -25,8 +25,43 @@ try {
     assert.equal(live.split("kk.attach(ui)").length,2);
     assert.equal(live.split("kk.reveal(ui.window)").length,2);
     assert.ok(block.includes("ResetOnSpawn=false") && block.includes("KKAccountMounted"));
+    const waiting=src.slice(src.indexOf("if not game:IsLoaded()"),src.indexOf("local kk = (function()"));
+    const style=src.slice(src.indexOf("local function launchStyle()"),src.indexOf("local accountOrigin ="));
+    const readiness=state.loadstring(`
+local now,loaded,active=0,false,true
+local os={clock=function() return now end}
+local task={wait=function(t) now+=t assert(now<3) end}
+local loader={Enabled=true,FindFirstChild=function() return {Visible=now<1} end}
+local gui={FindFirstChild=function(_,key)
+    assert(loaded)
+    if key=="LoadingScreenGui" and active then return loader end
+    if key=="ScreenGui" then return {} end
+end}
+local game={IsLoaded=function() return loaded end,Loaded={Wait=function() loaded=true end},
+    GetService=function() return {LocalPlayer={WaitForChild=function() return gui end},
+    JSONDecode=function(_,s) assert(s=="valid") return {theme="Glacier",motion=true,scale=90} end} end}
+local function waitReady()
+${waiting}
+end
+waitReady()
+assert(now>=1)
+active=false now=0
+waitReady()
+assert(now==0)
+local readfile=function(path) return path=="KK/backups/settings.1.json" and "valid" or "broken" end
+${style}
+local prefs=launchStyle()
+assert(prefs.theme=="Glacier" and prefs.motion and prefs.scale==90)
+readfile=nil
+assert(launchStyle()==nil)
+return true`, "readiness",true);
+    assert.deepEqual(await readiness(),[true]);
     state.loadstring(src, "phase-a", true);
-    assert.ok(src.indexOf("return UI.Account(") < src.indexOf("while not game:IsLoaded()"));
+    const gate=src.indexOf("game.Loaded:Wait()");
+    const loading=src.indexOf('gui:FindFirstChild("LoadingScreenGui")');
+    assert.ok(gate>0 && gate<loading && loading<src.indexOf("return UI.Account("));
+    assert.equal(src.split('"LoadingScreenGui"').length,2);
+    assert.ok(src.includes("style = launchStyle()"));
     assert.match(src, /kk\.attach\(ui\)\nui\.Mount\(\)\nK\.appearance\(ui\)\nkk\.reveal/);
     const preview=join(directory,"preview");
     execFileSync(python,["KartaUI/account/build.py",preview,"--preview"]);

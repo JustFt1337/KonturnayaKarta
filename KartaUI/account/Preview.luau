@@ -35,6 +35,7 @@ function demo.request(request)
     end
     return {StatusCode=200,Body=http:JSONEncode(data)}
 end
+demo.style={theme=script:GetAttribute("Theme")}
 demo.reducedMotion=script:GetAttribute("ReducedMotion")==true
 function demo.stage(name)
     if script:GetAttribute("Inspect")==true then
@@ -76,13 +77,13 @@ local function home(w,v)
 end
 local function settings(w,v)
     local panel=w:glass(v.host,0,0,v.width,v.height,18,"Glass","Panel",.05,false)
-    w:label(panel,"Amethyst",18,16,v.width-36,34,"SectionTitle")
+    w:label(panel,w.theme,18,16,v.width-36,34,"SectionTitle")
     w:Action(panel,"Reduced motion".."    ·    "..(demo.reducedMotion and "On" or "Off"),18,62,v.width-36,function()
         demo.reducedMotion=not demo.reducedMotion
         replay(w)
     end)
 end
-local window=UI:CreateApp({Theme="Amethyst",UseBlur=false,SearchHint="Search settings…",
+local window=UI:CreateApp({Theme=UI.LaunchTheme,UseBlur=false,SearchHint="Search settings…",
     Pages={
         {name="Home",icon="Home",sections={{name="Studio",build=home}}},
         {name="KK Account",icon="Map",sections={{name="Profile",build=summary}}},

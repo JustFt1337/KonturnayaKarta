@@ -95,9 +95,40 @@ def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
     _G.loading = false
     return
 end
+-- Wait before mounting any account UI. A late start usually has no loading GUI.
+if not game:IsLoaded() then game.Loaded:Wait() end
+do
+    local gui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+    local since = os.clock()
+    while true do
+        local loader = gui:FindFirstChild("LoadingScreenGui")
+        local message = loader and loader:FindFirstChild("LoadingMessage")
+        if loader and loader.Enabled and message and message.Visible then
+            since = os.clock()
+        elseif (gui:FindFirstChild("ScreenGui") or os.clock()-since >= .5) then
+            break
+        end
+        task.wait(.05)
+    end
+end
 local kk = (function()
+    local function launchStyle()
+        for i=0,3 do
+            local file=i==0 and "KK/settings.json" or "KK/backups/settings."..i..".json"
+            local ok,data=pcall(function()
+                local raw=readfile(file)
+                if type(raw)=="string" and #raw<=4194304 then
+                    return game:GetService("HttpService"):JSONDecode(raw)
+                end
+            end)
+            if ok and type(data)=="table" then
+                return {theme=data.theme,scale=data.scale,motion=data.motion,perf=data.perf}
+            end
+        end
+    end
 %s
     return UI.Account({
+        style = launchStyle(),
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })

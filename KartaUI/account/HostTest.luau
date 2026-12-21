@@ -282,4 +282,16 @@ onWait=function()
     end
 end
 assert(not UI.Account(host) and saved=="https://review.invalid|"..key and phase==2 and opened:match("/activate$"))
+saved,opened,waits=nil,nil,0
+local copied
+host.copy=function(url) copied=url end
+onWait=function()
+    for id,route in {Register="register",Activate="activate",Recover="recover"} do
+        local count=#objects
+        click(id)
+        assert(not opened and copied=="https://review.invalid/"..route and #objects==count)
+    end
+    click("Cancel")
+end
+assert(not UI.Account(host))
 return true
