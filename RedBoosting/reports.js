@@ -5,6 +5,8 @@ const Reports = (() => {
     fullSeconds: "Полный рюкзак, %",
     precision10Seconds: "Precision ×10, %",
     bearSeconds: "Bear, %",
+    mark3PlusPercent: "3+ Precise Marks, %",
+    toX150: "Время до ×150, с",
     stackPeak: "Пик стаков",
     xOffset: "Смещение X, с"
   };
@@ -20,7 +22,7 @@ const Reports = (() => {
   // Use one scale for every file in the comparison.
   function scale(sessions, key) {
     if (key === "stackPeak") return 250;
-    if (key !== "xOffset") return 100;
+    if (key !== "xOffset" && key !== "toX150") return 100;
     let limit = 1;
     for (const session of sessions) {
       for (const point of series(session.rows,key)) {
@@ -40,7 +42,8 @@ const Reports = (() => {
 
   function csv(sessions) {
     const keys = ["id","field","status","seconds","fullSeconds","precision10Seconds",
-      "bearSeconds","stackPeak","xOffset","honeyDelta"];
+      "bearSeconds","stackPeak","xOffset","honeyDelta","markObservedSeconds",
+      "mark3PlusSeconds","mark3PlusPercent","toX150"];
     const lines = [["session",...keys].join(",")];
     for (const {name,rows} of sessions) {
       for (const row of rows) lines.push([name,...keys.map(k => row[k])].map(cell).join(","));

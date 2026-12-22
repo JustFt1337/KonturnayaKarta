@@ -1,9 +1,9 @@
 name: KartaCore
 on:
   push:
-    paths: ['release', 'tests/**', 'KartaUI/**', 'KartaConfig/**', 'RBCResearch/**', 'KartaCore/**', '.github/workflows/kartacore.yml']
+    paths: ['release', 'tests/**', 'KartaUI/**', 'KartaConfig/**', 'RBCResearch/**', 'KartaCore/**', 'RedBoosting/**', '.github/workflows/kartacore.yml']
   pull_request:
-    paths: ['release', 'tests/**', 'KartaUI/**', 'KartaConfig/**', 'RBCResearch/**', 'KartaCore/**', '.github/workflows/kartacore.yml']
+    paths: ['release', 'tests/**', 'KartaUI/**', 'KartaConfig/**', 'RBCResearch/**', 'KartaCore/**', 'RedBoosting/**', '.github/workflows/kartacore.yml']
   workflow_dispatch:
 
 permissions:
@@ -61,6 +61,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Test offline Scorch reports and viewer
+        run: node --test RedBoosting/*.test.js
       - name: Verify the checked-in KartaUI bundle
         run: |
           python3 KartaUI/build.py

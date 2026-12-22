@@ -64,7 +64,7 @@ function render() {
     const card = add(main,"article");
     add(card,"h2",session.name);
     add(card,"p",`Полных звёзд ${s.complete} из ${s.total} · Всего ${fmt(s.seconds)} с · Медиана длительности ${fmt(s.medianSeconds)} с · Δ мёда ${fmt(s.honeyDelta)}`);
-    for (const [name,m] of [["Полный рюкзак",s.full],["Precision ×10",s.precision],["Bear",s.bear]]) {
+    for (const [name,m] of [["Полный рюкзак",s.full],["Precision ×10",s.precision],["Bear",s.bear],["3+ Precise Marks",s.marks3Plus]]) {
       if (!m.observed) {
         add(card,"p",name+" · нет данных");
         continue;
@@ -75,16 +75,17 @@ function render() {
       bar.max = 100;
       bar.value = m.percent;
     }
-    add(card,"p",`Медиана пика стаков ${fmt(s.medianPeak)} (n=${s.peaks}) · Смещение X от старта Scorch (n=${s.lineup.samples}) · медиана ${fmt(s.lineup.median)} с · медиана модуля ${fmt(s.lineup.medianAbsolute)} с`);
+    add(card,"p",`Медиана пика стаков ${fmt(s.medianPeak)} (n=${s.peaks}) · Медиана времени до ×150 ${fmt(s.toX150.median)} с (n=${s.toX150.samples})`);
+    add(card,"p",`Смещение X от старта Scorch (n=${s.lineup.samples}) · медиана ${fmt(s.lineup.median)} с · медиана модуля ${fmt(s.lineup.medianAbsolute)} с`);
     draw(card,rows,limit);
     const details = add(card,"details");
     add(details,"summary","Все записи · прочерк означает отсутствие данных");
     const table = add(add(details,"div"),"table");
     const head = add(table,"tr");
-    for (const title of ["№","Поле","Статус","Время, с","Полный, с","×10, с","Bear, с","Пик","X, с","Δ мёда"]) add(head,"th",title);
+    for (const title of ["№","Поле","Статус","Время, с","Полный, с","×10, с","Bear, с","3+ марки, %","Марки наблюдались, с","До ×150, с","Пик","X, с","Δ мёда"]) add(head,"th",title);
     for (const r of rows) {
       const row = add(table,"tr");
-      for (const value of [r.id,r.field,labels[r.status],r.seconds,r.fullSeconds,r.precision10Seconds,r.bearSeconds,r.stackPeak,r.xOffset,r.honeyDelta]) add(row,"td",fmt(value));
+      for (const value of [r.id,r.field,labels[r.status],r.seconds,r.fullSeconds,r.precision10Seconds,r.bearSeconds,r.mark3PlusPercent,r.markObservedSeconds,r.toX150,r.stackPeak,r.xOffset,r.honeyDelta]) add(row,"td",fmt(value));
     }
   }
 }

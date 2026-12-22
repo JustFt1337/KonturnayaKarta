@@ -27,7 +27,7 @@ test("viewer keeps valid sessions, filters fields and exports the selected rows"
     URL: {createObjectURL: blob => blob}, setTimeout() {}
   });
   const file = {name:"a.json",text:async () => JSON.stringify({version:1,stars:[
-    {field:"Pepper Patch",complete:true,seconds:40,fullSeconds:8},
+    {field:"Pepper Patch",complete:true,seconds:40,fullSeconds:8,markSeconds:[2,3,0,5],toX150:4},
     {field:"Rose",complete:false,seconds:1}
   ]})};
   elements["#files"].files = [file,{name:"bad.json",text:async () => "{"},{...file,name:"b.json"}];
@@ -41,6 +41,20 @@ test("viewer keeps valid sessions, filters fields and exports the selected rows"
   assert.equal(report.sessions.length,2);
   assert.equal(report.sessions[0].rows.length,1);
   assert.equal(report.sessions[0].summary.full.percent,20);
+  assert.equal(report.sessions[0].summary.marks3Plus.percent,50);
+  assert.deepEqual(report.sessions[0].summary.toX150,{samples:1,median:4});
+  const texts = node => [node.textContent,...node.children.flatMap(texts)];
+  for (const [key,label,value] of [
+    ["mark3PlusPercent","3+ Precise Marks, %","50"],["toX150","Время до ×150, с","4"]
+  ]) {
+    elements["#metric"].value = key;
+    elements["#metric"].onchange();
+    const card = elements.main.children[0];
+    assert.ok(texts(card).includes(label));
+    assert.ok(texts(card).some(t=>t.includes("5 из 10 с")));
+    assert.ok(texts(card).some(t=>t.includes("до ×150 4 с (n=1)")));
+    assert.ok(texts(card.children.find(n=>n.className === "plot")).includes(value));
+  }
   elements["#metric"].value = "xOffset";
   elements["#metric"].onchange();
   elements["#csv"].onclick();

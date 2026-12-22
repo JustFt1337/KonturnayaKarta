@@ -36,3 +36,37 @@ test("empty Luau tables and malformed exports", () => {
   assert.throws(() => parse({version:2,stars:[]}));
   assert.throws(() => analyze({unexpected:1}));
 });
+
+test("3+ mark coverage weights only seconds with known geometry", () => {
+  const rows = [
+    {...star,markSeconds:[1,1,1,1]},
+    {...star,markSeconds:[0,0,0,6]},
+    {...star,markSeconds:[0,0,0,0]},
+    {...star,gaps:1,markSeconds:[0,0,0,7]},
+    star
+  ];
+  assert.deepEqual(analyze(rows).marks3Plus,{observed:10,active:7,percent:70});
+  assert.equal(analyze([{...star,markSeconds:[10,0,0,0]}]).marks3Plus.percent,0);
+  assert.equal(analyze([{...star,seconds:0.3,markSeconds:[0.1,0.2,0,0]}]).marks3Plus.percent,0);
+});
+
+test("unobserved, malformed and impossible mark buckets leave metrics unknown", () => {
+  const cases = [undefined,null,{},[],[0,0,0,0],[1,2,3],[1,2,3,4,0],
+    [0,0,0,-1],[0,0,null,1],[0,"1",0,1],[0,0,Infinity,1],[0,0,0,11]];
+  const rows = parse({version:1,stars:cases.map(markSeconds=>({...star,markSeconds}))});
+  for (const r of rows) {
+    assert.equal(r.markObservedSeconds,null);
+    assert.equal(r.mark3PlusSeconds,null);
+    assert.equal(r.mark3PlusPercent,null);
+  }
+  assert.equal(summarize(rows).marks3Plus.percent,null);
+});
+
+test("time to ×150 counts observed zero, ignores heat, estimates, gaps and invalid times", () => {
+  const base = {...star,stackPeak:180};
+  const rows = [0,10,11,null,-1,"3"].map(toX150 => ({...base,toX150}));
+  rows.push({...base,peak:6000,to6000:3,studioHeatMin:6025,toX151:4},
+    {...base,toX150:2,partialStart:true},{...base,toX150:3,gaps:1});
+  assert.deepEqual(analyze(rows,{...base,toX150:1}).toX150,{samples:2,median:5});
+  assert.deepEqual(analyze([base]).toX150,{samples:0,median:null});
+});

@@ -23,3 +23,22 @@ test("CSV escapes imported strings and preserves signed numbers and gaps", () =>
   assert.match(text,/"gap"/);
   assert.equal(text.trimEnd().split("\r\n").length,5);
 });
+
+test("marks use observed seconds and ×150 stays on a seconds scale in chart and CSV", () => {
+  const data = parse({version:1,stars:[
+    {...star,markSeconds:[3,0,0,1],toX150:2.4},
+    {...star,markSeconds:[2,0,0,0],toX150:0},
+    {...star,markSeconds:[0,0,0,0],to6000:8},
+    {...star,complete:false,toX150:19}
+  ]});
+  const sessions = [{name:"a",rows:data}];
+  assert.deepEqual(series(data,"mark3PlusPercent").map(p=>p.value),[25,0,null]);
+  assert.deepEqual(series(data,"toX150").map(p=>p.value),[2.4,0,null]);
+  assert.equal(scale(sessions,"mark3PlusPercent"),100);
+  assert.equal(scale(sessions,"toX150"),3);
+  const columns = csv(sessions).trimEnd().split("\r\n").map(line=>line.split(",").slice(-4));
+  assert.deepEqual(columns,[
+    ["markObservedSeconds","mark3PlusSeconds","mark3PlusPercent","toX150"],
+    ["4","1","25","2.4"],["2","0","0","0"],["","","",""],["","","","19"]
+  ]);
+});
