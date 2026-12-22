@@ -37,6 +37,12 @@ test("empty Luau tables and malformed exports", () => {
   assert.throws(() => analyze({unexpected:1}));
 });
 
+test("X-Flame offsets must fall inside the sampler window", () => {
+  const rows = parse({version:1,stars:[-13,-12,0,10,11].map(xOffset=>({...star,xOffset}))});
+  assert.deepEqual(rows.map(row=>row.xOffset),[null,-12,0,10,null]);
+  assert.equal(summarize(rows).lineup.samples,3);
+});
+
 test("3+ mark coverage weights only seconds with known geometry", () => {
   const rows = [
     {...star,markSeconds:[1,1,1,1]},

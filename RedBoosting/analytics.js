@@ -40,7 +40,7 @@ const Scorch = (() => {
       mark3PlusPercent: known ? marks[3] / observed * 100 : null,
       stackPeak: Number.isInteger(r.stackPeak) && r.stackPeak >= 1 && r.stackPeak <= 250 ? r.stackPeak : null,
       toX150: duration(r.toX150),
-      xOffset: numeric(r.xOffset) ? r.xOffset : null,
+      xOffset: numeric(r.xOffset) && r.xOffset >= -12 && seconds !== null && r.xOffset <= seconds ? r.xOffset : null,
       honeyDelta: numeric(r.honeyDelta) ? r.honeyDelta : null
     };
   }

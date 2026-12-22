@@ -3,41 +3,101 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'">
-<title>KARTA · Scorch</title>
+<title>KARTA · Разбор Scorch</title>
 <style>
-*{box-sizing:border-box}body{margin:0 auto;padding:5vw;max-width:1300px;background:#14151b;color:#f8f3ec;font:16px/1.5 system-ui}
-strong{color:#ff967b;letter-spacing:.14em}h1{font-size:clamp(28px,5vw,52px);margin:.3em 0}
-p,small,th{color:#c0c1ce}label,select,button{display:inline-block;background:#ff967b;color:#201517;font:inherit;font-weight:600;padding:10px 16px;border:0;border-radius:8px;cursor:pointer;margin:4px 6px 4px 0}
-select,button{background:#333541;color:white;max-width:100%}input{max-width:100%}
-article{margin:24px 0;padding:20px;background:#20212a;border-radius:14px;overflow:auto}
-h2{margin:0;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}
-td,th{text-align:right;padding:10px;border-bottom:1px solid #393944}td:first-child,th:first-child{text-align:left}
-progress{accent-color:#ff967b;width:min(240px,100%);display:block;height:14px}
-summary{cursor:pointer}div{overflow:auto}#errors{white-space:pre-line;color:#ffad98}
-
-label{max-width:100%;box-sizing:border-box}
-.plot{display:flex;gap:8px;align-items:end;padding:8px 0 12px;overflow-x:auto}
-.point{flex:0 0 64px;text-align:center;font-size:14px;font-variant-numeric:tabular-nums}
-.track{height:104px;position:relative;background:#2c2e38;border-radius:4px;overflow:hidden}
-.signed .track{background:linear-gradient(#2c2e38 49%,#999daa 49% 51%,#2c2e38 51%)}
-.fill{position:absolute;width:60%;left:20%;background:#ff967b;border-radius:3px}
-.negative{background:#7bdad2}
-.point:focus{outline:2px solid #fff;outline-offset:-2px}
-#metric{background:#252833}
+*{box-sizing:border-box}
+:root{color-scheme:dark;--base:#121417;--surface:#1c1f24;--line:#34383e;--accent:#ffa178;--muted:#b3b8c2;--cool:#7edac7}
+body{margin:auto;padding:40px 5vw;max-width:1340px;background:var(--base);color:#f5f4ed;font:16px/1.5 system-ui,sans-serif}
+header,.toolbar,.settings,.stats,.checks,.intro{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+header{justify-content:space-between;font-size:13px;font-weight:650;letter-spacing:.14em;color:var(--accent)}
+header span{letter-spacing:0;font-weight:500;color:var(--cool)}
+h1{font-size:clamp(29px,4.2vw,50px);line-height:1.13;letter-spacing:-.04em;margin:28px 0 12px}
+h2{font-size:23px;margin:0;overflow-wrap:anywhere}
+h3{font-size:18px;margin:20px 0 8px}p{margin:8px 0 14px}
+p,small,th,summary{color:var(--muted)}
+label,select,button,input{font:inherit;max-width:100%}
+button,select,.file,input[type=number]{background:#272b31;color:inherit;border:1px solid #3c414a;border-radius:9px;padding:10px 14px;cursor:pointer}
+button,.file{font-weight:600}
+input[type=number]{padding:6px;width:78px;margin-left:6px}
+button:disabled,select:disabled{opacity:.52;cursor:default}
+button:hover:enabled,select:hover:enabled,.file:hover{border-color:var(--accent)}
+:focus-visible,.file:focus-within{outline:2px solid var(--cool);outline-offset:3px}
+.file{position:relative;background:var(--accent);border-color:var(--accent);color:#241914}
+.file input{position:absolute;width:1px;height:1px;opacity:0}
+.toolbar{margin:18px 0 10px;gap:8px}
+.toolbar[hidden]{display:none}
+#save{margin-left:auto}
+.settings{padding:10px 0;gap:14px}
+.settings label{font-size:14px}
+.settings button{padding:6px 12px}
+summary{cursor:pointer;font-size:15px}
+details{margin-top:14px}
+article{margin:24px 0;padding:clamp(14px,2.4vw,28px);background:var(--surface);border:1px solid #2d3138;border-radius:16px;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}
+td,th{text-align:right;padding:10px;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left}
+details div{overflow:auto}
+.stats{align-items:stretch;margin:18px 0;gap:10px}
+.stat{border-radius:10px;background:#24282e;padding:12px 14px;flex:1 1 155px;min-width:0}
+.stat b{display:block;font-size:23px;font-weight:600;margin:4px 0}
+.stat small{display:block;font-size:13px}
+progress{accent-color:var(--cool);width:100%;display:block;height:8px;margin:7px 0 4px}
+.stat:first-child progress{accent-color:var(--accent)}
+#errors{white-space:pre-line;overflow-wrap:anywhere;color:#ffad98}
+.plot{display:flex;gap:8px;align-items:end;padding:8px 3px 12px;overflow-x:auto}
+.point{flex:0 0 64px;text-align:center;padding:2px 0;background:none;color:inherit;border:1px solid transparent;font-size:14px;font-weight:500;font-variant-numeric:tabular-nums}
+.track{height:94px;position:relative;background:#30343b;border-radius:5px;overflow:hidden}
+.signed .track{background:linear-gradient(#30343b 49%,#999daa 49% 51%,#30343b 51%)}
+.fill{position:absolute;width:60%;left:20%;background:var(--accent);border-radius:3px}
+.negative{background:var(--cool)}
+.point[aria-pressed=true]{border-color:var(--accent)}
+.checks{gap:7px;margin-top:8px}.checks button{font-size:14px;font-weight:500;padding:7px 11px;text-align:left}
+.checks button:disabled{opacity:1;color:var(--muted)}
+.checks button.active{border-color:var(--accent);color:var(--accent)}
+.review{background:#24282e;border-radius:10px;margin-top:12px;padding:15px 18px;overflow-wrap:anywhere}
+.review b{color:var(--accent)}.review p{margin:6px 0;color:#e3e5e9}
+.review ol{margin:8px 0 0;padding-left:22px}.review li{padding-left:4px;margin:7px 0}.review li::marker{color:var(--accent)}
+footer{margin-top:26px;padding-top:12px;border-top:1px solid var(--line);font-size:14px}
+@media(max-width:750px){body{padding:24px 4vw}#save{margin-left:0}.toolbar>*{flex:1 1 auto}.stat{flex:1 1 125px;padding:10px}.stat b{font-size:20px}.stat small{font-size:12px}.intro{gap:8px}.file,button,select{font-size:14px}.checks button{flex:1 1 130px}.review{padding:12px}}
 </style>
-<strong>KARTA / RED BOOSTING</strong>
-<h1>Сравнение замеров Scorch</h1>
-<p>Выберите один или несколько файлов Scorch JSON. Данные остаются в браузере.</p>
-<label>Замеры <input id="files" type="file" accept=".json,.txt" multiple></label>
-<select id="field" aria-label="Поле" disabled></select>
-<select id="metric" aria-label="Показатель графика"></select>
-<button id="save" disabled>Сохранить отчёт JSON</button>
-<button id="csv" disabled>Скачать CSV</button>
+<header>KARTA / RED BOOSTING <span>● Локальный анализ</span></header>
+<h1>Разбор звёзд Scorch</h1>
+<p>Выбери один или несколько файлов Scorch JSON v1 или MAIN build 7. Файлы остаются в браузере.</p>
+<div class="intro">
+  <label class="file">Выбрать файлы<input id="files" type="file" accept=".json,.txt" multiple></label>
+  <button id="demo">Открыть пример</button>
+  <small id="status" role="status"></small>
+</div>
 <p id="errors" role="alert"></p>
+<details>
+  <summary>Как получить замер</summary>
+  <p>Открой Debug → Diagnostics → Start Scorch Analytics до появления звезды. После её исчезновения подожди секунду, нажми Stop Scorch Analytics, затем Copy Scorch JSON. Сохрани текст в файл .json или .txt и выбери его здесь.</p>
+  <p>Если в игре включена отправка отчётов владельцу, проверь режим записи в Scorch Report. Этот просмотрщик работает отдельно от игровой диагностики.</p>
+</details>
+<div class="toolbar" id="toolbar" hidden>
+  <select id="field" aria-label="Поле" disabled></select>
+  <select id="metric" aria-label="Показатель графика"></select>
+  <button id="save" disabled>Сохранить JSON</button>
+  <button id="csv" disabled>Скачать CSV</button>
+</div>
+<details>
+  <summary>Пороги подсказок</summary>
+  <form class="settings" id="settings">
+    <label>Полный рюкзак ≥ <input type="number" id="bag" step="any" min="0" max="100" required value="5"> %</label>
+    <label>В 3+ марках &lt; <input type="number" id="marks" step="any" min="0" max="100" required value="50"> %</label>
+    <label>Сдвиг X &gt; <input type="number" id="x" step="any" min="0" required value="2"> с</label>
+    <label>Разгон до ×150 &gt; <input type="number" id="growth" step="any" min="0" max="100" required value="50"> % звезды</label>
+    <button type="submit">Применить</button><button type="reset">Сбросить</button>
+  </form>
+  <small>Это ориентиры для сравнения заходов. Подсказка о рюкзаке требует минимум 2 с заполнения, о марках — наблюдений хотя бы за 80% звезды. После применения выбор действует на все открытые замеры.</small>
+</details>
 <main></main>
-<p>В сводке учитываются только полные звёзды. Доли рассчитаны по времени с известными показаниями. Для 3+ Precise Marks учитываются пересечения с зонами марок. Время до ×150 измеряется по видимым стакам ауры, только если порог зафиксирован.</p>
-<p>Δ мёда отражает изменение баланса внутри звёзд. Доход за всю сессию по этим данным определить нельзя.</p>
+<footer>
+<p>Сводка и подсказки учитывают только полные звёзды. Время под марками оценивается по пересечениям с их зонами. Precision ×10 показывает подтверждённое время. Пропуски чтения могут занизить результат.</p>
+<p>Время до ×150 измеряется по видимым стакам ауры, если порог зафиксирован. Δ мёда отражает изменение баланса внутри звёзд. Доход за сессию и объём красной пыльцы по этим данным определить нельзя.</p>
+</footer>
 <script src="analytics.js"></script>
+<script src="import.js"></script>
 <script src="reports.js"></script>
+<script src="review.js"></script>
 <script src="viewer.js"></script>
 </html>
