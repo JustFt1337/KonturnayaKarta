@@ -5,7 +5,9 @@ import {LuauState} from "luau-web";
 const read = path => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
 const src = read("release");
 const views = read("KartaUI/integration/Views.luau");
+const home = read("KartaUI/src/Home.luau").trimEnd();
 assert(src.includes(views));
+assert(src.includes(home.replaceAll("\n","\n\t")));
 assert(src.includes("ui.planterCards = overviewPlanters"));
 assert(src.includes("planterTimersFolder.timerCards = ui.planterCards"));
 function between(a,b) {
@@ -77,78 +79,160 @@ nectar.refreshingmin2=2
 assert(rank()[1].name=="satisfying")
 for _,n in names do buffs.Nectar[n].Size.Y.Scale=0 end
 assert(rank()[1].name=="comforting")
-local UDim2={fromOffset=function() return {} end,fromScale=function(x,y) return x end}
+local function noop() end
+local UDim2={
+    fromOffset=function(x,y) return {X={Offset=x},Y={Offset=y}} end,
+    fromScale=function(x,y) return {X={Scale=x},Y={Scale=y}} end,
+}
+local Vector2,Path2DControlPoint={new=noop},{new=noop}
+local Enum={Font={},ScaleType={}}
+local Instance={new=function() return {SetControlPoints=noop} end}
 local V=(function() ${views} end)()
-for _,width in {320,680,760,1024} do
+local Home=(function() ${home} end)()
+for _,layout in {
+    {width=320,height=480,stacked=true,cardH=168},
+    {width=680,height=240,cardH=236},
+    {width=760,height=160,low=true,cardH=186},
+    {width=1024,height=540,cardH=281},
+} do
+    local width=layout.width
     local panels,labels,binds={},{},0
-    local bound={}
-    local w={assets={manifest={nectarRefreshing={tint="green"}},Bind=function(_,img,key,alt,tint)
+    local bound,buttons,images={},{},{}
+    local w={assets={manifest={
+        nectarRefreshing={tint="green"},
+        ["planter/Petal Planter"]={id="default"},
+        ["planter/Hydroponic Planter"]={id="hydro"},
+        ["planter/Ticket Planter"]={id="ticket"},
+    },Bind=function(_,img,key,alt,tint)
         if key=="nectarRefreshing" then assert(tint=="green") end
         bound[img]=key
         binds+=1
     end}}
-    function w:Scroll() return {} end
-    function w:glass(_,x,y,a,h)
-        assert(x+a<=width)
-        table.insert(panels,{x=x,y=y})
-        return {}
+    w.low=layout.low
+    local api={env={image=function(k,n) return n~="" and k..n or nil end},
+        editors={cardFinish=function() return {connect=noop,recolor=noop} end}}
+    local function viewport()
+        return {width=width,height=layout.height,host={Parent={}},rows={}}
     end
-    function w:Thumbnail() return {},{} end
-    function w:label()
-        local l={}
+    local function visible(node)
+        while node do
+            if node.Visible==false then return false end
+            node=node.Parent
+        end
+        return true
+    end
+    local function hasText(text)
+        for _,l in labels do if visible(l) and l.Text==text then return true end end
+        return false
+    end
+    local function has(key)
+        for img,value in bound do if visible(img) and value==key then return true end end
+        return false
+    end
+    local scroll
+    function w:Scroll(parent,x,y,a,h,total)
+        assert(a==width and h==layout.height)
+        scroll={Parent=parent,total=total}
+        return scroll
+    end
+    function w:glass(parent,x,y,a,h)
+        assert(x>=0 and x+a<=width and y>=0 and y+h<=parent.total and h==layout.cardH)
+        local panel={Parent=parent,x=x,y=y,w=a,h=h}
+        table.insert(panels,panel)
+        return panel
+    end
+    function w:Thumbnail(parent) return {Parent=parent},{} end
+    function w:label(parent,text)
+        local l={Parent=parent,Text=text}
         table.insert(labels,l)
         return l
     end
-    function w:box() return {} end
-    function w:gradient() end
+    function w:box(parent,x,y,a,h,r,color,transparency,class)
+        local box={Parent=parent,MouseEnter={Connect=noop},MouseLeave={Connect=noop}}
+        if class=="ImageLabel" then table.insert(images,box) end
+        return box
+    end
+    w.icon,w.FloatArt,w.setTextSize,w.cancel=noop,noop,noop,noop
+    function w:animate(target,props)
+        for key,value in props do target[key]=value end
+    end
     local cards={}
     for i=1,3 do
         cards[i]={track={Visible=false},title={Text=pot.name},detail={Text="Coconut Field"},
-            nectarName={Text="Refreshing"},remaining=time,goal=label,percentText="50%",fill={Size=0.5}}
+            nectarName={Text="Refreshing"},remaining=time,goal=label,percentText="50%",fill={Size=UDim2.fromScale(.5,1)}}
     end
-    local v={width=width}
-    V.page({env={image=function(k,n) return n~="" and k..n or nil end}},w,v,{timerCards=cards})
-    assert(#panels==3 and labels[7].Visible)
-    assert((panels[2].x>panels[1].x)==(width>=687))
+    local v=viewport()
+    V.page(api,w,v,{timerCards=cards})
+    assert(#panels==3 and hasText("No active planter") and binds==0)
+    for i,panel in panels do
+        assert(hasText("Slot "..i))
+        if i>1 then
+            local prev=panels[i-1]
+            if layout.stacked then
+                assert(panel.x==prev.x and panel.y>=prev.y+prev.h)
+            else
+                assert(panel.y==prev.y and panel.x>=prev.x+prev.w)
+            end
+        end
+    end
+    if layout.low then
+        assert(v.host.Parent.CanvasSize.Y.Offset==scroll.total and scroll.ScrollingEnabled==false)
+    end
+    local compact=layout.stacked or layout.low
     cards[1].track.Visible=true
-    v.refreshLocal()
-    assert(labels[2].Text=="Coconut Field" and labels[3].Text=="Refreshing" and labels[5].Text=="50%")
+    v.resume()
+    assert(not hasText("Slot 1") and hasText("Slot 2") and hasText(pot.name))
+    assert(hasText(compact and "Coconut" or "Coconut Field") and hasText("Refreshing"))
+    assert(hasText("50%") and hasText(time) and hasText(label))
+    assert(has("planter"..pot.name) and has("fieldCoconut Field") and has("nectarRefreshing"))
     local count=binds
     v.refreshLocal()
     assert(binds==count)
-    cards[1].track.Visible=false
-    v.refreshLocal()
-    assert(labels[7].Visible and labels[2].Text=="" and labels[5].Text=="")
-
-    table.clear(labels)
-    table.clear(bound)
-    w.mobile=width<700
-    function w:button(_,x,y,a,h,fn) self.open=fn end
-    function w:Show(tab,section) assert(tab==5 and section==2) end
-    local nectars={}
-    for _,n in names do nectars[n]={Text="—"} end
-    cards[1].track.Visible=true
-    V.page({env={image=function(k,n) return n~="" and k..n or nil end}},w,v,
-        {rows={{stats={}},{cards=cards,nectars=nectars}}})
-    v.resume()
-    w.open()
-    local function has(key)
-        for _,value in bound do if value==key then return true end end
-        return false
-    end
-    assert(has("fieldCoconut Field") and has("nectarRefreshing"))
-    assert(labels[4].Text==(width==320 and "Coconut" or "Coconut Field"))
-    assert(labels[6].Text=="50%")
-    count=binds
-    v.refreshLocal()
-    assert(count==binds)
     cards[1].detail.Text="Rose Field"
     cards[1].nectarName.Text="Motivating"
     v.refreshLocal()
     assert(binds==count+2 and has("fieldRose Field") and has("nectarMotivating"))
+    assert(hasText(compact and "Rose" or "Rose Field") and hasText("Motivating"))
     cards[1].track.Visible=false
     v.refreshLocal()
-    assert(not has("fieldRose Field") and not has("nectarMotivating") and labels[6].Text=="")
+    assert(hasText("Slot 1") and not hasText("50%") and not hasText("Motivating"))
+    assert(not has("fieldRose Field") and not has("nectarMotivating"))
+
+    -- The overview delegates to SessionHome and summarizes the most advanced planter.
+    table.clear(labels)
+    w.SessionHome=Home
+    w.appearance={Performance=true}
+    w.pages={[5]={name="Planters",sections={{name="Settings"},{name="Planter Timers"}}}}
+    w.registry={Get=function() return false end}
+    w.bind,w.gradient,w.color,w.Watch,w.feedback,w.Sparkle,w.Sheen=noop,noop,noop,noop,noop,noop,noop
+    function w:rim() return {} end
+    function w:switchTrack() return {},noop,noop end
+    function w:button(parent,x,y,a,h,fn) buttons[parent.Name]=fn return {} end
+    local opened=false
+    function w:Show(tab,section) assert(tab==5 and section==2) opened=true end
+    local stats={}
+    for i=1,4 do stats[i]={value={Text=tostring(i)}} end
+    v=viewport()
+    V.page(api,w,v,{rows={{stats=stats},{cards=cards},{d={id="stop",name="Stop Everything"}}}})
+    buttons.Planters()
+    assert(opened and hasText("No active planters"))
+    local picture
+    for _,img in images do
+        if img.Image=="default" then picture=img end
+    end
+    assert(picture)
+    cards[1].track.Visible=true
+    v.resume()
+    assert(hasText("1 active  ·  01:00:00") and picture.Image=="hydro")
+    cards[2].title.Text="Ticket Planter"
+    cards[2].track.Visible=true
+    cards[2].fill.Size=UDim2.fromScale(.8,1)
+    cards[2].remaining="Ready"
+    v.refreshLocal()
+    assert(hasText("2 active  ·  Ready") and picture.Image=="ticket")
+    cards[1].track.Visible,cards[2].track.Visible=false,false
+    v.refreshLocal()
+    assert(hasText("No active planters") and picture.Image=="default")
 end
 `,"planters",true);
     await test();

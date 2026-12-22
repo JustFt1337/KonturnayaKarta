@@ -72,7 +72,7 @@ ${launcher}
     return fold.launcher
 end`;
 const widgets = readFileSync(new URL("../KartaUI/src/Widgets.luau", import.meta.url), "utf8");
-const overlay = "local function mountOverlay(w,make) local O=UDim2.fromOffset\n" + widgets.slice(widgets.indexOf("function w:Overlay("),widgets.indexOf("function w:Modal(")) + "\nend\n";
+const overlay = "local function mountOverlay(w,make) local O=UDim2.fromOffset local shade,retiring\n" + widgets.slice(widgets.indexOf("function w:Overlay("),widgets.indexOf("function w:Modal(")) + "\nend\n";
 const picker = "local function mountPicker(w) local S={fold=string.lower} local O=UDim2.fromOffset\n" + widgets.slice(widgets.indexOf("function w:Choose("),widgets.indexOf("function w:Jump(")) + "\nend\n";
 if (uiBlock.includes("Material Round Groups") || helpers.includes("RoundGroup")) throw new Error("Stale group overrides");
 const groupPage = "local V = (function()\n" + views + "\nend)()\n";
@@ -99,7 +99,13 @@ const toys = source.slice(outsideFrom, outsideTo) + "\n" + source.slice(stackFro
 const cog = source.slice(source.indexOf("local function cogStats("),source.indexOf("handleAmuletPopup = function(blockingGui)"));
 const upgradeNames = uiBlock.match(/AddModal\("Configure Upgrades", (\{[\s\S]*?\}), 135, "RBC Upgrades"\)/)?.[1];
 if (!upgradeNames || (upgradeNames.match(/"/g) || []).length < 120) throw new Error("Upgrade list incomplete");
-const stubs = "local Vector2={new=function(x,y) return {X=x,Y=y} end}\nlocal UDim2={fromOffset=function(x,y) return {x=x,y=y} end}\nlocal Color3={fromHex=function(x) return x end}\nlocal upgradeNames="+upgradeNames+"\n";
+const stubs = `local Vector2={new=function(x,y) return {X=x,Y=y} end}
+local UDim2={}
+local offsetMeta={__add=function(a,b) return UDim2.fromOffset(a.x+b.x,a.y+b.y) end}
+function UDim2.fromOffset(x,y) return setmetatable({x=x,y=y},offsetMeta) end
+local Color3={fromHex=function(x) return x end}
+local upgradeNames=${upgradeNames}
+`;
 const vm = await LuauState.createAsync();
 try {
     vm.loadstring(source, "ReleaseCompileOnly", true);

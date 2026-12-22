@@ -1146,21 +1146,33 @@ end
 do
 	-- Simulate physical drags at 75% UI scale. Exercise the live card callbacks.
 	local drags, buttons, saved, failed = {}, {}, 0, false
+	local gripCount = 0
 	local names={"Bear","Cool","Basic","Digital"}
 	local config={preset="Blue",beepriorities={Basic=1,Bear=2,Cool=3,Digital=4}}
-	local w={scale={Scale=0.75},label=function() return {} end,box=function(_,p) return {Parent=p} end,
+	local w={scale={Scale=0.75},label=function() return {} end,box=function(_,p,_,_,width,height) return {Parent=p,width=width,height=height} end,
 		Thumbnail=function() end,RowHover=function() end,Tooltip=function() end,Notify=function() end,
+		GripIcon=function(_,card,x,y,size)
+			assert(card.Parent and x>=0 and y>=0 and x+size<=card.width and y+size<=card.height)
+			gripCount+=1
+		end,
+		cancel=function(_,card) assert(card.Parent) end,
+		animate=function(_,card,props) card.Position=props.Position end,
 		dragOn=function(_,_,start) table.insert(drags,start) end,
 		button=function(_,_,_,_,_,_,fn) table.insert(buttons,fn) return {} end}
 	local sc={AbsolutePosition={Y=0},AbsoluteSize={Y=300},CanvasPosition={Y=0}}
 	local api={window=w,env={config={rbc=config},image=function() end,
 		hive=function() return {{name="Basic"},{name="Cool"},{name="Cool"},{name="Digital"}} end,
 		save=function() if failed then error("storage") end saved+=1 end}}
-	eq(E.beeList(api,sc,0,430,names,config.beepriorities),212)
+	-- A 430 px panel uses the compact Blue header and 74 px cards with 5 px gaps.
+	local header,pitch=92,79
+	eq(E.beeList(api,sc,0,430,names,config.beepriorities),header+3*pitch)
+	eq(gripCount,3)
 	eq(#drags,3)
 	eq(saved,0)
-	local move=drags[3]({Y=130})
-	move({Y=52})
+	local first=(header+37)*w.scale.Scale
+	local third=first+2*pitch*w.scale.Scale
+	local move=drags[3]({Y=third})
+	move({Y=first})
 	w.afterDrag()
 	eq(saved,1)
 	eq(config.beepriorities.Digital,1)
@@ -1169,7 +1181,7 @@ do
 	eq(config.beepriorities.Bear,4)
 	eq(sc.ScrollingEnabled,true)
 	failed=true
-	drags[3]({Y=52})({Y=130})
+	drags[3]({Y=first})({Y=third})
 	w.afterDrag()
 	eq(config.beepriorities.Digital,1)
 	buttons[6]()
@@ -1182,6 +1194,9 @@ do
 	eq(config.beepriorityrounds.Digital,25)
 	buttons[5]()
 	eq(config.beepriorityrounds.Digital,24)
+	eq(E.beeList(api,sc,0,720,names,config.beepriorities),212)
+	eq(gripCount,6)
+	eq(#drags,6)
 	for _,text in ipairs({"1-25","1-5, 10, 15-25","None","5, 10, 15, 20"}) do
 		eq(E.roundText(E.parseRounds(text)),text)
 	end
@@ -1312,16 +1327,26 @@ end
 do
 	-- Only the margins can dismiss a catalog. A drag ending outside must not dismiss it.
 	for _,size in ipairs({{864,584},{804,444},{346,590}}) do
-		local buttons={}
+		local buttons,dialogScale={}
 		local w={W=size[1],H=size[2],root={GetChildren=function() return {} end},
-			box=function() return {} end,glass=function() return {} end,animate=function() end,
+			box=function() return {} end,glass=function() return {} end,
+			animate=function(_,node,props) for key,value in props do node[key]=value end end,
 			Close=function(self) self.popup=nil end}
-		mountOverlay(w,function(_,_,props)
+		mountOverlay(w,function(class,_,props)
+			if class=="UIScale" then
+				eq(props.Name,"DialogScale")
+				dialogScale=props
+				return props
+			end
+			eq(class,"TextButton")
 			table.insert(buttons,props)
 			props.Activated={Connect=function(_,fn) props.click=fn end}
 			return props
 		end)
-		w:Overlay(w.W-28,w.H-28)
+		local dialog=w:Overlay(w.W-28,w.H-28)
+		eq(dialog.Position.x,w.W/2)
+		eq(dialog.Position.y,w.H/2)
+		eq(dialogScale.Scale,1)
 		eq(#buttons,4)
 		local area=0
 		for _,b in buttons do
@@ -1349,7 +1374,7 @@ do
 			return {Connect=function(self,callback) self.fire=callback end}
 		end
 		local switches,lastLabel={},nil
-		local w={W=size[1],H=size[2]}
+		local w={W=size[1],H=size[2],assets={manifest={}}}
 		function w:DragWindow(handle) assert(handle.Parent) end
 		function w:Overlay() return {} end
 		function w:Close() closed=true end
@@ -1361,15 +1386,26 @@ do
 		end
 		function w:box(parent,x,y,a,h)
 			assert(a>0 and h>0)
-			return {Parent=parent}
+			return {Parent=parent,ClearAllChildren=function() current=nil end}
 		end
+		local headerCard,headerAction
+		function w:glass(parent,x,y,a,h)
+			headerCard=self:box(parent,x,y,a,h)
+			return headerCard
+		end
+		function w:animate(node,props) for key,value in props do node[key]=value end end
+		function w:setTextSize(label,size) label.TextSize=size end
 		function w:icon() end
+		function w:GripIcon(grip,x,y,size)
+			assert(grip.Parent and x>=0 and y>=0 and x+size<=32 and y+size<=50)
+		end
 		function w:RowHover() end
 		function w:label(parent,text,x,y,a,h,role,_,align,edit)
 			lastLabel=text
 			assert(a>0 and h>0)
-			if parent.Parent == scrolls[1] and x==40 then rows[text]=parent end
-			if parent==scrolls[2] and role=="SectionTitle" and x==0 and y==0 then current=text end
+			if parent.Parent == scrolls[1] and role=="Body" then rows[text]=parent end
+			if parent==headerCard and role=="SectionTitle" and rows[text] then current=text end
+			if parent==headerCard and role=="Description" then headerAction=text end
 			local l={Text=text,FocusLost=signal(),changed=signal(),GetPropertyChangedSignal=function(self) return self.changed end}
 			if edit then
 				if not search then search=l else table.insert(inputs,l) end
@@ -1574,16 +1610,21 @@ do
 		eq(rbc.DiceChoice(profile,8,{Pollen="Blue"}),"Field Dice")
 		eq(rbc.DiceChoice(profile,7,{Pollen="Blue"}),nil)
 		rows.Glitter.click()
-switches["Use Glitter"](true)
-switches.Red(false)
-eq(profile.useglitter,true)
-eq(rbc.DiceChoice(profile,7,{Pollen="Blue"},nil,nil,true),"Glitter")
-eq(rbc.DiceChoice(profile,7,{Pollen="Red"},nil,nil,true),nil)
-eq(rbc.DiceChoice(profile,7,{Pollen="Blue"}),nil)
-rows["No Dice"].click()
+		eq(current,"Glitter")
+		eq(headerAction,"Use Glitter")
+		-- Compact editors mirror the list toggle in the header. Wide editors use the list.
+		if narrow then switches["Use Glitter"](true) else toggles[rows.Glitter].set(true) end
+		switches.Red(false)
+		eq(profile.useglitter,true)
+		eq(rbc.DiceChoice(profile,7,{Pollen="Blue"},nil,nil,true),"Glitter")
+		eq(rbc.DiceChoice(profile,7,{Pollen="Red"},nil,nil,true),nil)
+		eq(rbc.DiceChoice(profile,7,{Pollen="Blue"}),nil)
+		rows["No Dice"].click()
+		eq(current,"No Dice")
+		eq(headerAction,"Block all dice")
 		actions["No fields"]()
 		switches["Mushroom Field"](true)
-		switches["Block all dice"](true)
+		if narrow then switches["Block all dice"](true) else toggles[rows["No Dice"]].set(true) end
 		inputs[1].Text="25"
 		inputs[1].FocusLost.fire()
 		local deny=profile.dicerules["No Dice"]
@@ -1818,14 +1859,22 @@ end
 do
 	local clicks,done,search,scroll={},nil,nil,{}
 	function scroll:ClearAllChildren() clicks={} end
+	local outline={}
 	local w={W=800,H=440,box=function() return {} end,icon=function() end,
+		rim=function() return outline end,
+		animate=function(_,node,props) for key,value in props do node[key]=value end end,
 		Scroll=function() return scroll end,Close=function(self) self.popup=nil end,
 		Action=function(_,_,name,_,_,_,fn) if name=="Done" then done=fn end end,
 		button=function(_,_,_,_,_,_,fn) table.insert(clicks,fn) end}
 	function w:Overlay() self.popup={} return {Parent=self.popup} end
-	function w:label(_,text,_,_,_,_,_,_,_,edit)
-		if not edit then return {} end
-		search={Text=text,FocusLost={Connect=function() end},CaptureFocus=function() end,
+	function w:label(_,text,_,_,width,_,_,_,_,edit)
+		if not edit then return {Text=text,TextSize=16,Size={X={Offset=width}}} end
+		local function signal()
+			local callbacks={}
+			return {Connect=function(_,fn) table.insert(callbacks,fn) end,
+				fire=function(...) for _,fn in ipairs(callbacks) do fn(...) end end}
+		end
+		search={Text=text,Focused=signal(),FocusLost=signal(),CaptureFocus=function(self) self.Focused.fire() end,
 			GetPropertyChangedSignal=function(self) return {Connect=function(_,fn) self.changed=fn end} end}
 		return search
 	end
@@ -1833,6 +1882,9 @@ do
 	local list,selected={},{}
 	for i=1,25 do list[i]={name="Round "..i} end
 	w:Choose(list,function(_,i) selected[i]=true return list end,"Rounds",true,false,nil,true)
+	eq(outline.Transparency,0.47)
+	search.FocusLost.fire(false)
+	eq(outline.Transparency,0.88)
 	search.Text="round 2"
 	search.changed()
 	scroll.CanvasPosition=98
@@ -1857,6 +1909,7 @@ do
 	local fail=false
 	local w={setTextSize=function(_,label,size) label.TextSize=size end,scale={Scale=0.8},label=function(_,_,text) table.insert(labels,text) return {} end,box=function(_,parent) return {Parent=parent} end,
 		Tooltip=function() end,Notify=function() end,RowHover=function() end,
+		GripIcon=function(_,card,x,y,size) assert(card.Parent and x>=0 and y>=0 and x+size<=50 and y+size<=48) end,
 		dragOn=function(_,_,fn) table.insert(drags,fn) end,
 		Toggle=function(_,_,_,_,_,set) table.insert(toggles,set) end}
 	local entries={}
@@ -1883,8 +1936,9 @@ do
 	E.cogStats(api,{},0,288,"Diamond")
 	eq(labels[2],"Bee Attack (%)")
 	eq(labels[3],"Red · 1st pick")
-	eq(labels[7],"Red Bee Attack")
-	eq(labels[8],"Red · 2nd pick")
+	-- The grip is a graphic now, so each row contributes four labels.
+	eq(labels[6],"Red Bee Attack")
+	eq(labels[7],"Red · 2nd pick")
 	eq(E.cogRank("Red","+ Bee Attack"),nil)
 	eq(rules["+% Flame Pollen"][4],2)
 	eq(rules["+% Bee Gather Pollen"][4],3)
