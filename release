@@ -89058,6 +89058,7 @@ return function(api, env)
 	local starIcon,starTitle
 	local sessions={}
 	local w,panels,connection,session
+	local assist,helperRunning
 	local B = {}
 	api.boost = B
 	local alerts,rows,last = {},{},{}
@@ -89513,7 +89514,9 @@ return function(api, env)
 		end
 	end
 	local function update(dt)
-		if w.dead or not options.enabled then return end
+		if w.dead then return end
+		if assist and assist.enabled() then assist.tick(dt) end
+		if not helperRunning then return end
 		elapsed+=dt
 		if elapsed<0.2 then
 			if not midSample and elapsed>=0.1 then
@@ -89565,6 +89568,16 @@ return function(api, env)
 		end
 		payout=nil
 	end
+	-- The session-only adviser shares one heartbeat. It must not enable tools,
+	-- activate watchers, or write a new preference when toggled independently.
+	local function syncHeartbeat()
+		if helperRunning or (assist and assist.enabled()) then
+			if not connection then connection=env.heartbeat:Connect(tick) end
+		elseif connection then
+			connection:Disconnect()
+			connection=nil
+		end
+	end
 	local function sync()
 		if not options.enabled or not options.tracker then cancelPayout() end
 		local scale=options.scaleAuto and 0 or options.hudScale
@@ -89601,13 +89614,9 @@ return function(api, env)
 			expiry=nil
 			panels.expiryAlert:SetVisible(false)
 		end
-		if running then
-			setup()
-			if not connection then connection=env.heartbeat:Connect(tick) end
-		elseif connection then
-			connection:Disconnect()
-			connection=nil
-		end
+		if running then setup() end
+		helperRunning=running
+		syncHeartbeat()
 		if panels then
 			if not options.enabled or not options.notifications or not options.tracker or not (options.start or options.finish) then panels.scorchAlert:SetVisible(false) end
 			if not options.enabled or not options.notifications or not options.pink then panels.bloomAlert:SetVisible(false) end
@@ -89619,8 +89628,10 @@ return function(api, env)
 	function B.start()
 		if w then return end
 		w=api.window
+		if env.assist then assist=env.assist(api,env) end
 		local shutdown=w.shutdown
 		function w:shutdown()
+			if assist then assist.destroy() end
 			if env.watchBlooms then env.watchBlooms(false) end
 			if env.watchDupes then env.watchDupes(false) end
 			stopRenewal()
@@ -89805,6 +89816,24 @@ return function(api, env)
 			return target
 		end
 		local function actions(p,y,a)
+			if assist then
+				local row=app:box(p,0,y,a,34)
+				local name=app:label(row,"Red Manual Assist",2,0,a-58,34,"Description","Text")
+				name.TextTruncate=Enum.TextTruncate.AtEnd
+				if app.Tooltip then app:Tooltip(name,"Read-only Red Boost advice. Independent of other helpers. Resets on reload.") end
+				app:Toggle(row,a-54,4,assist.enabled,function(value)
+					if w.dead or w.editingHud then return end
+					if value then setup() end
+					assist.setEnabled(value)
+					syncHeartbeat()
+				end,true)
+				y+=40
+				app:Action(p,"Assist Report",0,y,a,function()
+					app:Close()
+					api.ShowScheduler(assist.report(),"Red Manual Assist")
+				end,false,34)
+				y+=40
+			end
 			local cycle
 			cycle=app:Action(p,"Hive: "..preset[1],0,y,a,function()
 				set("preset",options.preset%3+1)
@@ -92013,6 +92042,658 @@ return Extra
 		return fn(...)
 	end
 	install(ui,{
+		-- BEGIN RED MANUAL ASSIST
+		assist=(function()
+			local Snapshot = (function()
+-- Pure input boundary for Red Boost policy.
+-- This module copies only the fields the policy is allowed to read. It does
+-- not touch Roblox Instances, services, tasks, files, or network APIs.
+
+local function finite(value)
+    return type(value) == "number" and value == value and math.abs(value) < math.huge
+end
+
+local function number(value, minimum, maximum)
+    if not finite(value) then return nil end
+    if minimum and value < minimum then return nil end
+    if maximum and value > maximum then return nil end
+    return value
+end
+
+local function integer(value, minimum, maximum)
+    value = number(value, minimum, maximum)
+    if value == nil or value % 1 ~= 0 then return nil end
+    return value
+end
+
+local function stringValue(value)
+    return type(value) == "string" and value:find("%S") and value or nil
+end
+
+local function booleanValue(value)
+    if type(value) == "boolean" then return value end
+    return nil
+end
+
+local function copyBuff(value)
+    if type(value) ~= "table" then return nil end
+    return table.freeze({
+        stack = integer(value.stack, 0),
+        expiresAt = number(value.expiresAt, 0),
+        source = stringValue(value.source),
+    })
+end
+
+local function copyBuffs(value)
+    value = type(value) == "table" and value or {}
+    local result = {}
+    for _, name in ipairs({
+        "precision", "redBoost", "fieldBoost", "winds", "stickerStack", "smoothie", "glitter",
+    }) do
+        result[name] = copyBuff(value[name])
+    end
+    return table.freeze(result)
+end
+
+local function copyCounts(value, names)
+    value = type(value) == "table" and value or {}
+    local result = {}
+    for _, name in ipairs(names) do
+        result[name] = integer(value[name], 0)
+    end
+    return table.freeze(result)
+end
+
+local function copyContext(value)
+    value = type(value) == "table" and value or {}
+    return table.freeze({
+        planterOnField = booleanValue(value.planterOnField),
+        convertRun = booleanValue(value.convertRun),
+        rbcActive = booleanValue(value.rbcActive),
+        serverStable = booleanValue(value.serverStable),
+        cancelled = booleanValue(value.cancelled),
+        closed = booleanValue(value.closed),
+        completed = booleanValue(value.completed),
+        telemetryConfidence = number(value.telemetryConfidence, 0, 1),
+    })
+end
+
+local function new(input)
+    assert(type(input) == "table", "RedBoostSnapshot.new expects a table")
+    local bag = type(input.bag) == "table" and input.bag or {}
+    local star = type(input.star) == "table" and input.star or {}
+    return table.freeze({
+        version = 1,
+        now = number(input.now, 0),
+        epoch = integer(input.epoch, 0),
+        field = stringValue(input.field),
+        characterId = stringValue(input.characterId),
+        pingMs = number(input.pingMs, 0),
+        bag = table.freeze({
+            pollen = number(bag.pollen, 0),
+            capacity = number(bag.capacity, 0),
+            percent = number(bag.percent, 0),
+            secondsToFull = number(bag.secondsToFull, 0),
+        }),
+        buffs = copyBuffs(input.buffs),
+        targets = copyCounts(input.targets, {"precise", "marks", "duped", "smileys", "blooms"}),
+        star = table.freeze({
+            active = booleanValue(star.active),
+            phase = stringValue(star.phase),
+            xCharge = integer(star.xCharge, 0, 25),
+            scorchCharge = integer(star.scorchCharge, 0, 30),
+            -- A live xN reading and a confirmed numeric score have different units.
+            stack = integer(star.stack, 1, 250),
+            score = number(star.score, 0),
+            flameHeat = number(star.flameHeat, 0),
+            xflameOffset = finite(star.xflameOffset) and star.xflameOffset or nil,
+            xflameActive = booleanValue(star.xflameActive),
+            darkFlameAge = number(star.darkFlameAge, 0),
+        }),
+        consumables = copyCounts(input.consumables, {"glitter", "smoothie", "loadedDice", "jellyBeans", "stingers", "coconuts"}),
+        context = copyContext(input.context),
+    })
+end
+
+return table.freeze({new = new})
+			end)()
+			local Orchestrator = (function()
+-- Manual Assist only. A recommendation never takes ownership of a farm task.
+
+local phases = table.freeze({
+    "Idle", "Prepare", "PreScorch", "Lineup", "ScorchGrowth", "ScorchHarvest",
+    "Convert", "Refresh", "Complete", "Abort",
+})
+
+local defaults = table.freeze({
+    requiredPrecision = 10,
+    minMarks = 3,
+    preScorchCharge = 15,
+    stackTarget = 150,
+    scoreTarget = 6000,
+    minFlameHeat = 0,
+    bagWarningPercent = 80,
+    bagCriticalPercent = 95,
+    bagRecoverPercent = 60,
+    maxPingMs = 250,
+    minConfidence = 0.5,
+})
+
+local function mergeProfile(source)
+    local p = table.clone(defaults)
+    for key, value in pairs(source or {}) do
+        assert(defaults[key] ~= nil, "unknown Red Boost setting: " .. tostring(key))
+        assert(type(value) == "number" and value >= 0 and value < math.huge, key)
+        p[key] = value
+    end
+    for _, key in ipairs({"requiredPrecision", "minMarks", "preScorchCharge", "stackTarget"}) do
+        assert(p[key] % 1 == 0, key)
+    end
+    assert(p.requiredPrecision <= 10 and p.preScorchCharge <= 30, "invalid preparation gates")
+    assert(p.stackTarget >= 1 and p.stackTarget <= 250 and p.scoreTarget > 0, "invalid Scorch targets")
+    assert(p.bagRecoverPercent < p.bagWarningPercent and p.bagWarningPercent <= p.bagCriticalPercent
+        and p.bagCriticalPercent <= 100, "invalid bag thresholds")
+    assert(p.minConfidence <= 1, "invalid confidence")
+    return table.freeze(p)
+end
+
+local function conflict(s, p)
+    local c = s.context
+    if c.closed or c.cancelled then return "session closed or cancelled" end
+    if c.convertRun then return "Convert owns the farm" end
+    if c.rbcActive then return "RBC owns the farm" end
+    if c.planterOnField then return "target field has a planter" end
+    if c.serverStable == false then return "server is unstable" end
+    if s.pingMs and s.pingMs > p.maxPingMs then return "ping exceeds profile limit" end
+    if c.telemetryConfidence and c.telemetryConfidence < p.minConfidence then return "low telemetry confidence" end
+    return nil
+end
+
+local function missing(s)
+    local c = s.context
+    if not s.field or not s.characterId then return "field or character is unknown" end
+    if c.convertRun == nil or c.rbcActive == nil then return "farm ownership is unknown" end
+    if c.planterOnField == nil then return "planter state is unknown" end
+    if c.serverStable == nil or not s.pingMs then return "server state is unknown" end
+    if not c.telemetryConfidence then return "telemetry confidence is unknown" end
+    if not s.bag.percent then return "bag state is unknown" end
+    return nil
+end
+
+-- Re-evaluate the live gates on every observation. An already active star
+-- can be observed mid-cycle, with the charge tiles hidden or reset.
+local function recommend(s, p)
+    local star, targets, precision = s.star, s.targets, s.buffs.precision
+    if star.active == nil then return "Prepare", "wait", "Scorch state is unknown" end
+    if p.requiredPrecision > 0 then
+        if not precision or not precision.stack or precision.stack > 10 then
+            return "Prepare", "wait", "Precision is unknown"
+        end
+        local expired = precision.expiresAt and precision.expiresAt <= s.now
+        if expired or precision.stack < p.requiredPrecision then
+            return "Prepare", "collectPrecise", "restore Precision", if expired then nil else precision.expiresAt
+        end
+    end
+    if p.minMarks > 0 then
+        local phase = if star.active then "ScorchGrowth" else "PreScorch"
+        if not targets.marks then return phase, "wait", "local mark coverage is unknown" end
+        if targets.marks < p.minMarks then return phase, "collectMark", "restore local mark coverage" end
+    end
+    if not star.active then
+        local charge = star.scorchCharge
+        if not charge then return "PreScorch", "wait", "Scorch charge is unknown" end
+        if charge < p.preScorchCharge then
+            return "PreScorch", "collectRedBoost", "build Pre-Scorch charge"
+        end
+        -- xflameOffset describes an observed event, not the current aura.
+        if star.xflameActive == nil then return "Lineup", "wait", "X-Flame state is unknown" end
+        if not star.xflameActive then
+            return "Lineup", "alignXFlame", "line up X-Flame with Scorch"
+        end
+        if charge < 30 then return "Lineup", "collectRedBoost", "finish Scorch charge during X-Flame" end
+        return "Lineup", "wait", "await Scorch activation"
+    end
+
+    if (star.stack == nil) == (star.score == nil) then
+        return "ScorchGrowth", "wait", "missing or ambiguous Scorch units"
+    end
+    local growing = if star.stack then star.stack < p.stackTarget else star.score < p.scoreTarget
+    if growing then
+        if p.minFlameHeat > 0 then
+            if not star.flameHeat then return "ScorchGrowth", "wait", "Flame Heat is unknown" end
+            if star.flameHeat < p.minFlameHeat then return "ScorchGrowth", "collectFlame", "build Flame Heat" end
+        end
+        return "ScorchGrowth", "stayCenter", "grow Scorch while preserving marks"
+    end
+    if (targets.smileys or 0) > 0 or (targets.duped or 0) > 0 or (targets.precise or 0) > 0 then
+        return "ScorchHarvest", "collectLineup", "high-value targets are visible"
+    end
+    if not targets.smileys or not targets.duped or not targets.precise then
+        return "ScorchHarvest", "wait", "target availability is unknown"
+    end
+    return "ScorchHarvest", "stayCenter", "hold harvest position"
+end
+
+local function new(options)
+    local profile = mergeProfile(options and options.profile)
+    local phase, sequence, events = "Idle", 0, {}
+    local epoch, lastTime, field, characterId, lastReason, wasActive
+
+    local function remember(nextPhase, reason, now)
+        if phase == nextPhase and lastReason == reason then return end
+        phase, lastReason = nextPhase, reason
+        sequence += 1
+        table.insert(events, table.freeze({
+            id = sequence, phase = phase, reason = reason, at = now, epoch = epoch,
+        }))
+        if #events > 32 then table.remove(events, 1) end
+    end
+
+    local function observe(input)
+        local s = Snapshot.new(input)
+        local function decision(intent, reason, deadline)
+            return table.freeze({
+                phase = phase, intent = intent, reason = reason, deadline = deadline,
+                confidence = s.context.telemetryConfidence, source = "RedBoostOrchestrator",
+                safe = intent ~= "wait" and intent ~= "abort",
+                epoch = epoch, observedEpoch = s.epoch, sequence = sequence,
+            })
+        end
+        local function publish(nextPhase, intent, reason, deadline)
+            remember(nextPhase, reason, s.now)
+            return decision(intent, reason, deadline)
+        end
+
+        if not s.now or not s.epoch then return decision("wait", "missing clock or epoch") end
+        if epoch and (s.epoch < epoch or (s.epoch == epoch and lastTime and s.now < lastTime)) then
+            return decision("wait", "stale observation")
+        end
+        if phase == "Abort" or phase == "Complete" then return decision("wait", lastReason) end
+        if epoch and s.epoch ~= epoch then return publish("Abort", "abort", "farm epoch changed") end
+        epoch, lastTime = s.epoch, s.now
+        if field and field ~= s.field then return publish("Abort", "abort", "field changed or lost") end
+        if characterId and characterId ~= s.characterId then return publish("Abort", "abort", "character changed or lost") end
+        local blocked = conflict(s, profile)
+        if blocked then return publish("Abort", "abort", blocked) end
+        if s.context.completed then return publish("Complete", "wait", "boost completed") end
+        field, characterId = s.field, s.characterId
+        local unknown = missing(s)
+        if unknown then return publish(phase, "wait", unknown) end
+
+        local bag = s.bag
+        local deadline = bag.secondsToFull and s.now + bag.secondsToFull
+        local ended = wasActive and s.star.active == false
+        if s.star.active ~= nil then wasActive = s.star.active end
+        if bag.percent >= profile.bagCriticalPercent then
+            return publish("Convert", "convert", "prevent a full-bag stall", deadline)
+        end
+        if phase == "Convert" then
+            if bag.percent > profile.bagRecoverPercent then
+                return publish("Convert", "convert", "recover bag capacity", deadline)
+            end
+            return publish("Refresh", "refresh", "bag recovered")
+        end
+        if ended then return publish("Refresh", "refresh", "Scorch ended") end
+        local nextPhase, intent, reason, due = recommend(s, profile)
+        if bag.percent >= profile.bagWarningPercent and intent ~= "collectLineup" then
+            return publish("Convert", "convert", "bag warning threshold reached", deadline)
+        end
+        return publish(nextPhase, intent, reason, due)
+    end
+
+    -- Bind the next session before accepting any delayed callbacks.
+    local function reset(nextEpoch)
+        assert(type(nextEpoch) == "number" and nextEpoch >= 0 and nextEpoch % 1 == 0, "expected epoch")
+        assert(not epoch or nextEpoch > epoch, "epoch must increase")
+        epoch, lastTime, field, characterId, wasActive = nextEpoch, nil, nil, nil, nil
+        lastReason = nil
+        remember("Idle", "new session", nil)
+    end
+
+    local function read()
+        return table.freeze({
+            phase = phase, epoch = epoch, sequence = sequence, reason = lastReason,
+            events = table.freeze(table.clone(events)),
+        })
+    end
+
+    return table.freeze({observe = observe, reset = reset, snapshot = read, profile = profile})
+end
+
+return table.freeze({new = new, phases = phases})
+			end)()
+			local make = (function()
+
+-- This adviser has no execution path. It reads the existing Scorch sampler without
+-- starting a report, firing an action, changing farm ownership or enabling a tracker.
+local actions = {
+    collectPrecise = "Подними Precision до ×10",
+    collectMark = "Встань в пересечение 3 марок",
+    collectRedBoost = "Собирай Red Boost",
+    alignXFlame = "Совмести X-Flame со стартом",
+    stayCenter = "Удерживай позицию",
+    collectFlame = "Подними Flame Heat",
+    collectLineup = "Собери доступные цели",
+    convert = "Освободи рюкзак",
+    refresh = "Перепроверь баффы и заряды",
+    wait = "Ожидание",
+    abort = "Пауза",
+}
+
+local reasons = {
+    ["restore Precision"] = "Precision ниже порога или истёк",
+    ["restore local mark coverage"] = "В позиции меньше трёх марок",
+    ["build Pre-Scorch charge"] = "Подготовка до 15 зарядов Scorch",
+    ["line up X-Flame with Scorch"] = "Scorch готов к синхронизации",
+    ["finish Scorch charge during X-Flame"] = "Окно X-Flame открыто",
+    ["await Scorch activation"] = "Жду появления звезды",
+    ["grow Scorch while preserving marks"] = "Разгон звезды под марками",
+    ["high-value targets are visible"] = "На поле видны цели для сбора",
+    ["hold harvest position"] = "Порог достигнут, новых целей нет",
+    ["prevent a full-bag stall"] = "Рюкзак заполнен на 95% и более",
+    ["bag warning threshold reached"] = "Рюкзак заполнен на 80% и более",
+    ["recover bag capacity"] = "Освободи рюкзак до 60%",
+    ["bag recovered"] = "Место в рюкзаке восстановлено",
+    ["Scorch ended"] = "Звезда закончилась",
+    ["Precision is unknown"] = "Проверь плитку Precision",
+    ["local mark coverage is unknown"] = "Геометрия марок недоступна",
+    ["Scorch charge is unknown"] = "Не виден заряд Scorch",
+    ["X-Flame state is unknown"] = "Жду данных об окне X-Flame",
+    ["missing or ambiguous Scorch units"] = "Не удалось прочитать шкалу Scorch",
+    ["target availability is unknown"] = "Нет полных данных по целям",
+    ["bag state is unknown"] = "Нет данных о рюкзаке",
+    ["server state is unknown"] = "Нет данных о задержке",
+    ["low telemetry confidence"] = "Недостаточно данных с поля",
+    ["farm ownership is unknown"] = "Статус RBC неизвестен",
+    ["planter state is unknown"] = "Статус плантеров неизвестен",
+    ["target field has a planter"] = "На этом поле есть плантер",
+    ["Convert owns the farm"] = "Идёт конвертация",
+    ["RBC owns the farm"] = "Активен Robo Bear Challenge",
+    ["ping exceeds profile limit"] = "Пинг выше 250 мс",
+    ["server is unstable"] = "Переход между серверами",
+}
+
+local function count(set)
+    if not set then return nil end
+    local n = 0
+    for _ in pairs(set) do n += 1 end
+    return n
+end
+
+local function score(star, raw, parse)
+    if not star.active or type(raw) ~= "string" then return end
+    local value = raw:gsub("×", "x")
+    if value:match("^%s*[xX]%s*%d+%s*$") then
+        local n = parse(value)
+        if n and n >= 1 and n <= 250 then star.stack = n end
+    elseif value:match("[kK]%s*$") or value:match("^%s*%d+[, ]?%d*%s*$") then
+        local n = parse(value)
+        -- Small bare numbers can be unlabelled stacks. Never infer heat from them.
+        if n and n > 250 then star.score = n end
+    end
+end
+
+local function rbcActive(state)
+    if state.rbcTransfer then return true end
+    local rbc = state.rbc
+    if not rbc then return nil end
+    local frame, challenge = rbc.frame, rbc.challenge
+    if frame and frame.Parent and frame.Visible then return true end
+    if challenge and challenge.Parent and challenge.Visible and challenge.Position.X.Scale < 0.9 then return true end
+    if frame and frame.Parent and challenge and challenge.Parent then return false end
+    return nil
+end
+
+local function hasPlanter(tracked, field)
+    if not tracked or not tracked.planters then return nil end
+    for _, entry in pairs(tracked.planters) do
+        if entry.field == field and entry.percent and entry.percent.Parent then return true end
+    end
+    return false
+end
+
+local function draw(w, parent)
+    local function row(y, height, style, color)
+        local text = w:label(parent,"",14,y,318,height,style,color)
+        text.TextWrapped = false
+        return text
+    end
+    local phase = row(6,22,"Caption","Accent")
+    local action = row(28,27,"SectionTitle","Text")
+    local reason = row(56,22,"Description","Muted")
+    w:box(parent,14,83,318,1,nil,"Muted",0.6)
+    local stats = row(88,22,"Caption","Text")
+    local charges = row(110,22,"Caption","Text")
+    return function(title, nextAction, why, line1, line2)
+        phase.Text, action.Text, reason.Text = "RED  /  "..title, nextAction, why
+        stats.Text, charges.Text = line1 or "", line2 or ""
+    end
+end
+
+return function(api, env, state, tracked, player)
+    local w = api.window
+    local panel, display, connection, signal, listenerActor, listenerField, listenerProfile
+    local enabled, destroyed, generation = false, false, 0
+    local planner = Orchestrator.new()
+    local epoch, elapsed, lastSample = 0, 0, nil
+    local character, field, profile, lastActive, absentAt
+    local nextPing, ping, nextSignal = 0, nil, 0
+    local activeUntil, listeningSince
+    local samples, errors, peakMs, lastIssue = 0, 0, 0, nil
+    local current = "Выключено"
+    local function present(title, nextAction, why, line1, line2)
+        current = title.." · "..nextAction.."\n"..why
+        if line1 then current ..= "\n"..line1.."\n"..line2 end
+        display(title, nextAction, why, line1, line2)
+    end
+    local function clear()
+        epoch += 1
+        planner.reset(epoch)
+        character, field, profile, lastActive, absentAt = nil, nil, nil, nil, nil
+    end
+    local function detach()
+        generation += 1
+        if connection then connection:Disconnect() end
+        signal, connection, listeningSince, activeUntil = nil, nil, nil, nil
+        listenerActor, listenerField, listenerProfile = nil, nil, nil
+    end
+    local function pause(message)
+        if character then clear() end
+        if signal then detach() end
+        nextSignal, nextPing = 0, 0
+        present("Idle", "Пауза", message)
+    end
+    local function listen(now)
+        if not env.signal or not env.dispatch or now < nextSignal then return end
+        nextSignal = now + 1
+        local source = env.signal("PlayerAbilityEvent")
+        if source == signal then return end
+        detach()
+        if not source then return end
+        local ticket, serial, applied = generation, 0, 0
+        connection = source:Connect(function(...)
+            if not enabled or ticket ~= generation or w.dead then return end
+            serial += 1
+            local id = serial
+            local actor, observed = player.Character, env.clock()
+            local ok = pcall(env.dispatch, function(payload)
+                if not enabled or ticket ~= generation or w.dead or player.Character ~= actor or id <= applied then return end
+                local x = type(payload) == "table" and payload["X-Flame"]
+                if type(x) ~= "table" or (x.Action ~= "Use" and x.Action ~= "Remove") then return end
+                applied = id
+                if x.Action == "Use" then activeUntil = observed + 12
+                elseif x.Action == "Remove" then activeUntil = 0 end
+            end, ...)
+            if not ok and ticket == generation and id > applied then
+                applied, activeUntil, listeningSince = id, nil, env.clock()
+            end
+        end)
+        signal, listeningSince = source, now
+        listenerActor, listenerField, listenerProfile = player.Character, field, profile
+    end
+    local function xActive(now)
+        if activeUntil then return now < activeUntil end
+        -- A newly attached listener may have missed a Use immediately before it started.
+        if listeningSince and now-listeningSince >= 12 then return false end
+        return nil
+    end
+    local function sample()
+        local now = env.clock()
+        local actor = player.Character
+        if character and actor ~= character then clear() end
+        local human = actor and actor:FindFirstChildOfClass("Humanoid")
+        if not human or human.Health <= 0 then return pause("Жду появления персонажа") end
+        if state.disconnect or state.serverHopActive then return pause("Переход между серверами") end
+        if lastSample and (now < lastSample or now-lastSample > 1) then
+            clear()
+            detach()
+            nextSignal, nextPing = 0, 0
+        end
+        lastSample = now
+        local f = env.analytics.read(false)
+        if not f or f.character ~= actor or not f.field then return pause("Встань на поле") end
+        if f.active == nil then return pause("Не видна панель баффов") end
+        if character and (profile ~= state.farmEpoch or field ~= f.field) then clear() end
+        character, field, profile = actor, f.field, state.farmEpoch
+        if signal and (actor ~= listenerActor or field ~= listenerField or profile ~= listenerProfile) then
+            detach()
+            nextSignal, nextPing = 0, 0
+        end
+        listen(now)
+        if now >= nextPing then
+            nextPing = now+1
+            local ok, seconds = pcall(function() return player:GetNetworkPing() end)
+            ping = if ok and type(seconds) == "number" and seconds >= 0 and seconds < math.huge then seconds*1000 else nil
+        end
+        -- Suppress a transient loss of the star tile, as in Scorch Analytics.
+        if lastActive and not f.active then
+            absentAt = absentAt or now
+            if now-absentAt < 0.6 then
+                present("Scorch", "Ожидание", "Проверяю окончание звезды")
+                return
+            end
+        end
+        lastActive, absentAt = f.active, nil
+        local counters, geo, objects = f.counters or {}, f.geo or {}, f.objects or {}
+        local bag: number? = env.percent()
+        local precision = state.precisionSnapshot()
+        local remaining = f.precision and precision and precision.remaining
+        local star = {
+            active=f.active, scorchCharge=counters.scorch, xCharge=counters.x, xflameActive=xActive(now),
+        }
+        score(star, f.raw, env.analytics.score)
+        local marks = if geo.markKnown then geo.marks else nil
+        local targets = {
+            marks=marks, smileys=count(objects.Smiley), duped=count(objects.Dupe),
+            precise=if state.precise or state.preciseColor then count(objects.PreciseTarget) else nil,
+        }
+        -- Confidence denotes coverage of these five readings, not an estimated win rate.
+        local known = 0
+        local measured = if star.active then star.stack or star.score else star.scorchCharge
+        for _, reading in pairs({f.precision, marks, bag, ping, measured}) do
+            if type(reading) == "number" then known += 1 end
+        end
+        local decision = planner.observe({
+            now=now, epoch=epoch, field=field, characterId=tostring(epoch), pingMs=ping,
+            bag={percent=bag}, star=star, targets=targets,
+            buffs={precision={stack=f.precision, expiresAt=remaining and now+remaining}},
+            context={convertRun=state.convertRun ~= nil, rbcActive=rbcActive(state),
+                planterOnField=hasPlanter(tracked,field), serverStable=not (state.disconnect or state.serverHopActive),
+                telemetryConfidence=known/5},
+        })
+        local value = function(n) return if n == nil then "?" else tostring(n) end
+        local stack = if star.stack then "×"..star.stack elseif star.score then tostring(star.score) else "?"
+        local phase = decision.phase
+        local first = string.format("Precision %s  ·  Marks %s  ·  Bag %s%%",
+            value(f.precision), value(marks), value(bag and math.floor(bag)))
+        local second = string.format("Scorch %s  ·  X %s/25  ·  %s ms",
+            if star.active then stack else value(counters.scorch).."/30", value(counters.x), value(ping and math.round(ping)))
+        present(phase.."  ·  "..field, actions[decision.intent] or "Ожидание",
+            reasons[decision.reason] or decision.reason, first, second)
+        -- Abort ends this recommendation generation. A fresh observation must pass
+        -- every guard again before the adviser resumes, even on the same field.
+        if phase == "Abort" then clear() end
+        return nil
+    end
+    local function setEnabled(value)
+        if destroyed or value == enabled then return end
+        if value and not panel then
+            panel = w:CreateOverlay({
+                Id="boost.redAssist", Title="Red Manual Assist", Width=346, Height=140,
+                Layout={x=0.035,y=0.62,opacity=0.9},
+                Preview=function(p)
+                    draw(w,p)("ScorchGrowth · Pepper Patch","Удерживай позицию","Пример · Разгон звезды",
+                        "Precision 10  ·  Marks 3  ·  Bag 46%", "Scorch ×125  ·  X 21/25  ·  55 ms")
+                end,
+            })
+            display = draw(w,panel.live)
+        end
+        enabled = value
+        api.boost.assistError = nil
+        if enabled then
+            planner = Orchestrator.new()
+            samples, errors, peakMs, lastIssue = 0, 0, 0, nil
+        end
+        clear()
+        detach()
+        elapsed, lastSample, nextPing, nextSignal, ping = 0.4, nil, 0, 0, nil
+        if enabled then present("Idle", "Ожидание", "Читаю данные поля") end
+        if panel and not w.dead then
+            panel:SetEditable(enabled)
+            panel:SetVisible(enabled)
+        end
+    end
+    local function tick(dt)
+        if destroyed or not enabled or w.dead or w.editingHud then return end
+        elapsed += dt
+        if elapsed < 0.4 then return end
+        elapsed = 0
+        local started = env.clock()
+        local ok, err = pcall(sample)
+        if not ok then
+            errors += 1
+            lastIssue = tostring(err):sub(1,180)
+            pcall(pause,"Данные кадра недоступны")
+        end
+        samples += 1
+        peakMs = math.max(peakMs, (env.clock()-started)*1000)
+        api.boost.assistError = if ok then nil else tostring(err)
+    end
+    local function report()
+        local rows = {
+            {if enabled then "Сейчас" else "Выключено · последний снимок", current},
+            {"Наблюдения", string.format("Кадры %d · ошибки %d · пик %.2f мс", samples, errors, peakMs)},
+        }
+        if enabled then
+            local x = xActive(env.clock())
+            local status = if not signal then "Источник недоступен" elseif x == nil then "Ожидаю событие или 12 с наблюдения"
+                elseif x then "Окно активно" else "Окно закрыто"
+            table.insert(rows, {"X-Flame", status})
+        end
+        if lastIssue then table.insert(rows, {"Последняя ошибка", lastIssue}) end
+        local events = planner.snapshot().events
+        local lines = {}
+        for i = #events, 1, -1 do
+            local event = events[i]
+            if event.at then
+                table.insert(lines, string.format("−%.1f с · %s · %s", math.max(0,env.clock()-event.at),
+                    event.phase, reasons[event.reason] or event.reason))
+                if #lines == 8 then break end
+            end
+        end
+        if #lines > 0 then table.insert(rows, {"Последние изменения", table.concat(lines,"\n")}) end
+        return rows
+    end
+    local function destroy()
+        setEnabled(false)
+        destroyed = true
+    end
+    return {enabled=function() return enabled end, setEnabled=setEnabled, tick=tick, report=report, destroy=destroy}
+end
+			end)()
+			return function(api, env) return make(api, env, state, tracked, localPlayer) end
+		end)(),
+		-- END RED MANUAL ASSIST
 		tools=Tools,requireTile=true,screen=function() return playerGui:FindFirstChild("ScreenGui") end,
 		gameBar=function()
 			local screen=playerGui:FindFirstChild("ScreenGui")

@@ -107,6 +107,7 @@ return function(api, env)
 	local starIcon,starTitle
 	local sessions={}
 	local w,panels,connection,session
+	local assist,helperRunning
 	local B = {}
 	api.boost = B
 	local alerts,rows,last = {},{},{}
@@ -562,7 +563,9 @@ return function(api, env)
 		end
 	end
 	local function update(dt)
-		if w.dead or not options.enabled then return end
+		if w.dead then return end
+		if assist and assist.enabled() then assist.tick(dt) end
+		if not helperRunning then return end
 		elapsed+=dt
 		if elapsed<0.2 then
 			if not midSample and elapsed>=0.1 then
@@ -614,6 +617,16 @@ return function(api, env)
 		end
 		payout=nil
 	end
+	-- The session-only adviser shares one heartbeat. It must not enable tools,
+	-- activate watchers, or write a new preference when toggled independently.
+	local function syncHeartbeat()
+		if helperRunning or (assist and assist.enabled()) then
+			if not connection then connection=env.heartbeat:Connect(tick) end
+		elseif connection then
+			connection:Disconnect()
+			connection=nil
+		end
+	end
 	local function sync()
 		if not options.enabled or not options.tracker then cancelPayout() end
 		local scale=options.scaleAuto and 0 or options.hudScale
@@ -650,13 +663,9 @@ return function(api, env)
 			expiry=nil
 			panels.expiryAlert:SetVisible(false)
 		end
-		if running then
-			setup()
-			if not connection then connection=env.heartbeat:Connect(tick) end
-		elseif connection then
-			connection:Disconnect()
-			connection=nil
-		end
+		if running then setup() end
+		helperRunning=running
+		syncHeartbeat()
 		if panels then
 			if not options.enabled or not options.notifications or not options.tracker or not (options.start or options.finish) then panels.scorchAlert:SetVisible(false) end
 			if not options.enabled or not options.notifications or not options.pink then panels.bloomAlert:SetVisible(false) end
@@ -668,8 +677,10 @@ return function(api, env)
 	function B.start()
 		if w then return end
 		w=api.window
+		if env.assist then assist=env.assist(api,env) end
 		local shutdown=w.shutdown
 		function w:shutdown()
+			if assist then assist.destroy() end
 			if env.watchBlooms then env.watchBlooms(false) end
 			if env.watchDupes then env.watchDupes(false) end
 			stopRenewal()
@@ -854,6 +865,24 @@ return function(api, env)
 			return target
 		end
 		local function actions(p,y,a)
+			if assist then
+				local row=app:box(p,0,y,a,34)
+				local name=app:label(row,"Red Manual Assist",2,0,a-58,34,"Description","Text")
+				name.TextTruncate=Enum.TextTruncate.AtEnd
+				if app.Tooltip then app:Tooltip(name,"Read-only Red Boost advice. Independent of other helpers. Resets on reload.") end
+				app:Toggle(row,a-54,4,assist.enabled,function(value)
+					if w.dead or w.editingHud then return end
+					if value then setup() end
+					assist.setEnabled(value)
+					syncHeartbeat()
+				end,true)
+				y+=40
+				app:Action(p,"Assist Report",0,y,a,function()
+					app:Close()
+					api.ShowScheduler(assist.report(),"Red Manual Assist")
+				end,false,34)
+				y+=40
+			end
 			local cycle
 			cycle=app:Action(p,"Hive: "..preset[1],0,y,a,function()
 				set("preset",options.preset%3+1)

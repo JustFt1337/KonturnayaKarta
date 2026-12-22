@@ -51,6 +51,13 @@ with tempfile.TemporaryDirectory() as tmp:
         test = (root / "tests/BoostHelper.luau").read_text(encoding="utf-8").replace("-- LIVE SOURCE", live)
         widgets = (root / "KartaUI/src/Widgets.luau").read_text(encoding="utf-8")
         test = test.replace("-- SEGMENTS", widgets[widgets.index("function w:Segments"):widgets.index("function w:Action")])
+        subprocess.run([sys.executable, "-B", str(root / "RedBoosting/embed_assist.py"), "--check"], check=True)
+        entry = source.split("-- BEGIN RED MANUAL ASSIST", 1)[1].split("-- END RED MANUAL ASSIST", 1)[0]
+        assist = (root / "tests/ManualAssist.luau").read_text(encoding="utf-8")
+        harness = test.split("store.prefs.boostHelperV1=", 1)[0]
+        path = Path(tmp) / "assist.luau"
+        path.write_text(shell + fixtures + analytics + harness + assist.replace("-- ASSIST ENTRY", entry), encoding="utf-8")
+        subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
         extras = (root / "KartaUI/integration/BoostExtras.luau").read_text(encoding="utf-8")
         assert source.count(extras.strip()) == 1
         extra_test = (root / "tests/BoostExtras.luau").read_text(encoding="utf-8")
