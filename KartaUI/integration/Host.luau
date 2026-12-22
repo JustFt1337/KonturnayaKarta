@@ -26,15 +26,30 @@ return function(api, logger)
 			local logs=id=="scorch" or id=="smiley"
 			local base=helper and 1.15 or logs and 1.16 or alert and 1.24 or 1
 			-- Keep both columns aligned when the viewport or global scale changes.
-			local function dock(width,height,s)
+			local function dock(width,height,s,auto)
 				local unit=s/base
-				local row=math.max(232,logs and panels[id] and panels[id].height or 232)*1.16*unit
-				local top=math.min(height*0.217,math.max(0,height-2*row-36*unit))
-				local left=width-24*unit-210*1.16*unit
-				if helper then left-=(16+220*1.15)*unit end
-				if id=="scorch" then top+=row+24*unit end
-				if id=="bag" then top+=((panels.lineup and panels.lineup.height or 98)*1.15+18)*unit end
-				return left,top
+				local row=math.max(232,panels.scorch and panels.scorch.height or 232)*1.16
+				local column=210*1.16+16
+				local tools=220*1.15+24
+				local bagY=((panels.lineup and panels.lineup.height or 98)*1.15+18)
+				local function fit(cols,rows)
+					local span=math.max(rows*row+(rows-1)*24,bagY+66*1.15)
+					return math.min(unit,width/(cols*column+tools),height/(span+12))
+				end
+				-- A wide, short viewport can fit two full histories side by side
+				-- at their normal size. Prefer the stack whenever both layouts fit.
+				local stack,wide=fit(1,2),fit(2,1)
+				local split=wide>stack
+				if auto then unit=math.max(stack,wide) end
+				local bottom=math.max(split and row or row*2+24,bagY+66*1.15)
+				local top=math.min(height*0.217,math.max(0,height-(bottom+12)*unit))
+				local left=width-(24+210*1.16)*unit
+				if helper then left-=(220*1.15+16+(split and column or 0))*unit end
+				if id=="scorch" then
+					if split then left-=column*unit else top+=(row+24)*unit end
+				end
+				if id=="bag" then top+=bagY*unit end
+				return left,top,unit*base
 			end
 			panels[id] = w:CreateOverlay({
 				Id="boost."..id, Title=name, Width=a, Height=b, Preview=preview, Fixed=fixed, Alert=alert,
@@ -42,31 +57,63 @@ return function(api, logger)
 				Layout={x=x,y=y,opacity=0.84},
 			})
 		end
-		local function log(id,name,image,y,first,values)
+		local function log(id,name,image,y,last,values,headline,sub,summary)
+			local rows={}
+			local footer,preview
 			add(id,name,0.975,y,210,166,function(p)
+				preview=p
 				local img=icon(p,image,12,10,24)
-				local title=w:label(p,name,43,7,163,30,"Body","Text")
+				local title=w:label(p,name,43,7,163,30,"SectionTitle","Text")
 				if id=="scorch" then
 					api.starPreview=function(asset,text) img.Image=asset title.Text=text end
 				end
 				w:box(p,12,42,186,1,nil,"Muted",0.65)
-				for i,value in values do
-					local row = 48+(i-1)*27
-					w:label(p,"#"..(first+i-1),15,row,55,26,"Caption")
-					w:label(p,value,74,row,100,26,"Body",i==#values and "Accent" or "Text","Right")
-				end
+				w:label(p,headline,12,46,184,24,"Body","Accent")
+				w:label(p,sub,12,70,184,20,"Caption","Muted")
+				-- The editor's bottom-right 30 px belong to its resize handle.
+				footer=w:label(p,summary,12,139,164,22,"Caption","Muted")
 			end)
+			local panel=panels[id]
+			function panel:SetPreviewRows(count,stats)
+				for i=1,count do
+					if not rows[i] then
+						local top=94+(i-1)*22
+						local value=values[(i-1)%#values+1]
+						rows[i]=w:box(preview,12,top,164,22)
+						w:label(rows[i],"#"..(last-i+1),0,0,52,22,"Caption","Muted")
+						w:label(rows[i],value,54,0,110,22,"Body","Accent","Right")
+					end
+				end
+				for i,row in rows do row.Visible=i<=count end
+				footer.Position=UDim2.fromOffset(12,self.height-27)
+				footer.Visible=stats
+			end
+			panel:SetPreviewRows(2,true)
 		end
-		log("scorch","Scorch Star Logs",scorch,0.67,18,{"34.9T","67.1T","105T","162T"})
-		log("smiley","Smiley Logs",smiley,0.18,57,{"+493.8B","+8.15T","+3.71T","+22.85T"})
+		log("scorch","Scorch Star Logs",scorch,0.67,21,{"+162T","+105T","+67.1T","+34.9T","+68.1T"},
+			"#22   +101.9T","15.0s   ·   ×3.5   ·   Full 7.0s","Avg 87.4T   Best 162T")
+		log("smiley","Smiley Logs",smiley,0.18,60,{"+22.85T","+3.71T","+8.15T","+493.8B","+2.11T"},
+			"60 payouts  ·  176.1T","60 activated  ·  events","Avg 2.94T   Best 22.85T")
 		local notices={}
 		local function notice(id,image,headline,detail)
+			local function content(p,preview)
+				local amount=id=="smileyAlert"
+				local track=w:box(p,16,63,preview and 198 or 220,3,2,"Inactive",0.48)
+				local life=w:box(track,0,0,preview and 152 or 220,3,2,"White")
+				if w.gradient then w:gradient(life,"Accent","Secondary") end
+				track.Visible=preview==true
+				return {
+					track=track,life=life,
+					main=w:label(p,preview and headline or "",67,7,175,29,amount and "NumericValue" or "SectionTitle",amount and "Accent" or "Text"),
+					sub=w:label(p,preview and detail or "",67,34,preview and 150 or 175,23,"Description","Accent"),
+				}
+			end
 			add(id,"Notifications",0.5,0.41,252,72,function(p)
 				icon(p,image,14,15,42)
-				w:label(p,headline,68,6,175,34,"NumericValue","Accent")
-				w:label(p,detail,69,38,152,24,"Caption","Text")
+				content(p,true)
 			end,false,true)
 			local panel=panels[id]
+			panel.notice=content
 			panel.anchor=notices[1]
 			table.insert(notices,panel)
 			notices[1].members=notices
@@ -79,14 +126,20 @@ return function(api, logger)
 		notice("lobAlert","2000457501","Inspire Lob","Pepper Patch")
 		notice("expiryAlert","8172818074","Precision","Expires in 5s")
 		local function pair(id,name,y,rows)
+			local examples={}
 			add(id,name,0.025,y,220,98,function(p)
+				local step=id=="lineup" and 32 or 40
 				for i,row in rows do
-					local offset = 9+(i-1)*40
-					icon(p,row[1],12,offset+4,30)
-					w:label(p,row[2],50,offset,96,38,"Caption","Text")
-					w:label(p,row[3],140,offset,57,38,"Caption","Accent","Right")
+					local slot=w:box(p,0,5+(i-1)*step,220,step)
+					icon(slot,row[1],12,math.floor((step-28)/2),28)
+					w:label(slot,row[2],47,0,92,step,"Caption","Text")
+					w:label(slot,row[3],139,0,46,step,"Caption","Accent","Right")
+					examples[i]=slot
 				end
 			end)
+			panels[id].SetPreviewRows=function(_,count)
+				for i,row in examples do row.Visible=i<=count end
+			end
 		end
 		pair("buffs","Buffs",0.21,{{"8172818074","Precision ×10","18.6s"},{"1442859163","Red Boost","×10"}})
 		pair("lineup","Lineup",0.88,{{"5101327864","Scorch","24/30"},{"2594637519","X-Flame","21/25"}})

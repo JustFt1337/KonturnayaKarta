@@ -64,12 +64,12 @@ end
 Tools.items=items
 function Tools.settings(fields)
 	for _,spec in {
-		{"Lineup HUD"},{"lineup","Show equipped passives",true},
-		{"remaining","Show remaining charges",false},{"lineHint","Show lineup hint",true},
-		{"lineWindow","Near ready (charges)",3,0,10},{"lineAlert","Notify when both are close",false},
+		{"Lineup HUD"},{"lineup","Show passives",true},
+		{"remaining","Charges left",false},{"lineHint","Show lineup hint",true},
+		{"lineWindow","Near ready (charges)",3,0,10},{"lineAlert","Both nearly ready",false},
 		{"Equipped passives"},{"Overfill Helper"},{"overfill","Show backpack",true},{"bagRate","Fill speed and ETA",true},
 		{"bagWindow","Average fill over (s)",3,1,10},{"bagWarn","Warning at (%)",90,50,100},
-		{"bagAlert","Notify on threshold",true},{"toolDuration","Bag and lineup alerts (s)",3,1,10},
+		{"bagAlert","Notify on threshold",true},{"toolDuration","Bag & lineup alerts (s)",3,1,10},
 		{"Macro Hotbar"},{"autoSaw","Auto Star Saw",false,custom=true},{"hotbar","Inline macro controls",false},
 	} do table.insert(fields,spec) end
 	for _,d in passives do table.insert(fields,{"passive"..d[1],d[1],true,custom=true}) end
@@ -180,14 +180,17 @@ function Tools.new(env,o,w,h,notify,persist)
 		if refreshRun then refreshRun() end
 	end
 	function T.switch(parent,width,k,paint)
-		local caption
+		-- A rejected request must leave the switch off. The scheduler, hotbar
+		-- and Stop all can each change this value without a click in the editor.
+		local function active() return running[k]==true end
+		local render=w:Toggle(parent,width-54,8,active,function(value)
+			if value~=active() then toggle(k) end
+		end,true)
 		refreshRun=function()
 			if not parent.Parent then refreshRun=nil return end
-			caption.Text=running[k] and "Stop "..k or "Start "..k
+			if render then render(active()) end
 			paint()
 		end
-		caption=w:Action(parent,"Start "..k,0,0,width,function() toggle(k) end,false,30)
-		refreshRun()
 	end
 	function T.running(k) return running[k]==true end
 	T.toggle=toggle
@@ -541,6 +544,7 @@ function Tools.new(env,o,w,h,notify,persist)
 		local height=math.max(42,10+n*32+(lineHint.Text~="" and 24 or 0))
 		if n>0 and h.lineup.height~=height then
 			h.lineup:SetHeight(height)
+			h.lineup:SetPreviewRows(n)
 			if h.bag.visible then h.bag:SetVisible(true) end
 		end
 		if h.lineup.visible~=(n>0) then h.lineup:SetVisible(n>0) end
@@ -551,7 +555,9 @@ function Tools.new(env,o,w,h,notify,persist)
 	local percent=w:label(bag,"—",105,3,100,28,"Body","Accent","Right")
 	local title=w:label(bag,"Backpack",12,3,100,28,"Body","Text")
 	w:box(bag,12,32,196,6,3,"Inactive")
-	local fill=w:box(bag,12,32,0,6,3,"Accent")
+	local fill=w:box(bag,12,32,0,6,3,"White")
+	if w.gradient then w:gradient(fill,"Accent","Secondary") end
+	local pixels
 	local speed=w:label(bag,"",12,39,196,24,"Caption","Text")
 	local history,high,capacity={},false,nil
 	local eta,rateText
@@ -569,7 +575,11 @@ function Tools.new(env,o,w,h,notify,persist)
 		local prev=history[#history]
 		if not p or capacity~=cap or prev and (p<prev.p or t-prev.t>1) then table.clear(history) end
 		capacity=cap
-		fill.Size=UDim2.fromOffset(math.round(196*math.clamp(p or 0,0,100)/100),6)
+		local target=math.round(196*math.clamp(p or 0,0,100)/100)
+		if target~=pixels then
+			w:animate(fill,{Size=UDim2.fromOffset(target,6)},pixels and not w.editingHud and "Fast" or 0)
+			pixels=target
+		end
 		percent.Text=p and p>0 and (p<0.1 and "<0.1%" or string.format("%.1f%%",p)) or ""
 		title.Text=p and p>=100 and "FULL" or p and p>=o.bagWarn and "Near full" or "Backpack"
 		speed.Text=o.bagRate and p and p<100 and "Waiting for boost" or ""

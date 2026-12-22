@@ -20,7 +20,8 @@ return function(w, make, surface, toggle)
 	local launcher = w:box(gui,0,0,52,52)
 	launcher.Name = "RestoreKarta"
 	launcher.AnchorPoint = center
-	launcher.Position = UDim2.new(0,38,.5,0)
+	local automatic = UDim2.new(0,38,.5,0)
+	launcher.Position = automatic
 	launcher.ZIndex = 6
 	launcher.Visible = false
 	local fold = {launcher=launcher}
@@ -197,7 +198,41 @@ return function(w, make, surface, toggle)
 		stroke.Transparency = 1-.64*pulse
 	end
 
+	-- Pick a free section of the left edge once, before the flight. Live buffs
+	-- and short alerts must not move the button while the player is using it.
+	local function dock()
+		if fold.placed or launcher.Position ~= automatic or not w.hudLayer then return end
+		local height = gui.AbsoluteSize.Y
+		if height < 60 then return end
+		local origin = gui.AbsolutePosition
+		local blocked = {}
+		for _,panel in w.hudLayer:GetChildren() do
+			if not panel:IsA("GuiObject") or not panel.Visible then continue end
+			local pos,size = panel.AbsolutePosition-origin,panel.AbsoluteSize
+			if pos.X < 72 and pos.X+size.X > 4 and size.Y > 0 then
+				table.insert(blocked,{pos.Y-34,pos.Y+size.Y+34})
+			end
+		end
+		table.sort(blocked,function(a,b) return a[1]<b[1] end)
+		local goal = height*.43
+		local low, best, distance = 30,goal,math.huge
+		local function gap(high)
+			if high < low then return end
+			local y = math.clamp(goal,low,high)
+			if math.abs(y-goal)<distance then best,distance=y,math.abs(y-goal) end
+		end
+		for _,span in blocked do
+			gap(math.min(height-30,span[1]))
+			low = math.max(low,span[2])
+		end
+		gap(height-30)
+		local sy,oy = axis(best,height)
+		launcher.Position = UDim2.new(0,38,sy,oy)
+		automatic = launcher.Position
+	end
+
 	function fold:Set(value,instant,scale)
+		if value and not self.running then dock() end
 		folded = value
 		w.drag,w.afterDrag = nil,nil
 		moved = false

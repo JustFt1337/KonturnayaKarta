@@ -85,7 +85,8 @@ function KartaUI.Account(host, onReady, owner)
     local root=w:box(shell,0,0,0,0,34,"White",0)
     root.Size=UDim2.fromScale(1,1)
     local gradient=w:gradient(root,"Background","BackgroundEnd",32)
-    gradient.Color=ColorSequence.new(w.colors.Background:Lerp(w.colors.BackgroundEnd,.41),w.colors.BackgroundEnd:Lerp(w.colors.Background,.09))
+    -- Use the same inner surfaces as the workspace to avoid a flash across sign-in.
+    gradient.Color=ColorSequence.new(w.colors.Surface:Lerp(w.colors.Background,.22),w.colors.Panel:Lerp(w.colors.BackgroundEnd,.25))
     w:rim(root,.62)
     -- The outer contour extends beyond the normalized drawing area.
     local topFade=w:box(root,0,0,0,0,nil,nil,nil,"CanvasGroup")

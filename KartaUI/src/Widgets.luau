@@ -26,26 +26,33 @@ return function(w, make, S)
 		local step=(width-8)/#names
 		local function x(i) return math.floor(4+(i-1)*step) end
 		local size=math.floor(step)
-		local pill=self:box(rail,x(table.find(names,current) or 1),4,size,28,12,"Active",0.08)
+		local pill=self:box(rail,x(table.find(names,current) or 1),4,size,28,11,"Active",0)
 		for i,name in names do
 			local label=self:label(rail,name,x(i),4,size,28,"Body","Text","Center")
-			if size<100 then self:setTextSize(label,14,true) end
-			if size<84 then label.TextScaled=true end
+			if size<100 then self:setTextSize(label,size<84 and 15 or 16,true) end
+			if size<84 and label.TextSize then
+				label.TextScaled=true
+				make("UITextSizeConstraint",label,{MinTextSize=10,MaxTextSize=15})
+			end
 			self:button(rail,x(i),4,size,28,function()
 				if name==current or change(name)==false then return end
 				current=name
-				self:animate(pill,{Position=UDim2.fromOffset(x(i),4)},"Fast")
+				if rail.Parent then self:animate(pill,{Position=UDim2.fromOffset(x(i),4)},"Glide") end
 			end,12)
 		end
 	end
 	function w:Action(p, name, x, y, a, fn, primary, h)
 		h = h or 38
-		local b = w:box(p, x, y, a, h, 13, primary and "Active" or "Surface", primary and 0.04 or 0.33)
-		if primary then
-			w:rim(b, 0.62)
-		end
+		local radius = math.min(13, math.floor(h * 0.34))
+		local b = w:box(p, x, y, a, h, radius, primary and "Active" or "Surface", primary and 0.04 or 0.23)
+		local rim = primary and w:rim(b, 0.62)
 		local l = w:label(b, name, 4, 0, a - 8, h, "Body", primary and "Accent" or "Text", "Center")
-		w:button(b, 0, 0, a, h, fn, 13)
+		if primary then l.Font = Enum.Font.BuilderSansBold end
+		local hit = w:button(b, 0, 0, a, h, fn, radius, true)
+		w:feedback(hit, function(hot, down)
+			w:animate(hit, { BackgroundTransparency = down and 0.82 or hot and 0.9 or 1 }, down and "Micro" or "Fast")
+			if rim then w:animate(rim, { Transparency = hot and 0.28 or 0.62 }, "Fast") end
+		end)
 		return l
 	end
 	function w:Thumbnail(p, key, x, y, size, alt, tint)
@@ -55,6 +62,19 @@ return function(w, make, S)
 		w.assets:Bind(img, key, l, tint, true)
 		return img, l
 	end
+	-- Only one dismissing layer may exist. Its timer must never destroy
+	-- a replacement dialog or interfere with the next focus session.
+	local retiring,shade
+	local function retire(layer,keepShade)
+		if retiring==layer then
+			retiring=nil
+			layer:Destroy()
+			if shade and not keepShade and not w.popup then
+				shade:Destroy()
+				shade=nil
+			end
+		end
+	end
 	function w:Close()
 		if self.hideTip then self.hideTip() end
 		local old = self.popup
@@ -62,29 +82,56 @@ return function(w, make, S)
 			return
 		end
 		self.popup = nil
+		if retiring then retire(retiring) end
+		retiring=old
+		if self.drag and self.drag.obj and self.drag.obj:IsDescendantOf(old) then
+			self.drag,self.afterDrag=nil,nil
+		end
 		for obj, previous in pairs(self.modalPeers or {}) do
 			if obj.Parent then obj.Interactable = previous end
 		end
 		self.modalPeers = nil
 		old.Interactable = false
+		old.Active = false
 		if self.onDismiss then
 			local f = self.onDismiss
 			self.onDismiss = nil
 			f()
 		end
+		-- The dismissal callback is allowed to open a replacement.
+		if retiring~=old then return end
+		local duration=w:duration("PanelOut")
+		if duration==0 then retire(old) return end
 		for _, obj in old:GetDescendants() do
 			if w.running[obj] then
 				w:cancel(obj)
 			end
 		end
-		w:animate(old, { GroupTransparency = 1 }, "Fast")
-		task.delay(w:duration("Fast"), function()
-			old:Destroy()
-		end)
+		local dialog=old:FindFirstChild("Dialog")
+		if dialog then
+			local scale=dialog:FindFirstChild("DialogScale")
+			if scale then w:animate(scale,{Scale=.978},"PanelOut") end
+			w:animate(dialog,{Position=dialog.Position+O(0,10)},"PanelOut")
+		end
+		if shade then w:animate(shade,{BackgroundTransparency=1},"PanelOut") end
+		w:animate(old, { GroupTransparency = 1 }, "PanelOut")
+		task.delay(duration,retire,old)
 	end
 	function w:Overlay(width, height)
 		w:Close()
-		local layer = w:box(w.root, 0, 0, w.W, w.H, 34, "Panel", 0.37, "CanvasGroup")
+		local switching=retiring~=nil
+		if retiring then retire(retiring,true) end
+		if w.toast then w.toast:Destroy() w.toast=nil end
+		-- Cross-dialog switches share the backdrop. Only the foreground
+		-- fades again, so the underlying screen never flashes between taps.
+		if not shade then
+			shade=w:box(w.root,0,0,w.W,w.H,34,"Panel",1)
+			shade.Name="ModalShade"
+			shade.ZIndex=29
+		end
+		shade.Size=O(w.W,w.H)
+		w:animate(shade,{BackgroundTransparency=.37},"Normal")
+		local layer = w:box(w.root, 0, 0, w.W, w.H, nil, nil, nil, "CanvasGroup")
 		layer.GroupTransparency = 1
 		layer.ZIndex = 30
 		w.popup = layer
@@ -112,25 +159,37 @@ return function(w, make, S)
 		outside(0, y + height, w.W, y)
 		outside(0, y, x, height)
 		outside(x + width, y, x, height)
-		local p = w:glass(layer, x, y + 12, width, height, 22, "Glass", "Panel", 0)
+		local p = w:glass(layer, x, y, width, height, 22, "Glass", "Panel", 0)
+		p.Name = "Dialog"
+		p.AnchorPoint=Vector2.new(.5,.5)
+		local target=O(w.W/2,w.H/2)
+		local entrance=switching and "Glide" or "PanelIn"
+		p.Position=target+O(0,switching and 7 or 16)
+		local scale = make("UIScale",p,{Name="DialogScale",Scale=switching and .986 or .968})
 		p.Active = true
-		w:animate(layer, { GroupTransparency = 0 }, "Fast")
-		w:animate(p, { Position = O(x, y) }, "Entrance")
+		w:animate(layer, { GroupTransparency = 0 }, switching and "Normal" or "PanelFade")
+		w:animate(scale,{Scale=1},entrance)
+		w:animate(p, { Position = target }, entrance)
 		return p
 	end
 	function w:Modal(o)
-		local a = math.min(w.W - 32, 402)
-		local p = w:Overlay(a, 198)
-		w:label(p, o.Title, 21, 15, a - 42, 37, "SectionTitle")
-		local msg = w:label(p, o.Message or "", 21, 55, a - 42, 62, "Body")
-		msg.TextWrapped = true
-		for j, text in { o.Cancel or "Cancel", o.Confirm or "Apply" } do
-			w:Action(p, text, 18 + (j - 1) * (a / 2 - 12), 139, a / 2 - 24, function()
+		local a = math.min(w.W - 32, 438)
+		local msgWidth = a - 46
+		local text = tostring(o.Message or "")
+		local bounds = game:GetService("TextService"):GetTextSize(text,19,Enum.Font.BuilderSansMedium,Vector2.new(msgWidth-4,100000))
+		local bodyH = math.max(54, math.ceil(bounds.Y*1.16)+6)
+		local h = math.min(w.H-50,bodyH+132)
+		local p = w:Overlay(a,h)
+		w:label(p, o.Title, 20, 12, a-40, 37, "SectionTitle")
+		local content = w:Scroll(p,20,53,a-40,h-128,bodyH)
+		local msg = w:label(content,text,0,0,msgWidth,bodyH,"Body")
+		msg.TextWrapped, msg.TextYAlignment = true,Enum.TextYAlignment.Top
+		local width=(a-46)/2
+		for j, caption in {o.Cancel or "Cancel",o.Confirm or "Apply"} do
+			w:Action(p,caption,18+(j-1)*(width+10),h-56,width,function()
 				w:Close()
-				if o.Callback then
-					o.Callback(j == 2)
-				end
-			end, j == 2)
+				if o.Callback then o.Callback(j==2) end
+			end,j==2,39)
 		end
 		return p
 	end
@@ -141,55 +200,69 @@ return function(w, make, S)
 			local head,body=title:match("^(.-) · (.+)$")
 			title,detail=head or "Karta",body or title
 		end
-		local width=math.min(w.W-38,348)
+		local width=math.min(w.W-30,374)
 		local x=(w.W-width)/2
-		local panel=w:box(w.root,x,w.H-98,width,78,17,"Surface")
+		local panel=w:box(w.root,x,0,width,86,18,nil,nil,"CanvasGroup")
 		panel.Name="Notification"
 		panel.ZIndex=50
 		w.toast=panel
-		w:rim(panel,0.82)
-		local sticker=w:box(panel,11,10,56,56,nil,nil,nil,"ImageLabel")
+		local card=w:box(panel,0,0,width,86,18,"White")
+		card.Size=UDim2.fromScale(1,1)
+		w:gradient(card,"Surface","Glass",16)
+		w:rim(card,.54)
+		local badge=w:box(panel,13,13,54,54,15,"Active")
+		local sticker=w:box(badge,1,0,52,52,nil,nil,nil,"ImageLabel")
 		sticker.Image="rbxassetid://15460479124"
-		sticker.Rotation=-8
-		local textWidth=width-94
-		local content=w:Scroll(panel,78,10,textWidth+6,50)
-		local function line(text,top,role)
-			local l=w:label(content,tostring(text),0,top,textWidth,24,role,"Text")
+		sticker.Rotation=-16
+		w:animate(sticker,{Rotation=-5},"Spring")
+		local textWidth=width-118
+		local content=w:Scroll(panel,80,11,textWidth+6,53)
+		local function line(text,top,role,color,size)
+			local l=w:label(content,tostring(text),0,top,textWidth,24,role,color)
+			w:setTextSize(l,size)
 			l.TextWrapped=true
 			l.TextTruncate=Enum.TextTruncate.None
 			l.TextYAlignment=Enum.TextYAlignment.Top
-			local size=game:GetService("TextService"):GetTextSize(l.Text,l.TextSize,l.Font,Vector2.new(textWidth-3,100000))
-			local height=math.ceil(size.Y*l.LineHeight)+3
+			local bounds=game:GetService("TextService"):GetTextSize(l.Text,l.TextSize,l.Font,Vector2.new(textWidth-3,100000))
+			local height=math.ceil(bounds.Y*l.LineHeight)+4
 			l.Size=O(textWidth,height)
 			return height
 		end
-		local header=line(title,0,"SectionTitle")
-		local total=header+line(detail,header,"Description")
-		local height=math.clamp(total+30,78,math.max(78,w.H-128))
+		local header=line(title,0,"SectionTitle","Text",19)
+		local total=header+line(detail,header+1,"Body","Text",16)+1
+		local height=math.clamp(total+31,83,math.max(83,w.H-128))
 		content.CanvasSize=O(0,total)
 		content.Size=O(textWidth+6,height-30)
 		content.ScrollingEnabled=total>height-30
 		panel.Size=O(width,height)
-		local rail=w:box(panel,78,height-13,textWidth,3,2,"Inactive")
-		local bar=w:box(rail,0,0,textWidth,3,2,"Accent")
+		local rail=w:box(panel,80,height-13,width-99,3,2,"Inactive",.29)
+		local bar=w:box(rail,0,0,width-99,3,2,"White")
+		w:gradient(bar,"Accent","Secondary")
 		local duration=math.clamp(4+(total-48)/22,4,14)
-		w:animate(panel,{Position=O(x,w.H-98-height)},"Entrance")
-		local timer=game:GetService("TweenService"):Create(bar,TweenInfo.new(duration,Enum.EasingStyle.Linear),{Size=O(0,3)})
-		timer:Play()
-		panel.Destroying:Connect(function() timer:Cancel() end)
-		task.delay(duration,function()
-			if w.dead or w.toast~=panel or not panel.Parent then return end
-			w:animate(panel,{Position=O(x,w.H-98)},"Exit")
-			task.delay(0.16,function()
+		local y=w.H-92-height
+		panel.Position=O(x,y+17)
+		panel.GroupTransparency=1
+		w:animate(panel,{GroupTransparency=0,Position=O(x,y)},"Entrance")
+		rail.Visible=w:duration("Fast")>0
+		if rail.Visible then w:animate(bar,{Size=O(0,3)},duration,"Linear") end
+		local dismissed=false
+		local function dismiss()
+			if dismissed or w.dead or w.toast~=panel or not panel.Parent then return end
+			dismissed=true
+			w:animate(panel,{GroupTransparency=1,Position=O(x,y+10)},"Exit")
+			task.delay(w:duration("Exit"),function()
 				if w.toast==panel then w.toast=nil end
 				panel:Destroy()
 			end)
-		end)
+		end
+		w:icon(panel,"Close",width-26,15,13,"Muted")
+		w:button(panel,width-34,6,30,30,dismiss,11)
+		task.delay(duration,dismiss)
 		return panel
 	end
 	function w:Choose(list, fn, title, search, command, observe, multiple)
 		local a = math.min(w.W - 36, command and 540 or 410)
-		search = search or #list > 9
+		search = search or multiple or #list > 9
 		local top = search and 81 or 58
 		local step = command and 57 or 47
 		local h = math.min(w.H - 90, top + math.max(#list, 1) * step + 18)
@@ -201,17 +274,22 @@ return function(w, make, S)
 				w:Action(p,"Done",a-88,20,72,function() w:Close() end,true,39)
 			end
 			local rail = w:box(p, 15, 16, railWidth, 47, 15, "Surface", 0.12)
+			local outline = w:rim(rail, 0.88)
 			w:icon(rail, "Search", 14, 14, 18)
 			field = w:label(rail, "", 43, 0, railWidth - 55, 47, "ControlLabel", "Text", nil, true)
 			field.PlaceholderText = title
+			field.Focused:Connect(function() w:animate(outline, { Transparency = 0.47 }, "Fast") end)
+			field.FocusLost:Connect(function() w:animate(outline, { Transparency = 0.88 }, "Fast") end)
 		else
 			w:label(p, title, 19, 10, a - 36, 39, "SectionTitle")
 		end
 		local sc = w:Scroll(p, 12, top, a - 24, h - top - 12)
 		local first
 		local start = 1
+		local selections = {}
 		local function draw()
 			sc:ClearAllChildren()
+			table.clear(selections)
 			sc.CanvasPosition = Vector2.zero
 			local n = 0
 			first = nil
@@ -225,6 +303,9 @@ return function(w, make, S)
 					local y = n * step
 					n += 1
 					local sticker = list == w.pages and w:isTabSticker(d.icon or d.name)
+					local rowWidth = a - (command and 86 or 30)
+					local marks = not command and (multiple or d.selected ~= nil or list == w.pages)
+					local tint = marks and w:box(sc, 0, y + 2, rowWidth, step - 4, 11, "Accent", 1)
 					if sticker then
 						w:icon(sc, d.icon or d.name, 14, y + 11, 24)
 					elseif d.image or d.slot then
@@ -252,24 +333,58 @@ return function(w, make, S)
 						w:icon(sc, d.icon, 14, y + 11, 24)
 					end
 					local x = (sticker or d.image or d.slot or d.icon) and 56 or 12
-					w:label(sc, d.name, x, y, a - x - (multiple and 34 or 88), command and 30 or step, "ControlLabel")
+					local endPad = d.grade and 46 or marks and 33 or 12
+					local label = w:label(sc, d.name, x, y, rowWidth - x - endPad, command and 30 or step, "ControlLabel")
+					if marks then
+						local dot = w:box(sc, rowWidth - 17, y + step / 2, 9, 9, 5, "Accent")
+						dot.AnchorPoint = Vector2.new(0.5, 0.5)
+						local selected
+						local function show(on, init)
+							if selected == on then return end
+							selected = on
+							local t = init and 0 or "Switch"
+							w:animate(tint, { BackgroundTransparency = on and 0.85 or 1 }, t)
+							w:animate(dot, { BackgroundTransparency = on and 0 or 1, Size = on and O(9, 9) or O(4, 4) }, t)
+						end
+						selections[i] = show
+						show(list == w.pages and w.tab == i or d.selected == true, true)
+					end
 					if command then
 						w:label(sc, d.path, x, y + 26, a - x - 88, 25, "Caption")
 						if not d.action then
-							w:Action(sc, reg.pins[d.id] and "−" or "+", a - 78, y + 7, 39, function()
+							local pin
+							pin = w:Action(sc, reg.pins[d.id] and "−" or "+", a - 78, y + 9, 39, function()
 								reg:Pin(d.id, not reg.pins[d.id])
-								draw()
+								pin.Text = reg.pins[d.id] and "−" or "+"
 							end, false)
 						end
 					end
 					local function pick()
 						if multiple then
 							local position = sc.CanvasPosition
-							local updated = fn(row,i)
+							local updated = fn(list[i],i)
 							if updated and w.popup == p.Parent and p.Parent then
+								-- The settings bridge returns fresh rows even when only a marker changed.
+								-- Keep image leases, focus and scroll intact for an unchanged catalogue.
+								local same = #updated == #list
+								if same then
+									for index, item in updated do
+										local old = list[index]
+										if type(item) ~= "table" or type(old) ~= "table" or item.selected == nil
+											or item.value ~= old.value or item.name ~= old.name or item.image ~= old.image
+											or item.background ~= old.background or item.tint ~= old.tint or item.crop ~= old.crop then
+											same = false
+											break
+										end
+									end
+								end
 								list = updated
-								draw()
-								sc.CanvasPosition = position
+								if same then
+									for index, show in selections do show(updated[index].selected == true) end
+								else
+									draw()
+									sc.CanvasPosition = position
+								end
 							end
 						else
 							w:Close()
@@ -279,11 +394,17 @@ return function(w, make, S)
 					if not first then
 						first = pick
 					end
-					local hit = w:button(sc, 0, y, a - (command and 86 or 28), step, pick, 11)
-					if d.tip then w:Tooltip(hit, d.tip) end
+					local hit = w:button(sc, 0, y + 2, rowWidth, step - 4, pick, 11)
+					if d.tip then
+						w:Tooltip(hit, d.tip)
+					elseif #tostring(d.name) * label.TextSize > label.Size.X.Offset then
+						local size = game:GetService("TextService"):GetTextSize(label.Text, label.TextSize, label.Font, Vector2.new(4000, 60))
+						if size.X > label.Size.X.Offset then w:Tooltip(hit, label.Text) end
+					end
 					if d.grade then
-						local mark = w:label(sc, d.grade, a - 72, y, 38, step, "ControlLabel", "Accent", "Center")
-						mark.TextColor3 = d.color
+						w:label(sc, d.grade, rowWidth - 44, y, 38, step, "ControlLabel", function(t)
+							return d.color or t.Accent
+						end, "Center")
 					end
 					if n >= 60 then
 						if i < #list then
@@ -318,7 +439,7 @@ return function(w, make, S)
 				draw()
 			end)
 			field.FocusLost:Connect(function(enter)
-				if enter and first and p.Parent == w.popup then
+				if enter and first and p.Parent and p.Parent == w.popup then
 					first()
 				end
 			end)
@@ -383,7 +504,7 @@ return function(w, make, S)
 			w:Jump(d)
 		end, "Find a setting…", true, true)
 	end
-	function w:Slider(p, x, y, a, min, max, step, get, set)
+	function w:Slider(p, x, y, a, min, max, step, get, set, hitHeight)
 		assert(max > min and step > 0)
 		local rail = w:box(p, x, y, a, 6, 3, "Inactive", 0.18)
 		local fill = w:box(rail, 0, 0, a, 6, 3, "White")
@@ -391,7 +512,13 @@ return function(w, make, S)
 		local knob = w:box(rail, 0, 3, 18, 18, 9, "Accent")
 		knob.AnchorPoint = Vector2.new(0.5, 0.5)
 		w:rim(knob, 0.4)
-		local target = w:box(rail, -6, -18, a + 12, 42)
+		hitHeight = hitHeight or 42
+		local target = w:box(rail, -6, 3 - hitHeight / 2, a + 12, hitHeight)
+		local hover = false
+		local function size(down)
+			local d = math.min(hitHeight - 2, down and 22 or hover and 20 or 18)
+			w:animate(knob, { Size = O(d, d) }, down and "Micro" or "Fast")
+		end
 		local function update(v)
 			local q = math.clamp((v - min) / (max - min), 0, 1)
 			fill.Size = UDim2.new(q, 0, 1, 0)
@@ -405,43 +532,33 @@ return function(w, make, S)
 				set(v)
 				update(get())
 			end
-			w:animate(knob, { Size = O(23, 23) }, "Micro")
+			size(true)
 			move(start)
 			return move
 		end)
-		target.InputEnded:Connect(function()
-			w:animate(knob, { Size = O(18, 18) }, "Fast")
+		target.InputEnded:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				size(false)
+			end
 		end)
-		target.MouseEnter:Connect(function()
-			w:animate(knob, { Size = O(21, 21) })
-		end)
+		target.MouseEnter:Connect(function() hover = true size(w.drag and w.drag.obj == target) end)
+		target.MouseLeave:Connect(function() hover = false size(false) end)
 		update(get())
 		return update
 	end
 	function w:Toggle(p, x, y, get, set, quiet)
-		local ancestor=p
-		while ancestor and ancestor:IsA("GuiObject") and not quiet do
-			quiet=ancestor:GetAttribute("KartaRowHover")
-			ancestor=ancestor.Parent
-		end
-		local base = w:box(p, x, y, 49, 26, 13, "Inactive")
-		local active = w:box(base, 0, 0, 49, 26, 13, "White", 1)
-		w:gradient(active, "Accent", "Secondary")
-		local knob = w:box(base, 3, 3, 20, 20, 10, "White")
-		local function render(v, init)
-			init = init == "initial"
-			w:animate(active, { BackgroundTransparency = v and 0 or 1 }, init and 0 or "Fast")
-			w:animate(knob, { Position = O(v and 26 or 3, 3) }, init and 0 or "Spring")
-		end
+		local base, render, feedback = w:switchTrack(p, x, y, 49, 26)
 		render(get(), "initial")
-		local pad = quiet and 2 or 9
-		w:button(base, -6, -pad, 61, 26 + 2 * pad, function()
+		local pad = UIS.TouchEnabled and not quiet and 2 or 0
+		local hit = w:button(base, -pad, -pad, 49 + 2 * pad, 26 + 2 * pad, function()
 			set(not get())
-			render(get())
-		end, 15, quiet)
+			if base.Parent then render(get()) end
+		end, 13, true)
+		w:feedback(hit, feedback)
 		return render
 	end
 	function w:Tooltip(obj, message)
+		message = tostring(message)
 		local ticket = 0
 		local tip
 		local function hide()
@@ -465,14 +582,22 @@ return function(w, make, S)
 					return
 				end
 				local pos = (obj.AbsolutePosition - w.root.AbsolutePosition) / w.scale.Scale
-				local width = math.min(340, w.W - 24)
-				local height = math.max(52, 16 + 22 * math.ceil(#message * 8.7 / (width - 24)))
-				local top = pos.Y - height - 6
-				if top < 6 then top = pos.Y + obj.AbsoluteSize.Y / w.scale.Scale + 6 end
+				local maxWidth = math.min(340, w.W - 24)
+				local fontSize = math.max(w.typography.Description[1], math.ceil(12 / w.scale.Scale))
+				local bounds = game:GetService("TextService"):GetTextSize(
+					message, fontSize, Enum.Font.BuilderSansMedium, Vector2.new(maxWidth - 28, 100000)
+				)
+				local width = math.clamp(math.ceil(bounds.X) + 28, 84, maxWidth)
+				local height = math.clamp(math.ceil(bounds.Y * w.typography.Description[3]) + 19, 38, w.H - 12)
+				local top = pos.Y - height - 7
+				local side = top < 6 and 1 or -1
+				if side == 1 then top = pos.Y + obj.AbsoluteSize.Y / w.scale.Scale + 7 end
+				local left = math.clamp(pos.X + (obj.AbsoluteSize.X / w.scale.Scale - width) / 2, 12, w.W - 12 - width)
+				top = math.clamp(top, 6, w.H - height - 6)
 				tip = w:glass(
 					w.root,
-					math.clamp(pos.X, 12, w.W - 12 - width),
-					math.clamp(top, 4, math.max(4, w.H - height - 4)),
+					left,
+					top - side * 4,
 					width,
 					height,
 					14,
@@ -482,6 +607,7 @@ return function(w, make, S)
 				)
 				tip.ZIndex = 40
 				tip.Active = false
+				w:animate(tip, { Position = O(left, top) }, "Switch")
 				local l = w:label(tip, message, 12, 0, width - 24, height, "Description", "Text")
 				l.TextWrapped = true
 				l.TextTransparency = 1
@@ -492,20 +618,29 @@ return function(w, make, S)
 	end
 	function w:RowHover(b)
 		b:SetAttribute("KartaRowHover",true)
-		local shade = self:box(b, 0, 0, b.Size.X.Offset, b.Size.Y.Offset, 9, "Accent", 1)
+		local corner = b:FindFirstChildOfClass("UICorner")
+		local shade = self:box(b, 1, 1, 0, 0, corner and math.max(0, corner.CornerRadius.Offset - 1) or 9, "Accent", 1)
+		shade.Size = UDim2.new(1, -2, 1, -2)
 		shade.Active = false
 		b.MouseEnter:Connect(function()
-			if not w.popup or b:IsDescendantOf(w.popup) then w:animate(shade, {BackgroundTransparency=0.91}, "Fast") end
+			if b.Interactable and (not w.popup or b:IsDescendantOf(w.popup)) then
+				w:animate(shade, {BackgroundTransparency=0.935}, "Fast")
+			end
 		end)
 		b.MouseLeave:Connect(function() w:animate(shade, {BackgroundTransparency=1}, "Fast") end)
 	end
-	function w:Setting(p, id, x, y, a, focus)
+	function w:Setting(p, id, x, y, a, focus, rowHeight, inspect)
 		local d = reg.defs[id]
-		local h = w.compact and 44 or 48
+		local h = rowHeight or (w.compact and 44 or 48)
+		local stacked = d.kind == "S" and (inspect or h >= 72)
+		local below = inspect and d.kind~="T" and d.kind~="S"
+		local titleH = below and h-44 or stacked and h-31 or h
 		local b = w:box(p, x, y, a, h)
 		b.Name = id
-		w:RowHover(b)
-		w:box(b, 0, h - 1, a, 1, nil, "Muted", 0.84)
+		if not inspect then
+			w:RowHover(b)
+			w:box(b, 0, h - 1, a, 1, nil, "Muted", 0.84)
+		end
 		local function get()
 			return reg:Get(id)
 		end
@@ -519,48 +654,53 @@ return function(w, make, S)
 				w:Notify(msg)
 			end
 		end
-		local cut = d.kind == "T" and 72 or math.min(a * 0.49, 218)
-		local labelX = 5
+		local cut = below and 0 or stacked and (inspect and 87 or 53) or d.kind == "T" and 68 or math.min(a * 0.49, 218)
+		local labelX = inspect and 0 or 5
 		if d.image or d.icon then
 			local alt = d.icon and "" or tostring(d.name):sub(1, 1)
 			local tile
 			if d.background then
-				tile = w:box(b, 2, (h - 28) / 2, 28, 28, 5)
+				tile = w:box(b, 2, (titleH - 28) / 2, 28, 28, 5)
 				tile.BackgroundColor3 = d.background
 				tile.BackgroundTransparency = 0
 			end
 			if d.icon then
 				local parent = tile or b
-				w:icon(parent, d.icon, 2, tile and 2 or (h - 28) / 2, tile and 24 or 28, "Accent")
+				w:icon(parent, d.icon, 2, tile and 2 or (titleH - 28) / 2, tile and 24 or 28, "Accent")
 			end
 			if d.image then
 				if tile then
 					w:Thumbnail(tile, d.image, 2, 2, 24, alt, d.tint)
 				else
-					w:Thumbnail(b, d.image, 2, (h - 28) / 2, 28, alt, d.tint)
+					w:Thumbnail(b, d.image, 2, (titleH - 28) / 2, 28, alt, d.tint)
 				end
 			end
 			labelX = 36
 		end
-		local l = w:label(b, d.name, labelX, 0, a - cut - labelX - 10, h, "ControlLabel", function(t)
+		local l = w:label(b, d.name, labelX, 0, a - cut - labelX - 5, titleH, inspect and "SectionTitle" or "ControlLabel", function(t)
 			return reg:Enabled(id) and t.Text or t.Muted
 		end)
 		l.TextWrapped = true
+		if not inspect and a<372 then w:setTextSize(l,16) end
 		if focus then
-			w:button(b, 0, 0, a - cut, h, focus, 7, true)
+			w:button(b, 0, 0, a - cut, stacked and h-31 or h, focus, 7, true)
 		end
 		local render
 		if d.kind == "T" then
-			render = w:Toggle(b, a - 57, (h - 26) / 2, get, set)
+			render = w:Toggle(b, a - (inspect and 49 or 57), (h - 26) / 2, get, set, inspect)
 		elseif d.kind == "S" then
-			local value = w:label(b, "", a - 56, 0, 51, h, "Body", "Accent", "Right")
-			local draw = w:Slider(b, a - cut + 7, h / 2 - 3, cut - 75, d.min or 0, d.max or 100, d.step or 1, get, set)
+			local value = w:label(b, "", inspect and a-84 or a-56, 0, inspect and 84 or 51, titleH, "Body", "Accent", "Right")
+			local draw = w:Slider(b, stacked and 12 or a-cut+7, stacked and h-21 or h/2-3, stacked and a-24 or cut-75, d.min or 0, d.max or 100, d.step or 1, get, set, stacked and 29 or math.min(h,42))
 			render = function(v)
 				value.Text = tostring(v) .. (d.unit or "")
 				draw(v)
 			end
 		elseif d.kind == "X" then
-			local edit = w:label(b, "", a - cut, 0, cut - 6, h, "Body", "Accent", "Right", true)
+			local height = math.min(h - 10,38)
+			local left,top,wide = below and 0 or a-cut, below and h-height or (h-height)/2, below and a or cut-5
+			local box = w:box(b, left, top, wide, height, 11, "Surface", 0.39)
+			local rim = w:rim(box, 0.9)
+			local edit = w:label(b, "", left+10, top, wide-20, height, "Body", "Accent", below and "Left" or "Right", true)
 			edit.PlaceholderText = "Enter value"
 			local function display(v)
 				return d.secret and v ~= "" and "••••••••" or tostring(v)
@@ -569,6 +709,7 @@ return function(w, make, S)
 			local placeholder = edit.PlaceholderText
 			local cancelled = false
 			edit.Focused:Connect(function()
+				w:animate(rim, { Transparency = 0.32 }, "Fast")
 				before = tostring(get())
 				cancelled = false
 				w.textEditing = edit
@@ -582,6 +723,7 @@ return function(w, make, S)
 				edit.Text = ""
 			end)
 			edit.FocusLost:Connect(function(enter)
+				if box.Parent then w:animate(rim, { Transparency = 0.9 }, "Fast") end
 				if edit.Parent and b.Parent and not w.dead and before then
 					local cancel = cancelled or (not enter and (UIS:IsKeyDown(Enum.KeyCode.Escape) or edit.Text == ""))
 					if enter or not cancel then
@@ -606,7 +748,7 @@ return function(w, make, S)
 				end
 			end
 		else
-			local name = w:Action(b, "", a - cut, (h - 34) / 2, cut - 5, function()
+			local name = w:Action(b, "", below and 0 or a-cut, below and h-38 or (h-34)/2, below and a or cut-5, function()
 				if d.open then
 					d.open(w)
 					return
@@ -625,7 +767,7 @@ return function(w, make, S)
 						set(v)
 					end
 				end, d.name, true)
-			end, false, 34)
+			end, false, below and 38 or 34)
 			render = function(v)
 				if d.format then
 					name.Text = d.format(v) .. "  ›"
@@ -635,7 +777,7 @@ return function(w, make, S)
 					.. "   ›"
 			end
 		end
-		if d.description or l.TextBounds.X > l.AbsoluteSize.X and l.AbsoluteSize.X > 0 then
+		if not inspect and (d.description or not l.TextFits or l.TextBounds.X > l.AbsoluteSize.X and l.AbsoluteSize.X > 0) then
 			w:Tooltip(b, d.description or d.name)
 		end
 		w:Watch(b, id, function(value) render(value) end)
@@ -650,6 +792,11 @@ return function(w, make, S)
 	function w:RuleGroup(v, ids, focus)
 		local a = v.width
 		local h = w.compact and 44 or 48
+		if w.mobile and a < 400 then
+			for _, id in ids do
+				if reg.defs[id].kind=="S" then h=76 break end
+			end
+		end
 		local panel = w:glass(v.host, 0, 0, a, v.height, 17, "Panel", "Panel", 0.16)
 		local sc = w:Scroll(panel, 14, 7, a - 28, v.height - 14, h * #ids)
 		local active = {}
@@ -674,7 +821,7 @@ return function(w, make, S)
 					local id = ids[i]
 					local b = w:Setting(sc, id, 0, (i - 1) * h, a - 33, focus and function()
 						focus(id)
-					end)
+					end, h)
 					active[i] = b
 					v.rows[id] = b
 				end
@@ -755,6 +902,7 @@ return function(w, make, S)
 		local track = w:box(b, 77, 65, a - 87, 5, 3, "Inactive", 0.18)
 		local fill = w:box(track, 0, 0, 0, 5, 3, "White")
 		w:gradient(fill, "Accent", "Secondary")
+		local last
 		local function update(v, status, name, desc, key)
 			if name then
 				title.Text = name
@@ -772,11 +920,15 @@ return function(w, make, S)
 			local progress = if status then status elseif v ~= nil then tostring(math.round(v * 100)) .. "%" else "—"
 			readout.Text = progress
 			track.Visible = v ~= nil
-			fill.Size = UDim2.fromScale(math.clamp(v or 0, 0, 1), 1)
+			local q = math.clamp(v or 0, 0, 1)
+			if q ~= last then
+				w:animate(fill, { Size = UDim2.fromScale(q, 1) }, last and q >= last and "Normal" or 0)
+				last = q
+			end
 		end
 		update(row.value, row.status)
 		if activate then
-			w:button(b, 0, 0, a, 83, activate)
+			w:button(b, 0, 0, a, 80, activate)
 		end
 		return update
 	end

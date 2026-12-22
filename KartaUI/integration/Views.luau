@@ -112,7 +112,7 @@ function V.extend(api)
 				stroke.Transparency = w.theme == name and 0.06 or 0.78
 				stroke.Thickness = w.theme == name and 2 or 1
 			end)
-			w:button(b, 0, 0, cw, 142, function()
+			w:button(b, 0, 0, cw, 137, function()
 				w:SetTheme(name)
 			end, 15)
 		end
@@ -158,8 +158,9 @@ function V.attach(api)
 	app.appearance.Transparency = 0.12
 	app:refresh()
 end
-local function planterPicture(w, parent, x, y, side)
+local function planterPicture(w, parent, x, y, side, phase)
 	local img, alt = w:Thumbnail(parent, nil, x, y, side, "")
+	if phase then w:FloatArt(img,0,phase,3.8) end
 	local previous
 	return function(key)
 		if previous == key then return end
@@ -169,136 +170,103 @@ local function planterPicture(w, parent, x, y, side)
 	end
 end
 
-local function activePlanter(api, w, parent, y, width, card)
-	local row = w:box(parent, 12, y, width, 80)
-	local compact = width < 395
-	local left = compact and 52 or 73
-	local span = width - left - 6
-	local pot = planterPicture(w, row, 0, compact and 12 or 5, compact and 46 or 60)
-	local title = w:label(row, "", left, 0, span - (compact and 70 or 102), 30, compact and "Body" or "ControlLabel")
-	local time = w:label(row, "", left + span - 100, 0, 100, 30, "Description", "Text", "Right")
-	local stamp = planterPicture(w, row, left, 33, 23)
-	local fieldWidth = compact and span - 109 or math.floor((span - 100) * 0.59)
-	local field = w:label(row, "", left + 27, 31, fieldWidth, 27, "Description")
-	local drop = planterPicture(w, row, left + fieldWidth + 32, 33, 22)
-	local nectar = w:label(row, "", left + fieldWidth + 58, 31, math.max(0, span - fieldWidth - 104), 27, "Description")
-	local percent = w:label(row, "", left + span - 46, 31, 46, 27, "Body", "Accent", "Right")
-	local track = w:box(row, left, 65, span, 5, 3, "Inactive", 0.18)
-	local fill = w:box(track, 0, 0, 0, 5, 3, "White")
-	w:gradient(fill, "Accent", "Secondary")
-	w:button(row, 0, 0, width, 80, function() w:Show(5, 2) end)
-	return function()
-		local active = card.track.Visible == true
-		local kind = active and card.nectarName.Text or ""
-		title.Text = card.title.Text or "No active planter"
-		local fieldName = active and card.detail.Text or ""
-		field.Text = compact and fieldName:gsub(" Field$", "") or fieldName
-		nectar.Text = not compact and kind or ""
-		percent.Text = active and (card.percentText or card.growth.Text) or ""
-		local remaining = active and card.remaining or ""
-		time.Text = compact and remaining:gsub(" left$", "") or remaining
-		pot(api.env.image("planter", active and title.Text or "None"))
-		stamp(api.env.image("field", fieldName))
-		drop(api.env.image("nectar", kind))
-		track.Visible = active
-		fill.Size = active and card.fill.Size or UDim2.fromScale(0, 1)
-	end
-end
-
 local function overview(api, w, v, f, stats, data)
-	local p, a = content(w, v, w.mobile and 700 or 388)
-	local width = w.mobile and a or math.floor(a * 0.57)
-	local x = w.mobile and 0 or width + 21
-	local y = w.mobile and 315 or 0
-	local right = a - x
-	local b = panel(w, p, 1, 1, width - 2, 287)
-	header(w, b, "Active planters", 17, 8, width - 38)
-	local tickers = {}
-	for i, c in data.cards do
-		table.insert(tickers, activePlanter(api, w, b, 44 + (i - 1) * 82, width - 24, c))
-	end
-	for i, s in stats.stats do
-		local cell = right / 2
-		local label = w:StatCard(p, s.name, "", x + (i - 1) % 2 * cell, y + math.floor((i - 1) / 2) * 68, cell - 4)
-		table.insert(tickers, function()
-			label.Text = tostring(s.value.Text)
-		end)
-	end
-	for i, key in { "Comforting", "Motivating", "Satisfying", "Refreshing", "Invigorating" } do
-		local top = y + 138 + (i - 1) * 29
-		w:label(p, key, x, top, right - 100, 29, "Body", "Muted")
-		local val = w:label(p, "", x + right - 100, top, 96, 29, "Body", "Text", "Right")
-		table.insert(tickers, function()
-			val.Text = data.nectars[key].Text
-		end)
-	end
-	local bottom = w.mobile and 608 or 305
-	local status = w:label(p, "", 5, bottom, a - 10, 32, "Description")
-	table.insert(tickers, function()
-		status.Text = api.status or ""
-	end)
-	bottom += 33
-	p.CanvasSize = UDim2.fromOffset(0, bottom + 90)
-	for _, row in f.rows do
-		if row.d then
-			v.rows[row.d.id] = w:Setting(p, row.d.id, 0, bottom, a)
-			bottom += 48
-		elseif row.label and row.text ~= "Active planters" then
-			w:label(p, row.text, 0, bottom, a, 31, "Description")
-			bottom += 31
+	for _,row in f.rows do
+		if row.d and row.d.name=="Stop Everything" then
+			w:SessionHome(v,api,stats,data,row.d)
+			return
 		end
 	end
-	v.refreshName, v.refreshPeriod = "Overview", 0.5
-	v.refreshLocal = function()
-		for _, tick in tickers do tick() end
-	end
-	v.resume = v.refreshLocal
 end
 local function planterTimers(api, w, v, cards)
-	local gap, height = 12, 258
-	local stacked = v.width - 9 < 3 * 218 + 2 * gap
-	local p, width = content(w, v, stacked and 3 * height + 2 * gap + 4 or height + 4)
-	local size = stacked and width or math.floor((width - 2 * gap) / 3)
+	local stacked = v.width-9 < 660
+	local compact = stacked or w.low
+	local gap = stacked and 8 or 12
+	local height = if stacked then math.clamp(math.floor((v.height-gap-4)/2), 156, 168)
+		elseif w.low then 186 else math.min(281,v.height-4)
+	local total = if stacked then #cards*height + (#cards-1)*gap+4 else height+4
+	local p,width = content(w,v,total)
+	local size = stacked and width or math.floor((width-2*gap)/3)
 	local updates = {}
-	for i, card in ipairs(cards) do
-		local x = stacked and 0 or (i - 1) * (size + gap)
-		local y = stacked and (i - 1) * (height + gap) or 0
-		local b = panel(w, p, x + 1, y + 1, size - 2, height)
-		local a = size - 2
-		local pot = planterPicture(w, b, math.floor((a - 62) / 2), 6, 62)
-		local stamp = planterPicture(w, b, 14, 101, 28)
-		local drop = planterPicture(w, b, 14, 134, 28)
-		local title = w:label(b, "", 5, 69, a - 10, 28, "SectionTitle", "Text", "Center")
-		local field = w:label(b, "", 50, 100, a - 55, 30, "Body")
-		local nectar = w:label(b, "", 50, 133, a - 55, 30, "Body")
-		local eta = w:label(b, "", 14, 170, a - 84, 30, "ControlLabel")
-		local percent = w:label(b, "", a - 70, 170, 56, 30, "SectionTitle", "Accent", "Right")
-		local track = w:box(b, 14, 205, a - 28, 6, 3, "Inactive", 0.18)
-		local fill = w:box(track, 0, 0, 0, 6, 3, "White")
-		w:gradient(fill, "Accent", "Secondary")
-		local goal = w:label(b, "", 14, 216, a - 28, 32, "Description")
-		local empty = w:label(b, "No active planter", 4, 115, a - 8, 32, "Body", "Muted", "Center")
-		updates[i] = function()
+	if w.low then
+		-- The outer scroll host is taller than its viewport on landscape phones.
+		v.host.Size=UDim2.fromOffset(v.width,total)
+		v.host.Parent.CanvasSize=UDim2.fromOffset(0,total)
+		p.Size=UDim2.fromOffset(v.width,total)
+		p.ScrollingEnabled=false
+	end
+	for i,card in ipairs(cards) do
+		local x = stacked and 0 or (i-1)*(size+gap)
+		local y = stacked and (i-1)*(height+gap) or 0
+		local a = size-2
+		local plate = panel(w,p,x+1,y+1,a,height)
+		local blank = w:box(plate,0,0,a,height)
+		local mid = math.floor(a/2)
+		w:icon(blank,"Planters",mid-11,height/2-41,22,"Muted")
+		w:label(blank,"Slot "..i,6,height/2-7,a-12,31,"SectionTitle","Text","Center")
+		w:label(blank,"No active planter",6,height/2+21,a-12,28,"Body","Muted","Center")
+		local b = w:box(plate,0,0,a,height,17,"White")
+		b.Name="Planter "..i
+		local side = compact and 61 or 79
+		local cx = compact and a-49 or mid
+		local cy = compact and 46 or 62
+		local art = w:box(b,cx-side/2,cy-side/2,side,side)
+		local finish = api.editors.cardFinish(w,b,"",art,cx,cy,side,i*0.23)
+		finish.connect(b)
+		local pot = planterPicture(w,art,0,0,side,i*0.23)
+		local textWidth = compact and a-103 or a-16
+		local title = w:label(b,"",compact and 12 or 8,compact and 5 or 111,textWidth,
+			compact and 40 or 29,"SectionTitle","White",compact and "Left" or "Center")
+		title.TextWrapped=true
+		w:setTextSize(title,compact and 17 or 19)
+		local fieldY = compact and 46 or 142
+		local stamp = planterPicture(w,b,12,fieldY,23)
+		local field = w:label(b,"",41,fieldY-1,textWidth-31,25,"Body","White")
+		local drop = planterPicture(w,b,12,fieldY+24,23)
+		local nectar = w:label(b,"",41,fieldY+23,textWidth-31,25,"Body","White")
+		w:setTextSize(field,compact and 15 or 17)
+		w:setTextSize(nectar,compact and 15 or 17)
+		local barY = height-(compact and 31 or 42)
+		local eta = w:label(b,"",14,barY-28,a-84,26,"SectionTitle","White")
+		w:setTextSize(eta,compact and 16 or 18)
+		local percent = w:label(b,"",a-68,barY-28,54,26,"SectionTitle","White","Right")
+		local track = w:box(b,14,barY,a-28,6,3,"White",0.73)
+		local fill = w:box(track,0,0,0,6,3,"White")
+		local goal = w:label(b,"",14,barY+6,a-28,compact and 23 or 32,"Description","White")
+		goal.TextTransparency=0.11
+		local oldKey,oldSize
+		updates[i]=function()
 			local active = card.track.Visible == true
-			empty.Visible = not active
-			track.Visible = active
-			title.Text = active and card.title.Text or "Slot " .. i
-			field.Text = active and card.detail.Text or ""
-			nectar.Text = active and card.nectarName.Text or ""
-			pot(api.env.image("planter", active and title.Text or "None"))
-			stamp(api.env.image("field", field.Text))
-			drop(api.env.image("nectar", nectar.Text))
-			eta.Text = active and card.remaining or ""
-			percent.Text = active and card.percentText or ""
-			goal.Text = active and card.goal or ""
-			fill.Size = active and card.fill.Size or UDim2.fromScale(0, 1)
+			b.Visible,blank.Visible=active,not active
+			if not active then oldKey,oldSize=nil,nil return end
+			title.Text=card.title.Text
+			local fieldName=card.detail.Text
+			field.Text=compact and fieldName:gsub(" Field$","") or fieldName
+			nectar.Text=card.nectarName.Text
+			local key=title.Text.."@"..fieldName
+			if oldKey~=key then
+				pot(api.env.image("planter",title.Text))
+				stamp(api.env.image("field",fieldName))
+				finish.recolor(fieldName)
+				w:cancel(fill)
+				fill.Size=UDim2.fromScale(0,1)
+				oldKey,oldSize=key,nil
+			end
+			drop(api.env.image("nectar",nectar.Text))
+			eta.Text=card.remaining or ""
+			percent.Text=card.percentText or ""
+			goal.Text=card.goal or ""
+			if oldSize~=card.fill.Size then
+				w:animate(fill,{Size=card.fill.Size},oldSize and "Normal" or "Expressive")
+				oldSize=card.fill.Size
+			end
 		end
 	end
-	v.refreshName, v.refreshPeriod = "PlanterTimers", 0.5
-	v.refreshLocal = function()
-		for _, update in updates do update() end
+	v.refreshName,v.refreshPeriod="PlanterTimers",0.5
+	v.refreshLocal=function()
+		for _,update in updates do update() end
 	end
-	v.resume = v.refreshLocal
+	v.resume=v.refreshLocal
 	v.refreshLocal()
 end
 
@@ -338,7 +306,7 @@ function V.page(api, w, v, f)
 		local offset = w.mobile and 96 or 60
 		local total = w:label(v.host, "", 0, w.mobile and 40 or 0, w.mobile and v.width or v.width - 138, 55, "Body")
 		total.TextWrapped = true
-		local width = math.max(515, v.width)
+		local width = math.max(675, v.width)
 		local host = v.host
 		if width > v.width then
 			host = w:Scroll(v.host, 0, offset, v.width, v.height - offset, 0)
@@ -413,27 +381,91 @@ function V.page(api, w, v, f)
 	local function inspect(id)
 		local d = R.defs[id]
 		R:Visit(id)
-		local a = math.min(w.W - 30, 480)
-		local b = w:Overlay(a, 238)
-		w:label(b, d.path, 20, 12, a - 40, 30, "Description")
-		local title = w:label(b, d.name, 20, 43, a - 40, 60, "SectionTitle")
-		title.TextWrapped = true
-		w:Setting(b, id, 17, 107, a - 34)
-		w:Action(b, R.pins[id] and "Unpin" or "Pin", 18, 178, 108, function()
+		local a = math.min(w.W - 30, 430)
+		local width = a-40
+		local service = game:GetService("TextService")
+		local function textHeight(text, size, font, room)
+			local bounds = service:GetTextSize(text,size,font,Vector2.new(room,100000))
+			return math.ceil(bounds.Y*1.16)+4
+		end
+		local reserve = (d.kind=="T" and 68 or d.kind=="S" and 87 or 0) + ((d.icon or d.image) and 36 or 0)
+		local titleH = math.max(38,textHeight(d.name,19,Enum.Font.BuilderSansBold,width-reserve-6))
+		local rowH = titleH + (d.kind=="T" and 0 or d.kind=="S" and 31 or 44)
+		local note = type(d.description)=="string" and d.description:match("^%s*(.-)%s*$") or ""
+		if note==d.name then note="" end
+		local noteH = note~="" and textHeight(note,16,Enum.Font.BuilderSansMedium,width-10) or 0
+		local shown = math.min(noteH,math.max(44,w.H-rowH-174))
+		local noteY = 36+rowH+(d.kind=="T" and 2 or 8)
+		local bottom = noteY+shown+14
+		local b = w:Overlay(a,bottom+56)
+		local path = tostring(d.path or ""):gsub("%s*/%s*","  ›  ")
+		w:label(b,path,20,12,width,23,"Caption","Accent")
+		w:Setting(b,id,20,36,width,nil,rowH,true)
+		if shown>0 then
+			local content = w:Scroll(b,20,noteY,width,shown,noteH)
+			local description = w:label(content,note,0,0,width-8,noteH,"Description","Text")
+			description.TextWrapped=true
+			description.TextYAlignment=Enum.TextYAlignment.Top
+		end
+		local buttonWidth=math.floor((width-10)/2)
+		local function pinText() return R.pins[id] and "Unpin" or "Pin to Home" end
+		local pin
+		pin=w:Action(b,pinText(),20,bottom,buttonWidth,function()
 			R:Pin(id, not R.pins[id])
-			w:Close()
-		end, true)
-		w:Action(b, "Done", a - 126, 178, 108, function()
-			w:Close()
+			pin.Text=pinText()
 		end)
+		w:Action(b,"Done",a-20-buttonWidth,bottom,buttonWidth,function()
+			w:Close()
+		end,true)
 	end
 	if not nested and #ids == #rows and #ids > 0 then
 		w:RuleGroup(v, ids, inspect)
 		return
 	end
-	local b = panel(w, v.host, 0, 0, v.width, v.height)
-	local sc = w:Scroll(b, 14, 7, v.width - 28, v.height - 14)
-	local a, y = v.width - 34, 0
+	-- Short settings groups use two independent columns. Keep source order
+	-- within each column so expanded cards never push the other side around.
+	local paired = page and not w.low and (page.name=="RBC" or page.name=="Farming") and v.width>=696
+		and rows[1] and rows[1].group~=nil
+	local count,initial=0,{}
+	if paired then
+		for _,row in rows do
+			if row.header or row.inline or row.content or row.label or row.space then paired=false break end
+			if row.group then
+				count+=1
+				initial[count]=0
+			elseif not row.hidden then initial[count]+=1 end
+		end
+		paired=paired and count>=2
+	end
+	local first=math.max((initial[1] or 0)+(initial[3] or 0),(initial[2] or 0)+(initial[4] or 0))
+	local gap=8
+	local pitch=math.clamp(math.floor((v.height-78)/math.max(1,first)),36,41)
+	local heading=math.clamp(math.floor((v.height-gap-first*pitch)/2),33,41)
+	-- Preserve the first two controls and the order inside each column.
+	-- On long pages exchange one pair if this saves a full row or more.
+	-- Keep the assignment stable when a player expands or collapses a group.
+	local columns={}
+	if paired then
+		local delta=0
+		for i,rowsInGroup in initial do
+			columns[i]=i%2==1 and 1 or 2
+			delta+=(columns[i]==1 and 1 or -1)*(heading+gap+rowsInGroup*pitch)
+		end
+		if count>=5 and math.abs(delta)>pitch then
+			local best,one,two=math.abs(delta)
+			for i=3,count,2 do
+				for j=4,count,2 do
+					local difference=math.abs(delta-2*pitch*(initial[i]-initial[j]))
+					if difference<best then best,one,two=difference,i,j end
+				end
+			end
+			if one and math.abs(delta)-best>=pitch then columns[one],columns[two]=2,1 end
+		end
+	end
+	local b = paired and v.host or panel(w, v.host, 0, 0, v.width, v.height)
+	local margin = paired and 0 or 14
+	local sc = w:Scroll(b, margin, margin/2, v.width-2*margin, v.height-margin)
+	local a, y = paired and math.floor((v.width-18)/2)-24 or v.width-34, 0
 	local O = UDim2.fromOffset
 	local groups, owners = {}, {}
 	local parent, group, prefix = sc, nil, 0
@@ -466,7 +498,8 @@ function V.page(api, w, v, f)
 			segment.top = top
 		end
 		local top = prefix - (offsets[sc] or 0)
-		for _,g in ipairs(groups) do
+		local columnEnd={top,top}
+		for idx,g in ipairs(groups) do
 			local folded = g.row.collapsed
 			if not folded and g.row.content and not g.loaded then
 				g.loaded = true
@@ -477,19 +510,29 @@ function V.page(api, w, v, f)
 				folded = g.row.collapsed
 			end
 			local size = folded and 0 or g.height - (offsets[g] or 0)
-			top += 7
-			move(g.bar,{Position=O(0,top)})
+			if paired then
+				local column=columns[idx]
+				local base=columnEnd[column]
+				local x=(column-1)*(a+34)
+				move(g.card,{Position=O(x,base), Size=O(a+24,heading+size)})
+				move(g.clip,{Position=O(12,heading-3), Size=O(a,size)})
+				columnEnd[column]=base+heading+gap+size
+				g.top=base+heading-3
+			else
+				top += 7
+				move(g.bar,{Position=O(0,top)})
+				top += 46
+				move(g.clip,{Position=O(0,top), Size=O(a,size)})
+				g.top=top
+				top+=size
+			end
 			move(g.arrow,{Rotation=folded and 0 or 90})
-			top += 46
-			move(g.clip,{Position=O(0,top), Size=O(a,size)})
 			-- Reveal from the top. Sliding a tall list through a shrinking clip
 			-- used to flash unrelated rows at the end of the group.
 			g.body.Size=O(a,math.max(g.height,size))
 			g.clip.Interactable = not folded
-			g.top = top
-			top += size
 		end
-		move(sc,{CanvasSize=O(0,top+3)})
+		move(sc,{CanvasSize=O(0,paired and math.max(columnEnd[1],columnEnd[2])-gap or top+3)})
 	end
 	local function finish()
 		if group then
@@ -501,13 +544,16 @@ function V.page(api, w, v, f)
 	end
 	-- Keep nested controls mounted. Each clip slides its contents from behind
 	-- the parent while the following block moves by the same distance.
+	local function rowHeight(row)
+		return w.mobile and row.d and row.d.kind=="S" and 76 or paired and pitch or w.compact and 44 or 48
+	end
 	local tail, locations = nil, {}
 	for _, row in rows do
 		local outer, start = parent, y
 		if row.group then
 			tail = nil
 		elseif row.depth or (row.localLayout and row.d) then
-			local h = w.compact and 44 or 48
+			local h = rowHeight(row)
 			local clip = w:box(parent,0,y,a,h)
 			clip.ClipsDescendants = true
 			parent = w:box(clip,0,0,a,h)
@@ -527,20 +573,22 @@ function V.page(api, w, v, f)
 		if row.group then
 			finish()
 			y = 0
-			local bar = w:box(sc,0,0,a,42,11,"Surface",0.22)
+			local card=paired and panel(w,sc,0,0,a+24,heading)
+			local bar=paired and w:box(card,6,1,a+12,heading-5,11) or w:box(sc,0,0,a,42,11,"Surface",0.22)
+			local barH=paired and heading-5 or 42
 			local inset = row.header and row.header(bar,a) or 0
-			if not row.header then w:label(bar,row.group,14,0,a-60,42,"SectionTitle","Accent") end
-			local arrow = w:box(bar,a-38-inset,11,20,20)
+			if not row.header then w:label(bar,row.group,paired and 8 or 14,0,a-42,barH,"SectionTitle","Accent") end
+			local arrow = w:box(bar,a-(paired and 16 or 38)-inset,(barH-20)/2,20,20)
 			for i,angle in ipairs({45,-45}) do
 				w:box(arrow,5,i == 1 and 6 or 12,11,2,1,"Accent").Rotation = angle
 			end
-			local clip = w:box(sc,0,0,a,0)
+			local clip = w:box(card or sc,0,0,a,0)
 			clip.ClipsDescendants = true
 			parent = w:box(clip,0,0,a,0)
-			group = {row=row,bar=bar,clip=clip,body=parent,arrow=arrow}
+			group = {row=row,bar=bar,clip=clip,body=parent,arrow=arrow,card=card}
 			table.insert(groups,group)
 			w:RowHover(bar)
-			w:button(bar,0,0,a-inset,42,function()
+			w:button(bar,0,0,a-inset+(paired and 12 or 0),barH,function()
 				row.collapsed = not row.collapsed
 				layout(true)
 			end,11,true)
@@ -575,8 +623,8 @@ function V.page(api, w, v, f)
 			end
 			v.rows[id] = w:Setting(parent, id, inset, y, a - inset, function()
 				inspect(id)
-			end)
-			y += w.compact and 44 or 48
+			end, rowHeight(row))
+			y += rowHeight(row)
 		elseif row.label then
 			local h = math.max(row.Size and row.Size.Y.Offset or 0, 38, 22 * math.ceil(#row.text * 8 / a))
 			local l = w:label(parent, row.text, 5, y, a - 10, h, "Body")
@@ -590,8 +638,8 @@ function V.page(api, w, v, f)
 		elseif row.activate then
 			owners[row.command.id] = group
 			local width = math.min(a - 8, 380)
-			v.rows[row.command.id] = w:Action(parent, row.title, (a - width) / 2, y + 10, width, row.activate).Parent
-			y += 56
+			v.rows[row.command.id] = w:Action(parent, row.title, (a-width)/2, y+(paired and 3 or 10),width,row.activate,false,paired and pitch-6 or 38).Parent
+			y += paired and pitch or 56
 		end
 		if row.depth or (row.localLayout and row.d) then
 			parent, y = outer, start + y

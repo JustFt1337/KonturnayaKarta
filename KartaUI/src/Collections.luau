@@ -12,14 +12,17 @@ return function(w)
 		local stride = size + gap
 		local sc = w:Scroll(p, x, y, a, h, rows * stride)
 		local nodes = {}
-		local function draw()
+		local function draw(init)
 			for id, n in nodes do
-				local on = model.selection[id]
+				local on = model.selection[id] == true
 				local focus = model.focus == id
-				n.rim.Transparency = focus and 0 or 0.86
-				n.rim.Thickness = focus and 2 or 1
-				w:animate(n.base, { BackgroundTransparency = on and 0.02 or 0.6 })
-				n.mark.Visible = on
+				if n.on ~= on or n.focus ~= focus then
+					n.on, n.focus = on, focus
+					local duration = init == true and 0 or "Switch"
+					w:animate(n.rim, { Transparency = focus and 0 or 0.86, Thickness = focus and 2 or 1 }, duration)
+					w:animate(n.base, { BackgroundTransparency = on and 0.02 or 0.6 }, duration)
+					w:animate(n.mark, { BackgroundTransparency = on and 0 or 1, Size = O(on and 13 or 4, 4) }, duration)
+				end
 			end
 		end
 		for row = 1, rows do
@@ -38,7 +41,7 @@ return function(w)
 				)
 				b.Name = id
 				local mark = w:box(b, 3, size - 7, 13, 4, 2, "Accent")
-				mark.Visible = false
+				mark.BackgroundTransparency = 1
 				mark.ZIndex = 4
 				nodes[id] = { base = b, rim = w:rim(b), mark = mark }
 				if item and not item.empty then
@@ -64,7 +67,7 @@ return function(w)
 				end
 			end
 		end
-		draw()
+		draw(true)
 		local off = model.source:Subscribe(function(id)
 			if sc.Parent then
 				sc:Destroy()
@@ -84,6 +87,9 @@ return function(w)
 		local rail = w:box(panel, 0, 0, a - 165, 38, 13, "Panel", 0.22)
 		w:icon(rail, "Search", 11, 10, 17, "Muted")
 		local search = w:label(rail, model.query, 36, 0, a - 210, 38, "Body", "Text", nil, true)
+		local outline = w:rim(rail, 0.89)
+		search.Focused:Connect(function() w:animate(outline, { Transparency = 0.47 }, "Fast") end)
+		search.FocusLost:Connect(function() w:animate(outline, { Transparency = 0.89 }, "Fast") end)
 		search.PlaceholderText = "Search"
 		local sc = w:Scroll(panel, 0, top, a, h - top)
 		local list, pool = {}, {}
@@ -95,8 +101,8 @@ return function(w)
 		end
 		if cols then
 			for _, c in cols do
-				local cx = math.floor((a - 6) * c.x)
-				local width = math.floor((a - 6) * c.w)
+				local cx = 1 + math.floor((span - 5) * c.x)
+				local width = math.floor((span - 5) * c.w)
 				w:label(panel, c.title, cx + 5, 43, width - 10, 39, "Description", nil, c.align)
 				w:button(panel, cx, 43, width, 39, function()
 					sort(c.key)
@@ -119,7 +125,8 @@ return function(w)
 			local u = { base = b, labels = {}, rim = w:rim(b, 0.95) }
 			if not cols then
 				u.image, u.placeholder = w:Thumbnail(b, nil, math.floor((span - 75) / 2), 7, 70)
-				u.mark = w:box(b, span - 22, 7, 10, 10, 5, "Accent")
+				u.mark = w:box(b, span - 17, 12, 10, 10, 5, "Accent")
+				u.mark.AnchorPoint = Vector2.new(0.5, 0.5)
 				w:button(b, 0, 0, span - 5, stride - 5, function()
 					if u.id then
 						model:Focus(u.id)
@@ -131,8 +138,8 @@ return function(w)
 				end)
 			else
 				for j, c in cols do
-					local x0 = math.floor(span * c.x)
-					local wide = math.floor(span * c.w)
+					local x0 = math.floor((span - 5) * c.x)
+					local wide = math.floor((span - 5) * c.w)
 					local pad = c.image and 48 or 5
 					if c.image then
 						u.image, u.placeholder = w:Thumbnail(b, nil, x0 + 4, 2, stride - 10)
@@ -142,7 +149,7 @@ return function(w)
 						"",
 						x0 + pad,
 						0,
-						wide - pad - 6,
+						math.max(1, wide - pad - 6),
 						stride - 5,
 						"Body",
 						c.edit and "Accent" or "Text",
@@ -205,18 +212,19 @@ return function(w)
 				end
 				u = u or makeSlot()
 				if force or u.id ~= item.id then
+					local same = u.id == item.id
 					u.id = item.id
 					u.base.Visible = true
 					u.base.Position = O((index - 1) % count * span + 1, math.floor((index - 1) / count) * stride + 1)
-					u.rim.Transparency = model.focus == item.id and 0 or 0.95
-					u.base.BackgroundTransparency = model.selection[item.id] and 0.15 or (cols and 0.8 or 0.48)
+					local t = same and "Fast" or 0
+					w:animate(u.rim, { Transparency = model.focus == item.id and 0 or 0.95 }, t)
+					w:animate(u.base, { BackgroundTransparency = model.selection[item.id] and 0.15 or (cols and 0.8 or 0.48) }, t)
 					if u.mark then
 						local selected = model.selection[item.id] == true
-						if selected and not u.mark.Visible then
-							u.mark.Size = O(4, 4)
-							w:animate(u.mark, { Size = O(10, 10) }, "Spring")
-						end
-						u.mark.Visible = selected
+						w:animate(u.mark, {
+							BackgroundTransparency = selected and 0 or 1,
+							Size = selected and O(10, 10) or O(4, 4),
+						}, t)
 					end
 					if u.image and (u.key ~= item.image or not w.assets.owners[u.image]) then
 						u.key = item.image

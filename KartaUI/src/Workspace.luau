@@ -1,5 +1,17 @@
 local O = UDim2.fromOffset
 local input = game:GetService("UserInputService")
+local textService = game:GetService("TextService")
+local function measure(name, size)
+	return math.ceil(textService:GetTextSize(name, size, Enum.Font.BuilderSansBold, Vector2.new(4000, 60)).X)
+end
+-- Keep manual scrolling independent from selection. Only expose the active
+-- section on a navigation action, and only by the distance it needs.
+local function revealSection(w, strip, item, instant)
+	local pos = strip.CanvasPosition.X / w.scale.Scale
+	local width = strip.Size.X.Offset
+	local goal = math.clamp(pos, math.max(0, item.x + math.min(width, item.width) - width), item.x)
+	w:animate(strip, { CanvasPosition = Vector2.new(goal * w.scale.Scale, 0) }, instant and 0 or "Glide")
+end
 return function(w, make, o, WindowFold)
 	local gui = w.gui
 	-- The host owns the resting position. Minimize never moves this frame.
@@ -23,7 +35,8 @@ return function(w, make, o, WindowFold)
 	contours.Size = UDim2.fromScale(1, 1)
 	contours.ZIndex = 0
 	w:contours(contours)
-	local header, body, dock, cap, slots, nav, parts
+	local header, body, dock, cap, slots, nav, parts, subPill
+	local contentMotion, navMotion = w:panelMotion(), w:panelMotion()
 	local positions = {}
 	local function remember(view)
 		local saved = {}
@@ -39,6 +52,7 @@ return function(w, make, o, WindowFold)
 			remember(view)
 		end
 		view.disposed = true
+		contentMotion.forget(view.frame)
 		view.frame:Destroy()
 		w.cache[view.key] = nil
 	end
@@ -69,39 +83,36 @@ return function(w, make, o, WindowFold)
 		local prev = w.current
 		if prev and prev.key == key and not reset then
 			w:Close()
+			if parts[section] then revealSection(w, w.strip, parts[section]) end
 			return prev
 		end
 		w:Close()
 		if w.minimized and prev and prev.key ~= key then
 			w:Minimize(false)
 		end
-		local direction = prev and (prev.tab > tab or prev.tab == tab and prev.section > section) and -1 or 1
+		local replacing = prev and reset and prev.key == key
+		local function shift(px)
+			return UDim2.fromScale(px / w.bw, 0)
+		end
 		if prev then
 			remember(prev)
-			prev.ticket += 1
-			prev.frame.Interactable = false
-			if reset and prev.key == key then
+			if replacing then
 				discard(prev)
 				prev = nil
 			else
-				local stamp = prev.ticket
-				w:animate(prev.frame, { GroupTransparency = 1, Position = O(-direction * 19, w.top) }, "Fast")
-				task.delay(w:duration("Fast"), function()
-					if prev.ticket == stamp and not prev.disposed then
-						prev.frame.Visible = false
-					end
-				end)
+				local nextView = w.cache[key]
+				contentMotion.leave(prev.frame, O(0, w.top) + shift(-6), false, nextView and nextView.frame)
 			end
 		end
 		w.sections[tab] = section
 		if w.tab ~= tab or reset then
 			if nav then
-				local old = nav
-				old.Interactable = false
-				w:animate(old, { GroupTransparency = 1, Position = O(-direction * 13, 0) }, "Fast")
-				task.delay(w:duration("Fast"), function()
-					old:Destroy()
-				end)
+				if replacing then
+					navMotion.forget(nav)
+					nav:Destroy()
+				else
+					navMotion.leave(nav, shift(-5), true)
+				end
 			end
 			nav = w:box(body, 0, 0, w.bw, w.top, nil, nil, nil, "CanvasGroup")
 			nav.GroupTransparency = 1
@@ -110,6 +121,7 @@ return function(w, make, o, WindowFold)
 			w:label(nav, page.name, left + 39, 7, w.bw - left - 46, 49, "PageTitle")
 			local list = page.sections
 			parts = {}
+			local currentParts = parts
 			local edge = left
 			if w.low then
 				left = 192
@@ -121,31 +133,42 @@ return function(w, make, o, WindowFold)
 				if s.hidden then
 					continue
 				end
-				local tw = game:GetService("TextService")
-					:GetTextSize(s.name, 18, Enum.Font.BuilderSans, Vector2.new(2000, 44)).X
-				local width = math.max(w.mobile and 86 or 106, tw + 32)
+				local width = math.max(w.mobile and 86 or 103, measure(s.name, 18) + 26)
 				lengths[i] = width
 				total += width + 7
 			end
+			total = math.max(0, total - 7)
 			local overflow = total > w.bw - left - edge
 			local inset = overflow and 33 or 0
 			local available = w.bw - left - edge - inset * 2
-			local strip = w:box(nav, left + inset, barY, available, 41, nil, nil, nil, "ScrollingFrame")
+			local stripParent = nav
+			local stripX,stripY = left+inset, barY
+			if overflow and not w.appearance.Performance then
+				stripParent = w:box(nav,stripX,stripY,available,41,nil,nil,nil,"CanvasGroup")
+				stripX,stripY = 0,0
+			end
+			local strip = w:box(stripParent, stripX, stripY, available, 41, nil, nil, nil, "ScrollingFrame")
 			strip.ScrollBarThickness = 0
 			strip.ScrollBarImageTransparency = 1
 			strip.CanvasSize = O(total, 0)
 			strip.ScrollingDirection = Enum.ScrollingDirection.X
 			strip.ClipsDescendants = true
 			w.strip = strip
+			subPill = w:box(strip, 0, 2, 0, 36, 12, "Active", 0.02)
+			subPill.Name = "SelectedSection"
 			local x = 0
 			for i, s in list do
 				if s.hidden then
 					continue
 				end
 				local width = lengths[i]
-				local plate = w:box(strip, x, 2, width, 36, 12, "Active", 1)
+				local plate = w:box(strip, x, 2, width, 36, 12, "Active", 0.81)
+				if i == section then
+					subPill.Position = O(x, 2)
+					subPill.Size = O(width, 36)
+				end
 				local caption = w:label(plate, s.name, 4, 0, width - 8, 36, "Body", function(t)
-					return parts[i] and parts[i].on and t.Text or t.Muted
+					return currentParts[i] and currentParts[i].on and t.Text or t.Muted
 				end, "Center")
 				parts[i] = { box = plate, label = caption, x = x, width = width }
 				w:button(plate, 0, 0, width, 36, function()
@@ -154,54 +177,73 @@ return function(w, make, o, WindowFold)
 				x += width + 7
 			end
 			if overflow then
+				-- Fade the clipped edges without changing the scroll position.
+				if stripParent ~= nav then
+					local mask = make("UIGradient",stripParent,{})
+					local key = NumberSequenceKeypoint.new
+					local edgeWidth = math.min(.12,24/available)
+					local state
+					local function edges()
+						local x = strip.CanvasPosition.X
+						local right = strip.AbsoluteCanvasSize.X - strip.AbsoluteSize.X - x
+						local mode = (x>1 and 1 or 0) + (right>1 and 2 or 0)
+						if mode==state then return end
+						state=mode
+						mask.Transparency = NumberSequence.new({
+							key(0,x>1 and 1 or 0),key(edgeWidth,0),
+							key(1-edgeWidth,0),key(1,right>1 and 1 or 0)
+						})
+					end
+					strip:GetPropertyChangedSignal("CanvasPosition"):Connect(edges)
+					strip:GetPropertyChangedSignal("AbsoluteCanvasSize"):Connect(edges)
+					edges()
+				end
+				local function manual(key)
+					local kind = key.UserInputType
+					if kind == Enum.UserInputType.Touch or kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.MouseWheel then
+						w:cancel(strip)
+					end
+				end
+				strip.InputBegan:Connect(manual)
+				strip.InputChanged:Connect(manual)
 				for _, sign in { -1, 1 } do
 					local xx = sign < 0 and left - 6 or w.bw - edge - 27
 					w:label(nav, sign < 0 and "‹" or "›", xx, barY - 2, 32, 42, "NumericValue", "Accent", "Center")
 					w:button(nav, xx, barY - 2, 32, 42, function()
 						local goal = math.clamp(
 							strip.CanvasPosition.X + sign * available * 0.74 * w.scale.Scale,
-							0,
-							math.max(0, strip.AbsoluteCanvasSize.X - strip.AbsoluteSize.X)
+							0, math.max(0, strip.AbsoluteCanvasSize.X - strip.AbsoluteSize.X)
 						)
-						w:animate(strip, { CanvasPosition = Vector2.new(goal, 0) }, "Normal")
+						w:animate(strip, { CanvasPosition = Vector2.new(goal, 0) }, "Glide")
 					end)
 				end
 			end
-			nav.Position = O(direction * 17, 0)
-			w:animate(nav, { Position = O(0, 0), GroupTransparency = 0 }, "Entrance")
+			navMotion.enter(nav, O(0, 0), shift(13), true, replacing)
 		end
 		w.tab = tab
 		for i, item in parts do
 			item.on = section == i
 			if item.on then
-				local rail = w.strip
-				local width = rail.Size.X.Offset
-				local pos = rail.CanvasPosition.X / w.scale.Scale
-				local target = math.clamp(pos, math.max(0, item.x + item.width - width), item.x)
-				w:animate(rail, { CanvasPosition = Vector2.new(target * w.scale.Scale, 0) }, "Normal")
+				w:animate(subPill, { Position = O(item.x, 2), Size = O(item.width, 36) }, "Glide")
+				revealSection(w, w.strip, item, not prev or prev.tab ~= tab)
 			end
-			w:animate(item.box, { BackgroundTransparency = item.on and 0.02 or 0.79 }, "Normal")
+			item.label.Font = item.on and Enum.Font.BuilderSansBold or Enum.Font.BuilderSansMedium
 			w:animate(item.label, { TextColor3 = item.on and w.colors.Text or w.colors.Muted })
 		end
 		local active = slots[tab] or slots[0]
 		if active then
-			if prev and prev.tab ~= tab then
+			if prev and prev.tab ~= tab and w:duration("Glide") > 0 then
 				local stroke = cap:FindFirstChildOfClass("UIStroke")
 				stroke.Transparency = 0.21
 				w:animate(stroke, { Transparency = 0.55 }, "Expressive")
 			end
-			w:animate(cap, { Position = O(active.x, 5), Size = O(active.a, 54) }, prev and "Normal" or 0)
-			for idx, s in slots do
+			w:animate(cap, { Position = O(active.x + 1, 4), Size = O(active.a - 2, 56) }, prev and "Glide" or 0)
+			for _, s in slots do
 				local on = s == active
+				if s.on == on then continue end
 				s.on = on
-				w:animate(s.name, { TextColor3 = on and w.colors.Text or w.colors.Muted })
-				for _, path in s.icon:GetChildren() do
-					if not path:IsA("Path2D") then
-						continue
-					end
-					w:animate(path, { Color3 = on and w.colors.Accent or w.colors.Muted })
-				end
-				w:animate(s.icon, { Position = O(s.a / 2, on and s.activeY or s.centerY) }, on and "Spring" or "Fast")
+				s.name.Font = on and Enum.Font.BuilderSansBold or Enum.Font.BuilderSansMedium
+				s.update(prev == nil)
 			end
 		end
 		local view = w.cache[key]
@@ -218,7 +260,6 @@ return function(w, make, o, WindowFold)
 				tab = tab,
 				section = section,
 				key = key,
-				ticket = 0,
 				width = w.bw - 2 * w.pad,
 				height = w.bh - w.top - 14,
 				rows = {},
@@ -263,17 +304,11 @@ return function(w, make, o, WindowFold)
 		else
 			w.current = view
 		end
-		view.ticket += 1
-		view.frame.Interactable = true
-		view.frame.Visible = true
 		view.frame.ZIndex = 2
 		if prev then
 			prev.frame.ZIndex = 1
 		end
-		if view.frame.GroupTransparency > 0.98 then
-			view.frame.Position = O(direction * 18, w.top)
-		end
-		w:animate(view.frame, { Position = O(0, w.top), GroupTransparency = 0 }, "Entrance")
+		contentMotion.enter(view.frame, O(0, w.top), shift(w.mobile and 9 or 17), false, replacing)
 		if view.resume then
 			view.resume()
 		end
@@ -291,48 +326,93 @@ return function(w, make, o, WindowFold)
 		return view
 	end
 	local function buildDock()
-		dock = w:glass(root, 16, w.H - 79, w.W - 32, 64, 23, "Glass", "Panel", 0.105)
+		-- Match the header and body edges. Size the cells from measured labels
+		-- and distribute the remaining space without a trailing rounding gap.
+		local margin = (w.W - w.bw) / 2
+		dock = w:glass(root, margin, w.H - 79, w.bw, 64, 21, "Glass", "Panel", 0.045)
 		dock.Name = "Dock"
 		w.dock = dock
 		slots = {}
-		cap = w:glass(dock, 7, 5, 70, 54, 18, "Active", "Active", 0.015)
+		cap = w:glass(dock, 6, 4, 70, 56, 17, "Active", "Surface", 0)
+		cap.Name = "CurrentPage"
 		w.capsule = cap
-		local stripe = w:box(cap, 0, 48, 21, 2, 1, "White")
-		stripe.AnchorPoint = Vector2.new(0.5, 0)
-		stripe.Position = UDim2.new(0.5, 0, 0, 48)
-		w:gradient(stripe, "Accent", "Secondary")
-		local total = 0
-		local items = {}
-		local small = w.low or w.mobile or #w.pages * 68 > w.W - 46
-		for i, p in w.pages do
-			if small and i > math.min(4, math.floor((w.W - 46) / 68) - 1) then
+		local glow = w:box(cap, 0, 0, 0, 0, 17, "White", 0.83)
+		glow.Size = UDim2.fromScale(1, 1)
+		w:gradient(glow, "Accent", "Secondary", 40)
+		local items, total = {}, 0
+		local available = w.bw - 12
+		local fontSize = math.max(w.compact and 16 or 17, math.ceil(13 / w.scale.Scale))
+		local function add(i, page, width)
+			table.insert(items, {i, page, width})
+			total += width
+		end
+		local minWidth = w.mobile and 60 or 55
+		for i, page in w.pages do
+			local width = math.max(minWidth, measure(page.name, fontSize) + 10)
+			local reserve = i < #w.pages and minWidth or 0
+			if total + width + reserve > available then
+				add(0, { name = "All", icon = "All" }, minWidth)
 				break
 			end
-			local weight = math.max(76, #p.name * 8 + 27)
-			total += weight
-			table.insert(items, { i, p, weight })
+			add(i, page, width)
 		end
-		if #items < #w.pages then
-			table.insert(items, { 0, { name = "All", icon = "All" }, 76 })
-			total += 76
-		end
-		local x = math.max(7, (w.W - 32 - math.min(w.W - 46, #items * 140)) / 2)
-		for _, entry in items do
-			local i, p, weight = unpack(entry)
-			local a = math.min(140, math.floor((w.W - 46) * weight / total))
-			local slot = w:box(dock, x, 5, a, 54)
-			local isSticker = i ~= 0 and w:isTabSticker(p.icon or p.name)
-			local s = { a = a, x = x, centerY = isSticker and 15 or 17, activeY = isSticker and 15 or 14 }
+		local span = math.min(available, math.max(total, #items * 140))
+		local x0 = math.floor((w.bw - span) / 2)
+		local spare = (span - total) / #items
+		local consumed, x = 0, x0
+		for index, entry in items do
+			local i, page, width = unpack(entry)
+			consumed += width
+			local right = x0 + math.round(consumed + spare * index)
+			local a = right - x
+			local slot = w:box(dock, x, 4, a, 56)
+			slot.Name = page.name
+			local key = page.icon or page.name
+			local sticker = i ~= 0 and w:isTabSticker(key)
+			local s = { a = a, x = x }
 			slots[i] = s
-			s.icon = w:icon(slot, p.icon or p.name, 0, 0, 22, function(t)
-				return s.on and t.Accent or t.Muted
-			end)
+			local function ink(t)
+				return (s.on or s.hot) and t.Text or t.Muted:Lerp(t.Text, 0.26)
+			end
+			local function line(t)
+				return (s.on or s.hot) and t.Accent or t.Muted
+			end
+			local shade = w:box(slot, 1, 0, a - 2, 56, 17, "Accent", 1)
+			s.icon = w:icon(slot, key, 0, 0, sticker and 20 or 22, line)
 			s.icon.AnchorPoint = Vector2.new(0.5, 0.5)
-			s.icon.Position = O(a / 2, s.centerY)
-			s.name = w:label(slot, p.name, 0, isSticker and 32 or 27, a, isSticker and 16 or 20, "NavigationLabel", function(t)
-				return s.on and t.Text or t.Muted
-			end, "Center")
-			local b = w:button(slot, 0, 0, a, 54, function()
+			s.icon.Position = O(a / 2, 18)
+			s.name = w:label(slot, page.name, 1, 32, a - 2, 21, "NavigationLabel", ink, "Center")
+			-- A scale-only resize keeps existing views. Bound the floor applied by
+			-- setTextScale so long names cannot spill into a neighbour on resize.
+			s.name.TextScaled = true
+			make("UITextSizeConstraint", s.name, { MinTextSize = 11, MaxTextSize = math.min(fontSize, 19) })
+			local scale = make("UIScale", s.icon)
+			local image = s.icon:FindFirstChildOfClass("ImageLabel")
+			local paths = {}
+			for _, child in s.icon:GetChildren() do
+				if child:IsA("Path2D") then table.insert(paths, child) end
+			end
+			function s.update(instant)
+				local hot = s.hot or s.on
+				local t = instant and 0 or s.down and "Micro" or "Fast"
+				w:animate(shade, { BackgroundTransparency = s.down and 0.82 or s.hot and not s.on and 0.91 or 1 }, t)
+				w:animate(s.name, { TextColor3 = ink(w.colors) }, t)
+				for _, path in paths do
+					w:animate(path, { Color3 = line(w.colors) }, t)
+				end
+				if image then
+					w:animate(image, { ImageTransparency = hot and 0 or 0.13 }, t)
+				end
+				local animated = w:duration("Glide") > 0
+				local rise = animated and hot and not s.down
+				local move = rise and not instant and "Glide" or t
+				w:animate(s.icon, {
+					Position = O(a / 2, rise and 16 or 18),
+					Rotation = sticker and s.hot and rise and -6 or 0,
+				}, move)
+				w:animate(scale, { Scale = not animated and 1 or s.down and 0.91 or s.hot and 1.09 or s.on and 1.04 or 1 }, move)
+			end
+			local hit = w:button(slot, 0, 0, a, 56, function()
 				if i == 0 then
 					w:Choose(w.pages, function(_, idx)
 						w:Show(idx)
@@ -340,17 +420,12 @@ return function(w, make, o, WindowFold)
 				else
 					w:Show(i)
 				end
-			end, 17)
-			local scale = make("UIScale", s.icon)
-			local hovering = false
-			local function zoom(pressed)
-				w:animate(scale, { Scale = pressed and 0.93 or hovering and 1.09 or 1 }, "Micro")
-			end
-			b.MouseEnter:Connect(function() hovering = true zoom(false) end)
-			b.MouseLeave:Connect(function() hovering = false zoom(false) end)
-			b.MouseButton1Down:Connect(function() zoom(true) end)
-			b.MouseButton1Up:Connect(function() zoom(false) end)
-			x += a
+			end, 17, true)
+			w:feedback(hit, function(hot, down)
+				s.hot, s.down = hot, down
+				s.update(false)
+			end)
+			x = right
 		end
 	end
 	local fold = WindowFold(w, make, root, function() w:Minimize(not w.minimized) end)
@@ -424,6 +499,7 @@ return function(w, make, o, WindowFold)
 		w.tab = nil
 		if header then
 			header:Destroy()
+			navMotion.forget(nav)
 			body:Destroy()
 			dock:Destroy()
 			nav = nil

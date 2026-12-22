@@ -1,6 +1,6 @@
 local function renderProfile(w,v,a,show,signOut,sessionName,connected)
     local narrow=v.width<520
-    local h=narrow and 438 or 280
+    local h=narrow and 480 or 280
     local host=v.host
     local width=v.width
     if v.height<h then
@@ -31,10 +31,12 @@ local function renderProfile(w,v,a,show,signOut,sessionName,connected)
     local session=w:glass(host,0,y,width,60,16,"Surface","Panel",.1,false)
     w:label(session,"Current device  ·  "..sessionName,14,7,width-28,26,"Body")
     w:label(session,"Last sync".."   "..os.date("!%H:%M UTC",a.seen),14,30,width-28,22,"Caption")
-    local col=math.floor((width-16)/3)
+    local col=math.floor((width-(narrow and 8 or 16))/(narrow and 2 or 3))
     w:Action(host,"Open website",0,y+72,col,function() show("account") end)
     w:Action(host,"Open Telegram",col+8,y+72,col,function() show("telegram") end)
-    local logout=w:box(host,2*col+16,y+72,col,38,12,"Accent")
+    local x=narrow and 0 or 2*col+16
+    if narrow then col=width end
+    local logout=w:box(host,x,y+(narrow and 118 or 72),col,38,12,"Accent")
     lucide(w,logout,"log-out",col/2-55,10,18,"Panel")
     w:label(logout,"Sign out",12,0,col,38,"SectionTitle","Panel","Center")
     w:button(logout,0,0,col,38,signOut,12)

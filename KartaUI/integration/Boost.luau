@@ -15,10 +15,10 @@ return function(api, env)
 		{"tracker","Show Scorch logs",true},
 		{"lines","Visible rows",5,2,18},
 		{"history","History limit",20,1,100},
-		{"partial","Show incomplete stars (*)",true},
+		{"partial","Incomplete stars (*)",true},
 		{"summary","Average and best",true},
-		{"start","Notify on Scorch start",true},
-		{"finish","Notify on Scorch end",true},
+		{"start","Scorch started",true},
+		{"finish","Scorch ended",true},
 		{"Pink Bloom Helper"},
 		{"pink","Watch blooms",true},
 		{"field","Current field only",true},
@@ -111,7 +111,6 @@ return function(api, env)
 	api.boost = B
 	local alerts,rows,last = {},{},{}
 	local scroll,live,details,summary
-	local demoRows={}
 	local historyDirty,lastStar=true,nil
 	local payout
 	-- A confirmed end lags the first missing aura sample. Capture the first
@@ -136,23 +135,13 @@ return function(api, env)
 		if not panels then return end
 		local count=options.lines
 		local height=122+22*math.max(count,options.smileRows or 0)
+		local changed=panels.scorch.height~=height
 		panels.scorch:SetHeight(height)
+		if changed and B.scale~=nil then w:SetHudScale(B.scale,B.columns) end
 		scrollTop=nil
 		scroll.Size=UDim2.fromOffset(187,22*(count+(options.summary and 0 or 1)))
 		summary.Position=UDim2.fromOffset(12,height-27)
-		for i=1,count-2 do
-			if not demoRows[i] then
-				local y=144+22*i
-				local p=panels.scorch.preview
-				demoRows[i]={
-					w:label(p,"#"..(21+i),15,y,55,20,"Caption"),
-					w:label(p,({"68.1T","77.8T","134T"})[(i-1)%3+1],74,y,100,20,"Caption","Text","Right"),
-				}
-			end
-		end
-		for i,row in demoRows do
-			for _,label in row do label.Visible=i<=count-2 end
-		end
+		panels.scorch:SetPreviewRows(count,options.summary)
 	end
 	local function updateStar()
 		local image="rbxassetid://"..preset[3]
@@ -166,7 +155,7 @@ return function(api, env)
 		panels=api.BoostPanels()
 		local p=panels.scorch.live
 		starIcon=icon(p,preset[3],12,10,24)
-		starTitle=w:label(p,preset[2].." Star Logs",43,7,163,30,"Body","Text")
+		starTitle=w:label(p,preset[2].." Star Logs",43,7,163,30,"SectionTitle","Text")
 		w:box(p,12,42,186,1,nil,"Muted",0.65)
 		updateStar()
 		live=w:label(p,"Waiting for star",12,46,188,24,"Body","Accent")
@@ -180,17 +169,28 @@ return function(api, env)
 			local bg,fill
 			if key=="expiryAlert" then
 				bg=w:box(root,14,15,42,42,5)
-				fill=w:box(bg,0,0,42,42,4)
+				fill=w:box(bg,0,42,42,42,4)
+				fill.AnchorPoint=Vector2.new(0,1)
 				bg.BackgroundTransparency,fill.BackgroundTransparency=0,0
 			end
 			local img=icon(bg or root,id,bg and 0 or 14,bg and 0 or 15,42)
 			if key=="scorchAlert" then img.Image="rbxassetid://"..preset[3] end
-			local compact=key=="expiryAlert" or key=="lobAlert"
-			alerts[key]={img=img,bg=bg,fill=fill,
-				main=compact and w:label(root,"",65,12,182,25,"SectionTitle","Text") or w:label(root,"",68,6,180,34,"NumericValue","Accent"),
-				sub=compact and w:label(root,"",65,36,182,22,"Description","Accent") or w:label(root,"",69,38,180,24,"Caption","Text"),
-			}
+			local alert=panels[key].notice(root)
+			alert.img,alert.bg,alert.fill=img,bg,fill
+			alerts[key]=alert
 		end
+	end
+	local function present(key,duration)
+		local alert=alerts[key]
+		local life=alert.life
+		local motion=w.duration and w:duration("Fast")>0
+		alert.track.Visible=motion==true
+		if w.cancel then w:cancel(life) end
+		if motion then
+			life.Size=UDim2.fromOffset(220,3)
+			w:animate(life,{Size=UDim2.fromOffset(0,3)},duration,"Linear")
+		end
+		panels[key]:ShowFor(duration)
 	end
 	local expiry,renewEdge,renewTween,flash
 	local function stopRenewal()
@@ -204,6 +204,9 @@ return function(api, env)
 		local panel=panels.expiryAlert
 		if not panel.surface or not TweenInfo then panel:SetVisible(false) return end
 		stopRenewal()
+		alerts.expiryAlert.sub.Text="Refreshed"
+		present("expiryAlert",0.72)
+		if w.duration and w:duration("Fast")==0 then return end
 		if not flash then
 			flash=w:box(panel.live,2,2,248,68,13)
 			flash.BackgroundColor3=Color3.fromHex("27d982")
@@ -220,8 +223,6 @@ return function(api, env)
 		pulse.Completed:Once(function()
 			if renewTween==pulse then flash.Visible=false end
 		end)
-		alerts.expiryAlert.sub.Text="Refreshed"
-		panel:ShowFor(0.72)
 		pulse:Play()
 	end
 	local function notify(key,title,sub,test,buff)
@@ -235,7 +236,6 @@ return function(api, env)
 			alert.bg.BackgroundColor3=buff.background or buff.fill
 			alert.fill.BackgroundColor3=buff.fill
 			alert.fill.Size=UDim2.fromOffset(42,height)
-			alert.fill.Position=UDim2.fromOffset(0,42-height)
 			local bear=buff.name=="Bear Morph"
 			alert.bg.BackgroundTransparency=bear and 1 or 0
 			alert.fill.Visible=not bear
@@ -244,7 +244,7 @@ return function(api, env)
 			alert.img.ImageColor3=buff.tint
 		end
 		alert.main.Text,alert.sub.Text=title,sub
-		panels[key]:ShowFor(key=="lobAlert" and options.lobDuration or (key=="bagAlert" or key=="lineAlert") and options.toolDuration or key=="smileyAlert" and options.smileDuration or key=="bloomAlert" and options.pinkDuration or options.duration)
+		present(key,key=="lobAlert" and options.lobDuration or (key=="bagAlert" or key=="lineAlert") and options.toolDuration or key=="smileyAlert" and options.smileDuration or key=="bloomAlert" and options.pinkDuration or options.duration)
 	end
 	local function honey(v)
 		if not v then return "—" end
@@ -556,9 +556,8 @@ return function(api, env)
 			local item=alerts.expiryAlert
 			local left=math.max(0,expiry.left-(env.clock()-expiry.at))
 			item.sub.Text=left>=60 and string.format("Expires in %d:%02d",math.floor(left/60),math.floor(left%60)) or string.format("Expires in %.1fs",left)
-			local height=42*math.clamp(left/expiry.duration,0,1)
+			local height=math.round(42*math.clamp(left/expiry.duration,0,1))
 			item.fill.Size=UDim2.fromOffset(42,height)
-			item.fill.Position=UDim2.fromOffset(0,42-height)
 			if left<=0 then panels.expiryAlert:SetVisible(false) expiry=nil end
 		end
 	end
@@ -754,22 +753,36 @@ return function(api, env)
 			return p
 		end
 		local function tabs(parent,names,current,change)
-			app:Segments(parent,width,names,current,change)
+			if not app.mobile or width>=430 or #names<5 then
+				app:Segments(parent,width,names,current,change)
+				return
+			end
+			local short={General="Main",Trackers="Logs",Overfill="Bag"}
+			local labels,lookup={},{}
+			for i,name in names do
+				labels[i]=short[name] or name
+				lookup[labels[i]]=name
+			end
+			app:Segments(parent,width,labels,short[current] or current,function(label)
+				return change(lookup[label])
+			end)
 		end
 		local function control(p,y,a,key,text,changed,iconId)
 			local spec=assert(specs[key],key)
 			local lo,hi=spec[4],spec[5]
-			local row=app:box(p,0,y,a,lo and 58 or 34)
+			local row=app:box(p,0,y,a,lo and 49 or 34)
 			local master=p.Name=="Master"
 			local inset=iconId and 36 or 2
 			if iconId then
 				local img=app:box(row,2,4,26,26,nil,nil,nil,"ImageLabel")
 				img.Image="rbxassetid://"..iconId
 			end
-			local label=app:label(row,text or (iconId and spec[2] or spec[2]:gsub("Scorch",preset[2])),inset,0,a-66-inset,lo and 26 or 34,master and "SectionTitle" or "Description",master and "Accent" or "Text")
+			local label=app:label(row,text or (iconId and spec[2] or spec[2]:gsub("Scorch",preset[2])),inset,0,a-(lo and 66 or 58)-inset,lo and 26 or 34,master and "SectionTitle" or "Description",master and "Accent" or "Text")
 			label.TextTruncate=Enum.TextTruncate.AtEnd
 			if app.Tooltip and key=="partial" then
 				app:Tooltip(label,"Stars observed for only part of their duration. Excluded from average and best.")
+			elseif app.Tooltip and key=="autoSaw" then
+				app:Tooltip(label,"Use a Stinger every 10 seconds during an active star while Star Saw is ready.")
 			elseif app.Tooltip and key=="cooldown" then
 				app:Tooltip(label,"Minimum gap between alerts for different blooms of the same color.")
 			elseif app.Tooltip and a<244 and #label.Text>17 then app:Tooltip(label,label.Text) end
@@ -789,10 +802,10 @@ return function(api, env)
 				end
 				local n=app:label(entry,formatNumber(),2,0,56,25,"Description","Accent","Center",true)
 				n.ClearTextOnFocus=false
-				local render=app:Slider(row,10,39,a-20,lo,hi,key=="lift" and 0.5 or 1,get,function(value)
+				local render=app:Slider(row,10,34,a-20,lo,hi,key=="lift" and 0.5 or 1,get,function(value)
 					update(value)
 					n.Text=formatNumber()
-				end)
+				end,24)
 				local function refresh()
 					n.Text=formatNumber()
 					render(get())
@@ -806,7 +819,7 @@ return function(api, env)
 					end
 					refresh()
 				end)
-				return y+58,refresh
+				return y+49,refresh
 			end
 			local render=app:Toggle(row,a-54,4,get,update,true)
 			if key=="scaleAuto" then primaryScale=render end
@@ -821,17 +834,24 @@ return function(api, env)
 			if footer then dy=footer(body,dy,a-20) end
 			body.Size=UDim2.fromOffset(a-20,dy)
 			box.Size=UDim2.fromOffset(a,dy+42)
-			return y+dy+52
+			return y+dy+52,box
 		end
-		local function columns(parent,a,groups)
+		local function columns(parent,a,h,groups)
 			local cols=math.min(#groups,math.max(1,math.floor((a+10)/254)))
 			local cw=math.floor((a+10)/cols)-10
-			local ys=table.create(cols,0)
+			local ys,panels=table.create(cols,0),{}
 			for i,g in groups do
 				local col=(i-1)%cols+1
-				ys[col]=block(parent,(col-1)*(cw+10),ys[col],cw,g[1],g[2],g[3])
+				ys[col],panels[i]=block(parent,(col-1)*(cw+10),ys[col],cw,g[1],g[2],g[3])
 			end
-			return math.max(0,table.unpack(ys))
+			local target=math.max(0,table.unpack(ys))-10
+			-- A single row shares a baseline. Never stretch a short group up
+			-- to a tall, scrollable neighbour or over another row.
+			if cols==#groups and target<=h then
+				for _,panel in panels do panel.Size=UDim2.fromOffset(cw,h) end
+				return h
+			end
+			return target
 		end
 		local function actions(p,y,a)
 			local cycle
@@ -883,9 +903,9 @@ return function(api, env)
 		local function browser(parent,a,h,kind,names,prefix)
 			local slim=a<560
 			local left=slim and a or math.clamp(math.floor(a*0.34),196,310)
-			local lh=slim and math.clamp(math.floor(h*0.36),122,160) or h
-			local x,y=slim and 0 or left+10,slim and lh+8 or 0
-			local rail=app:box(parent,0,0,left,lh,14,"Panel",0.12)
+			local x=slim and 0 or left+10
+			local cw=a-x
+			local rail=app:box(parent,0,0,left,h,14,"Panel",0.12)
 			local master=({Tokens="tokens",Lobs="lobs",Blooms="pink",Buffs="buffs",Macros="hotbar"})[kind]
 			local title=({Tokens="Token icons",Lobs="Lob helper",Blooms="Bloom helper",Buffs="Buff overlay",Macros="Macro hotbar"})[kind]
 			local top=app:box(rail,9,4,left-18,34)
@@ -899,31 +919,136 @@ return function(api, env)
 				app:Action(rail,"Stop all",6,45,left-12,function() tools.stop() end,false,28)
 				startY+=32
 			end
-			local list=scroll(rail,5,startY,left-10,math.max(32,lh-startY-5))
-			local right=scroll(parent,x,y,a-x,h-y)
-			local rows,content={},nil
+			local free=math.max(36,h-startY-5)
+			local count=math.max(1,math.floor(free/37))
+			local stride=math.clamp(math.floor(free/count),36,44)
+			local viewport=math.min(free,count*stride)
+			local list=scroll(rail,5,startY,left-10,viewport)
+			local right=app:box(parent,x,0,cw,h)
+			right.Visible=not slim
+			local margin=slim and 48 or 12
+			local header=app:box(right,0,0,cw,42,12,"Panel",0.11)
+			header.Name="DetailHeader"
+			if slim then
+				app:Action(header,"‹",4,4,36,function()
+					right.Visible=false
+					rail.Visible=true
+				end,false,34)
+			end
+			local available=h-48
+			local editor=app:box(right,0,48,cw,available,13,"Panel",0.14)
+			-- Inset scrollers keep their thumb and child hover bounds fully
+			-- inside the surface. The shared page is built once per catalog.
+			local main=scroll(editor,2,2,cw-4,available-4)
+			local other=scroll(editor,2,2,cw-4,available-4)
+			local rows,content,head={},nil,nil
+			local function reveal(body)
+				if not app.duration or app:duration("Fast")==0 then return end
+				app:animate(body,{Position=UDim2.fromOffset(19,0)},0)
+				app:animate(body,{Position=UDim2.fromOffset(10,0)},"Glide")
+			end
+			local otherTitle=({Buffs="All buffs",Tokens="All tokens",Lobs="All lobs",Blooms="All colors",Macros="Stars"})[kind]
+			local common=({Buffs={"cards","columns","buffTime","buffBar","buffLow","buffRows"},
+				Tokens={"radius","limit","timers","distance","tokenNames","size","lift","alpha","urgent"},
+				Blooms={"field","cooldown","pinkDuration"},Lobs={"lobDuration"}})[kind]
+			local size=cw-28
+			local function sectionBody(host)
+				local body=app:box(host,10,0,size,1)
+				host.CanvasPosition=Vector2.new(0,0)
+				return body
+			end
+			local function fit(host,body,dy)
+				body.Size=UDim2.fromOffset(size,dy)
+				host.CanvasSize=UDim2.fromOffset(0,dy)
+			end
+			local shared
+			if common then
+				shared=sectionBody(other)
+				local dy=0
+				for _,key in common do dy=control(shared,dy,size,key) end
+				fit(other,shared,dy)
+			end
 			local function paint()
 				for i,row in rows do
 					row.box.BackgroundTransparency=chosen[kind]==i and 0.12 or 1
 					if row.dot then row.dot.Visible=kind=="Macros" and tools.running(names[i]) or options[prefix..names[i]]==true end
 				end
 			end
-			local function selectItem(index)
+			local starBody
+			local function selectItem(index,keepStars)
 				if not right.Parent then return end
 				env.refreshWarnings=nil
 				chosen[kind]=index
 				paint()
 				if content then content:Destroy() end
+				if head then head:Destroy() end
+				if starBody then starBody:Destroy() starBody=nil end
 				local name=names[index]
-				local cw=a-x-9
-				content=app:box(right,0,0,cw,1)
-				right.CanvasPosition=Vector2.new(0,0)
 				local key=prefix..name
-				local function detail(body,dy,size)
-					if kind=="Macros" then
-						tools.switch(body,size,name,paint)
-						dy=36
+				head=app:box(header,margin,0,cw-margin-5,42)
+				content=sectionBody(main)
+				main.Visible,other.Visible=true,false
+				local macro=kind=="Macros"
+				local stars=macro and tools.stars() or {}
+				local hasPage=common or #stars>0
+				local showSwitch=macro or kind=="Buffs"
+				local pageWidth=hasPage and (macro and 76 or 96) or 0
+				local bodyWidth=cw-margin-5-pageWidth
+				local caption=showSwitch and bodyWidth>=316
+				local titleWidth=bodyWidth-(caption and 130 or showSwitch and 62 or 6)
+				local title=app:label(head,name,0,0,titleWidth,42,"SectionTitle","Accent")
+				title.TextTruncate=Enum.TextTruncate.AtEnd
+				if titleWidth<185 then
+					app:setTextSize(title,16)
+					if app.Tooltip then app:Tooltip(title,name) end
+				end
+				local switch
+				if showSwitch then
+					switch=app:box(head,bodyWidth-122,0,122,42)
+					app:label(switch,macro and "Run" or "Enabled",0,0,60,42,"Description","Text","Right").Visible=caption
+					if macro then
+						tools.switch(switch,122,name,paint)
 					else
+						app:Toggle(switch,68,8,function() return options[key] end,function(on)
+							set(key,on)
+							paint()
+						end,true)
+					end
+				end
+				local autoSaw=false
+				if #stars>0 then
+					starBody=sectionBody(other)
+					app:label(starBody,"Star conditions",2,4,size-4,28,"SectionTitle","Accent")
+					local dy=36
+					for _,star in stars do
+						dy=control(starBody,dy,size,name..star[1],nil,nil,star[2])
+						if name=="Stinger" and star[1]=="Saw" then
+							dy=control(starBody,dy,size,"autoSaw",nil,function() selectItem(index,true) end)
+							autoSaw=options.autoSaw
+						end
+					end
+					fit(other,starBody,dy+4)
+				end
+				if hasPage then
+					local nav
+					local function flip()
+						other.Visible=not other.Visible
+						main.Visible=not other.Visible
+						if switch and not macro then switch.Visible=main.Visible end
+						title.Text=other.Visible and not macro and otherTitle or name
+						nav.Text=other.Visible and "‹ Back" or otherTitle.." ›"
+						reveal(main.Visible and content or starBody or shared)
+					end
+					nav=app:Action(head,otherTitle.." ›",bodyWidth,4,pageWidth,flip,false,34)
+					app:setTextSize(nav,16)
+					if keepStars then flip() end
+				end
+				local function detail(body,dy,size)
+					if kind=="Buffs" then
+						env.refreshWarnings=env.extras.warningEditor(app,body,size,options,set,function() return extra end,index)
+						return name=="Precise Mark" and 80 or 182
+					end
+					if not macro then
 						dy=control(body,dy,size,key,kind=="Blooms" and "Track color" or "Enabled",paint)
 					end
 					local more={}
@@ -931,13 +1056,10 @@ return function(api, env)
 					elseif kind=="Lobs" then more={"lobLight"..name,"lobNotice"..name}
 					elseif kind=="Blooms" then more={"glow"..name,"alert"..name}
 					elseif kind=="Macros" then more={name.."Delay",name.."Limit",name.."Bag"}
-						if name=="Stinger" and tools.hasSaw() then
-							dy=control(body,dy,size,"autoSaw",nil,function() selectItem(index) end)
-							if options.autoSaw then
-								table.remove(more,1)
-								app:label(body,"Every 10s during a star, with Star Saw equipped",2,dy,size,30,"Description","Text").TextScaled=size<345
-								dy+=30
-							end
+						if autoSaw then
+							table.remove(more,1)
+							app:label(body,"Auto Star Saw  ·  10s interval",2,dy,size-4,34,"Description","Accent")
+							dy+=34
 						end
 						if not env.tools.needsField[name] then table.insert(more,name.."Field")
 						else app:label(body,"Requires a field",2,dy,size,26,"Description","Text") dy+=26 end
@@ -947,7 +1069,7 @@ return function(api, env)
 						local update
 						if kind=="Macros" and k==name.."Limit" then
 							local stock=tools.stock(name)
-							local row=app:box(body,0,dy,size,58)
+							local row=app:box(body,0,dy,size,49)
 							local title=app:label(row,"Use up to",2,0,size-92,26,"Description","Text")
 							local box=app:box(row,size-86,1,84,25,8,"Surface",0.12)
 							local n=app:label(box,"",2,0,80,25,"Description","Accent","Center",true)
@@ -969,58 +1091,36 @@ return function(api, env)
 								refreshLimit()
 							end
 							n.FocusLost:Connect(function() commit(tonumber(n.Text)) end)
-							draw=app:Slider(row,10,39,size-20,0,1,0.000001,fraction,function(v)
+							draw=app:Slider(row,10,34,size-20,0,1,0.000001,fraction,function(v)
 								commit(1+v*(stock-1))
-							end)
+							end,24)
 							refreshLimit()
 							tools.watchStock(row,function()
 								if not n:IsFocused() and tools.stock(name)~=stock then refreshLimit() end
 							end)
-							dy+=58
+							dy+=49
 						else
 							dy,update=control(body,dy,size,k)
 						end
 						if k==name.."Delay" then refresh=update end
 					end
 					if kind=="Macros" then tools.editing(body,refresh) end
-					if kind=="Buffs" then
-						local editor=app:box(body,0,dy+6,size,name=="Precise Mark" and 86 or 233)
-						env.refreshWarnings=env.extras.warningEditor(app,editor,size,options,set,function() return extra end,index)
-						dy+=name=="Precise Mark" and 92 or 239
-					end
 					return dy
 				end
-				local bottom=block(content,0,0,cw,name,{},detail)
-				if kind=="Macros" then
-					local stars=tools.stars()
-					if #stars>0 then
-						bottom=block(content,0,bottom,cw,"Star conditions",{},function(body,dy,size)
-							for _,star in stars do
-								dy=control(body,dy,size,name..star[1],nil,nil,star[2])
-							end
-							return dy
-						end)
-					end
-				elseif kind=="Buffs" then
-					bottom=block(content,0,bottom,cw,"Overlay",{"cards","columns","buffTime","buffBar","buffLow"})
-					bottom=block(content,0,bottom,cw,"List view",{"buffRows"})
-				elseif kind=="Tokens" then
-					bottom=block(content,0,bottom,cw,"Token overlay",{"radius","limit","timers","distance","tokenNames","size","lift","alpha","urgent"})
-				elseif kind=="Blooms" then
-					bottom=block(content,0,bottom,cw,"All colors",{"field","cooldown","pinkDuration"})
-				elseif kind=="Lobs" then
-					bottom=block(content,0,bottom,cw,"All lobs",{"lobDuration"})
-				end
-				content.Size=UDim2.fromOffset(cw,bottom)
-				right.CanvasSize=UDim2.fromOffset(0,bottom)
+				local dy=detail(content,0,size)
+				fit(main,content,dy)
 			end
 			for i,name in names do
-				local row=app:box(list,0,(i-1)*38,left-16,36,10,"Active",1)
+				local row=app:box(list,0,(i-1)*stride,left-16,36,10,"Active",1)
 				icon(row,kind,name,i)
 				local label=app:label(row,name=="Target Practice" and "Target Practice (Precise)" or name,40,0,left-78,36,"Description","Text")
 				label.TextTruncate=Enum.TextTruncate.AtEnd
 				local dot=app:box(row,left-34,14,8,8,4,"Accent")
-				app:button(row,0,0,left-16,36,function() selectItem(i) end,10)
+				app:button(row,0,0,left-16,36,function()
+					selectItem(i)
+					if slim then rail.Visible=false right.Visible=true end
+					reveal(content)
+				end,10)
 				rows[i]={box=row,dot=dot}
 			end
 			local function filter()
@@ -1033,12 +1133,13 @@ return function(api, env)
 					if row.Visible then
 						row.Position=UDim2.fromOffset(0,y)
 						if not index or i==chosen[kind] then index,offset=i,y end
-						y+=38
+						y+=stride
 					end
 				end
 				list.CanvasSize=UDim2.fromOffset(0,y)
-				if index then selectItem(index) elseif content then content:Destroy() content=nil end
-				list.CanvasPosition=Vector2.new(0,math.max(0,offset+38-lh+startY+5))
+				right.Visible=not slim and index~=nil
+				if index then selectItem(index) end
+				list.CanvasPosition=Vector2.new(0,math.max(0,offset+stride-viewport))
 			end
 			if categories then
 				local label
@@ -1051,6 +1152,7 @@ return function(api, env)
 			filter()
 		end
 		local function show(name)
+			local switching=pane~=nil
 			section=name
 			if pane then pane:Destroy() end
 			primaryScale,env.refreshWarnings=nil,nil
@@ -1068,7 +1170,9 @@ return function(api, env)
 				env.refreshWarnings=nil
 				local y=modes and 42 or 0
 				local h=height-42-y
-				area=app:box(pane,0,y,width,h)
+				local animate=(switching or area~=nil) and app.revealPanel and app:duration("PanelIn")>0
+				area=app:box(pane,0,y,width,h,nil,nil,nil,animate and "CanvasGroup" or nil)
+				if animate then app:revealPanel(area) end
 				if mode=="Tokens" and env.extras then browser(area,width,h,mode,types["Token types"],"token") return end
 				if mode=="Lobs" then browser(area,width,h,mode,lobNames,"lob") return end
 				if mode=="Blooms" then browser(area,width,h,mode,colors,"bloom") return end
@@ -1086,11 +1190,11 @@ return function(api, env)
 				elseif mode==preset[2] then
 					groups={{preset[2].." Tracker",{"tracker","partial","summary"}},{"History",{"lines","history"}},{"Alerts",{"start","finish","duration"}}}
 				elseif mode=="Smiley" then
-					groups={{"Smiley",{"smile","smileStats"}},{"History",{"smileRows","smileLimit"}},{"Alerts",{"smilePopup","alertSource","smileMinT","smileDuration"}}}
+					groups={{"Smiley",{"smile","smileStats","alertSource"}},{"History",{"smileRows","smileLimit"}},{"Alerts",{"smilePopup","smileMinT","smileDuration"}}}
 				elseif mode=="Overfill" then
 					groups={{"Backpack",{"overfill","bagRate","bagWindow"}},{"Alerts",{"bagAlert","bagWarn"}}}
 				elseif mode=="Lineup" then
-					groups={{"Lineup HUD",{"lineup","remaining","lineHint","lineAlert","lineWindow"}},{"Passives",{},function(p,dy,a)
+					groups={{"Lineup HUD",{"lineup","remaining","lineHint"}},{"Alerts",{"lineAlert","lineWindow"}},{"Passives",{},function(p,dy,a)
 						local height=43
 						local mounted=false
 						tools.selector(p,a,set,function(n)
@@ -1103,13 +1207,14 @@ return function(api, env)
 							for _,frame in outer:GetChildren() do
 								if frame:IsA("Frame") then bottom=math.max(bottom,frame.Position.Y.Offset+frame.Size.Y.Offset) end
 							end
-							outer.CanvasSize=UDim2.fromOffset(0,bottom+10)
+							if width>=761 and bottom<=h then box.Size=UDim2.fromOffset(a+20,h) end
+							outer.CanvasSize=UDim2.fromOffset(0,math.max(h,bottom))
 						end)
 						mounted=true
 						return height
 					end}}
 				end
-				outer.CanvasSize=UDim2.fromOffset(0,columns(outer,width-9,groups))
+				outer.CanvasSize=UDim2.fromOffset(0,columns(outer,width-9,h,groups))
 			end
 			local active=modes and (subsection[name] or modes[1]) or name
 			if modes then tabs(pane,modes,active,build) end

@@ -201,10 +201,11 @@ end
 -- out-of-range knob. Variable-duration effects wait for a measured lifetime.
 function Extra.warningEditor(w,p,width,o,set,instance,index)
 	local name=buffs[index][1]
-	local panel=w:box(p,0,0,width,90)
+	local panel=w:box(p,0,0,width,60)
 	w:label(panel,"Notify before expiry",2,0,width-68,34,"Description","Text")
-	local value=w:label(panel,"",2,34,width-4,24,"Description","Text")
-	local rail=w:box(panel,0,58,width,32)
+	local split=math.floor(width*.46)
+	local value=w:label(panel,"",2,34,split-4,24,"Description","Accent")
+	local rail=w:box(panel,split,34,width-split,26)
 	local function key(prefix) return prefix..buffs[index][1] end
 	local function duration()
 		local e=instance()
@@ -213,7 +214,7 @@ function Extra.warningEditor(w,p,width,o,set,instance,index)
 		return seconds and math.floor(seconds) or 0
 	end
 	local function get() return o[key("warn")] end
-	local toggle=w:Toggle(panel,width-54,4,get,function(v) set(key("warn"),v) end)
+	local toggle=w:Toggle(panel,width-54,4,get,function(v) set(key("warn"),v) end,true)
 	local function fraction()
 		local limit=duration()
 		return limit>1 and (math.min(o[key("lead")],limit)-1)/(limit-1) or 0
@@ -236,8 +237,8 @@ function Extra.warningEditor(w,p,width,o,set,instance,index)
 			update()
 		end
 	end
-	local missing=option("missing","Card if missing",92)
-	local ending=option("ending","Card near expiry",135)
+	local missing=option("missing","Card if missing",62)
+	local ending=option("ending","Card near expiry",103)
 	local position
 	local render
 	local function refresh()
@@ -248,15 +249,16 @@ function Extra.warningEditor(w,p,width,o,set,instance,index)
 		missing(true)
 		ending(timed)
 		rail.Visible=limit>1
-		value.Text=limit>0 and ("Warning threshold: "..math.min(o[key("lead")],limit).."s") or "Waiting for a timed buff"
+		value.Size=UDim2.fromOffset(rail.Visible and split-4 or width-4,24)
+		value.Text=limit>0 and ("Warn at "..math.min(o[key("lead")],limit).."s") or "Waiting for a timed buff"
 		if toggle then toggle(get(),"initial") end
 		if render then render(fraction()) end
 	end
-	render=w:Slider(rail,10,12,width-20,0,1,0.0001,fraction,function(v)
+	render=w:Slider(rail,10,9,width-split-20,0,1,0.0001,fraction,function(v)
 		local limit=duration()
 		if limit>1 then set(key("lead"),1+math.round(v*(limit-1))) refresh() end
-	end)
-	local orderY=name=="Precise Mark" and 43 or 178
+	end,24)
+	local orderY=name=="Precise Mark" and 42 or 144
 	w:label(p,"Grid position",2,orderY,width-180,38,"Description","Text")
 	position=w:label(p,"",width-128,orderY,82,38,"Description","Text","Center")
 	local function move(delta)
@@ -300,7 +302,7 @@ function Extra.new(api,env,o,w,h,notify)
 	local face=image(log,12,10,24)
 	face.Image="rbxassetid://"..smile
 	face.ImageColor3=Color3.fromHex("000000")
-	w:label(log,"Smiley Logs",43,7,158,30,"Body")
+	w:label(log,"Smiley Logs",43,7,158,30,"SectionTitle","Text")
 	w:box(log,12,42,186,1,nil,"Muted",0.65)
 	local tally=w:label(log,"",12,46,188,24,"Body","Accent")
 	local caption=text(log,"",12,68,188,20,"Muted")
@@ -733,8 +735,9 @@ function Extra.new(api,env,o,w,h,notify)
 
 	local buffRows={}
 	local buffList=w:Scroll(h.buffs.live,0,6,220,86,0)
-	local demoBuffs,demoPayments={},{}
+	local demoBuffs={}
 	local function demos()
+		h.buffs:SetPreviewRows(o.buffRows)
 		local n=math.max(0,o.buffRows-2)
 		for i=1,n do
 			if not demoBuffs[i] then
@@ -747,17 +750,12 @@ function Extra.new(api,env,o,w,h,notify)
 					img.BackgroundColor3,img.ImageColor3=Extra.tileStyle(d[1])
 				elseif d[1]=="Bear Morph" then img.ScaleType=Enum.ScaleType.Crop
 				elseif d[6] then img.ImageColor3=Color3.fromHex(d[6]) end
-				text(p,d[1],49,0,145,38)
+				text(p,d[1],49,0,136,38)
 				demoBuffs[i]=p
 			end
 		end
 		for i,p in demoBuffs do p.Visible=i<=n end
-		for i=1,o.smileRows-4 do
-			if not demoPayments[i] then
-				demoPayments[i]=text(h.smiley.preview,"#"..(60+i).."      +3.71T",16,162+(i-1)*22,156,22)
-			end
-		end
-		for i,p in demoPayments do p.Visible=i<=o.smileRows-4 end
+		h.smiley:SetPreviewRows(o.smileRows,o.smileStats)
 	end
 	local function definition(id,icon)
 		if table.find(bears,id) then return byName["Bear Morph"] end
@@ -848,7 +846,8 @@ function Extra.new(api,env,o,w,h,notify)
 	local cards={}
 	local function cardFace(p,d,i)
 		local bg=w:box(p,17,5,48,48,5)
-		local fill=w:box(bg,0,0,48,48,4)
+		local fill=w:box(bg,0,48,48,48,4)
+		fill.AnchorPoint=Vector2.new(0,1)
 		local color,tint=Extra.tileStyle(d[1])
 		bg.BackgroundColor3=color
 		bg.BackgroundTransparency=0
@@ -871,14 +870,17 @@ function Extra.new(api,env,o,w,h,notify)
 		local time=w:label(p,d[1]=="Precise Mark" and "2/3" or "12.5s",1,53,80,20,"Body","Accent","Center")
 		local name=text(p,d[1],2,74,78,16,"Text","Center")
 		name.TextScaled=true
-		local progress=w:box(p,7,92,68,3,2,"Accent")
-		progress.Visible=d[1]~="Precise Mark"
+		local track=w:box(p,7,92,68,3,2,"Inactive",0.48)
+		local progress=w:box(track,0,0,68,3,2,"White")
+		if w.gradient then w:gradient(progress,"Accent","Secondary") end
+		track.Visible=d[1]~="Precise Mark"
 		return {img=img,bg=bg,fill=fill,badge=badge,count=count,time=time,name=name,
-			bar=progress}
+			bar=progress,track=track}
 	end
 	local function signalCard(card,mode)
-		if card.mode==mode then return end
-		card.mode=mode
+		local motion=mode>0 and (not w.duration or w:duration("Fast")>0)
+		if card.mode==mode and card.motion==motion then return end
+		card.mode,card.motion=mode,motion
 		if card.tween then card.tween:Cancel() card.tween:Destroy() card.tween=nil end
 		if card.edge then card.edge.Enabled=false end
 		if card.swing then card.swing:Cancel() card.swing:Destroy() card.swing=nil end
@@ -895,10 +897,12 @@ function Extra.new(api,env,o,w,h,notify)
 			end
 			-- Triple Exclamation follows StickerInspector's rocking motion.
 			card.flag.Visible=true
-			card.flag.Rotation=-7
-			card.swing=game:GetService("TweenService"):Create(card.flag,
-				TweenInfo.new(0.8,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,-1,true),{Rotation=4})
-			card.swing:Play()
+			card.flag.Rotation=motion and -7 or 0
+			if motion then
+				card.swing=game:GetService("TweenService"):Create(card.flag,
+					TweenInfo.new(0.8,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,-1,true),{Rotation=4})
+				card.swing:Play()
+			end
 		end
 		if mode%2==1 then
 			if not card.edge then
@@ -910,10 +914,12 @@ function Extra.new(api,env,o,w,h,notify)
 				card.edge=edge
 			end
 			card.edge.Enabled=true
-			card.edge.Transparency=0.08
-			card.tween=game:GetService("TweenService"):Create(card.edge,
-				TweenInfo.new(0.72,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,-1,true),{Transparency=0.84})
-			card.tween:Play()
+			card.edge.Transparency=motion and 0.08 or 0.25
+			if motion then
+				card.tween=game:GetService("TweenService"):Create(card.edge,
+					TweenInfo.new(0.72,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,-1,true),{Transparency=0.84})
+				card.tween:Play()
+			end
 		end
 	end
 	local function prepareCards()
@@ -947,11 +953,19 @@ function Extra.new(api,env,o,w,h,notify)
 	end
 	local timed={}
 	local function paintProgress(row,ratio)
-		if row.bar.Visible then row.bar.Size=UDim2.fromOffset(math.round(row.width*ratio),3) end
-		if row.fill then
+		-- One clock drives the text and both fills. Only repaint a pixel that
+		-- changed; a tween per countdown sample would fight the next reading.
+		local width=math.round(row.width*ratio)
+		if row.bar.Visible and row.pixels~=width then
+			row.pixels=width
+			row.bar.Size=UDim2.fromOffset(width,3)
+		end
+		if row.fill and row.fill.Visible then
 			local height=math.round(48*ratio)
-			row.fill.Size=UDim2.fromOffset(48,height)
-			row.fill.Position=UDim2.fromOffset(0,48-height)
+			if row.height~=height then
+				row.height=height
+				row.fill.Size=UDim2.fromOffset(48,height)
+			end
 		end
 	end
 	local function trackTimer(row,v,width)
@@ -973,14 +987,21 @@ function Extra.new(api,env,o,w,h,notify)
 			local show=o["buff"..name] and (v~=nil or mode>0)
 			signalCard(card,show and mode<4 and not w.editingHud and mode or 0)
 			if card.panel.visible~=show then card.panel:SetVisible(show) end
+			local refreshed=v and (not card.active or v.start and card.start~=v.start)
+			card.active,card.start=v~=nil,v and v.start
 			if not show then continue end
+			if refreshed and not w.editingHud and w.duration and w:duration("Fast")>0 then
+				-- Lift the tile inside the saved bounds, never the draggable surface.
+				w:animate(card.bg,{Position=UDim2.fromOffset(17,8)},0)
+				w:animate(card.bg,{Position=UDim2.fromOffset(17,5)},"Entrance")
+			end
 			card.bg.BackgroundTransparency=name=="Bear Morph" and 1 or v and 0 or 0.72
 			card.fill.Visible=v~=nil and name~="Bear Morph"
 			card.img.ImageTransparency=(v or name=="Precise Mark") and 0 or 0.72
 			card.name.TextTransparency=v and 0 or 0.42
 			if not v then
 				card.badge.Visible=false
-				card.bar.Visible=false
+				card.track.Visible=false
 				card.time.Text=name=="Precise Mark" and "0/3" or "None"
 				card.time.TextColor3=w.colors.Accent
 				if name=="Precise Mark" then
@@ -995,10 +1016,11 @@ function Extra.new(api,env,o,w,h,notify)
 			if v.fill then card.fill.BackgroundColor3=v.fill end
 			local timer=o.buffTime and v.left
 			card.time.Text=timer and timeText(timer) or (v.value~="" and v.value or "Active")
-			card.time.TextColor3=timer and timer<=o.buffLow and Color3.fromRGB(255,123,101) or w.colors.Accent
+			card.time.TextColor3=timer and timer<=o.buffLow and urgent or w.colors.Accent
 			card.badge.Visible=timer~=nil and timer~=false and v.value~=""
 			card.count.Text=v.value:gsub("^(%d+)/%d+$","×%1")
-			card.bar.Visible=o.buffBar and v.fraction~=nil
+			card.track.Visible=o.buffBar and v.fraction~=nil
+			card.bar.Visible=card.track.Visible
 			trackTimer(card,v,68)
 		end
 	end
@@ -1073,7 +1095,7 @@ function Extra.new(api,env,o,w,h,notify)
 			row.name.Size=UDim2.fromOffset((showTime or v.value~="") and 111 or 168,30)
 			row.name.Text=v.name
 			row.time.Text=showTime and timeText(v.left) or v.value
-			row.time.TextColor3=showTime and v.left<=o.buffLow and Color3.fromRGB(255,123,101) or w.colors.Accent
+			row.time.TextColor3=showTime and v.left<=o.buffLow and urgent or w.colors.Accent
 			row.name.TextTruncate=Enum.TextTruncate.AtEnd
 			row.bar.Visible=o.buffBar and v.fraction~=nil
 			row.bar.Position=UDim2.fromOffset(10,height-7)

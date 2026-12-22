@@ -162,6 +162,32 @@ now = 2
 make({ID=413,FEID=22})
 assert(tracked.precisegroup[413] ~= tracked.precisegroup[411])
 
+-- 4b. Four bees firing interleaved keep one group per FEID (one group per cast).
+reset()
+for round = 1, 3 do
+	for bee = 1, 4 do
+		make({ID=700 + (round - 1) * 4 + bee, FEID=30 + bee, Pos=position})
+	end
+end
+local seenGroups = {}
+local groupCount = 0
+for bee = 1, 4 do
+	local group = tracked.precisegroup[700 + bee]
+	assert(group ~= nil)
+	for round = 2, 3 do
+		assert(tracked.precisegroup[700 + (round - 1) * 4 + bee] == group,
+			"all three targets of one bee must share its FEID group")
+	end
+	if not seenGroups[group] then
+		seenGroups[group] = true
+		groupCount += 1
+	end
+end
+assert(groupCount == 4, "four bees must produce four independent groups")
+make({ID=720, FEID=31, Pos=position})
+assert(tracked.precisegroup[720] ~= tracked.precisegroup[701],
+	"a later cast of the same bee must start a new group")
+
 -- 5. Precise targets inside __Batch must reach the same tracking state.
 reset()
 tokenFilter:LocalFX("__Batch", {
@@ -201,6 +227,11 @@ state.preciseColor = true
 assert(emit("LocalTargetPracticeBeam",{Action="Make",Player=localPlayer,ID=602,FEID=1,Pos=position}) == true)
 assert(not tracked.precise2[602])
 state.preciseColor = nil
+reset()
+make({ID=603,FEID=61,Pos=position})
+assert(tracked.precise2[603] and not tracked.precise2[603].Purple)
+emit("LocalTargetPracticeBeam",{Action="TurnPurple",ID=603})
+assert(tracked.precise2[603].Purple)
 
 -- 8. The passed Dur controls retention; missing Dur keeps the 2.5 s fallback.
 reset()

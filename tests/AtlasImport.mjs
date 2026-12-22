@@ -10,7 +10,7 @@ function section(start, end) {
     if (i < 0 || j < i) throw Error(start);
     return source.slice(i, j);
 }
-const settings = section("local cfg = {", "local cache = {}");
+const settings = section("local PRECISE_METHOD_SPEED", "local cache = {}");
 const store = section("-- BEGIN PROFILE DATA", "local function waitForLanding");
 const defaults = JSON.parse(readFileSync(new URL("./fixtures/atlas-r6-default.json", import.meta.url), "utf8"));
 const clone = (value) => JSON.parse(JSON.stringify(value));

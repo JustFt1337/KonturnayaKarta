@@ -28,7 +28,9 @@ assert src.count("local watchBlooms, watchNpcBees, watchRbcMobs, findMeteor, tok
 assert "pickBoostedField, tokenFilter" not in src
 assert 'Minimum Time Left To Farm Precise (secs)", nil, 0, 60, "autofarm", "precisemin"' in src
 assert 'Finish Precise Groups' in src and '"autofarm", "precisegroup"' in src
-assert 'Pace Precise Targets' in src and '"autofarm", "precisepace"' in src
+assert 'Bypass method' in src and '"autofarm", "precisemethod"' in src
+assert 'Enable Precise Speed Limit' in src and '"autofarm", "preciselimitenabled"' in src
+assert '"autofarm", "precisepace"' not in src
 assert 'Precise Refresh (secs)' in src and '"autofarm", "preciserefresh"' in src
 assert 'Precise Speed Limit' in src and '"vars", "precisespeedbonus"' in src
 assert src.count("preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)") == 1
@@ -46,8 +48,10 @@ assert src.count('Predict Puffshroom Spawns (Experimental)') == 1
 assert "Generation" not in section("FARM PUFF FORECAST")
 assert "Generation" not in (root / "KartaCore/studio/PuffForecast.luau").read_text(encoding="utf-8")
 local_fx_tracking = section("LOCAL FX TRACKING")
-assert "hookfunction" not in local_fx_tracking
+assert "hookfunction" in local_fx_tracking
+assert "restorefunction" in local_fx_tracking
 assert "state.syncFlightFeed" in local_fx_tracking
+assert "state.syncPreciseColor" in local_fx_tracking
 assert "state.syncAbilityFeed" in local_fx_tracking
 assert "state.observeLocalFX" in section("FARM ABILITY WINDOWS")
 assert 'local smile = farmFolder.AddSwitch("Farm Smiley Tokens"' in src

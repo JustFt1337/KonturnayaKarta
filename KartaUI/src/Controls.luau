@@ -97,23 +97,21 @@ return function(w, make, Node)
 		if #self.children > 1 then
 			w:box(frame, 0, 0, width, 1, nil, "Muted", 0.88)
 		end
-		local base = w:box(frame, width - 39, math.floor((height - 20) / 2), 37, 20, 10, "Inactive")
-		local active = w:box(base, 0, 0, 37, 20, 10, "White")
-		w:gradient(active, "Accent", "Secondary")
-		local knob = w:box(base, 3, 3, 14, 14, 7, "White")
+		local _, draw, feedback = w:switchTrack(frame, width - 39, math.floor((height - 20) / 2), 37, 20)
+		draw(n.value, "initial")
 		n.render = function()
-			w:animate(active, { BackgroundTransparency = n.value and 0 or 1 })
-			w:animate(knob, { Position = offset(n.value and 20 or 3, 3) })
+			draw(n.value)
 			w:animate(n.label, { TextColor3 = n.selected and w.colors.Accent or w.colors.Text })
 		end
 		n.render()
 		w:button(frame, 0, 0, width - 48, height, function()
 			n:Select()
 		end)
-		w:button(frame, width - 48, 0, 48, height, function()
+		local hit = w:button(frame, width - 48, 0, 48, height, function()
 			n:Select()
 			n:Set(not n.value)
-		end)
+		end, 10, true)
+		w:feedback(hit, feedback)
 		return n
 	end
 	local function numeric(o)
@@ -263,10 +261,10 @@ return function(w, make, Node)
 			end
 			local stroke = w:rim(box, 1)
 			text.Focused:Connect(function()
-				stroke.Transparency = 0.38
+				w:animate(stroke, { Transparency = 0.38 }, "Fast")
 			end)
 			text.FocusLost:Connect(function()
-				stroke.Transparency = 1
+				w:animate(stroke, { Transparency = 1 }, "Fast")
 				if not n.dead and not n.disabled and (kind == "TextBox" or tonumber(text.Text)) then
 					n:Set(text.Text)
 				end

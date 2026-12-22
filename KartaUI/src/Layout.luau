@@ -147,7 +147,7 @@ return function(w, make)
 		w:animate(n.plate, { BackgroundTransparency = active and 0.23 or (n.parent and 0.7 or 1) })
 		w:animate(n.border, { Transparency = active and 0.57 or 1 })
 		if n.mark then
-			n.mark.Visible = active
+			w:animate(n.mark, { BackgroundTransparency = active and 0 or 1, Size = offset(active and 16 or 4, 2) }, "Switch")
 		end
 		w:animate(n.label, { TextColor3 = active and w.colors.Text or w.colors.Muted })
 		for _, p in n.selector:GetDescendants() do
@@ -232,16 +232,16 @@ return function(w, make)
 			w:icon(b, n.icon, 22, 6, 15, function(t)
 				return n.selected and t.Accent or t.Muted
 			end)
-			n.mark = w:box(b, 23, 36, 12, 1, 1, "Accent")
-			n.mark.Visible = false
+			n.mark = w:box(b, 29, 37, 4, 2, 1, "Accent", 1)
+			n.mark.AnchorPoint = Vector2.new(0.5, 0)
 		end
 		n.label = w:text(
 			b,
 			n.name,
 			0,
-			tab and 22 or 0,
+			tab and 20 or 0,
 			width,
-			tab and 13 or height,
+			tab and 16 or height,
 			tab and 9 or 11,
 			ink,
 			false,

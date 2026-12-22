@@ -47,8 +47,15 @@ function Core.new(themes, options, motion)
 	function w:color(obj, prop, token)
 		self:bind(obj, function(t, first)
 			local color = if type(token) == "function" then token(t) else t[token]
-			if first or self.blending then
+			if first then
 				obj[prop] = color
+			elseif self.blending then
+				-- A hover or selection tween must not overwrite the next palette.
+				if self.running[obj] and self.running[obj][prop] then
+					self:animate(obj, { [prop] = color }, 0)
+				else
+					obj[prop] = color
+				end
 			else
 				self:animate(obj, { [prop] = color }, 0.18)
 			end
@@ -101,7 +108,7 @@ function Core.new(themes, options, motion)
 	function w:text(parent, label, x, y, width, height, size, color, bold, align, edit)
 		local obj = self:box(parent, x, y, width, height, nil, nil, nil, edit and "TextBox" or "TextLabel")
 		obj.Text = label or ""
-		obj.Font = bold and Enum.Font.BuilderSansBold or Enum.Font.BuilderSans
+		obj.Font = bold and Enum.Font.BuilderSansBold or Enum.Font.BuilderSansMedium
 		self:setTextSize(obj, math.max(15, math.round(size * (size >= 24 and 1.18 or 1.14))))
 		obj.TextTruncate = Enum.TextTruncate.AtEnd
 		obj.TextXAlignment = align or Enum.TextXAlignment.Left
@@ -112,38 +119,61 @@ function Core.new(themes, options, motion)
 		end
 		return obj
 	end
+	function w:feedback(b, render)
+		local hover, focused, pressed = false, false, false
+		local function update()
+			local active = b.Interactable and (not self.popup or b:IsDescendantOf(self.popup))
+			render(active and (hover or focused), active and pressed)
+		end
+		b.MouseEnter:Connect(function() hover = true update() end)
+		b.MouseLeave:Connect(function() hover, pressed = false, false update() end)
+		b.MouseButton1Down:Connect(function() pressed = true update() end)
+		b.MouseButton1Up:Connect(function() pressed = false update() end)
+		b.SelectionGained:Connect(function() focused = true update() end)
+		b.SelectionLost:Connect(function() focused, pressed = false, false update() end)
+	end
 	function w:button(parent, x, y, width, height, fn, radius, quiet)
 		local b = self:box(parent, x, y, width, height, radius or 7, "Accent", 1, "TextButton")
 		b.AutoButtonColor = false
 		b.Text = ""
-		local function tint(a)
-			if b.Interactable and not quiet then
-				self:animate(b, { BackgroundTransparency = a })
-			end
+		if not quiet then
+			self:feedback(b, function(hot, down)
+				self:animate(b, { BackgroundTransparency = down and 0.8 or hot and 0.91 or 1 }, down and "Micro" or "Fast")
+			end)
 		end
-		b.MouseEnter:Connect(function()
-			tint(0.91)
-		end)
-		b.MouseLeave:Connect(function()
-			tint(1)
-		end)
-		b.MouseButton1Down:Connect(function()
-			tint(0.79)
-		end)
-		b.MouseButton1Up:Connect(function()
-			tint(0.93)
-		end)
-		b.SelectionGained:Connect(function()
-			tint(0.88)
-		end)
-		b.SelectionLost:Connect(function()
-			tint(1)
-		end)
 		b.Activated:Connect(function(...)
 			if not b.Parent or self.popup and not b:IsDescendantOf(self.popup) then return end
 			fn(...)
 		end)
 		return b
+	end
+	-- Shared switch visual. Keep all hover and press feedback inside the track.
+	function w:switchTrack(parent, x, y, width, height)
+		local r = height / 2
+		local base = self:box(parent, x, y, width, height, r, "Inactive")
+		local fill = self:box(base, 0, 0, width, height, r, "White", 1)
+		self:gradient(fill, "Accent", "Secondary", 22)
+		local rim = self:rim(base, 0.88)
+		local thumb = self:box(base, 3, 3, height - 6, height - 6, r, "White")
+		thumb.AnchorPoint = Vector2.new(0.5, 0.5)
+		local on, hot, down = false, false, false
+		local function place(t)
+			local inset = down and 2 or 0
+			local center = on and width - r - inset or r + inset
+			self:animate(thumb, { Position = offset(center, r), Size = offset(height - 6 + inset * 2, height - 6) }, t)
+		end
+		local function render(v, init)
+			on = not not v
+			local t = init == "initial" and 0 or "Switch"
+			self:animate(fill, { BackgroundTransparency = on and 0 or 1 }, t)
+			place(t)
+		end
+		local function feedback(hover, pressed)
+			hot, down = hover, pressed
+			self:animate(rim, { Transparency = down and 0.16 or hot and 0.42 or 0.88 }, "Fast")
+			place("Micro")
+		end
+		return base, render, feedback
 	end
 	function w:listen(event, fn)
 		table.insert(self.connections, event:Connect(fn))

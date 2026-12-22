@@ -339,25 +339,44 @@ function E.beeOrder(names, cells, ranks)
 	end)
 	return order
 end
+-- These small, fixed lists have no recycled rows. Let Roblox start fetching
+-- their individual textures together as soon as the picker is shown.
+local function pickerIcon(w,parent,key,x,y,size)
+	local spec=w.assets.manifest[key]
+	if not spec or not spec.id or spec.size or spec.mask then
+		return w:Thumbnail(parent,key,x,y,size,"")
+	end
+	local image=w:box(parent,x,y,size,size,nil,nil,nil,"ImageLabel")
+	image.ScaleType=Enum.ScaleType.Fit
+	image.Image=spec.id
+	return image
+end
+
 function E.starOrder(api, parent, y, width)
 	local w,settings=api.window,api.env.config.rbc
 	local first=settings.scorchfirst==true
 	local cards, ranks={},{}
-	local function layout()
+	local header=width<345 and 63 or 42
+	local function layout(animated)
 		for _,scorch in ipairs({true,false}) do
 			local i=scorch==first and 1 or 2
-			cards[scorch].Position=UDim2.fromOffset(0,y+42+(i-1)*50)
+			local target=UDim2.fromOffset(0,y+header+(i-1)*50)
+			local card=cards[scorch]
+			if not animated then card.Position=target
+			elseif card.ZIndex~=5 then w:animate(card,{Position=target},"Normal") end
 			ranks[scorch].Text=tostring(i)
 		end
 	end
-	w:label(parent,"Drag to rank · only #1 needs stacks. Both must be off cooldown.",6,y,width-12,42,"Description").TextWrapped=true
+	w:label(parent,"Drag to rank · only #1 needs stacks. Both must be off cooldown.",6,y,width-12,header,"Description").TextWrapped=true
 	for _,scorch in ipairs({true,false}) do
 		local card=w:box(parent,0,0,width,45,11,"Surface",0.48)
 		cards[scorch]=card
 		w:RowHover(card)
 		ranks[scorch]=w:label(card,"",2,0,31,45,"Body","Accent","Center")
-		w:label(card,"≡",32,0,25,45,"SectionTitle","Muted","Center")
-		w:Thumbnail(card,scorch and "rbxassetid://5101327864" or "rbxassetid://5101364168",60,6,33,"★")
+		w:GripIcon(card,36,14,17,"Muted")
+		local icon=w:box(card,60,6,33,33,nil,nil,nil,"ImageLabel")
+		icon.ScaleType=Enum.ScaleType.Fit
+		icon.Image=scorch and "rbxassetid://5101327864" or "rbxassetid://5101364168"
 		w:label(card,scorch and "Scorching Star" or "Star Shower",101,0,width-105,45,"Body")
 		local handle=w:box(card,0,0,width,45)
 		w:dragOn(handle,function(start)
@@ -366,6 +385,7 @@ function E.starOrder(api, parent, y, width)
 			local sc=parent:FindFirstAncestorWhichIsA("ScrollingFrame")
 			local wasEnabled=sc and sc.ScrollingEnabled
 			if sc then sc.ScrollingEnabled=false end
+			w:cancel(card)
 			card.ZIndex=5
 			card.BackgroundTransparency=0.1
 			w.afterDrag=function()
@@ -381,18 +401,18 @@ function E.starOrder(api, parent, y, width)
 						w:Notify("Could not save passive priority")
 					end
 				end
-				layout()
+				layout(true)
 			end
 			return function(pos)
 				local offset=math.clamp(origin+(pos.Y-start.Y)/w.scale.Scale,0,50)
-				first=(offset<25)==scorch
-				layout()
-				card.Position=UDim2.fromOffset(0,y+42+offset)
+				local nextFirst=(offset<25)==scorch
+				if nextFirst~=first then first=nextFirst layout(true) end
+				card.Position=UDim2.fromOffset(0,y+header+offset)
 			end
 		end)
 	end
 	layout()
-	return 144
+	return header+102
 end
 
 function E.beeList(api, sc, y, a, names, ranks)
@@ -406,24 +426,34 @@ function E.beeList(api, sc, y, a, names, ranks)
 	local hints = beeHints[settings.preset] or {}
 	local info = settings.preset == "Blue" and "Before R10 focus on Vicious and four Focus sources. Letters show later picks." or
 		settings.preset == "Red" and "Guide numbers suggest a pick order for Glitched runs." or "Top rows have priority."
-	local label = w:label(sc, "Drag ≡ to reorder. " .. info, 6, y, a-12, 56, "Description")
+	local tight = a<500
+	local header = tight and (settings.preset=="Blue" and 92 or 72) or 56
+	local height = tight and 74 or 47
+	local pitch = height+5
+	local label = w:label(sc, "Drag to reorder. " .. info, 6, y, a-12, header, "Description")
 	label.TextWrapped = true
 	if #order == 0 then
 		label.Text = "Waiting for hive data. Reopen this tab after claiming a hive."
-		return 58
+		return header + 2
 	end
 	local O = UDim2.fromOffset
 	local cards, numbers = {}, {}
-	local function layout()
+	local function layout(animate)
 		for i,name in ipairs(order) do
-			cards[name].Position = O(0, y+56+(i-1)*52)
+			local card=cards[name]
+			local target=O(0,y+header+(i-1)*pitch)
+			if not animate then
+				card.Position=target
+			elseif card.ZIndex~=5 then
+				w:animate(card,{Position=target},"Normal")
+			end
 			numbers[name].Text = tostring(i)
 		end
 	end
 	local function place(from, to)
 		if from == to then return end
 		table.insert(order, to, table.remove(order, from))
-		layout()
+		layout(true)
 	end
 	local function save()
 		local old = table.clone(ranks)
@@ -435,41 +465,44 @@ function E.beeList(api, sc, y, a, names, ranks)
 		if not saveEdit(api) then
 			for _,name in ipairs(names) do ranks[name] = old[name] end
 			order = E.beeOrder(names, cells, ranks)
-			layout()
+			layout(true)
 			w:Notify("Could not save priorities")
 		end
 	end
 	for _,name in ipairs(table.clone(order)) do
-		local card = w:box(sc, 0, 0, a, 47, 11, "Surface", 0.48)
+		local card = w:box(sc, 0, 0, a, height, 11, "Surface", 0.48)
 		cards[name] = card
 		w:RowHover(card)
-		numbers[name] = w:label(card,"", 3,0,31,47,"Body","Accent","Center")
-		w:label(card,"≡",34,0,26,47,"SectionTitle","Muted","Center")
+		local faceX,faceY=tight and 37 or 63,math.floor((height-37)/2)
+		numbers[name] = w:label(card,"",3,tight and 11 or 0,31,tight and 27 or 47,"Body","Accent","Center")
+		w:GripIcon(card,tight and 10 or 38,tight and 40 or 15,17,"Muted")
 		local face = faces[name]
 		local tint = face.tint or api.env.beeColor and api.env.beeColor(name)
 		if face.color then
-			local tile = w:box(card,63,5,37,37,9)
+			local tile = w:box(card,faceX,faceY,37,37,9)
 			tile.BackgroundTransparency = 0
 			tile.BackgroundColor3 = face.color
 		end
-		w:Thumbnail(card,api.env.image("bee",name),63,5,37,name:sub(1,1),tint)
-		local tight = a < 400
-		local left = a - (tight and 105 or 158)
-		local title = w:label(card,name,110,0,math.max(1,left-114),47,"Body")
-		if not tight then
-			w:label(card,hints[name] or "",left-43,0,34,47,"Caption","Accent","Right")
-			title.Size = O(left-157,47)
+		w:Thumbnail(card,api.env.image("bee",name),faceX,faceY,37,"",tint)
+		local left=a-165
+		if tight then
+			w:label(card,name,83,4,a-90,30,"SectionTitle")
+			w:label(card,hints[name] or "",83,33,a-201,32,"Caption","Accent")
+		else
+			w:label(card,name,110,0,left-214,47,"Body")
+			w:label(card,hints[name] or "",left-100,0,90,47,"Body","Accent","Right")
 			w:label(card,"From",left,0,49,47,"Description","Muted","Center")
 		end
 		local rounds = settings.beepriorityrounds or {}
 		settings.beepriorityrounds = rounds
 		local function current() return math.clamp(math.floor(tonumber(rounds[name]) or 1),1,25) end
-		local value = w:label(card,"R"..current(),a-72,0,38,47,"ControlLabel","Accent","Center")
+		local rowY = tight and 34 or 8
+		local value = w:label(card,"R"..current(),a-79,rowY,42,31,"Body","Accent","Center")
 		for _,delta in ipairs({-1,1}) do
-			local x = delta < 0 and a-104 or a-34
-			w:box(card,x,8,31,31,9,"Surface",0.15)
-			w:label(card,delta < 0 and "−" or "+",x,8,31,31,"SectionTitle","Text","Center")
-			local hit = w:button(card,x,8,31,31,function()
+			local x = delta < 0 and a-111 or a-36
+			w:box(card,x,rowY,31,31,9,"Surface",0.15)
+			w:label(card,delta < 0 and "−" or "+",x,rowY,31,31,"SectionTitle","Text","Center")
+			local hit = w:button(card,x,rowY,31,31,function()
 				local before = rounds[name]
 				local n = math.clamp(current()+delta,1,25)
 				if n == current() then return end
@@ -482,11 +515,12 @@ function E.beeList(api, sc, y, a, names, ranks)
 			end,9)
 			w:Tooltip(hit,"First priority round for " .. name .. ". Earlier picks are a fallback if every offer is deferred.")
 		end
-		local handle = w:box(card,0,0,62,47)
+		local handle = w:box(card,0,0,tight and 78 or 62,height)
 		w:dragOn(handle, function(start)
 			local original = table.find(order, name)
 			local initialScroll = sc.CanvasPosition.Y
 			sc.ScrollingEnabled = false
+			w:cancel(card)
 			card.ZIndex = 5
 			card.BackgroundTransparency = 0.05
 			w.afterDrag = function()
@@ -494,7 +528,7 @@ function E.beeList(api, sc, y, a, names, ranks)
 				sc.ScrollingEnabled = true
 				card.ZIndex = 1
 				card.BackgroundTransparency = 0.48
-				layout()
+				layout(true)
 				if original ~= table.find(order,name) then save() end
 			end
 			return function(pos)
@@ -504,118 +538,270 @@ function E.beeList(api, sc, y, a, names, ranks)
 						0, math.max(0, sc.AbsoluteCanvasSize.Y-sc.AbsoluteSize.Y)))
 				end
 				local dy = (pos.Y - start.Y + sc.CanvasPosition.Y - initialScroll) / w.scale.Scale
-				local nextIndex = math.clamp(original+math.round(dy/52),1,#order)
+				local nextIndex = math.clamp(original+math.round(dy/pitch),1,#order)
 				place(table.find(order,name), nextIndex)
-				card.Position = O(0,y+56+math.clamp((original-1)*52+dy,0,(#order-1)*52))
+				card.Position = O(0,y+header+math.clamp((original-1)*pitch+dy,0,(#order-1)*pitch))
 			end
 		end)
 	end
 	layout()
-	return 56 + #order*52
+	return header + #order*pitch
 end
 
 -- The card model is the saved rotation. Event destinations never own this view.
 function E.fieldCards(api,parent,y,width,view,fields,choose,remove,read)
-	local w=api.window
-	local count=#fields
-	local narrow=width<560
-	local gap=10
-	local O=UDim2.fromOffset
-	local updates={}
-	local function text(b,t,x,top,a,h,role,color,align,size)
-		local l=w:label(b,t,x,top,a,h,role,color,align)
+	local w,O=api.window,UDim2.fromOffset
+	local count,narrow=#fields,width<560
+	local side=math.min(216,narrow and width-4 or math.floor((width-24)/3))
+	local gap=narrow and 10 or math.floor((width-3*side)/4)
+	local slots=narrow and math.min(3,count+1) or 3
+	local left=math.floor((width-(narrow and side or 3*side+2*gap))/2)
+	local updates,positions={},{}
+	-- Inline redraw replaces the old children. Keep only numbers, keyed by field,
+	-- so surviving cards glide to their new slots without retaining dead views.
+	local previous=view.fieldPositions
+	local function place(b,name,x,top)
+		positions[name]={x=x,y=top}
+		if not previous then return end
+		local prior=previous[name]
+		if prior then
+			if prior.x==x and prior.y==top then return end
+			b.Position=O(prior.x,prior.y)
+		else
+			b.Position=O(x,top+14)
+		end
+		w:animate(b,{Position=O(x,top)},"Expressive")
+	end
+	local function text(b,t,x,top,a,h,role,color,size)
+		local l=w:label(b,t,x,top,a,h,role,color,"Center")
 		w:setTextSize(l,size,role=="Caption")
 		return l
 	end
-	local function show(b,x,top)
-		if view.fieldsMounted then
-			b.Position=O(x,top+9)
-			w:animate(b,{Position=O(x,top)},"Spring")
+	local mid=math.floor(side/2)
+	local function add(x,top,slot)
+		local b=w:glass(parent,x,top,side,side,17,"Surface","Panel",0.48)
+		local badge=w:box(b,mid-26,mid-44,52,52,26,"Accent",0.84)
+		w:box(badge,15,25,22,2,1,"Accent")
+		w:box(badge,25,15,2,22,1,"Accent")
+		text(b,"Add field",0,mid+16,side,29,"SectionTitle","Text",19)
+		local button=w:button(b,0,0,side,side,function() choose(count+1) end,17)
+		if button then
+			w:feedback(button,function(hot)
+				w:animate(badge,{Rotation=hot and 90 or 0,BackgroundTransparency=hot and 0.68 or 0.84},"Expressive")
+			end)
 		end
+		place(b,"add"..slot,x,top)
 	end
-	local colors={
-		["Pepper Patch"]="ff615c", ["Rose Field"]="ff6994", ["Strawberry Field"]="ff646f",
-		["Pine Tree Forest"]="5bbaff", ["Blue Flower Field"]="659aff", ["Stump Field"]="839aff",
-		["Clover Field"]="57dc8c", ["Bamboo Field"]="74d6bd", ["Cactus Field"]="8fd86a",
-		["Mushroom Field"]="fd8965", ["Pumpkin Patch"]="ff983e", ["Sunflower Field"]="ffcd47",
-		["Pineapple Patch"]="facc67", ["Dandelion Field"]="ffecad", ["Coconut Field"]="edbc91",
-		["Spider Field"]="c3c4ea", ["Mountain Top Field"]="b6dafe",
-		["Hub Field"]="ff8a3d",
-	}
-	local function add(x,top,a,h)
-		local b=w:box(parent,x,top,a,h,13,"White",0.975)
-		-- Keep the actual bounds of every dash inside the slot, even under clipping.
-		local function dash(dx,dy,width,height)
-			return w:box(b,dx,dy,width,height,1,"Muted",0.58)
-		end
-		local n=math.max(1,math.round((a-32)/14))
-		local step=(a-32)/n
-		for i=1,n do
-			local t=math.round(16+(i-0.5)*step)-4
-			dash(t,3,8,2) dash(t,h-5,8,2)
-			dash(3,t,2,8) dash(a-5,t,2,8)
-		end
-		dash(5,7,7,2).Rotation=-45
-		dash(a-12,7,7,2).Rotation=45
-		dash(5,h-9,7,2).Rotation=45
-		dash(a-12,h-9,7,2).Rotation=-45
-		local cx=math.floor(a/2)
-		local cy=math.floor(h/2)-17
-		w:box(b,cx-22,cy-22,44,44,22,"Accent",0.88)
-		w:box(b,cx-10,cy-1,20,2,1,"Accent")
-		w:box(b,cx-1,cy-10,2,20,1,"Accent")
-		text(b,"Add field",0,cy+29,a,26,"ControlLabel","Text","Center",19)
-		w:button(b,0,0,a,h,function()choose(count+1)end,13)
-		show(b,x,top)
-	end
-	local function card(i,x,top,a,h)
+	local function card(i,x,top)
 		local name=fields[i]
-		local b=w:glass(parent,x,top,a,h,13,"Panel","Panel",0.1)
-		w:box(b,1,1,a-2,h-2,12,function() return Color3.fromHex(colors[name] or "bf9dfa") end,0.895)
-		local size=math.floor(h*0.43)
-		local topIcon=math.floor((h-size-68)/2)
-		local titleY=topIcon+size+12
-		w:Thumbnail(b,api.env.image("field",name),math.floor((a-size)/2),topIcon,size,"?")
-		text(b,name,6,titleY,a-12,28,"SectionTitle","Text","Center",a<210 and 18 or 21)
-		local status=text(b,"",8,titleY+30,a-16,23,"Caption","Accent","Center",17)
-		local track=w:box(b,16,h-16,a-32,3,2,"Inactive",0.2)
-		local fill=w:box(track,0,0,0,3,2,"White")
-		w:gradient(fill,"Accent","Secondary")
-		w:button(b,0,0,a,h,function() choose(i) end,17)
+		local b=w:box(parent,x,top,side,side,17,"White")
+		b.Name="Field / "..name
+		b.ZIndex=2
+		local size=math.floor(math.min(side*0.46,side-117))
+		local cy=math.floor((side-58)/2)
+		local area=w:box(b,mid-size/2,cy-size/2,size,size)
+		local surface=E.cardFinish(w,b,name,area,mid,cy,size,i*0.23)
+		local icon=w:Thumbnail(area,api.env.image("field",name),0,0,size,"")
+		if icon and w.FloatArt then w:FloatArt(icon,0,i*0.23,3.8) end
+		local titleY=side-79
+		text(b,name,6,titleY,side-12,31,"SectionTitle","White",side<210 and 18 or 20)
+		local status=text(b,"",8,titleY+30,side-16,24,"Body","White",17)
+		status.TextTransparency=0.11
+		local track=w:box(b,17,side-15,side-34,4,2,"White",0.79)
+		local fill=w:box(track,0,0,0,4,2,"White")
+		local selectField=w:button(b,0,0,side,side,function() choose(i) end,17,true)
+		if surface then surface.connect(selectField) end
 		if count>1 then
-			text(b,tostring(i),5,5,32,32,"SectionTitle","Muted","Center",16)
-			w:box(b,a-29,20,14,2,1,"Text")
-			w:button(b,a-43,0,43,43,function()remove(i)end,18)
-		else
-			text(b,"›",a-36,2,28,38,"SectionTitle","Muted","Center",24)
+			local number=w:box(b,11,11,29,29,15,function() return Color3.fromHex("151122") end,0.64)
+			text(number,tostring(i),0,0,29,29,"SectionTitle","White",16)
+			local minus=w:box(b,side-40,11,29,29,15,function() return Color3.fromHex("151122") end,0.64)
+			w:box(minus,8,14,13,2,1,"White")
+			local button=w:button(b,side-46,5,41,41,function() remove(i) end,19,true)
+			if button then w:feedback(button,function(hot) w:animate(minus,{BackgroundTransparency=hot and 0.31 or 0.64}) end) end
 		end
+		local last
 		updates[i]=function()
-			local caption,progress=read(i)
+			local caption,progress=read(i,name)
 			if status.Text~=caption then status.Text=caption end
 			track.Visible=progress~=nil
-			if progress then fill.Size=O(math.floor((a-32)*progress),3) end
+			if progress~=nil and progress~=last then
+				local target=O(math.floor((side-34)*math.clamp(progress,0,1)),4)
+				if last and progress<last and w.animate then w:animate(fill,{Size=target},"Normal")
+				else fill.Size=target end
+			end
+			last=progress
 		end
-		show(b,x,top)
+		if previous and not previous[name] and surface then
+			area.Rotation=-12
+			w:animate(area,{Rotation=0},"Spring")
+			surface.shine()
+		end
+		place(b,name,x,top)
 	end
-	local side=math.min(216,narrow and width-4 or math.floor((width-2*gap-4)/3))
-	if not narrow then gap=math.floor((width-3*side)/4) end
-	local slots=narrow and math.min(3,count+1) or 3
-	local left=math.floor((width-(narrow and side or 3*side+2*gap))/2)
 	for slot=1,slots do
 		local i=slot
 		if not narrow and count==1 then i=if slot==2 then 1 else 2 end
 		local shift=(slot-1)*(side+gap)
 		local x=left+(narrow and 0 or shift)
 		local top=y+3+(narrow and shift or 0)
-		if fields[i] then card(i,x,top,side,side) else add(x,top,side,side) end
+		if fields[i] then card(i,x,top) else add(x,top,slot) end
 	end
-	local total=side+6+(narrow and (slots-1)*(side+gap) or 0)
-	view.fieldsMounted=true
+	view.fieldPositions=positions
 	view.refreshName,view.refreshPeriod="FarmFields",1
 	view.refreshLocal=function() for _,update in ipairs(updates) do update() end end
 	view.resume=view.refreshLocal
 	view.refreshLocal()
-	return total
+	return side+6+(narrow and (slots-1)*(side+gap) or 0)
+end
+
+-- A common accent for the farm rotation, the picker and its matching planter.
+local fieldColors={
+	["Pepper Patch"]="ff4942", ["Rose Field"]="eb4386", ["Strawberry Field"]="ff4566",
+	["Pine Tree Forest"]="388ede", ["Blue Flower Field"]="456ee6", ["Stump Field"]="737ae9",
+	["Clover Field"]="29bb76", ["Bamboo Field"]="16bbaa", ["Cactus Field"]="6fbd38",
+	["Mushroom Field"]="ea744b", ["Pumpkin Patch"]="f37c25", ["Sunflower Field"]="ffb835",
+	["Pineapple Patch"]="efa334", ["Dandelion Field"]="efae64", ["Coconut Field"]="a96d44",
+	["Spider Field"]="9296ce", ["Mountain Top Field"]="5dbace", ["Hub Field"]="f98934",
+}
+
+function E.cardFinish(w,base,name,art,cx,cy,side,phase)
+	if not w.bind then return end
+	local O=UDim2.fromOffset
+	local color=Color3.fromHex(fieldColors[name] or "9979e8")
+	local gradient=Instance.new("UIGradient")
+	gradient.Rotation=65
+	gradient.Parent=base
+	local rim=w:rim(base,0.68)
+	local function paint(theme)
+		local shade=Color3.fromHex("151122"):Lerp(theme.Panel,0.1)
+		local vivid=color:Lerp(theme.Secondary,0.06)
+		gradient.Color=ColorSequence.new({
+			ColorSequenceKeypoint.new(0,vivid:Lerp(shade,0.04)),
+			ColorSequenceKeypoint.new(0.52,vivid:Lerp(shade,0.45)),
+			ColorSequenceKeypoint.new(1,vivid:Lerp(shade,0.84)),
+		})
+	end
+	w:bind(gradient,paint)
+	local shine=w:Sheen(base,base.Size.X.Offset,base.Size.Y.Offset,17)
+	local function recolor(key)
+		if key==name then return end
+		name=key
+		color=Color3.fromHex(fieldColors[key] or "9979e8")
+		paint(w.colors)
+	end
+	local function connect(target)
+		local active=false
+		local function hover(on)
+			if active==on then return end
+			active=on
+			if on then shine() end
+			w:animate(rim,{Transparency=on and 0.22 or 0.68},"Normal")
+			w:animate(gradient,{Offset=Vector2.new(0,on and 0.09 or 0)},"Expressive")
+			if art then
+				w:animate(art,{Position=O(cx-side/2,cy-side/2-(on and 4 or 0)),Rotation=on and -7 or 0},"Expressive")
+			end
+		end
+		if w.feedback and target:IsA("GuiButton") then
+			w:feedback(target,hover)
+		else
+			target.MouseEnter:Connect(function() hover(true) end)
+			target.MouseLeave:Connect(function() hover(false) end)
+		end
+	end
+	if art then
+		w:box(base,cx-side/2,cy-side/2,side,side,side,"White",0.9)
+		local ring=w:box(base,cx-side*0.59,cy-side*0.59,side*1.18,side*1.18,side)
+		w:rim(ring,0.8)
+		art.ZIndex=2
+		if w.Sparkle then
+			w:Sparkle(base,cx-side*0.66,cy+side*0.11,15,phase)
+			w:Sparkle(base,cx+side*0.61,cy-side*0.29,11,phase+0.44)
+		end
+	end
+	return {connect=connect,recolor=recolor,shine=shine}
+end
+
+-- A field is picked in one action. Search keeps the existing ordering and
+-- excludes only the options already removed by the caller.
+function E.chooseField(api,items,fn,current)
+	local w=api.window
+	local title=current and "Change field" or "Add field"
+	if not w.Overlay then return w:Choose(items,fn,title,true) end
+	local a,h=math.min(w.W-28,796),math.min(w.H-28,534)
+	local p=w:Overlay(a,h)
+	local slim=a<550
+	local cols=slim and 1 or a>=730 and 3 or 2
+	local top=slim and 108 or 69
+	w:label(p,title,20,10,slim and a-110 or 185,42,"SectionTitle")
+	w:DragWindow(w:box(p,0,0,slim and a-99 or 196,50))
+	w:Action(p,"Close",a-91,12,76,function() w:Close() end,false,38)
+	local railW=slim and a-32 or a-302
+	local rail=w:box(p,slim and 16 or 197,slim and 56 or 12,railW,39,12,"Surface",0.15)
+	w:icon(rail,"Search",13,11,17)
+	local input=w:label(rail,"",40,0,railW-81,39,"Body","Text","Left",true)
+	input.PlaceholderText="Find a field"
+	w:icon(rail,"Close",railW-26,13,13,"Muted")
+	w:button(rail,railW-39,0,39,39,function() input.Text="" end,12)
+	local sc=w:Scroll(p,15,top,a-27,h-top-12)
+	local empty=w:label(sc,"No matching fields",0,6,a-34,50,"Body","Muted","Center")
+	local gap=8
+	local pitch=math.floor((a-34+gap)/cols)
+	local width=pitch-gap
+	local rowHeight=slim and 58 or h<470 and 50 or 64
+	local buttons={}
+	for i,item in ipairs(items) do
+		local selected=item.name==current
+		local tile=w:box(sc,0,0,width,rowHeight,14,"Panel",0.1)
+		tile.Name=item.name
+		local accent=Color3.fromHex(fieldColors[item.name] or "9979e8")
+		local tint=w:box(tile,0,0,width,rowHeight,14,function() return accent end,selected and 0.63 or 0.89)
+		local border=w:rim(tile,selected and 0.24 or 0.92)
+		local side=rowHeight-14
+		local image=pickerIcon(w,tile,item.image,8,7,side)
+		local name=w:label(tile,item.name,side+16,0,width-side-(selected and 41 or 23),rowHeight,"SectionTitle")
+		w:setTextSize(name,17)
+		name.TextWrapped=true
+		if selected then w:box(tile,width-20,math.floor(rowHeight/2)-4,8,8,4,"Accent") end
+		local button=w:button(tile,0,0,width,rowHeight,function()
+			w:Close()
+			fn(item)
+		end,14,true)
+		w:feedback(button,function(hot,pressed)
+			w:animate(tint,{BackgroundTransparency=pressed and 0.44 or hot and 0.69 or selected and 0.63 or 0.89})
+			w:animate(border,{Transparency=hot and 0.4 or selected and 0.24 or 0.92})
+			w:animate(image,{Rotation=hot and -7 or 0},"Normal")
+		end)
+		buttons[i]=tile
+	end
+	local first
+	local function filter()
+		local query=string.lower(input.Text):match("^%s*(.-)%s*$")
+		local n=0
+		first=nil
+		for i,item in ipairs(items) do
+			local b=buttons[i]
+			b.Visible=item.name:lower():find(query,1,true)~=nil
+			if b.Visible then
+				local target=UDim2.fromOffset((n%cols)*pitch,math.floor(n/cols)*(rowHeight+gap))
+				if b.Position~=target then b.Position=target end
+				n+=1
+				first=first or item
+			end
+		end
+		empty.Visible=n==0
+		sc.CanvasSize=UDim2.fromOffset(0,math.ceil(n/cols)*(rowHeight+gap))
+		sc.CanvasPosition=Vector2.zero
+	end
+	input:GetPropertyChangedSignal("Text"):Connect(filter)
+	input.FocusLost:Connect(function(enter)
+		if enter and first and w.popup==p.Parent then
+			w:Close()
+			fn(first)
+		end
+	end)
+	filter()
+	if not w.mobile then input:CaptureFocus() end
+	return input
 end
 
 function E.rankList(api,parent,y,a,names,ranks,icons,onSaved,options)
@@ -678,7 +864,7 @@ function E.rankList(api,parent,y,a,names,ranks,icons,onSaved,options)
 		if spec.image then
 			local bear=name=="Bear Morph"
 			local inset=bear and 0 or 1
-			local image=w:Thumbnail(p,spec.image,x+inset,top+inset,size-2*inset,name:sub(1,1),spec.tint)
+			local image=w:Thumbnail(p,spec.image,x+inset,top+inset,size-2*inset,"",spec.tint)
 			if bear then
 				image.ScaleType=Enum.ScaleType.Crop
 				local corner=Instance.new("UICorner")
@@ -732,7 +918,7 @@ function E.rankList(api,parent,y,a,names,ranks,icons,onSaved,options)
 		local card=w:box(parent,0,0,a,47,11,"Surface",0.48)
 		cards[row]=card
 		numbers[row]=w:label(card,"",2,0,30,47,"Body","Accent","Center")
-		w:label(card,"≡",32,0,28,47,"SectionTitle","Muted","Center")
+		if w.GripIcon then w:GripIcon(card,37,15,17,"Muted") end
 		local badge=w:box(card,62,3,41,41,9,"Accent",#row>1 and 0.79 or 1)
 		badges[row]=badge
 		local right=opts.switches and 76 or selected and 48 or 4
@@ -897,7 +1083,7 @@ function E.firstRound(value)
 end
 local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 	local drive,dice = field=="driverules",field=="dicerules"
-	local name,y = row.id,40
+	local name,y = row.id,0
 	local function toggle(text,index,filter)
 		local function get()
 			local v=rule(row)[index]
@@ -906,8 +1092,12 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			if not drive and not dice and (index==5 and name~="Stinger" or index==6 and name=="Stinger") then return v~=false end
 			return v==true
 		end
-		w:label(detail,text,0,y,width-65,44,"Body").TextWrapped=true
-		local render=w:Toggle(detail,width-56,y+9,get,function(on)
+		local long=#text*9>width-67
+		local height=long and (width<300 and 65 or 48) or 38
+		local line=w:box(detail,0,y,width,height)
+		w:RowHover(line)
+		w:label(line,text,6,0,width-72,height,"Body").TextWrapped=true
+		local render=w:Toggle(line,width-56,(height-26)/2,get,function(on)
 			if filter then
 				local blocked=table.clone(rule(row)[index] or {})
 				blocked[text]=not on or nil
@@ -915,24 +1105,23 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			else
 				update(row,index,on)
 			end
-			if index==1 then row.render(get()) end
 		end)
-		y+=44
+		y+=height
 		return render
 	end
 	local function slider(text,index,max,min)
 		min=min or 1
-		w:label(detail,text,0,y,width-58,30,"Body")
+		w:label(detail,text,6,y,width-68,30,"Body")
 		local function get()
 			local n=rule(row)[index]
-		if index==6 and dice then return n or row.goal end
+			if index==6 and dice then return n or row.goal end
 			if name=="Gumdrops" and index==2 then return math.max(min,tonumber(n) or min) end
 			return index==3 and E.firstRound(n) or n
 		end
 		local function display(n) return index==3 and (n==26 and "Off" or "R"..n.."+") or tostring(n) end
-		local value=w:label(detail,display(get()),width-58,y,58,30,"ControlLabel","Accent","Right")
+		local value=w:label(detail,display(get()),width-61,y,55,30,"SectionTitle","Accent","Right")
 		local pending,draw,legacyHint
-		draw=w:Slider(detail,10,y+44,width-20,min,max,1,function() return pending or math.min(get(),max) end,function(n)
+		draw=w:Slider(detail,15,y+39,width-30,min,max,1,function() return pending or math.min(get(),max) end,function(n)
 			pending=n
 			value.Text=display(n)
 			w.afterDrag=function()
@@ -943,11 +1132,11 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 				if legacyHint and type(rule(row)[3])=="number" then legacyHint.Text="Active from this round onward." end
 				draw(math.min(get(),max))
 			end
-		end)
+		end,30)
 		if index==3 then
 			row.refreshRounds=function() value.Text=display(get()) draw(math.min(get(),max)) end
 		end
-		y+=70
+		y+=61
 		if index==3 and type(rule(row)[3])=="table" then
 			local old=rule(row)[3]
 			for n=get()+1,25 do
@@ -960,16 +1149,17 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			end
 		end
 	end
-	row.sync=toggle(drive and "Use drive" or name=="No Dice" and "Block all dice" or dice and name=="Glitter" and "Use Glitter" or dice and "Use this dice type" or "Use this material",1)
 	slider("First round",3,25)
 	local function roundsText()
 		local current = rule(row)[3]
 		if type(current)=="number" then return current==25 and "25" or current.."-25" end
 		return E.roundText(current)
 	end
-	w:label(detail,"Active rounds · e.g. 1-4, 8, 12-25",0,y,width,32,"Caption","Muted")
-	local box=w:box(detail,0,y+34,width,38,10,"Surface",0.15)
-	local input=w:label(box,roundsText(),10,0,width-20,38,"Body","Text","Left",true)
+	local x=width<300 and 115 or 142
+	w:label(detail,"Active rounds",6,y,x-9,38,"Body")
+	local box=w:box(detail,x,y,width-x-6,38,10,"Surface",0.15)
+	local input=w:label(box,roundsText(),10,0,width-x-26,38,"Body","Text","Left",true)
+	input.PlaceholderText="1-4, 8, 12-25"
 	input.FocusLost:Connect(function()
 		local allowed=E.parseRounds(input.Text)
 		if allowed then
@@ -979,24 +1169,26 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 		input.Text=roundsText()
 	end)
 	row.rangeInput=input
-	y+=82
+	y+=49
+	local function heading(title)
+		w:box(detail,6,y+3,width-12,1,nil,"Muted",0.79)
+		w:label(detail,title,6,y+9,width-12,33,"SectionTitle","Accent")
+		y+=43
+	end
 	if drive then
+		heading("Purchases")
 		toggle("Buy with cogs","buy")
 		slider("Keep in inventory",2,4,0)
+		heading("Digital Bee")
 		toggle("Require Digital Bee",5)
-		toggle("Use at 5 with Digital regardless of quest",6)
-		toggle("Reset to use multiple with Digital",7)
-		w:label(detail,"Quest types",0,y,width,38,"SectionTitle","Accent")
-		y+=38
+		toggle("Ignore quests at 5 drives",6)
+		toggle("Reset to use multiple drives",7)
+		heading("Quest types")
 		for _,label in ipairs({"Honey","Blue Pollen","Red Pollen","White Pollen","Goo","Convert Pollen","Quest Cogmowers","Quest Mechsquitoes","Quest Mega Mechsquitoes"}) do
 			toggle(label,4,true)
 		end
 	elseif dice then
 		local deny=name=="No Dice"
-		local function heading(title)
-			w:label(detail,title,0,y,width,36,"SectionTitle","Accent")
-			y+=36
-		end
 		local function hint(text)
 			local h=22*math.ceil(#text*9/math.max(width,1))+8
 			w:label(detail,text,0,y,width,h,"Description","Muted").TextWrapped=true
@@ -1039,6 +1231,7 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 		y+=46
 		for _,label in ipairs(fields) do renders[label]=toggle(label,4,true) end
 	else
+		heading("Usage")
 		if name=="Stinger" then
 			toggle("Auto Stinger",6)
 			toggle("Auto Star Saw",5)
@@ -1051,8 +1244,7 @@ local function materialPanel(w,detail,width,row,rule,update,cfg,field)
 			y+=44
 			for i,label in ipairs({"Pop Star","Scorching Star","Gummy Star"}) do toggle(label,i+5) end
 		end
-		w:label(detail,name=="Stinger" and "Mobs" or "Quest types",0,y,width,38,"SectionTitle","Accent")
-		y+=38
+		heading(name=="Stinger" and "Mobs" or "Quest types")
 		for _,label in ipairs(name=="Stinger" and mobs or {"Honey","Blue Pollen","Red Pollen","White Pollen","Goo","Convert Pollen"}) do
 			toggle(label,4,true)
 		end
@@ -1421,7 +1613,8 @@ function E.profiles(api,K,state,history)
 				page(true) draw() render()
 			end,12,true)
 			if q~="" then continue end
-			local grip=w:label(card,"≡",0,0,32,50,"SectionTitle","Muted","Center")
+			local grip=w:box(card,0,0,32,50)
+			w:GripIcon(grip,7,16,18,"Muted")
 			w:dragOn(grip,function(start)
 				local at=i
 				local origin=list.CanvasPosition.Y
@@ -1481,19 +1674,19 @@ local function catalog(api,names,kind)
 	local a,h = w.W-28,w.H-28
 	local p = w:Overlay(a,h)
 	local narrow = a < 650
-	local left = narrow and a-24 or math.floor((a-36)*0.49)
+	local left = narrow and a-24 or math.floor((a-36)*0.42)
 	local right = narrow and left or a-left-36
 	local height = h-76
 	local browser = w:box(p,12,62,left,height,16,"Panel",0.18)
 	local editor = w:box(p,narrow and 12 or left+24,62,right,height,16,"Panel",0.18)
 	editor.Visible = not narrow
-	local searchWidth = narrow and a-152 or right
+	local searchWidth = narrow and a-125 or right
 	local rail = w:box(p,a-searchWidth-12,12,searchWidth,39,12,"Surface",0.14)
 	w:icon(rail,"Search",12,11,17)
 	local search = w:label(rail,"",38,0,searchWidth-77,39,"Body","Text","Left",true)
 	search.PlaceholderText = "Find "..noun
-	w:label(rail,"×",searchWidth-38,0,36,39,"SectionTitle","Muted","Center")
-	w:button(rail,searchWidth-38,0,36,39,function() search.Text = "" end)
+	w:icon(rail,"Close",searchWidth-26,13,13,"Muted")
+	w:button(rail,searchWidth-39,0,39,39,function() search.Text = "" end,12)
 	w:Action(p,"‹  Back",12,12,84,function()
 		if narrow and editor.Visible then
 			editor.Visible,browser.Visible,rail.Visible = false,true,true
@@ -1503,9 +1696,9 @@ local function catalog(api,names,kind)
 	end)
 	w:DragWindow(w:box(p,98,0,a-searchWidth-112,58))
 	if not narrow then
-		w:label(p,"Configure "..title,112,11,left-104,40,"SectionTitle")
+		w:label(p,"Configure "..title,112,11,left-94,40,"SectionTitle")
 	end
-	w:label(browser,materials and title or (cfg.preset or "RBC").." upgrades",14,3,left-104,42,"SectionTitle")
+	w:label(browser,materials and title or (cfg.preset or "RBC").." upgrades",14,3,left-104,42,"SectionTitle","Accent")
 	local count = w:label(browser,"",left-95,3,80,42,"Caption","Muted","Right")
 	local offset=0
 	if field=="dicerules" then
@@ -1525,8 +1718,9 @@ local function catalog(api,names,kind)
 	end
 	local sc = w:Scroll(browser,6,46+offset,left-12,height-54-offset)
 	local empty = w:label(sc,"No matching results",0,6,left-16,46,"Body","Muted","Center")
-	local detail = w:Scroll(editor,13,9,right-26,height-18)
-	local width = right-34
+	local header=w:box(editor,9,8,right-18,56)
+	local detail = w:Scroll(editor,10,69,right-19,height-78)
+	local width = right-31
 	local selected
 	local function rule(row)
 		local entries = cfg[field]
@@ -1568,11 +1762,17 @@ local function catalog(api,names,kind)
 		end
 	end
 	local function show(row,open)
+		if row and selected==row and open then
+			if narrow then editor.Visible,browser.Visible,rail.Visible = true,false,false end
+			return
+		end
 		if selected then
-			selected.tile.BackgroundTransparency = 1
-			selected.sync = nil
+			w:animate(selected.tile,{BackgroundTransparency=1},"Fast")
+			selected.scroll=detail.CanvasPosition
+			selected.sync,selected.refreshRounds,selected.rangeInput=nil,nil,nil
 		end
 		selected = row
+		header:ClearAllChildren()
 		detail:ClearAllChildren()
 		detail.CanvasPosition = Vector2.new(0,0)
 		if not row then
@@ -1581,7 +1781,47 @@ local function catalog(api,names,kind)
 			return
 		end
 		if narrow and open then editor.Visible,browser.Visible,rail.Visible = true,false,false end
-		row.tile.BackgroundTransparency = 0.79
+		w:animate(row.tile,{BackgroundTransparency=0.79},"Normal")
+		local card=w:glass(header,0,0,right-18,56,12,"Active","Surface",0.15)
+		if materials then
+			if row.id=="No Dice" then w:icon(card,"Close",16,18,20)
+			else pickerIcon(w,card,row.image,9,9,38) end
+		elseif row.grade then
+			local grade=w:label(card,row.grade,7,9,40,38,"SectionTitle",function(t) return row.color or t.Accent end,"Center")
+			w:setTextSize(grade,22)
+		end
+		local itemName=w:label(card,row.id,56,4,right-(narrow and 144 or 190),26,"SectionTitle")
+		local action=if row.managed then "Income upgrade"
+			elseif not materials then "Buy this upgrade"
+			elseif field=="driverules" then "Use drive"
+			elseif row.id=="No Dice" then "Block all dice"
+			elseif field=="dicerules" then row.id=="Glitter" and "Use Glitter" or "Use dice"
+			else "Use material"
+		w:label(card,action,56,28,right-(narrow and 144 or 190),24,"Description","Text")
+		if not row.managed and narrow then
+			row.sync=w:Toggle(card,right-80,15,function() return rule(row)[1]==true end,function(value)
+				update(row,1,value)
+				row.render(rule(row)[1]==true)
+			end)
+		elseif not row.managed then
+			local dot=w:box(card,right-122,24,8,8,4,"Accent")
+			local status=w:label(card,"",right-107,10,82,36,"Body","Text")
+			row.sync=function(on)
+				status.Text=on and "Enabled" or "Disabled"
+				dot.BackgroundTransparency=on and 0 or 0.6
+				status.TextTransparency=on and 0 or 0.23
+			end
+			row.sync(rule(row)[1]==true)
+		end
+		if open then
+			itemName.TextTransparency=0.4
+			w:animate(itemName,{TextTransparency=0},"Normal")
+			detail.Position=UDim2.fromOffset(10,77)
+			w:animate(detail,{Position=UDim2.fromOffset(10,69)},"Entrance")
+		end
+		local function restore()
+			if row.scroll then detail.CanvasPosition=row.scroll end
+		end
 		local y = 0
 		local function note(text,accent,effect)
 			local size = 8
@@ -1593,14 +1833,12 @@ local function catalog(api,names,kind)
 			if effect then label.RichText=true label.Text=E.effectText(text) end
 			y += size+4
 		end
-		w:label(detail,row.id,0,y,width-48,36,"SectionTitle")
-		if row.grade then
-			local badge = w:label(detail,row.grade,width-44,y,44,36,"SectionTitle","Accent","Center")
-			badge.TextColor3 = row.color
+		if materials then
+			materialPanel(w,detail,width,row,rule,update,cfg,field)
+			restore()
+			return
 		end
-		if materials then return materialPanel(w,detail,width,row,rule,update,cfg,field) end
-		y += 40
-		w:label(detail,row.original and "In-game description" or "Effect summary",0,y,width,24,"Caption","Accent")
+		w:label(detail,row.original and "In-game description" or "Effect summary",0,y,width,24,"SectionTitle","Accent")
 		y += 24
 		note(row.tip,false,true)
 		if row.hint then note(row.hint,true) end
@@ -1612,17 +1850,11 @@ local function catalog(api,names,kind)
 			detail.CanvasSize = UDim2.fromOffset(0,y)
 			return
 		end
-		local function toggle(title,index)
-			w:label(detail,title,0,y,width-65,44,"Body")
-			local render = w:Toggle(detail,width-56,y+9,function() return rule(row)[index] == true end,function(value)
-				update(row,index,value)
-				if index == 1 then row.render(rule(row)[1]) end
-			end)
-			y += 44
-			return render
-		end
-		row.sync = toggle("Buy this upgrade",1)
-		toggle("Lock if unaffordable",2)
+		w:label(detail,"Lock if unaffordable",0,y,width-65,44,"Body")
+		w:Toggle(detail,width-56,y+9,function() return rule(row)[2] == true end,function(value)
+			update(row,2,value)
+		end)
+		y+=44
 		w:label(detail,"Level cap",0,y,width-148,44,"Body")
 		local level = w:label(detail,tostring(rule(row)[3]),width-101,y+4,62,36,"ControlLabel","Accent","Center",true)
 		local function setLevel(n)
@@ -1663,8 +1895,9 @@ local function catalog(api,names,kind)
 		note("Combine rounds with commas, e.g. 1-5, 10, 15-25.")
 		if not cfg.upgradesenabled then note("Enable Buy configured upgrades to use these rules.",true) end
 		detail.CanvasSize = UDim2.fromOffset(0,y+6)
+		restore()
 	end
-	local span = left-19
+	local span = left-21
 	for _,row in ipairs(list) do
 		local tile = w:box(sc,0,0,span,44,11,"Accent",1)
 		row.goal=(api.env.config.boosters or {}).wanted or 1
@@ -1672,12 +1905,11 @@ local function catalog(api,names,kind)
 		w:RowHover(tile)
 		if materials then
 			if row.id=="No Dice" then w:label(tile,"×",5,7,30,30,"SectionTitle","Accent","Center")
-			else w:Thumbnail(tile,row.image,5,7,30,row.id:sub(1,1)) end
+			else pickerIcon(w,tile,row.image,5,7,30) end
 		else
-			local grade = w:label(tile,row.grade or "·",0,0,38,44,"SectionTitle","Muted","Center")
-			if row.color then grade.TextColor3 = row.color end
+			w:label(tile,row.grade or "·",0,0,38,44,"SectionTitle",function(t) return row.color or t.Muted end,"Center")
 		end
-		w:label(tile,row.id,40,0,span-112,44,"Body")
+		w:label(tile,row.id,42,0,span-112,44,"Body").TextWrapped=true
 		w:button(tile,0,0,span-68,44,function() show(row,true) end,10,true)
 		if row.managed then
 			w:label(tile,"Income",span-68,0,66,44,"Caption","Accent","Center")
@@ -1726,7 +1958,8 @@ function E.items(api, kind, names, info)
 		local entry = getItem(n)
 		list[i] = {
 			id = n,
-			name = (entry and entry[1] and "●  " or "") .. (info and info[n][1] or n),
+			name = info and info[n][1] or n,
+			selected = entry and entry[1] or false,
 			image = api.env.image("item", n), value = n,
 		}
 	end
@@ -1816,7 +2049,7 @@ function E.cogHeader(api,bar,width,tier,i)
 	if i==1 and api.env.prepareAmulets then api.env.prepareAmulets() end
 	local asset=api.env.image and api.env.image("amulet",tier.." Cog Amulet")
 	if asset then
-		w:Thumbnail(bar,asset,8,5,32,tier:sub(1,1))
+		w:Thumbnail(bar,asset,8,5,32,"")
 	else
 		local icon = w:label(bar,"⚙",4,0,40,42,"SectionTitle","Accent","Center")
 		icon.TextColor3 = Color3.fromHex(colors[i])
@@ -1942,7 +2175,7 @@ function E.cogStats(api,sc,y,a,tier)
 			end
 			if multiple then
 				choice.number=w:label(card,tostring(j),1,0,25,48,"Body","Accent","Center")
-				w:label(card,"≡",25,0,24,48,"SectionTitle","Muted","Center")
+				w:GripIcon(card,28,15,18,"Muted")
 				local handle=w:box(card,0,0,50,48)
 				w:dragOn(handle,function(startPos)
 					local original=table.find(choices,choice)

@@ -5,7 +5,7 @@
 Уточнены три поведения build 6; формат полей сохранён, добавлено поле `limit` в записях `preciseLog`.
 
 - `Precise Refresh` теперь пропускает только обычные Precise-цели; Precise Mark-цели (violet), Convert и добивание уже начатой группы остаются доступны. В build 6 при `preciserefresh = precisemin = 30` Purple-действия не выбирались вообще; в переданных 15 интервалах build 6 было 0 действий Purple против 49 в старых build 5.
-- `Precise Speed Limit` действует только пока Karta реально выбрала и ведёт Precise-цель (`state.preciseChase`). Просто видимая Crosshair-цель, пока фермер идёт по другим делам, скорость больше не ограничивает.
+- `Precise Speed Limit` действует только пока Karta реально выбрала и ведёт Precise-цель (`state.preciseChase`), тот же эпоха/персонаж и включённый Autofarm. Просто видимая Crosshair-цель, пока фермер идёт по другим делам, скорость больше не ограничивает. Метод выбирается через `autofarm.precisemethod`; ограничение включается `autofarm.preciselimitenabled` и живёт в Farming → Tokens → Precise.
 - Для `Precise2All` и Purple-маршрутов используется обход с исключением всех остальных нетронутых Precise-целей (не только обычных); `Precise2All` больше не идёт напрямую через `collectObject`; допуск достижения waypoint снижен с 6 до 2 studs.
 - `preciseLog` теперь содержит `limit` — разрешённую скорость на старте забега; `above` и `preciseAboveGame` сравнивают фактическую скорость с `limit`, а не с голой игровой скоростью. `preciseSpeedGuard` означает активный забег, а не любое наличие цели.
 
@@ -13,8 +13,8 @@
 
 Добавлены диагностика скорости подхода к Precise и состояние защитных настроек. Остальные поля build 5 сохранены.
 
-- `meta.precise.preciseSpeedBonus` — текущий бонус `vars.precisespeedbonus` (0–100%); `preciseSpeedGuard` — 1, если ограничение скорости сейчас активно;
-- `preciseGroup`, `precisePace`, `preciseRefresh` — состояние `Finish Precise Groups`, `Pace Precise Targets` и `Precise Refresh` (последний — секунды);
+- `meta.precise.preciseSpeedBonus` — текущий бонус `vars.precisespeedbonus` (0–100%); `preciseSpeedEnabled` — 1, если тумблер ограничения включён; `preciseMethod` — выбранный метод обхода; `preciseSpeedGuard` — 1, если ограничение скорости сейчас активно;
+- `preciseGroup`, `precisePace`, `preciseRefresh` — состояние `Finish Precise Groups`, метода Pace и `Precise Refresh` (последний — секунды);
 - `preciseChases` — число завершённых Precise-забегов в текущем запуске; `preciseAboveGame` — сколько из них имели максимальную горизонтальную скорость выше игровой более чем на 5%; `preciseMaxImplied`, `preciseMaxVelocity` — максимумы implied- и фактической скорости;
 - `preciseLog` — до 12 последних забегов, по объекту на забег: `kind`, `distance` (studs), `seconds`, `implied` (studs/s), `velocity` (максимальная горизонтальная за период), `game` (игровая скорость на старте), `above` (1/0). Запись создаётся при старте выбора Precise-цели и завершается после подхода/дойда; пустой массив кодируется как `[]`.
 

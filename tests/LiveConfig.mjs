@@ -51,7 +51,7 @@ function callback(marker) {
     throw Error("unterminated callback "+marker);
 }
 
-const settings=section("local cfg = {","local cache = {}");
+const settings=section("local PRECISE_METHOD_SPEED","local cache = {}");
 const store=section("-- BEGIN PROFILE DATA","local function waitForLanding");
 const registry=section("local S = (function()\n\tlocal function copy(t)","local Typography =");
 const bridge=section("local Bridge = (function()","local Editors = (function()");
@@ -221,13 +221,13 @@ local function restorefunction(f) hooked[f] = nil end
 local tokenFilter = {list={},LocalFX=function() end}
 local syncLocalFXTracking = ${localFXTracking}
 cfg.autofarm.trackprecise = true
-assert(syncLocalFXTracking() and not isfunctionhooked(clientRun) and tokenFilter.list[clientRun] == nil and state.precise and state.preciseColor)
+assert(syncLocalFXTracking() and isfunctionhooked(clientRun) and tokenFilter.list[clientRun] and state.precise and state.localFXTarget == clientRun)
 cfg.rbc.trackmobs = true
-assert(syncLocalFXTracking() and not isfunctionhooked(clientRun) and tokenFilter.list[clientRun] == nil and state.precise)
+assert(syncLocalFXTracking() and isfunctionhooked(clientRun) and state.precise)
 cfg.autofarm.trackprecise = false
-assert(syncLocalFXTracking() and not isfunctionhooked(clientRun) and tokenFilter.list[clientRun] == nil and state.precise and not state.preciseColor, "the other module no longer hooks")
+assert(syncLocalFXTracking() and isfunctionhooked(clientRun) and state.precise, "the other module keeps the hook")
 cfg.rbc.trackmobs = false
-assert(syncLocalFXTracking() and not isfunctionhooked(clientRun) and tokenFilter.list[clientRun] == nil and state.precise == nil and state.preciseColor == nil)
+assert(syncLocalFXTracking() and not isfunctionhooked(clientRun) and tokenFilter.list[clientRun] == nil and state.precise == nil and state.localFXTarget == nil)
 
 local applyAutoSprinkler = ${autoSprinkler}
 local Farming

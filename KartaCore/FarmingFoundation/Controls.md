@@ -58,8 +58,9 @@
 | Stand In Mark To Build Scorching Boost Tokens | `autofarm.precisemarkstand` | 66085 → 52780 | 66948 → 59626 | И |
 | Track Precise | `autofarm.trackprecise` | 66087 → 10960 | — | К |
 | Finish Precise Groups | `autofarm.precisegroup` | `FARM ENGINE` → `precise` | — | И |
-| Pace Precise Targets | `autofarm.precisepace` | `FARM ENGINE` → `dispatchTarget` | — | И |
+| Bypass method | `autofarm.precisemethod` | `FARM ENGINE` → `dispatchTarget` / `preciseSpeedCap` | — | И |
 | Precise Refresh (secs) | `autofarm.preciserefresh` | `FARM ENGINE` → `preciseRefreshSkip` | — | И |
+| Enable Precise Speed Limit | `autofarm.preciselimitenabled` | `FARM ENGINE` → `preciseSpeedCap` | — | И |
 | Precise Speed Limit | `vars.precisespeedbonus` | `FARM ENGINE` → `preciseSpeedCap` / walkspeed loop | — | И |
 | Minimum Time Left To Farm Precise (secs) | `autofarm.precisemin` | 66100 → 51556 | — | К |
 | Farm Puppy Ball | `autofarm.farmpuppyball` | 66102 → 52063 | — | К |

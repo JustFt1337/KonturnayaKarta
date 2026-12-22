@@ -7,7 +7,7 @@ function section(start,end) {
     if(i<0 || j<i) throw Error(start);
     return source.slice(i,j);
 }
-const settings=section("local cfg = {","local cache = {}");
+const settings=section("local PRECISE_METHOD_SPEED","local cache = {}");
 const store=section("-- BEGIN PROFILE DATA","local function waitForLanding");
 const registry=section("local S = (function()\n\tlocal function copy(t)","local Typography =");
 const bridge=section("local Bridge = (function()","local Editors = (function()");

@@ -12,6 +12,7 @@ local function read(data, default)
 		scale = number(d.scale, default.scale, 0.55, 1.8),
 		opacity = number(d.opacity, default.opacity, 0, 1),
 		locked = d.locked == true, free = d.free == true, slot = d.slot == true,
+		keepFit = d.keepFit == true or nil,
 	}
 end
 local function clone(layout)
@@ -47,8 +48,9 @@ return function(w, make)
 		return math.max(1,v.X), math.max(1,v.Y)
 	end
 	-- Lucide move-diagonal-2, 24px path. See KartaUI/LUCIDE-LICENSE.
-	function w:ResizeIcon(parent)
+	function w:ResizeIcon(parent, small)
 		local icon=w:box(parent,0,0,24,24)
+		if small then make("UIScale",icon,{Scale=.76}) end
 		icon.AnchorPoint=Vector2.new(0.5,0.5)
 		icon.Position=UDim2.fromScale(0.5,0.5)
 		for _,v in {{4,4,8,2},{4,4,2,8},{12,18,8,2},{18,12,2,8},{1,11,22,2,45}} do
@@ -130,14 +132,21 @@ return function(w, make)
 	local function draw(h)
 		local d = layout(h)
 		local a,b = viewport()
-		local s = math.min(d.scale*multiplier(h), a/h.width, b/h.height)
+		local unit=multiplier(h)
+		local s = math.min(d.scale*unit, a/h.width, b/h.height)
+		local x,y
+		if h.dock then
+			local docked=d.x==h.default.x and d.y==h.default.y
+			local auto=global==0 and d.scale==h.default.scale
+			if docked or (auto and d.keepFit) then
+				local left,top,limit=h.dock(a,b,unit,auto)
+				if docked then x,y=left,top end
+				if auto and limit and (docked or limit<unit*0.55) then s=math.min(s,limit) end
+			end
+		end
 		h.zoom.Scale = s
 		h.dx,h.dy = math.max(0,a-h.width*s),math.max(0,b-h.height*s)
-		h.x,h.y = math.round(h.dx*d.x),math.round(h.dy*d.y)
-		if h.dock and d.x==h.default.x and d.y==h.default.y then
-			local x,y=h.dock(a,b,multiplier(h))
-			h.x,h.y=math.round(math.clamp(x,0,h.dx)),math.round(math.clamp(y,0,h.dy))
-		end
+		h.x,h.y = math.round(math.clamp(x or h.dx*d.x,0,h.dx)),math.round(math.clamp(y or h.dy*d.y,0,h.dy))
 		h.frame.Position = h.fixed and not draft and h.slotPosition or O(h.x,h.y)
 		h.frame.Visible = (draft ~= nil and eligible(h)) or (not draft and h.visible) or false
 		h.live.Visible = not draft
@@ -152,17 +161,48 @@ return function(w, make)
 		h.grip.Visible = active == true and not d.locked
 		if active and refresh then refresh() end
 	end
+	-- Keep the toolbar along the top. Prefer the centre, then the least obstructed
+	-- position beside the current overlays. Do not follow the pointer during a drag.
+	local function placeToolbar()
+		local a,b=viewport()
+		local width=608*barScale.Scale
+		local height=(mode and 144 or 96)*barScale.Scale
+		local y=math.min(20,b*.035)
+		local left=math.max(0,(a-width)/2)
+		local best,cost=left,math.huge
+		local function test(x)
+			x=math.clamp(x,0,math.max(0,a-width))
+			local score=math.abs(x-left)
+			for _,h in list do
+				if not eligible(h) or h.fixed then continue end
+				local dx=math.min(x+width+8,h.x+h.width*h.zoom.Scale)-math.max(x-8,h.x)
+				local dy=math.min(y+height+8,h.y+h.height*h.zoom.Scale)-math.max(y-8,h.y)
+				if dx>0 and dy>0 then score+=dx*dy*(h==selected and 20 or 1) end
+			end
+			if score<cost then best,cost=x,score end
+		end
+		test(left)
+		if cost>0 then
+			for _,h in list do
+				if eligible(h) and not h.fixed and h.y<y+height+8 then
+					test(h.x-width-8)
+					test(h.x+h.width*h.zoom.Scale+8)
+				end
+			end
+		end
+		bar.Position=O(math.round(best+width*.5),math.round(y))
+	end
 	local function redraw()
 		if bar then
 			local a,b=viewport()
 			local width=608
 			local height=mode and 144 or 96
 			barScale.Scale=math.min(1,math.max(1,a-12)/width,b/(height+72))
-			bar.Position=UDim2.new(0.5,0,0,math.min(68,b*0.15))
 			vertical.Visible,horizontal.Visible=false,false
 		end
 		for _,h in list do draw(h) end
 		arrange()
+		if bar and draft then placeToolbar() end
 	end
 	function w:SetHudScale(percent,cols)
 		local scale=percent==0 and 0 or number(percent,100,60,160)/100
@@ -216,7 +256,17 @@ return function(w, make)
 	end
 	-- The grid only supplies defaults. Selecting a card is not a layout change.
 	local function individual(h)
-		if not grouped(h) then return draft[h.id] end
+		if not grouped(h) then
+			local d=draft[h.id]
+			if h.dock and global==0 and d.scale==h.default.scale and d.x==h.default.x and d.y==h.default.y then
+				local fit=h.zoom.Scale/multiplier(h)
+				-- A tiny viewport may fit a history below the manual size floor.
+				-- Keep only this exception on drag, never its dock coordinates.
+				if fit<0.55 then d.keepFit=true
+				elseif fit<d.scale then d.scale=fit end
+			end
+			return d
+		end
 		local d=table.clone(layout(h))
 		d.free,d.slot=true,true
 		d.scale=math.clamp(h.zoom.Scale/multiplier(h),0.55,1.8)
@@ -287,6 +337,7 @@ return function(w, make)
 			local factor=multiplier(h)
 			local limit=math.min((a-x)/h.width,(b-y)/h.height)
 			local d=individual(h)
+			d.keepFit=nil
 			d.scale=math.clamp(math.min(scale+delta,limit)/factor,0.55,1.8)
 			local nextScale=math.min(d.scale*factor,a/h.width,b/h.height)
 			anchor(d,x,y,a-h.width*nextScale,b-h.height*nextScale)
@@ -328,7 +379,7 @@ return function(w, make)
 		local function action(p,text,x,y,width,fn,primary)
 			return w:Action(p,text,x,y,width,fn,primary,34)
 		end
-		title=w:label(bar,"",16,8,246,34,"Body","Text")
+		title=w:label(bar,"",16,8,246,34,"SectionTitle","Text")
 		action(bar,"Next",264,8,70,function()
 			local i=table.find(list,selected)
 			repeat i=i%#list+1 until not list[i].fixed and eligible(list[i])
@@ -367,7 +418,11 @@ return function(w, make)
 			local function set(value)
 				if not draft or not selected then return end
 				local d=layout(selected)
-				if not d.locked and value and math.round(value)~=get() then individual(selected)[key]=math.clamp(math.round(value),lo,hi)/100 end
+				if not d.locked and value and math.round(value)~=get() then
+					local item=individual(selected)
+					if key=="scale" then item.keepFit=nil end
+					item[key]=math.clamp(math.round(value),lo,hi)/100
+				end
 				redraw()
 			end
 			w:label(p,name,16,0,64,34,"Body","Accent")
@@ -454,9 +509,11 @@ return function(w, make)
 		h.handle.ZIndex = 3
 		h.outline = make("UIStroke",h.handle,{Thickness=2})
 		w:color(h.outline,"Color","Accent")
-		h.grip = w:box(f,h.width-30,h.height-30,30,30,10,"Active",0.05)
+		local side=h.card and 23 or 30
+		-- Small buff cards keep the label and timer readable beneath the corner grip.
+		h.grip = w:box(f,h.width-side,h.height-side,side,side,math.floor(side*.33),"Active",0.05)
 		h.grip.ZIndex = 4
-		w:ResizeIcon(h.grip)
+		w:ResizeIcon(h.grip,h.card)
 		function h:SetEditable(value)
 			self.skip=not value
 			if draft then draw(self) end
@@ -471,7 +528,7 @@ return function(w, make)
 			for _,frame in {self.frame,self.surface,self.preview,self.live,self.handle} do
 				frame.Size=O(self.width,height)
 			end
-			self.grip.Position=O(self.width-30,height-30)
+			self.grip.Position=O(self.width-side,height-side)
 			draw(self)
 		end
 		function h:SetVisible(value)

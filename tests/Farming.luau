@@ -1,4 +1,6 @@
 -- Fragments below come directly from release (see farming.py).
+local PRECISE_METHOD_SPEED = "Recommended: Precise Speed Limit"
+local PRECISE_METHOD_PACE = "Pace Precise Targets"
 -- INSERT LOCAL SERVICES
 local cpu = os.clock
 local now, pending = 0, {}
@@ -1242,6 +1244,7 @@ do
 			local oldVars, oldBonus = cfg.vars, cfg.vars and cfg.vars.precisespeedbonus
 			local oldChase = state.preciseChase
 			local oldCache = gameApi.Cache
+			local oldEnabled, oldMethod = cfg.autofarm.preciselimitenabled, cfg.autofarm.precisemethod
 			local mark = folder("Crosshair")
 			mark.Color, mark.Size = {R=144/255,G=119/255,B=87/255}, {X=2}
 			put(workspace.Particles,mark)
@@ -1256,9 +1259,17 @@ do
 			assert(math.abs(state.preciseSpeedCap()-36.3)<0.01)
 			cfg.vars.precisespeedbonus = 100
 			assert(state.preciseSpeedCap()==nil)
+			cfg.vars.precisespeedbonus = 0
+			cfg.autofarm.preciselimitenabled = false
+			assert(state.preciseSpeedCap()==nil)
+			cfg.autofarm.preciselimitenabled = true
+			cfg.autofarm.precisemethod = PRECISE_METHOD_PACE
+			assert(state.preciseSpeedCap()==nil)
+			cfg.autofarm.precisemethod = PRECISE_METHOD_SPEED
 			cfg.vars = oldVars
 			state.preciseChase = oldChase
 			gameApi.Cache = oldCache
+			cfg.autofarm.preciselimitenabled, cfg.autofarm.precisemethod = oldEnabled, oldMethod
 			take(workspace.Particles,mark)
 		end
 		do

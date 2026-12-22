@@ -22,7 +22,8 @@ def literal(value):
         return "{" + ",".join(f"[{literal(k)}]={literal(v)}" for k,v in value.items()) + "}"
     return json.dumps(value, ensure_ascii=False)
 
-defaults = "local cfg = {" + source.split("local cfg = {", 1)[1].split("local cache = {}", 1)[0]
+defaults = source.split("local PRECISE_METHOD_SPEED", 1)[1]
+defaults = "local PRECISE_METHOD_SPEED" + defaults.split("local cache = {}", 1)[0]
 presets = json.loads((root / "tests/fixtures/legacy-presets.json").read_text(encoding="utf-8"))
 assert len(presets) >= 12
 cases = "\n".join("assert(Profiles.validate(cfg," + literal(raw) + "))" for raw in presets.values())

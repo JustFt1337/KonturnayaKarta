@@ -26,6 +26,19 @@ return function(w, make)
 		p:SetControlPoints(points)
 		w:color(p, "Color3", token)
 	end
+	-- A six-dot grip with equal pitch in both directions. Children are passive,
+	-- leaving the row or its handle responsible for the full drag target.
+	function w:GripIcon(parent,x,y,size,color)
+		local holder = self:box(parent,x,y,size,size)
+		holder.Name = "Grip"
+		local pitch = math.round(size*.3)
+		local d = math.max(2,math.round(size*.16))
+		local left,top = (size-pitch-d)/2,(size-2*pitch-d)/2
+		for i=0,5 do
+			self:box(holder,left+(i%2)*pitch,top+math.floor(i/2)*pitch,d,d,d,color or "Muted")
+		end
+		return holder
+	end
 	function w:isTabSticker(name)
 		return name == "RBC" or (self.assets and self.assets.tabStickers and self.assets.tabStickers[name])
 	end

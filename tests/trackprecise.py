@@ -21,6 +21,9 @@ spec = spec.replace(marker, handler + "\n")
 abilities = source[
     source.index("-- BEGIN FARM ABILITY WINDOWS\n"):source.index("-- END FARM ABILITY WINDOWS")
 ]
+emit = source[
+    source.index("\t\t\tlocal function emit(name,data)"):source.index("\t\t\tfunction state.observeLob(data)")
+]
 observer = f"""
 local calls = {{}}
 local state = {{ability={{}},farmEpoch=1}}
@@ -31,19 +34,34 @@ local tokenFilter = {{LocalFX=function(_,name,data)
 	calls[#calls+1] = {{name,data}}
 end}}
 {abilities}
+{emit}
 state.observeLocalFX("__Batch", {{
 	{{"LocalTargetPracticeBeam",{{Action="Make",Player=localPlayer,ID=1,FEID=2}}}},
 	{{"__Batch",{{{{"LocalTargetPracticeBeam",{{Action="Touch",ID=1}}}}}}}},
 }})
+assert(#calls == 0, "state observer must not duplicate the effect dispatcher")
+calls = {{}}
+emit("LocalTargetPracticeBeam", {{Action="Make",Player=localPlayer,ID=2,FEID=3}})
+assert(#calls == 1 and calls[1][1] == "LocalTargetPracticeBeam" and calls[1][2].Action == "Make")
+calls = {{}}
+emit("__Batch", {{
+	{{"LocalTargetPracticeBeam",{{Action="Make",Player=localPlayer,ID=3,FEID=4}}}},
+	{{"__Batch",{{{{"LocalTargetPracticeBeam",{{Action="Touch",ID=3}}}}}}}},
+}})
 assert(#calls == 2, "batch must reach tokenFilter once per event")
 assert(calls[1][1] == "LocalTargetPracticeBeam" and calls[1][2].Action == "Make")
 assert(calls[2][1] == "LocalTargetPracticeBeam" and calls[2][2].Action == "Touch")
+calls = {{}}
+state.localFXTarget = function() end
+emit("LocalTargetPracticeBeam", {{Action="Make",Player=localPlayer,ID=4,FEID=5}})
+assert(#calls == 0, "the hook owns tokenFilter while it is installed")
+state.localFXTarget = nil
 local window = state.ability
 cfg.autofarm.autoxflame = true
 cfg.autofarm.trackprecise = true
 state.observeLocalFX("__Batch", {{{{"X-Flame",{{Action="Use"}}}}}})
 assert(window.xflameUntil > 0, "batch X-Flame must still open the window")
-print("Track Precise observer batch dispatch passed")
+print("Track Precise observer dispatch passed")
 """
 
 color = source[
