@@ -45,6 +45,10 @@ Object.assign(cases.oldKeys.autofarm, {
   xflame:true, xflametokens:23, dupedtokens:true, dupedtokens2:{Focus:true},
   smileyboosts:true, smileyboosts2:{red:[true,8],focus:[false,10]},
 });
+Object.assign(cases.oldKeys.detected, {
+    fastcombococonut:true, fastcoconut:false, tprare:true, rares:{Ticket:true}, fastraretween:true, background:true,
+});
+Object.assign(cases.oldKeys.vars, {smartws:true, wsenabled:true, walkspeed2:1.324});
 cases.oldKeys.rbc.minround = 9;
 cases.oldKeys.rbc.quitround = true;
 cases.oldKeys.rbc.disableround = true;
@@ -60,6 +64,8 @@ cases.oldKeys.amulet.ant = true;
 cases.oldKeys.amulet.ant2 = {Type: "Diamond", P1: {["+ Bee Attack"]: [true, true, 5]}};
 cases.oldKeys.amulet.antold = false;
 cases.mixed = clone(defaults);
+Object.assign(cases.mixed.detected, {fastcombococonut:true, fastcombococonuttween:false, fastcoconut:true});
+Object.assign(cases.mixed.vars, {smartws:true, walkspeed2:1.45, walkspeedmethod:"Flat", walkspeedadaptivebonus:4});
 cases.mixed.rbc.minround = 9;
 cases.mixed.rbc.quitround = true;
 cases.mixed.rbc.rerollupgradesmax = 4;
@@ -77,6 +83,7 @@ cases.mixed.amulet.ant2 = {Type: "Diamond", P1: {["+ Bee Attack"]: [true, true, 
 cases.mixed.amulet.ant3 = "Gold";
 cases.mixed.amulet.ant4 = {P1: {["+ Bee Attack"]: [true, false, 3]}};
 cases.invalid = clone(defaults);
+Object.assign(cases.invalid.vars, {smartws:true, tweenmethod:"Unknown", tweenadaptivebonus:51});
 cases.invalid.rbc.passcooldown = 30;
 cases.invalid.autofarm.enabled = "yes";
 cases.invalid.amulet.cogtiers = false;
@@ -202,7 +209,9 @@ assert(raw.hive.amount==50 and raw.hive.mutas3==false)
 assert(raw.antilag.stations==false and raw.antilag.marks==nil)
 assert(raw.planters.nectar.comfortingmin2==16 and raw.planters.rewards.smoothie==false)
 assert(raw.sprouts.rarity3==false and raw.puffshrooms.blacklistedfields==false)
-assert(snap.vars.walkdynamic==false and snap.vars.walkspeed2==1.5)
+assert(snap.vars.walkspeedmethod=="Flat" and snap.vars.walkspeedadaptivebonus==0)
+assert(snap.vars.walkdynamic==nil and snap.vars.walkspeed2==nil and snap.vars.smartws==nil)
+assert(not snap.detected.fastcoconuttween and not snap.detected.fastcombococonuttween)
 assert(snap.rbc.buydrives and next(snap.rbc.buydrives)==nil)
 assertAllFalse(snap.amulet,"default")
 
@@ -236,6 +245,12 @@ assert(fsnap.amulet.moonenabled==nil and fsnap.amulet.starenabled==nil)
 
 -- Legacy Atlas RBC key names and rule tables.
 local oraw,oreport,osnap=parseCase("oldKeys")
+assert(osnap.vars.walkspeedenabled and osnap.vars.walkspeedmethod=="Recommended: Adaptive" and osnap.vars.walkspeedadaptivebonus==32)
+assert(osnap.detected.fastcombococonuttween and not osnap.detected.fastcoconuttween)
+assert(not has(oreport.unsupported,"detected.fastcombococonut"))
+for _,key in {"tprare","fastraretween","rares","background"} do
+	assert(oraw.detected[key]==nil and not has(oreport.unsupported,"detected."..key) and not has(oreport.defaults,"detected."..key))
+end
 assert(osnap.rbc.maxround==8 and osnap.rbc.stoproundend and osnap.rbc.disableroundend)
 assert(osnap.rbc.rerollmin==12 and osnap.rbc.rerollupgmax==0)
 assert(osnap.rbc.upgradesenabled and osnap.rbc.upgrades.Refactor[1]==true)
@@ -246,6 +261,8 @@ assert(osnap.rbc.buydrives and next(osnap.rbc.buydrives)==nil)
 
 -- Mixed Atlas/Karta data keeps the current Karta fields authoritative.
 local mraw,mreport,msnap=parseCase("mixed")
+assert(msnap.vars.walkspeedmethod=="Flat" and msnap.vars.walkspeedadaptivebonus==4)
+assert(msnap.detected.fastcoconuttween and not msnap.detected.fastcombococonuttween)
 assert(msnap.rbc.maxround==17 and not msnap.rbc.stoproundend)
 assert(msnap.rbc.rerollupgmax==0 and msnap.rbc.beeprioritiesenabled==false)
 assert(msnap.rbc.beepriorityrounds.Basic==7)
@@ -256,6 +273,9 @@ assert(msnap.amulet.ant4.P1["+ Bee Attack"][1]==true and msnap.amulet.ant4.P1["+
 
 -- Individual invalid values are replaced safely and never lose other sections.
 local iraw,ireport,isnap=parseCase("invalid")
+assert(isnap.vars.walkspeedmethod=="Recommended: Adaptive" and isnap.vars.walkspeedadaptivebonus==0, "R6 maximum is not a multiplier")
+assert(isnap.vars.tweenmethod=="Flat" and isnap.vars.tweenadaptivebonus==0)
+assert(has(ireport.defaults,"vars.tweenmethod") and has(ireport.defaults,"vars.tweenadaptivebonus"))
 assert(isnap.rbc.passcooldown==0)
 assert(has(ireport.defaults,"rbc.passcooldown"))
 assert(isnap.autofarm.enabled==false)
@@ -273,8 +293,8 @@ assert(has(ureport.unsupported,"assist.enabled"))
 assert(has(ureport.unsupported,"autofarm.foo"))
 assert(has(ureport.unsupported,"rbc.materials"))
 assert(has(ureport.unsupported,"rbc.materials2"))
-assert(has(ureport.unsupported,"rbc.mask"))
-assert(has(ureport.unsupported,"rbc.homepage"))
+assert(usnap.rbc.mask and usnap.rbc.homepage)
+assert(not has(ureport.unsupported,"rbc.mask") and not has(ureport.unsupported,"rbc.homepage"))
 assert(has(ureport.unsupported,"amulet.moonenabled"))
 assert(has(ureport.unsupported,"amulet.starenabled"))
 assert(usnap.assist==nil and usnap.autofarm.foo==nil)
@@ -321,6 +341,8 @@ assert(files["KK/configs/Preset 1.json"]==kartaBefore)
 local r6=migration.parse(migration.export("R6Legacy")).rbc
 assert(r6.maxround==8 and r6.stoproundend and r6.upgradesenabled and r6.beepriorities.Bomber==1)
 migration.switch("R6Legacy")
+assert(mc.detected.fastcombococonuttween and not mc.detected.fastcoconuttween)
+assert(mc.vars.walkspeedmethod=="Recommended: Adaptive" and mc.vars.walkspeedadaptivebonus==32)
 local af=mc.autofarm
 assert(af.autoxflame and af.xflametokens==23,"lost Scorching threshold")
 assert(af.farmdupedtokens and af.dupedtokens.Focus,"lost allowed tokens")

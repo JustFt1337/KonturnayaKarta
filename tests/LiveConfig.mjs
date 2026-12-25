@@ -58,8 +58,6 @@ const bridge=section("local Bridge = (function()","local Editors = (function()")
 const autoSprinkler=callback('controls["Auto Sprinkler"] = Farming.AddSwitch("Auto Sprinkler", ');
 const autofarm=callback('Farming.AddSwitch("Autofarm", ');
 const autoDig=callback('Farming.AddSwitch("Auto Dig", ');
-const movement=callback('local Movement2 = Movement.AddDropdown("Movement", { "Tween", "Walk" }, nil, ');
-const walkSpeed=callback('Movement.AddSwitch("Enable Walk Speed", ');
 const localFXTracking=callback('local function syncLocalFXTracking').replace(/^function\s+\w+/,"function");
 
 let stream=[];
@@ -146,7 +144,7 @@ K.ready=true
 
 local humanoid = {WalkSpeed=16}
 local getHumanoid = function() return humanoid end
-local collectCalls, autofarmTicks, stopMovementCalls, movementRefreshes = 0,0,0,0
+local collectCalls, autofarmTicks, stopMovementCalls = 0,0,0
 local gameApi = {LocalCollect=function() collectCalls += 1 end}
 local secureCall = function(fn) return fn() end
 local stopMovement = function() stopMovementCalls += 1 end
@@ -154,11 +152,6 @@ local RunService = {Heartbeat={Wait=function() return coroutine.yield(true) end}
 local autofarmLoop = function()
 	while RunService.Heartbeat:Wait() do autofarmTicks += 1 end
 end
-local visibility = {cannon=false,jump=false,tween=false}
-local cannonSwitch = {SetVisible=function(v) visibility.cannon=v end}
-local jumpSwitch = {SetVisible=function(v) visibility.jump=v end}
-local tweenSpeedSlider = {SetVisible=function(v) visibility.tween=v end}
-local Movement = {Refresh=function() movementRefreshes += 1 end}
 local UserSettings = function() return {GameSettings={}} end
 local function signal()
 	local callbacks = {}
@@ -233,8 +226,6 @@ local applyAutoSprinkler = ${autoSprinkler}
 local Farming
 local applyAutofarm = ${autofarm}
 local applyAutoDig = ${autoDig}
-local applyMovement = ${movement}
-local applyWalkSpeed = ${walkSpeed}
 ${registry}
 ${bridge}
 local ui = Bridge({SettingsRegistry=S.Registry,AssetProvider={new=function() return {} end}},
@@ -245,8 +236,9 @@ local move = ui.AddTab("Movement").AddFolder("Movement")
 local hSprinkler = farm.AddSwitch("Auto Sprinkler", applyAutoSprinkler, "autofarm", "autosprinkler")
 local hAutofarm = farm.AddSwitch("Autofarm", applyAutofarm, "autofarm", "enabled")
 local hAutoDig = farm.AddSwitch("Auto Dig", applyAutoDig, "autofarm", "autodig")
-local hWalk = move.AddSwitch("Enable Walk Speed", applyWalkSpeed, "vars", "walkspeedenabled")
-local hMovement = move.AddDropdown("Movement", {"Tween","Walk"}, nil, applyMovement, "vars", "movement", {Width=250})
+local Movement, controls = move, {}
+local setCannonPaths, setJumpPaths = function() end, function() end
+${section("local cannonSwitch = nil","Movement.Toggle(true)")}
 K.sync = function()
 	for _, h in pairs(ui.bindings) do h.Sync() end
 end
@@ -292,8 +284,8 @@ local function check(name, target)
 	assert(hAutofarm.Get() == cfg.autofarm.enabled, name.." autofarm UI")
 	assert(hAutoDig.Get() == cfg.autofarm.autodig, name.." autodig UI")
 	assert(hSprinkler.Get() == cfg.autofarm.autosprinkler, name.." sprinkler UI")
-	assert(hWalk.Get() == cfg.vars.walkspeedenabled, name.." walkspeed UI")
-	assert(hMovement.Get() == cfg.vars.movement, name.." movement UI")
+	assert(walkSpeedSwitch.Get() == cfg.vars.walkspeedenabled, name.." walkspeed UI")
+	assert(Movement2.Get() == cfg.vars.movement, name.." movement UI")
 	assert((threads:Get("Autofarm") ~= nil) == target.autofarm, name.." autofarm thread")
 	assert((threads:Get("autodig") ~= nil) == target.autodig, name.." autodig thread")
 	assert((threads:Get("walkspeed") ~= nil) == target.walk, name.." walkspeed thread")
@@ -305,10 +297,12 @@ local A = {autofarm=true,autodig=true,sprinkler=true,walk=true,speed=60,movement
 local B = {autofarm=true,autodig=false,sprinkler=false,walk=true,speed=90,movement="Walk"}
 local C = {autofarm=false,autodig=false,sprinkler=false,walk=false,speed=30,movement="Walk"}
 
-movementRefreshes, stopMovementCalls, collectCalls, autofarmTicks = 0,0,0,0
+stopMovementCalls, collectCalls, autofarmTicks = 0,0,0
 assert(pcall(K.switch,"Live A"))
 check("A", A)
-assert(not visibility.cannon and not visibility.jump and visibility.tween) -- Tween hides cannon/jump
+assert(not cannonSwitch.IsVisible() and not jumpSwitch.IsVisible() and tweenMethod.IsVisible())
+assert(walkSpeedSlider.IsVisible() and not walkBonusSlider.IsVisible())
+assert(tweenSpeedSlider.IsVisible() and not tweenBonusSlider.IsVisible())
 humanoid.WalkSpeed = 16
 tick()
 assert(humanoid.WalkSpeed == 60, "walk speed applied to humanoid")
@@ -328,7 +322,8 @@ local beforeStops = stopMovementCalls
 assert(pcall(K.switch,"Live C"))
 check("C", C)
 assert(threadAdds.Autofarm == beforeAdds, "stopping a profile does not start autofarm")
-assert(not visibility.tween and visibility.cannon and visibility.jump, "Walk shows cannon and jump")
+assert(cannonSwitch.IsVisible() and jumpSwitch.IsVisible(), "Walk shows cannon and jump")
+assert(not tweenMethod.IsVisible() and not tweenSpeedSlider.IsVisible() and not tweenBonusSlider.IsVisible())
 
 beforeAdds, beforeStops = threadAdds.Autofarm or 0, stopMovementCalls
 assert(pcall(K.switch,"Live A"))
@@ -362,15 +357,37 @@ K.create("Live F", profile(function(p)
 	p.vars.walkspeedenabled = true
 	p.vars.walkspeed = 60
 	p.vars.movement = "Tween"
+	p.vars.tweenmethod, p.vars.walkspeedmethod = "Recommended: Adaptive", "Recommended: Adaptive"
+	p.vars.tweenadaptivebonus, p.vars.walkspeedadaptivebonus = 50, 23
 	p.toys.interrupt = false
 end))
+local currentWalk = threads:Get("walkspeed")
 assert(pcall(K.switch,"Live F"))
+assert(threads:Get("walkspeed") == currentWalk, "method changes preserve the active thread")
+assert(tweenMethod.Get()=="Recommended: Adaptive" and tweenBonusSlider.IsVisible() and not tweenSpeedSlider.IsVisible())
+assert(walkBonusSlider.IsVisible() and not walkSpeedSlider.IsVisible())
+assert(walkBonusSlider.Get()==23 and tweenBonusSlider.Get()==50)
+walkBonusSlider.Set(54)
+tweenBonusSlider.Set(-1)
+assert(cfg.vars.walkspeedadaptivebonus==50 and cfg.vars.tweenadaptivebonus==0)
+tweenMethod.Set("Flat")
+assert(tweenSpeedSlider.IsVisible() and not tweenBonusSlider.IsVisible())
 assert(viewCalls == 1 and hView.Get() == false, "view-only callback runs through refresh once")
 assert(pcall(K.switch,"Live A"))
 assert(viewCalls == 2 and hView.Get() == true, "unchanged view-only callback still syncs")
+assert(not walkBonusSlider.IsVisible() and walkSpeedSlider.IsVisible())
+files["KK/configs/Legacy speed.json"] = json({version=1,settings={
+	vars={walkdynamic=true,walkspeed2=1.27}, detected={background=true,fastraretween=true,rares={Ticket=true}},
+}})
+K.switch("Legacy speed")
+assert(cfg.vars.walkspeedmethod=="Recommended: Adaptive" and walkBonusSlider.IsVisible() and walkBonusSlider.Get()==27)
+assert(cfg.vars.walkdynamic==nil and cfg.vars.walkspeed2==nil)
+assert(cfg.detected.fastraretween==nil and cfg.detected.rares==nil and cfg.detected.background==nil)
+K.switch("Live A")
 
 local manualCalls = 0
 local hManual = farm.AddSwitch("Manual only", function() manualCalls += 1 end, "detected", "fastshowertween", {Apply=false,ParentSwitch=nil})
+local hCombo = farm.AddSwitch("Combo", function() manualCalls += 1 end, "detected", "fastcombococonuttween", {Apply=false})
 K.create("Live E", profile(function(p)
 	p.autofarm.enabled = true
 	p.autofarm.autodig = true
@@ -379,9 +396,11 @@ K.create("Live E", profile(function(p)
 	p.vars.walkspeed = 60
 	p.vars.movement = "Tween"
 	p.detected.fastshowertween = true
+	p.detected.fastcombococonuttween = true
 end))
 assert(pcall(K.switch,"Live E"))
 assert(cfg.detected.fastshowertween == true and hManual.Get() == true)
+assert(hCombo.Get() and cfg.detected.fastcombococonuttween and not cfg.detected.fastcoconuttween)
 assert(manualCalls == 0, "user-only callback is not replayed on profile load")
 assert(pcall(K.switch,"Live A"))
 

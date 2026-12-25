@@ -97,6 +97,11 @@ gameApi.LocalCollect = function() collectCalls += 1 end
 -- INSERT HUB FIELD ADAPTER
 
 assert(hubActive() == true, "hub should be active")
+state.combatRun = {}
+assert(not hubActive(), "combat owns movement")
+state.combatRun, state.farmPass = nil, {task="Toys"}
+assert(not hubActive(), "toy rewards own movement")
+state.farmPass = nil
 goToField()
 assert(hubField.target ~= nil and hubField.flower ~= nil, "goToField must pick a flower")
 assert((root.Position - hubField.target.Position).Magnitude < 0.01, "root must be at the picked flower")

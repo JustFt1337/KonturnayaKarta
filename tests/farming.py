@@ -72,6 +72,8 @@ for key in ("smileyboosts", "smileymorph", "smileylove", "smileyfocus", "smileyr
             "smileyblueboost", "smileyinspire", "smileymarks", "smileyduped", "precisemarkstand"):
     assert f'"autofarm", "{key}"' in src and f'{key} = ' in src
 spec = spec.replace("-- INSERT EXPIRY", section("PRECISE EXPIRY"))
+spec = spec.replace("-- INSERT FAST SWITCHES", between("local function fastSwitch(title,key,tooltip)", "detectedFolder.Toggle(true, true)"))
+spec = spec.replace("-- INSERT TOKEN SPAWN", between("TokenSpawn = function(tokenData)", "DupedTokenSpawn = function(owner, tokenData)"))
 spec = spec.replace("-- INSERT DUPED FILTER", between('farmFolder.AddDropdown("Allowed Duped Tokens", dupedTokenIconIds, true, ', ', "autofarm", "dupedtokens", { Multiple = true, ItemIcons = catalog })'))
 spec = spec.replace("-- INSERT LOOT PRIORITY", between("local applyLoot=", "local function projectRanks()"))
 spec = spec.replace("-- INSERT PRIORITY", between("local applyAbilities=", "local applyLoot="))
@@ -109,6 +111,7 @@ with tempfile.TemporaryDirectory() as tmp:
         spec = (root / "tests" / (name + ".luau")).read_text()
         spec = spec.replace("-- INSERT FOLLOW", section("FARM FIELD"))
         spec = spec.replace("-- INSERT FLAME", section("FLAME REFRESH"))
+        spec = spec.replace("-- INSERT LIVE FLAME", section("LIVE FLAME"))
         path.write_text(spec.replace("-- INSERT RELEASE", section(name.upper())))
         subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
 

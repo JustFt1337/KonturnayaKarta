@@ -448,8 +448,11 @@ local function new(capacity, options)
 
     local function snapshot()
         local names, owners, waiting = {}, {}, {}
+        local delayed, expiring = 0, 0
         for _, job in ipairs(ordered()) do
             table.insert(names, job.name)
+            if job.timerIndex then delayed += 1 end
+            if job.expiryIndex then expiring += 1 end
             if job.links and job.blockers == 0 then
                 for key in pairs(job.links) do owners[key] = job.name end
             end
@@ -462,7 +465,7 @@ local function new(capacity, options)
             end
         end
         return {
-            owners = owners, waiting = waiting,
+            owners = owners, waiting = waiting, timers = delayed, deadlines = expiring,
             closed = closed, now = now, active = names, size = size, metrics = table.clone(metrics),
             running = running and running.name, log = log.snapshot(),
         }

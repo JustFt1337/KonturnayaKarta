@@ -26,7 +26,7 @@ defaults = source.split("local PRECISE_METHOD_SPEED", 1)[1]
 defaults = "local PRECISE_METHOD_SPEED" + defaults.split("local cache = {}", 1)[0]
 presets = json.loads((root / "tests/fixtures/legacy-presets.json").read_text(encoding="utf-8"))
 assert len(presets) >= 12
-cases = "\n".join("assert(Profiles.validate(cfg," + literal(raw) + "))" for raw in presets.values())
+cases = "\n".join("assert(Profiles.decode(cfg,function() return " + literal(raw) + ' end,"{}"))' for raw in presets.values())
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "profiles.luau"
     path.write_text(body + "\nlocal Settings = (function()\n" + settings + "\nend)()\n" + spec_views + spec + "\n" + defaults + cases, encoding="utf-8")

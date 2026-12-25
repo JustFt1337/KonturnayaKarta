@@ -70,24 +70,37 @@ color = source[
 color_spec = (root / "tests/PreciseColor.luau").read_text(encoding="utf-8")
 color_spec = color_spec.replace("-- INSERT COLOR\n", color + "\n")
 
+routes = source[source.index("local function followPreciseRoute("):source.index("local function followMarks(")]
+route_spec = """
+local mark, touchedMarks, localPlayer = {Position={}}, {}, {}
+local logger = {warn=function() end}
+local deferred, timer, records, path
+local tracked = {deferTarget=function(item) deferred=item end}
+local state = {preciseRoute=function(_, _, mode) records=mode return path end}
+local task = {delay=function(seconds, fn) assert(seconds==3) timer=fn end}
+local function distanceTo() return 0 end
+""" + routes + """
+for _, dodge in ipairs({dodgePrecise, dodgeMarks}) do
+    path, deferred, timer = nil, nil, nil
+    assert(dodge(mark, {}) and records == (dodge == dodgeMarks))
+    assert(deferred == mark and not touchedMarks[mark] and not timer, "failed route leaked a touch")
+    path, deferred = {}, nil
+    assert(dodge(mark, {}) and touchedMarks[mark] and not deferred)
+    timer()
+    assert(not touchedMarks[mark], "successful touch did not expire")
+end
+"""
+
 with tempfile.TemporaryDirectory() as tmp:
     directory = Path(tmp)
     for name, text in (
         ("TrackPrecise.luau", spec),
         ("TrackPreciseObserver.luau", observer),
         ("PreciseColor.luau", color_spec),
+        ("PreciseRoutes.luau", route_spec),
     ):
         path = directory / name
         path.write_text(text, encoding="utf-8")
         subprocess.run([luau, str(path)], check=True, timeout=30)
-
-# 7. The failed-path branches must release their touchedMarks entries too.
-for name in ("dodgePrecise", "dodgeMarks"):
-    start = source.index(f"local function {name}(")
-    end = source.index("\n\t\tlocal function ", start + 1)
-    body = source[start:end]
-    issue = body.index("\t\t\tif not path then")
-    branch = body[issue:issue + 260]
-    assert "touchedMarks[" in branch and "task.delay(3" in branch, f"{name} failed-path leak"
 
 print("Track Precise regression tests passed")

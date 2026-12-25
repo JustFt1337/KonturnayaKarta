@@ -457,6 +457,11 @@ inventory.time={}
 gameApi.Cache=function() return shopData end
 gameApi.CanBuy=function() return true end
 gameApi.CacheUpdate=function() return shopData end
+secureCall=function(fn,...) return fn(...) end
+gameApi.ItemPackages={GetCost=function(item,data)
+	assert(item.Category=="Bundle" and item.Amount==1 and data==shopData)
+	return {Category="Eggs",Type="Cog",Amount=50}
+end}
 gameApi.Event=function(_,_,_,item)
 	local color=string.match(item.Type,"Robo Bear (%a+) Drive")
 	table.insert(orders,color)
@@ -470,15 +475,19 @@ rbc.BuyDrives()
 eq(#orders,0)
 eq(stock.Cog,150)
 cfg.rbc.autobuydrives=true
-rbc.BuyDrives()
+eq(rbc.BuyDrives(),"confirmed")
 eq(table.concat(orders,","),"Red,Blue,Red")
 eq(stock.Cog,0)
 stock.Cog=200
 gameApi.Event=function() table.insert(orders,"unchanged") return true end
-rbc.BuyDrives()
+eq(rbc.BuyDrives(),"pending")
+eq(rbc.BuyDrives(),"pending")
 eq(#orders,4)
+-- Only the later stock and Cog debit confirm the pending order.
+stock.BlueDrive+=1
+stock.Cog-=50
 gameApi.Event=function() table.insert(orders,"rejected") return false end
-rbc.BuyDrives()
+eq(rbc.BuyDrives(),"rejected")
 eq(#orders,5)
 distanceTo=function() return 20 end
 goTo=function() cfg.rbc.enabled=false end
@@ -491,7 +500,11 @@ eq(#orders,5)
 
 local hp={Health=100}
 localPlayer={Character={FindFirstChildOfClass=function() return hp end}}
-local running={Round=5,RoundState="Running",ActiveBees={x1={y3=true}}}
+local running={Round=5,RoundState="Running",ActiveBees={x1={y3=true}},ActiveQuest=active.ActiveQuest}
+gameApi.Event=function(_,event,item)
+	assert(event=="PlayerActivesCommand")
+	return inventory:Use(item.Name)
+end
 local liveData={Eggs={BlueDrive=3},Honeycomb=hive,RoboChallenges={ActiveChallenge=running}}
 gameApi.Cache=function() return liveData end
 local buff=false
@@ -712,6 +725,7 @@ do
 	gameApi.Event=function(_,event,payment)
 		assert(event=="StickerStackActivate")
 		table.insert(payments,payment)
+		mods={{Start=os.time(),Dur=300}}
 	end
 	reportStatus=function() end
 	inventory.Has=function(_,items) return items.Ticket==25 end
@@ -741,6 +755,7 @@ do
 	eq(trips,2)
 	toyUse.nextStackCheck=nil
 	toyUse.time={}
+	mods={}
 	cfg.toys.stackmethod="Stickers"
 	cfg.toys.stackselect={["Blue Hive Skin"]=true,["Small Dandelion"]=true}
 	local skin={GetTypeName=function() return "Blue Hive Skin" end}
@@ -748,6 +763,7 @@ do
 	gameApi.StickerStack={GetDonatableStickerFiles=function() return {skin,sticker} end}
 	eq(rbc.StackerStep(20),true)
 	eq(payments[2],sticker)
+	mods={}
 	toyUse.time={}
 	toyUse.nextStackCheck=nil
 	goTo=function() cfg.toys.stackselect["Small Dandelion"]=nil end
@@ -991,7 +1007,7 @@ do
 	local profile={enabled=true,preset="Blue",beepriorities={Basic=1,Cool=2},rerollbees=true,rerollbeesmax=2}
 	cfg.rbc=profile
 	local cells={x1={y1={Type="Basic",Lvl=5},y2={Type="Cool",Lvl=10},y3={Type="Digital",Lvl=1}}}
-	local data={Honeycomb=cells,RoboChallenges={}}
+	local data={Honeycomb=cells,RoboChallenges={},Eggs={Cog=5}}
 	local offer={Round=5,RoundState="Menu",ActiveBeeOptions={{1,1},{1,2}},ActiveBees={}}
 	data.RoboChallenges.ActiveChallenge=offer
 	local picked,seek=rbc.BeeChoice(offer,data)
@@ -1085,6 +1101,7 @@ do
 	gameApi.Event=function(_,name,index)
 		table.insert(events,name)
 		if name=="RoboBearReroll" then
+			data.Eggs.Cog-=5
 			offer.ActiveBeeOptions={{1,1},{1,3}}
 			menu.RerollButton.Text1.Text="1"
 		else
@@ -1985,8 +2002,8 @@ local function combatScenario(round, mode)
 	pollen.Zone="Spider Field"
 	tracked={cogs={},goldcogs={},cogsaws={},cogturrets={},mech={},megamech={},partycog={},partymech={},partycogturret={},partymegamech={}}
 	local field={Name="Spider Field"}
-	local body={Position={}}
-	local mob={Name="Cogmower",FindFirstChild=function(_,key) if key=="Body" then return body end end}
+	local body={Position={},Parent=true}
+	local mob={Name="Cogmower",Parent=true,FindFirstChild=function(_,key) if key=="Body" then return body end end}
 	availableFields={[field.Name]=true}
 	getFieldAt=function() return field end
 	distanceTo=function() return 1 end
@@ -2135,11 +2152,15 @@ do
 	local function point(x,z) return {X=x,Z=z} end
 	local saw={Start=point(0,0),End=point(40,0)}
 	local entities={cogsaws={[saw]=true}}
-	eq(rbc.ShowerBlocked(point(20,1),entities),true)
-	eq(rbc.ShowerBlocked(point(50,0),entities),false)
-	eq(rbc.ShowerBlocked(point(30,10),entities),false)
+	local function blocked(pos) return rbc.ShowerBlocked(pos,rbc.Hazards(entities),0,0.02) end
+	eq(blocked(point(20,1)),true)
+	eq(blocked(point(50,0)),false)
+	local approaching={{point(0,0),20,0,2,vx=40,vz=0}}
+	eq(rbc.ShowerBlocked(point(12,0),approaching,0.05,0.02),false)
+	eq(rbc.ShowerBlocked(point(12,0),approaching,0.05,0.25),true)
+	eq(blocked(point(30,10)),false)
 	entities.cogturrets={[{FindFirstChild=function() return {Position=point(30,10)} end}]=true}
-	eq(rbc.ShowerBlocked(point(30,10),entities),true)
+	eq(blocked(point(30,10)),true)
 	do
 		local body={Position=point(-14,0),AssemblyLinearVelocity=point(32,0)}
 		local lanes=rbc.Hazards({cogs={[{FindFirstChild=function() return body end}]=true}})
@@ -2164,7 +2185,7 @@ do
 		mobRoot.AssemblyLinearVelocity.Y=0
 		eq(rbc.Clearance(center,scan())>0,true)
 		mobRoot.AssemblyLinearVelocity={X=0,Y=0,Z=0}
-		rbc.Motion[mobRoot]={x=-28,y=12,z=0,time=os.clock()-0.1}
+		rbc.Motion[mobRoot]={x=-28,y=12,z=0,time=os.clock()-0.1,epoch=state.rbcEpoch,farm=state.farmEpoch}
 		eq(rbc.Clearance(center,scan())<0,true)
 		for _,species in ipairs({"Ladybug","Rhino Beetle","Spider","Mantis","Scorpion","Werewolf"}) do
 			mob.Name=species
@@ -2183,7 +2204,9 @@ do
 		eq(#scan(),0)
 		eq(rbc.SafePoint(center,center,size,{},false),center)
 		local landing=rbc.SafePoint(center,center,size,lanes,false)
-		eq(rbc.Clearance(landing,lanes)>=8,true)
+		local arrival=math.sqrt(landing.X^2+landing.Z^2)/400
+		eq(rbc.Clearance(landing,lanes,arrival)>=8,true)
+		eq(rbc.Refuge(landing,lanes,arrival),true)
 		eq(math.abs(landing.X)<=30 and math.abs(landing.Z)<=20,true)
 		local escape=rbc.SafePoint(center,center,size,lanes,true)
 		eq(rbc.Clearance(escape,lanes)>0,true)
@@ -2193,28 +2216,45 @@ do
 		eq(rbc.Clearance(edge,crowd)>rbc.Clearance(center,crowd),true)
 		Vector3=original
 	end
-	local savedCfg,savedTracked,savedField=cfg,tracked,getFieldAt
+	local savedCfg,savedTracked,savedField,player=cfg,tracked,getFieldAt,localPlayer
 	cfg={detected={fastshowertween=true},autofarm={farmshowers=true}}
 	local field={}
 	getFieldAt=function() return field end
-	getRootPart=function() return {Position=setmetatable({},{__sub=function() return {Magnitude=3} end})} end
+	local char={FindFirstChild=function(self,key) return self[key] end}
+	localPlayer={Character=char}
+	local root={Parent=char,Position=setmetatable(point(40,25),{__sub=function() return {Magnitude=3} end})}
+	char.HumanoidRootPart,char.Humanoid=root,{Parent=char,Health=100}
+	state.rbc=rbc
+	local function first()
+		local head=state.fastShowerQueue(root,field)[1]
+		return head and head.star
+	end
 	local star={Position=point(20,1),Name=true,Start=1}
 	local safe={Position=point(40,20),Name=true,Start=2}
-	tracked={showers={[star]=true,[safe]=true},cogsaws=entities.cogsaws}
-	eq(rbc.FastShower(),safe)
+	tracked={showers={[star]=true,[safe]=true},cogsaws=entities.cogsaws,
+		cooling=function() return false end, showerClock={[star]=os.clock()-0.15,[safe]=os.clock()-0.1}}
+	eq(first(),safe)
 	tracked.showers[safe]=nil
-	eq(rbc.FastShower(),nil)
+	eq(first(),nil)
 	tracked.cogsaws={}
-	eq(rbc.FastShower(),star)
+	rbc.hazardFrame=nil
+	eq(first(),star)
 	tracked.showers[safe]=true
 	tracked.showerClock={[safe]=os.clock()-0.21,[star]=os.clock()-0.1}
-	eq(rbc.FastShower(),safe)
+	eq(first(),safe)
 	tracked.showerClock[safe]=os.clock()-2.1
-	eq(rbc.FastShower(),star)
+	eq(first(),star)
 	do
-		local root=getRootPart()
-		root.Parent=true
-		getRootPart=function() return root end
+		local owned=false
+		state.walkOwned=function() return owned end
+		state.checkFarmPass=function() end
+		state.beginMotion=function(character,human,part)
+			assert(not owned and character==char and human==char.Humanoid and part==root)
+			owned=true
+			local cleanup
+			return {scope={add=function(_,fn) cleanup=fn return true end},
+				current=function() return owned end,close=function() cleanup() owned=false end}
+		end
 		local oldRun,oldFrame,oldChallenge,oldDist=RunService,rbc.frame,rbc.challenge,distanceTo
 		cfg.rbc={enabled=true}
 		rbc.frame={Visible=false}
@@ -2242,11 +2282,13 @@ do
 		eq(order[1],star.Position)
 		eq(order[2],safe.Position)
 		eq(#order,2)
+		eq(owned,false)
 		RunService,rbc.frame,rbc.challenge,distanceTo=oldRun,oldFrame,oldChallenge,oldDist
 	end
 	cfg.detected.fastshowertween=false
-	eq(rbc.FastShower(),nil)
-	cfg,tracked,getFieldAt=savedCfg,savedTracked,savedField
+	tracked.showerClock[star]=os.clock()
+	eq(rbc.TakeShower(),false)
+	cfg,tracked,getFieldAt,localPlayer=savedCfg,savedTracked,savedField,player
 	local function find(t,k) return t[k] end
 	local bg={FindFirstChild=find,Icon={Image="rbxassetid://5101364168",ImageTransparency=0.75},Text={Text="18s"}}
 	local grid={GetChildren=function() return {{FindFirstChild=find,BG=bg}} end}

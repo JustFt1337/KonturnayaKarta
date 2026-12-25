@@ -81,22 +81,27 @@ local run={Heartbeat={Wait=function()
 	end
 	return true
 end}}
-local choose=setup({GetServerTimeNow=function()return now end},run,tween,function()return root end,function()return hum end,cfg,zone)
+local player={Character={HumanoidRootPart=root,Humanoid=hum,FindFirstChild=function(self,k) return self[k] end}}
+local choose=setup({GetServerTimeNow=function()return now end},run,tween,player,cfg,zone)
+state.walkOwned=function() return state.lobMove~=nil end
+state.beginMotion=function()
+	local cleanup={}
+	return {current=function()return true end,scope={add=function(k,fn)cleanup[k]=fn return true end},
+		close=function()for _,fn in cleanup do fn() end end}
+end
 local focus=spawn(1,1629649299)
 local inspire=spawn(2,2000457501)
-assert(select(2,choose({}))==focus and focus.fast)
 assert(not choose({rbc=true}) and not choose({range=1,origin=start}))
 af.prioritytokens.Inspire=true
+while not choose({}) and now<inspire.deadline do now+=1/60 end
 assert(select(2,choose({}))==inspire and not inspire.fast and inspire.starRank==1)
-af.prioritytokens.Inspire=nil
-assert(select(2,choose({}))==focus and not focus.starRank)
-af.prioritytokens.Inspire=true
-assert(select(2,choose({}))==inspire)
 live.observe({Caught=1},now)
 state.collectLob(inspire,{})
 assert(caught==1 and not playing,"walk")
 root.Position=start
 focus=spawn(3,1629649299)
+assert(not choose({}) and not state.walkOwned())
+while not choose({}) and now<focus.deadline do now+=1/60 end
 assert(select(2,choose({}))==focus and focus.fast)
 state.collectLob(focus,{})
 assert(caught==2 and not playing and not state.lobMove,"tween")
@@ -114,7 +119,8 @@ receive("Lob",{Caught=7})
 assert(not live.live[7])
 af.lobRanks,af.prioritytokens={},{}
 spawn(8,1629649299)
-spawn(9,2000457501)
+local last=spawn(9,2000457501)
+while not choose({}) and now<last.deadline do now+=1/60 end
 assert(select(2,choose({})).name=="Inspire")
 now+=20
 assert(not choose({}) and next(live.live)==nil)

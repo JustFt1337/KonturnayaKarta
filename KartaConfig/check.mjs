@@ -161,6 +161,34 @@ local lob=k.snapshot({autofarm={farmlobs=true,lobRanks={Inspire=1,Focus=2}},dete
 assert(lob.autofarm.farmlobs and lob.autofarm.lobRanks.Focus==2)
 assert(lob.detected.fastlobtween and lob.detected.fastloballowed.Focus and not lob.detected.fastloballowed.Inspire)
 assert(not k.snapshot({}).detected.fastlobtween and not k.snapshot({}).autofarm.farmlobs)
+do
+	local defaults = k.default()
+	assert(defaults.vars.walkspeedmethod=="Flat" and defaults.vars.tweenmethod=="Flat")
+	assert(defaults.vars.walkspeedadaptivebonus==0 and defaults.vars.tweenadaptivebonus==0)
+	assert(defaults.detected.fastcombococonuttween==false and defaults.detected.fastcoconuttween==false)
+	assert(defaults.vars.walkdynamic==nil and defaults.vars.walkspeed2==nil)
+	for _,key in {"background","fastraretween","rares"} do assert(defaults.detected[key]==nil) end
+	for _,pair in {{1,0},{1.128,13},{1.5,50},{1.8,50},{2,50},{2.1,0},{0.5,0},{"bad",0}} do
+		local settings={vars={walkdynamic=true,walkspeed2=pair[1]},detected={background=true,fastraretween=true,rares={Ticket=true}}}
+		for _,src in {k.snapshot(settings),k.parse(json(settings)),k.parse(json({version=1,settings=settings}))} do
+			local v,d=src.vars,src.detected
+			assert(v.walkspeedmethod=="Recommended: Adaptive" and (v.walkspeedadaptivebonus or 0)==pair[2])
+			assert(v.walkdynamic==nil and v.walkspeed2==nil)
+			assert(d.fastraretween==nil and d.rares==nil and d.background==nil)
+		end
+		assert(settings.vars.walkdynamic and settings.detected.rares.Ticket, "snapshot mutated input")
+	end
+	local fixed=k.snapshot({vars={walkdynamic=false,walkspeed2=1.5}})
+	assert(fixed.vars.walkspeedmethod=="Flat" and fixed.vars.walkspeedadaptivebonus==0)
+	local clamped=k.snapshot({vars={tweenmethod="bad",tweenadaptivebonus=99,walkspeedadaptivebonus=-1}})
+	assert(clamped.vars.tweenmethod=="Flat" and clamped.vars.tweenadaptivebonus==50 and clamped.vars.walkspeedadaptivebonus==0)
+	for _,prefix in {"walkspeed","tween"} do
+		local method,bonus=prefix.."method",prefix.."adaptivebonus"
+		for _,vars in {{[method]="Unknown"},{[bonus]=-1},{[bonus]=50.5},{[bonus]=51},{[bonus]=false}} do
+			assert(not pcall(k.parse,json({version=1,settings={vars=vars}})))
+		end
+	end
+end
 local hopDefaults=k.snapshot({})
 assert(hopDefaults.serverhop.enabled==false and hopDefaults.serverhop.waitforworld==true)
 assert(hopDefaults.serverhop.mindelay==3 and hopDefaults.serverhop.maxfailures==5)
@@ -182,6 +210,9 @@ for _,limit in ipairs({0,1,20,21,99,100}) do
 	assert(x.autofarm.comboamount==(limit==100 and 0 or limit) and x.misc.sprinkleronly)
 end
 c.autofarm.comboamount,c.misc.sprinkleronly=99,true
+c.vars.tweenmethod,c.vars.walkspeedmethod="Recommended: Adaptive","Recommended: Adaptive"
+c.vars.tweenadaptivebonus,c.vars.walkspeedadaptivebonus=50,1
+c.detected.fastcoconuttween,c.detected.fastcombococonuttween=false,true
 local full=json(k.snapshot(c))
 k.flush(true)
 assert(not files[file]:find("secret%-42") and not files[file]:find('"left"'))

@@ -1,0 +1,114 @@
+local adaptive = "Recommended: Adaptive"
+local PRECISE_METHOD_PACE = "Pace Precise Targets"
+local now = 0
+local os = {clock=function() return now end}
+local workspace = {GetServerTimeNow=function() return now end}
+local root = {}
+local character = {HumanoidRootPart=root, FindFirstChild=function(self,name) return self[name] end}
+local human = {Parent=character, Health=100, WalkSpeed=20}
+character.Humanoid = human
+local localPlayer = {Character=character}
+local v = {walkspeed=30, walkspeedmethod="Flat", movement="Tween", tweenmethod="Flat", tweenspeed=6}
+local cfg = {vars=v, autofarm={enabled=true, precisemethod="Recommended: Precise Speed Limit", preciselimitenabled=true}}
+local state = {farmEpoch=1, speedActor=human, legitWalkSpeed=20, boostsgrid={Parent=true}}
+
+local function mod(op, value, start, disabled)
+	return {Type="PlayerMovespeed", Op=op, Value=value, Start=start, RBCDisable=disabled}
+end
+local cache = {PlayerMovespeed={_=45}}
+local data = {
+	ModifierCaches={Value=cache}, RoboChallenges={},
+	Modifiers={PlayerMovespeed={_={Mods={
+		mod("Set",21,-2), mod("Set",24,-1), mod("Add",2), mod("Add",4,0,true), mod("Mul",1.25)
+	}}}}
+}
+local tile = {Tag="Haste", TimerStart=0, TimerDur=1, Combo=3}
+local gameApi = {Cache=function() return data end, BuffDisplay={TilesByTag={Haste=tile}, TileList={tile}}}
+function state.boostBuffTypes() return {"Haste"} end
+function state.boostBuffInfo() return {Mods={mod("Add",2)}} end
+-- INSERT SPEED
+-- INSERT OWNER
+local function walk(expected)
+	state.applyWalkSpeed(v.walkspeed)
+	assert(math.abs(human.WalkSpeed-expected)<0.001, "WalkSpeed: "..human.WalkSpeed.." expected "..expected)
+end
+
+local speed, verified = state.gameSpeed()
+assert(verified and speed == 45) -- (24 + 2 + 4 + 3*2) * 1.25, including Haste only once
+walk(30)
+assert(state.tweenVelocity()==60)
+v.walkspeedmethod, v.tweenmethod = adaptive, adaptive
+v.walkspeedadaptivebonus, v.tweenadaptivebonus = 50, 20
+walk(67.5)
+assert(state.tweenVelocity()==54)
+v.movement = "Walk"
+assert(state.tweenVelocity()==60)
+v.movement = "Tween"
+state.preciseChase = {character=character, at=now, epoch=1}
+v.precisespeedbonus = 10
+walk(49.5)
+v.precisespeedbonus = 100
+walk(67.5)
+v.precisespeedbonus = 0
+walk(45)
+state.releasePreciseSpeed(state.preciseChase)
+assert(human.WalkSpeed==67.5)
+state.preciseChase = nil
+state.restoreWalkSpeed(human)
+assert(human.WalkSpeed==20)
+
+-- A buff can change during a trip. Exercise the actual tween loop and its velocity update.
+local function position(x)
+	return setmetatable({x=x}, {__sub=function(a,b) return {Magnitude=math.abs(a.x-b.x)} end})
+end
+local stopMovement = function() end
+local alignment, closed, tweenTo
+function state.checkFarmPass() end
+function state.beginMotion()
+	return {current=function() return not closed end, close=function() closed=true end}
+end
+function state.alignMotion(_, _, _, velocity)
+	alignment = {MaxVelocity=velocity}
+	return alignment
+end
+local RunService = {Heartbeat={}}
+function RunService.Heartbeat:Wait()
+	now += 0.25
+	if now == 0.25 then
+		assert(alignment.MaxVelocity==54)
+		data.RoboChallenges.ActiveChallenge = {RoundState="Running"}
+		cache.PlayerMovespeed._ = 40
+	else
+		assert(alignment.MaxVelocity==48, "RBCDisable did not affect the running tween")
+		root.Position = position(50)
+	end
+end
+-- INSERT TWEEN
+root.Position = position(0)
+tweenTo(position(50))
+assert(closed)
+walk(60)
+now = 1
+cache.PlayerMovespeed = nil -- expired Haste, rebuild from source even without a cached total
+v.walkspeedadaptivebonus, v.tweenadaptivebonus = 0, 0
+walk(32.5)
+assert(state.tweenVelocity()==32.5)
+data = {PlayerMovespeed={_=10}}
+v.tweenadaptivebonus = 51
+assert(state.tweenVelocity()==24, "16 stud floor before 50% bonus")
+data = nil
+v.walkspeedadaptivebonus, v.tweenadaptivebonus = 51, -1
+walk(30)
+walk(30) -- don't compound the override
+assert(state.tweenVelocity()==20)
+-- A live switch to slow adaptive travel can need longer than Flat's 30 s limit.
+root.Position, closed, now = position(0), false, 0
+v.tweenmethod = "Flat"
+function RunService.Heartbeat:Wait()
+	now += 0.25
+	if now==0.25 then v.tweenmethod=adaptive end
+	root.Position=position(root.Position.x + alignment.MaxVelocity * 0.25)
+end
+tweenTo(position(700))
+assert(closed and now>30 and now<40)
+print("Movement: Flat, Adaptive, live buffs, RBCDisable, Precise caps and restoration passed")

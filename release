@@ -8049,7 +8049,7 @@ end
 end)
 
     return UI.Account({
-        build = "01529304", style = launchStyle(),
+        build = "4859e495", style = launchStyle(),
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })
@@ -8109,11 +8109,13 @@ local cfg = {
 	vars = {
 		walkspeedenabled = false,
 		walkspeed = 45,
-		walkdynamic = false,
-		walkspeed2 = 1.5,
+		walkspeedmethod = "Flat",
+		walkspeedadaptivebonus = 0,
 		precisespeedbonus = 0,
 		movement = "Walk",
 		tweenspeed = 6,
+		tweenmethod = "Flat",
+		tweenadaptivebonus = 0,
 		jumpshortcuts = false,
 		cannon = false,
 	},
@@ -8411,12 +8413,10 @@ local cfg = {
 	},
 	detected = {
 		hubfield = false,
-		background = false,
 		fastshowertween = false,
 		fastlobtween = false, fastloballowed = false,
 		fastcoconuttween = false,
-		fastraretween = false,
-		rares = false,
+		fastcombococonuttween = false,
 	},
 	dispensers = {
 		blueberry = false,
@@ -8818,7 +8818,6 @@ local cache = {}
 
 print("[DEBUG] 11: initializing state")
 local state = {
-	rares = {},
 	hooks = {},
 	bluefields = {},
 	redfields = {},
@@ -9323,7 +9322,7 @@ local selections = {}
 for key in string.gmatch([[
 	fastloballowed meteorfields fireflyfields patternblacklist guidingfieldblacklist prioritytokens lootTokens dupedtokens badgebl claim2 allowedplanters
 	rjbl gummybeacon3 partymobsbl2 allowed allowedBlue allowedRed allowedWhite fieldsblacklist required
-	instantType dmwhitelist wlstingers wlstarsaw rares mutas3 beetypes rjbeetypes rjrarity blacklist
+	instantType dmwhitelist wlstingers wlstarsaw mutas3 beetypes rjbeetypes rjrarity blacklist
 	custompatterns followfieldblacklist bqbuyconf bqdelconf blacklistedfields swirledwaxp causticwaxp
 	priorityfields fieldboosters buydrives usedrives driverules dicerules upgrades materials rarity3 intwhitelist route
 	windsblacklist materials2 stackselect discardselect printereggs nectars treats
@@ -9338,6 +9337,7 @@ local optional = {
 -- Integer ranges exposed by the profile controls. Reject before a widget clamps
 -- its displayed value independently of the stored value.
 local limits = {
+	["vars.walkspeedadaptivebonus"] = {0, 50}, ["vars.tweenadaptivebonus"] = {0, 50},
 	["hive.amount"] = {1, 200}, ["hive.combo.maxRjPerCombo"] = {0, 1000000000},
 	["hive.targetLevel"] = {2, 25}, ["hive.levelLimit"] = {0, 1000000},
 	["hive.levelReserve"] = {0, 1000000000000},
@@ -9359,6 +9359,7 @@ local limits = {
 	["misc.waxSamples"] = {100,2000},
 }
 
+Profiles.speedMethods = {"Flat", "Recommended: Adaptive"}
 Profiles.rbcMasks = {"Diamond Mask", "Demon Mask", "Gummy Mask", "Honey Mask", "Bubble Mask", "Fire Mask"}
 Profiles.rbcTools = {"Tide Popper", "Dark Scythe", "Gummyballer", "Petal Wand"}
 local function inspect(schema, values, path, depth)
@@ -9372,6 +9373,9 @@ local function inspect(schema, values, path, depth)
 		end
 		if depth == 1 and type(key) ~= "string" and next(schema) then
 			return "Expected named settings: " .. path
+		end
+		if (id == "vars.walkspeedmethod" or id == "vars.tweenmethod") and not table.find(Profiles.speedMethods, value) then
+			return "Unknown preset: " .. id
 		end
 		if id == "misc.waxSource" and not table.find({"Case","Storage","Inbox","Permanents"}, value) then
 			return "Unknown container: "..id
@@ -9391,7 +9395,7 @@ local function inspect(schema, values, path, depth)
 		end
 		if default ~= nil and type(default) ~= kind then
 			-- false is also the "unset/empty" value for many optional profile fields.
-			local legacy = value == false and type(default) ~= "boolean"
+			local legacy = value == false and type(default) ~= "boolean" and id ~= "vars.walkspeedadaptivebonus" and id ~= "vars.tweenadaptivebonus"
 				or default == false and (kind == (optional[id] or optional[key])
 					or kind == "table" and (selections[key] or path == "amulet"))
 			if not legacy then return "Invalid type: " .. id end
@@ -9418,10 +9422,38 @@ function Profiles.validate(schema, values)
 	return false, "No known sections"
 end
 
+-- Shared by native files, legacy imports and direct snapshots. Leave the input untouched.
+function Profiles.migrateMovement(src)
+	local v, d = src.vars, src.detected
+	local speed = type(v) == "table" and (v.walkdynamic ~= nil or v.walkspeed2 ~= nil or v.smartws ~= nil)
+	local retired = type(d) == "table" and (d.fastraretween ~= nil or d.rares ~= nil or d.background ~= nil or d.tprare ~= nil)
+	if not speed and not retired then return src end
+	local out = table.clone(src)
+	if speed then
+		local vars = table.clone(v)
+		if v.walkdynamic == true or v.walkdynamic == nil and v.smartws == true then
+			if v.walkspeedmethod == nil then vars.walkspeedmethod = "Recommended: Adaptive" end
+			local multiplier = v.walkspeed2
+			if v.walkspeedadaptivebonus == nil and type(multiplier) == "number" and multiplier >= 1 and multiplier <= 2 then
+				vars.walkspeedadaptivebonus = math.clamp(math.round((multiplier - 1) * 100), 0, 50)
+			end
+		end
+		vars.walkdynamic, vars.walkspeed2, vars.smartws = nil, nil, nil
+		out.vars = vars
+	end
+	if retired then
+		local detected = table.clone(d)
+		detected.fastraretween, detected.rares, detected.background, detected.tprare = nil, nil, nil, nil
+		out.detected = detected
+	end
+	return out
+end
+
 function Profiles.decode(schema, decode, raw)
 	if type(raw) ~= "string" or not raw:match("^%s*{") then return nil, "Expected JSON object" end
 	local ok, values = pcall(decode, raw)
 	if not ok then return nil, "Invalid JSON" end
+	if type(values) == "table" then values = Profiles.migrateMovement(values) end
 	local valid, err = Profiles.validate(schema, values)
 	if not valid then return nil, err end
 	return values
@@ -9951,8 +9983,7 @@ local LegacyImport = (function()
 		if type(t) ~= "table" then return end
 		move(t, "fastshower", "fastshowertween")
 		move(t, "fastcoconut", "fastcoconuttween")
-		move(t, "tprare", "fastraretween")
-		dropWhen(t, "fastcombococonut", "detected", "Karta has no fast combo coconut tween option", report, function(v) return v == true end)
+		move(t, "fastcombococonut", "fastcombococonuttween")
 	end
 
 	local function migrateFace(src, tolerant, report)
@@ -10056,21 +10087,10 @@ local LegacyImport = (function()
 	local function migrateVars(src, tolerant, report)
 		local t = src.vars
 		if type(t) ~= "table" then return end
-		local smart = t.smartws
-		move(t, "smartws", "walkdynamic")
 		move(t, "wsenabled", "walkspeedenabled")
-		if smart ~= nil and t.walkspeed2 ~= nil then
-			local value = t.walkspeed2
-			if not (type(value) == "number" and value >= 1 and value <= 2) then
-				t.walkspeed2 = nil
-				if t.walkdynamic == true and tolerant then
-					add(report, "defaults", "vars.walkspeed2", "Atlas stores a maximum speed; Karta uses a multiplier, so the Karta default is used")
-				end
-			end
-		end
 		for _, key in ipairs({ "outsidefield", "smartcombo", "smartcoconut", "smartshower" }) do
-			dropWhen(t, key, "vars", "Karta Dynamic Walk Speed has no equivalent sub-option", report, function(v)
-				return t.walkdynamic == true and v == true
+			dropWhen(t, key, "vars", "Adaptive Walk Speed has no equivalent sub-option", report, function(v)
+				return t.walkspeedmethod == "Recommended: Adaptive" and v == true
 			end)
 		end
 		for _, key in ipairs({ "title", "background", "scale", "color" }) do
@@ -10454,7 +10474,7 @@ local LegacyImport = (function()
 	end
 
 	function M.migrate(input, tolerant, report, ctx)
-		local src = ctx.clone(input)
+		local src = Profiles.migrateMovement(ctx.clone(input))
 		report = report or newReport()
 		migrateAutofarm(src, tolerant, report)
 		migrateAutoquest(src, tolerant, report)
@@ -10601,7 +10621,7 @@ local K = (function()
 		fieldsblacklistRed fieldsblacklistWhite instantType dmwhitelist wlstingers wlstarsaw beetypes rjbeetypes
 		rjrarity blacklist followfieldblacklist blacklistedfields swirledwaxp causticwaxp priorityfields fieldboosters buydrives
 		usedrives goldwindows demonrounds rejoinrounds rarity3 intwhitelist windsblacklist stackselect discardselect printereggs
-		nectars rares cogtiers hiddenparticles
+		nectars cogtiers hiddenparticles
 	]], "%S+") do sets[key] = true end
 	for key in string.gmatch("farmposition bestbluefield bestredfield bestwhitefield follow bee ant3 kb3 moon3 rbc3 sb3 snail3 star3", "%S+") do optional[key] = true end
 	for key in string.gmatch("abilityFolders lootFolders petalFolders abilityRanks lootRanks petalRanks hopRanks lobRanks sproutRanks beepriorities beepriorityrounds upgrades driverules dicerules materials materials2 bqbuyconf bqdelconf mutas3 custompatterns route cogpools ant4 kb4 moon4 rbc4 sb4 snail4 star4", "%S+") do collections[key] = true end
@@ -10721,8 +10741,8 @@ local K = (function()
 	end
 	-- Only view dependencies and selection projections. Never replay action switches.
 	local viewKeys = {
-		["cfg.planters.method"]=true, ["cfg.hive.feedtype"]=true, ["cfg.vars.walkdynamic"]=true,
-		["cfg.toys.interrupt"]=true, ["cfg.detected.rares"]=true,
+		["cfg.planters.method"]=true, ["cfg.hive.feedtype"]=true, ["cfg.toys.interrupt"]=true,
+		["cfg.vars.walkspeedmethod"]=true, ["cfg.vars.tweenmethod"]=true,
 		["cfg.autofarm.lootTokens"]=true, ["cfg.autofarm.prioritytokens"]=true, ["cfg.autofarm.dupedtokens"]=true, ["cfg.memorymatch.blacklist"]=true,
 	}
 	function K.viewOnly(source,key)
@@ -10759,7 +10779,13 @@ local K = (function()
 	end
 	function K.snapshot(src)
 		assert(type(src) == "table","Expected profile object")
-		local result = project(defaults,src,"cfg")
+		local result = project(defaults,Profiles.migrateMovement(src),"cfg")
+		local vars = result.vars
+		for _, prefix in ipairs({"walkspeed", "tween"}) do
+			local method, bonus = prefix .. "method", prefix .. "adaptivebonus"
+			if not table.find(Profiles.speedMethods, vars[method]) then vars[method] = "Flat" end
+			vars[bonus] = math.clamp(math.floor(vars[bonus]), 0, 50)
+		end
 		local visual = result.antilag
 		-- Preserve active legacy profiles exactly, including precise-only mode.
 		if type(src.antilag) == "table" and src.antilag.hiddenparticles == nil and (visual.particles or visual.precise) then
@@ -10958,6 +10984,7 @@ local K = (function()
 			assert(data.version == 1,"Unsupported profile version")
 			src = data.settings
 			if type(src) == "table" then
+				src = Profiles.migrateMovement(src)
 				if type(src.autofarm) == "table" then
 					local autofarm = src.autofarm
 					if autofarm.precisemethod == nil and autofarm.precisepace ~= nil then
@@ -18636,14 +18663,6 @@ end
 			end
 		end))
 	end
-	if workspace:FindFirstChild("Collectibles") then
-
-		function tracked.rareArrival(n,u)
-			if cfg.detected.fastraretween and not state.stop and not state.fasttween and not state.stopfasttween and (state.rares[string.match(u, "%d+")] or state.rares.Sticker and n:FindFirstChild("Spots")) then
-				return state.rareTween and state.rareTween(n.Position)
-			end
-		end
-	end
 	-- BEGIN TOKEN SOURCE
 	do
 		local source, stamp
@@ -18659,7 +18678,7 @@ end
 			end
 			if not root then return end
 			local owner = stamp
-			local function add(n, seed)
+			local function add(n)
 				if not tracked or stamp ~= owner or n.Parent ~= root then return end
 				if not n:IsA("BasePart") then
 					if n:IsA("Model") then tracked.tokenModels[n] = true end
@@ -18667,7 +18686,6 @@ end
 				end
 				local decal = n:FindFirstChild("FrontDecal")
 				local icon = decal and decal.Texture
-				if not seed and icon and tracked.rareArrival and tracked.rareArrival(n,icon) then return end
 				if icon == "rbxassetid://1629547638" then
 					tracked.tokenlink[n] = true
 				else
@@ -18687,7 +18705,7 @@ end
 					state.honeyTokenField = field and field.Name
 				end
 			end))
-			for _, n in ipairs(root:GetChildren()) do add(n,true) end
+			for _, n in ipairs(root:GetChildren()) do add(n) end
 		end
 	end
 	-- END TOKEN SOURCE
@@ -20402,7 +20420,7 @@ do
 	end
 	function state.withFieldMotion(fn, ...)
 		state.checkFarmPass()
-		if state.stop or state.fasttween or state.unloading or state.walkOwned() then error("return",0) end
+		if state.stop or state.unloading or state.walkOwned() then error("return",0) end
 		local ch = localPlayer.Character
 		local hum = ch and ch:FindFirstChild("Humanoid")
 		local root = ch and ch:FindFirstChild("HumanoidRootPart")
@@ -20435,40 +20453,6 @@ do
 			state.passOwner, state.farmPass = nil, nil
 			retire("releaseFace")
 		end
-	end
-	function state.rareTween(target)
-		if state.convertRun or state.stop or state.stopfasttween or state.fasttween or state.serverHopActive then return end
-		if state.admitSideTask and not state.admitSideTask("Rare token") then return end
-		local character = localPlayer.Character
-		local humanoid = character and character:FindFirstChild("Humanoid")
-		local root = character and character:FindFirstChild("HumanoidRootPart")
-		if not root or not humanoid or humanoid.Health <= 0 then return end
-		stopMovement()
-		local request = state.beginMotion(character, humanoid, root)
-		local ok, err = pcall(function()
-			state.fasttween = request
-			assert(request.scope.add("rare", function()
-				if state and state.fasttween == request then state.fasttween = nil end
-			end))
-			local distance = (root.Position - target).Magnitude
-			local info = TweenInfo.new(distance / 200, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
-			local tween = TweenService:Create(root, info, {CFrame=CFrame.new(target)})
-			assert(request.scope.add("tween", function() tween:Cancel() end))
-			local complete = false
-			request.watch("completed", tween.Completed, function() complete = true end)
-			local deadline = os.clock() + distance / 200 + 2
-			logger.log("Collecting rare item")
-			if not request.current() then return end
-			tween:Play()
-			while request.current() and not complete and os.clock() < deadline do
-				if state.stop or state.convertRun or state.stopfasttween or state.serverHopActive then return end
-				RunService.Heartbeat:Wait()
-			end
-			if request.current() and complete then task.wait(distance > 200 and 0.3 or 0.1) end
-		end)
-		request.close(false)
-		if not ok then error(err, 0) end
-		return true
 	end
 	function state.walk(target, timeout, range, interrupt)
 		state.checkFarmPass()
@@ -20730,12 +20714,6 @@ do
 			error("return", 0)
 		end
 
-		if cfg.vars.tweenspeed > 90 then
-			cfg.vars.tweenspeed = 90
-		elseif cfg.vars.tweenspeed < 1 then
-			cfg.vars.tweenspeed = 1
-		end
-
 		state.checkFarmPass()
 		if character ~= localPlayer.Character or humanoid.Health <= 0 then error("return", 0) end
 		stopMovement()
@@ -20747,15 +20725,32 @@ do
 		end
 		if session and session.owner == request.owner then session.cancelTween = releaseTween end
 		local ok, err = pcall(function()
-			local maxVelocity = cfg.vars.tweenspeed * 10
-			local travelTime = (rootPart.Position - position2).Magnitude / maxVelocity
+			local maxVelocity, adaptive = state.tweenVelocity()
 			local AlignPosition = state.alignMotion(request, position2, gentle and 10 or 20, maxVelocity, true)
-			local deadline, nextCheck = os.clock() + math.min(travelTime + 2, 30), 0
+			local start = os.clock()
+			local initial = (rootPart.Position - position2).Magnitude
+			local function deadlineFor(now, distance)
+				local limit = adaptive and math.max(30, initial / 16 + 2) or 30
+				return math.min(now + distance / maxVelocity + 2, start + limit)
+			end
+			local deadline = deadlineFor(start, initial)
+			local nextCheck, nextSpeed = 0, start + 0.25
 			while request.current() do
 				local distance = (rootPart.Position - position2).Magnitude
 				if distance <= 4 then return end
-				if os.clock() >= deadline then break end
-				if approach and os.clock() >= nextCheck and distance < 60 then
+				local now = os.clock()
+				if now >= deadline then break end
+				if now >= nextSpeed then
+					nextSpeed = now + 0.25
+					local speed, method = state.tweenVelocity()
+					if not request.current() then break end
+					if speed ~= maxVelocity or method ~= adaptive then
+						maxVelocity, adaptive = speed, method
+						AlignPosition.MaxVelocity = speed
+						deadline = deadlineFor(now, distance)
+					end
+				end
+				if approach and now >= nextCheck and distance < 60 then
 					position2 = approach(position2)
 					if not request.current() then break end
 					AlignPosition.Position = position2
@@ -20853,11 +20848,7 @@ do
 	goTo = function(target, label, gentleTween)
 		if state.convertRun and state.convertConflict("goTo") then error("return",0) end
 		if distanceTo(target) > 10 then
-			if not state.fasttween then
-				state.stopface = true
-			else
-				error("return", 0)
-			end
+			state.stopface = true
 
 			local released = state.releaseFace and state.releaseFace()
 			if not released and UserInputService.MouseIcon == "rbxasset://textures/MouseLockedCursor.png" then
@@ -20883,11 +20874,7 @@ do
 	goToField = function(roundTools)
 		if state.convertRun and state.convertConflict("goToField") then error("return",0) end
 		if getFieldAt(getRootPart().Position) ~= currentField then
-			if not state.fasttween then
-				state.stopface = true
-			else
-				error("return", 0)
-			end
+			state.stopface = true
 
 			local released = state.releaseFace and state.releaseFace()
 			if not released and UserInputService.MouseIcon == "rbxasset://textures/MouseLockedCursor.png" then
@@ -55690,35 +55677,15 @@ do
 			end
 		end,
 		TokenSpawn = function(tokenData)
-			if not cfg.detected.fastraretween or not (not state.stop and not state.fasttween and not state.stopfasttween and not (not state.rares[string.match(tokenData.Icon, "%d+")] and (not state.rares.Sticker or not tokenData.Rainbow))) then
-				local duration = tonumber(tokenData.Dur)
-				local expires = duration and duration > 0 and duration < math.huge and os.clock()+duration or nil
-				if tokenData.Icon ~= "rbxassetid://1629547638" then
-					local tokenEntry = { Name = true, Position = tokenData.Pos, ExpiresAt=expires, Rainbow = tokenData.Rainbow, Icon = tokenData.Icon }
-					threadCount += 1
-					tracked.tokens[tokenEntry] = true
-
-					threads:Launch(threadCount, tokenData.Dur, function()
-						if tracked then
-							tracked.tokens[tokenEntry] = nil
-						end
-					end)
-				else
-					local tokenEntry = { Name = true, Position = tokenData.Pos, ExpiresAt=expires, Rainbow = tokenData.Rainbow, Icon = tokenData.Icon }
-					threadCount += 1
-					tracked.tokenlink[tokenEntry] = true
-
-					threads:Launch(threadCount, tokenData.Dur, function()
-						if tracked then
-							tracked.tokenlink[tokenEntry] = nil
-						end
-					end)
-				end
-			else
-				if state.convertRun then state.convertConflict("Rare tween") return end
-				threadCount += 1
-				threads:Add(threadCount, state.rareTween, tokenData.Pos)
-			end
+			local duration = tonumber(tokenData.Dur)
+			local expires = duration and duration > 0 and duration < math.huge and os.clock()+duration or nil
+			local token = { Name = true, Position = tokenData.Pos, ExpiresAt=expires, Rainbow = tokenData.Rainbow, Icon = tokenData.Icon }
+			local tokens = tokenData.Icon == "rbxassetid://1629547638" and tracked.tokenlink or tracked.tokens
+			tokens[token] = true
+			threadCount += 1
+			threads:Launch(threadCount, tokenData.Dur, function()
+				tokens[token] = nil
+			end)
 		end,
 		DupedTokenSpawn = function(owner, tokenData)
 			local tokenEntry = { Name = true, ID = tokenData.ID, Position = tokenData.Pos, Icon = tokenData.Icon, Start = os.clock() }
@@ -58600,7 +58567,7 @@ do
 			connections:Cancel("died")
 			local humanoid = character:WaitForChild("Humanoid", 5)
 			if not humanoid or localPlayer.Character ~= character or not state then return end
-			state.speedActor, state.speedReady = humanoid, nil
+			state.speedActor = humanoid
 			state.legitWalkSpeed = humanoid.WalkSpeed
 			state.speedApplied = nil
 			state.speedWriting = false
@@ -58609,7 +58576,7 @@ do
 				-- Anything else came from the game's stats or temporary buffs.
 				if state.speedWriting or state.speedActor ~= humanoid or state.speedApplied and math.abs(humanoid.WalkSpeed-state.speedApplied)<0.01 then return end
 				state.legitWalkSpeed = humanoid.WalkSpeed
-				state.speedApplied, state.speedReady = nil, nil
+				state.speedApplied = nil
 			end))
 			connections:Add("died", humanoid.Died:Connect(function()
 				if localPlayer.Character == character then
@@ -59693,8 +59660,8 @@ do
 				end
 				table.insert(block,{elapsed(s),x,charge and charge.scorch or -1})
 				ring(s.rows,{elapsed(s),bit(af.enabled),bit(af.farmprecise),bit(af.farmprecisemark),
-					bit(af.trackprecise),bit(v.walkspeedenabled),bit(v.walkdynamic),round(v.walkspeed),
-					round(v.walkspeed2),speed,horizontal,s.ping,round(s.gap*1000),snap and snap.stacks or -1,
+					bit(af.trackprecise),bit(v.walkspeedenabled),bit(v.walkspeedmethod=="Recommended: Adaptive"),round(v.walkspeed),
+					round(1+(v.walkspeedadaptivebonus or 0)/100),speed,horizontal,s.ping,round(s.gap*1000),snap and snap.stacks or -1,
 					live and live.score or -1,s.precise,s.other,s.changes,bit(hum and hum.MoveDirection.Magnitude>0),
 					bit(state.stop),bit(state.serverHopTransfer or state.rbcTransfer),hum and hum:GetState().Value or -1,
 					s.peak,s.lastPrecise and round((t-s.lastPrecise)*1000) or -1,round(s.frames/(t-s.lastRow)),
@@ -60104,7 +60071,7 @@ do
 					local function fast(name,detected)
 						return detected.fastlobtween and detected.fastloballowed and detected.fastloballowed[name]==true
 					end
-					local function selectLob(now,root,speed,af,detected,allowed)
+					local function selectLob(now,root,speed,af,detected,allowed,pingLead)
 						local best,bestTier,bestDeadline,bestBoost,bestOrder,bestTime
 						local reach=math.max(0,path.Reach()-1)
 						for id,item in pairs(live) do
@@ -60141,7 +60108,7 @@ do
 									if typeof(ball)=="Vector3" then ballY=ball.Y end
 								end
 								local vertical=ballY and math.abs(ballY-point.Y) or 0
-								local remaining=t-elapsed-0.04
+								local remaining=t-elapsed-(useFast and pingLead or 0.04)
 								if remaining<0 then continue end
 								local shortfall=math.max(0,(root-point).Magnitude-velocity*remaining)
 								if shortfall*shortfall+vertical*vertical>reach*reach then continue end
@@ -60150,6 +60117,10 @@ do
 							end
 							if not chosen then continue end
 							local at=item.start+chosenT
+							-- Re-evaluate from the current root before ranking. A future
+							-- high-priority Lob must not mask another one due now.
+							local departAt=at-(root-chosen).Magnitude/velocity-(useFast and pingLead or 0.04)
+							if now+0.12<departAt then continue end
 							-- Starred Lobs always jump ahead of ordinary ones. Within a
 							-- priority tier, select the one whose catch window closes
 							-- first so a cluster can be cleared in order without losing
@@ -60164,7 +60135,7 @@ do
 							if better then
 								best,bestTier,bestDeadline,bestBoost,bestOrder,bestTime=item,tier,item.deadline,boost,rank,at
 								item.Position,item.fast=chosen,useFast
-								item.catchAt=at
+								item.catchAt,item.departAt=at,departAt
 								item.targetT=chosenT
 								item.starRank=if boost<512 then boost else nil
 							end
@@ -60851,9 +60822,21 @@ do
 						lastStatus, lastLog = status, os.clock()
 						state.farmDecision("PlayerMovespeed", status .. " cache=" .. tostring(cached) .. " computed=" .. tostring(rebuilt))
 					end
-					-- A dynamic raise requires matching cache and live estimates.
-					return cached and rebuilt and math.min(cached, rebuilt) or cached, not reason and rebuilt ~= nil, status, rebuilt
+					return cached and rebuilt and math.min(cached, rebuilt) or cached or rebuilt, not reason and rebuilt ~= nil, status, rebuilt
 				end
+			end
+
+			local function adaptiveSpeed(base, bonus)
+				return base * (1 + math.clamp(math.round(tonumber(bonus) or 0), 0, 50) / 100)
+			end
+
+			function state.tweenVelocity()
+				local v = cfg.vars
+				if v.movement ~= "Tween" or v.tweenmethod ~= "Recommended: Adaptive" then
+					return math.clamp(v.tweenspeed, 1, 90) * 10, false
+				end
+				local base = state.gameSpeed() or state.legitWalkSpeed or 16
+				return adaptiveSpeed(math.max(16, base), v.tweenadaptivebonus), true
 			end
 
 			function state.preciseAround(chase, now)
@@ -61010,7 +60993,6 @@ do
 			end
 			-- BEGIN WALK SPEED OWNER
 			function state.restoreWalkSpeed(humanoid)
-				state.speedReady = nil
 				state.releasePreciseSpeed(state.preciseChase)
 				local applied = state.speedApplied
 				if not humanoid or state.speedActor ~= humanoid or humanoid.Parent ~= localPlayer.Character then return end
@@ -61024,42 +61006,28 @@ do
 
 			function state.applyWalkSpeed(target)
 				local chase, character = state.preciseChase, localPlayer.Character
-				local dynamic = cfg.vars.walkdynamic
-				local base, verified
-				if dynamic or chase then base, verified = state.gameSpeed() end
-				-- A speed tick must never wait for the next character or borrow its baseline.
+				local adaptive = cfg.vars.walkspeedmethod == "Recommended: Adaptive"
+				local base
+				if adaptive or chase then base = state.gameSpeed() or state.legitWalkSpeed end
+				-- Never read our own override as the next tick's game speed.
 				local humanoid = character and character:FindFirstChild("Humanoid")
 				if not humanoid or character ~= localPlayer.Character or humanoid.Parent ~= character
-					or humanoid.Health <= 0 or chase ~= state.preciseChase or state.speedActor and state.speedActor ~= humanoid then
-					state.speedReady = nil
-					return
-				end
+					or humanoid.Health <= 0 or chase ~= state.preciseChase or state.speedActor and state.speedActor ~= humanoid then return end
 				local current = humanoid.WalkSpeed
 				local own = state.speedApplied ~= nil and math.abs(current - state.speedApplied) < 0.01
-				-- Static speed is independent of the tile grid. Never carry a dynamic
-				-- sample across a static tick, and keep Precise caps in both modes.
-				local ready = dynamic and verified and state.speedReady == base
-				state.speedReady = dynamic and verified and base or nil
-				base = base or state.legitWalkSpeed
-				local cap = state.preciseSpeedCap(base or current)
-				if not base and (dynamic or cap) then
-					-- An unreadable baseline must not undo an active chase limit.
-					if not cap then state.releasePreciseSpeed(chase) end
-					return
+				if (adaptive or chase) and not base then
+					if own then return end
+					base = current
 				end
-				if dynamic then target = math.min(target, base * cfg.vars.walkspeed2) end
+				if adaptive then target = adaptiveSpeed(base, cfg.vars.walkspeedadaptivebonus) end
+				local cap = state.preciseSpeedCap(base)
 				local limited = cap and target > cap
 				if limited then
 					target = cap
-				elseif chase and chase.speed then
-					state.releasePreciseSpeed(chase)
-					return
+				elseif chase then
+					chase.speed = nil
 				end
-				if dynamic then
-					if not verified then target = math.min(target, base) end
-					if current < target and not ready then return end
-				end
-				if math.abs(current-target) < 0.01 or current > target and not limited and not own then return end
+				if math.abs(current-target) < 0.01 then return end
 				if limited and chase then
 					local held = chase.speed
 					if not held or held.humanoid ~= humanoid or not own or held.value ~= state.speedApplied then
@@ -61661,7 +61629,7 @@ do
 				local limit = cfg.autofarm.comboamount
 				if not next(tracked.combococonuts) or tracked.comboLimitReached(limit) then return end
 				local best, distance
-				local speed = cfg.detected and cfg.detected.fastcoconuttween and 400 or getHumanoid().WalkSpeed
+				local speed = cfg.detected and cfg.detected.fastcombococonuttween and 400 or getHumanoid().WalkSpeed
 				for item in pairs(tracked.combococonuts) do
 					if not tracked.coconutSlack(item,"combococonuts",speed,10) or not eligible(opts,item.Position) then continue end
 					if limit ~= 0 and not tracked.comboScore(item) then continue end
@@ -61825,6 +61793,32 @@ do
 				return kind, item
 			end
 
+			-- BEGIN FLIGHT TIMING
+			local pingEMA, nextSample = nil, 0
+			function state.pingLead()
+				local now = os.clock()
+				if not pingEMA or now >= nextSample then
+					local ok, ms = pcall(function() return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue() end)
+					if not (ok and type(ms)=="number" and ms>=0 and ms<math.huge) then
+						ok, ms = pcall(function() return localPlayer:GetNetworkPing()*1000 end)
+						if not (ok and ms>=0 and ms<math.huge) then ms=0 end
+					end
+					-- Bound the sample before smoothing, even a multi-second spike.
+					ms = math.min(ms, 500)
+					pingEMA = pingEMA and pingEMA + 0.2*(ms-pingEMA) or ms
+					nextSample = now + 0.2
+				end
+				return math.clamp(pingEMA/2000 + 1/60, 0.02, 0.25)
+			end
+
+			-- Flight selection must never wait for a respawn.
+			local function flightParts()
+				local character = localPlayer.Character
+				local root = character and character:FindFirstChild("HumanoidRootPart")
+				local human = character and character:FindFirstChild("Humanoid")
+				if root and human and human.Health>0 then return root,human end
+			end
+
 			-- One monotonic time base for both effects and physical warning disks.
 			function state.showerAge(item, now)
 				if item.Name ~= true and not item.Parent then return end
@@ -61833,23 +61827,117 @@ do
 				local age = now-stamp
 				if age >= 0 and age < 2 then return age end
 			end
+
+			-- Rebuild from live observations, never carry a stale itinerary across jumps.
+			function state.fastShowerQueue(root, field, opts, active)
+				local queue = {}
+				if not field or not next(tracked.showers) or getFieldAt(root.Position)~=field then return queue end
+				local now, lead = os.clock(), state.pingLead()
+				local rbc = state.rbc
+				local lanes = rbc.HazardSnapshot(tracked,now)
+				for star in pairs(tracked.showers) do
+					local age = state.showerAge(star,now)
+					if not age or tracked.cooling(star) then continue end
+					local pos = star.Position
+					local distance = (root.Position-pos).Magnitude
+					local travel = distance/400
+					if age+travel+lead>=2 and not (star==active and distance<=5) then continue end
+					if opts and not eligible(opts,pos) or not opts and getFieldAt(pos)~=field then continue end
+					if rbc.TargetBlocked(star,pos,lanes,400) or rbc.ShowerBlocked(pos,lanes,travel,lead) then continue end
+					local entry = {star=star, deadline=tracked.showerClock[star]+2, travel=travel}
+					local paired = false
+					for i, other in ipairs(queue) do
+						if not other.pair and rbc.SameDrop(star,other.star,tracked.showerClock) then
+							if star==active or other.star~=active and entry.deadline<other.deadline then
+								queue[i],entry.pair=entry,other.star
+							else
+								other.pair=star
+							end
+							paired=true
+							break
+						end
+					end
+					if not paired then table.insert(queue,entry) end
+				end
+				table.sort(queue,function(a,b)
+					if a.deadline==b.deadline then return a.travel<b.travel end
+					return a.deadline<b.deadline
+				end)
+				return queue
+			end
+
+			function state.takeFastShowers(opts)
+				if not cfg or not cfg.detected or not cfg.detected.fastshowertween or not cfg.autofarm.farmshowers
+					or not tracked or not tracked.showers or not next(tracked.showers) then return false end
+				local root,human = flightParts()
+				if not root then return false end
+				local character,epoch,session = localPlayer.Character,state.farmEpoch,state.rbcEpoch
+				local field = opts and currentField or getFieldAt(root.Position)
+				local function active()
+					if not state or not cfg or not tracked or state.stop or state.unloading or state.convertRun or state.serverHopActive
+						or epoch~=state.farmEpoch or localPlayer.Character~=character or root.Parent~=character or human.Parent~=character
+						or human.Health<=0 or not cfg.detected.fastshowertween or not cfg.autofarm.farmshowers then return false end
+					if opts then return currentField==field and cfg.autofarm.enabled end
+					local rbc=state.rbc
+					return session==state.rbcEpoch and cfg.rbc.enabled and rbc.challenge.Visible
+						and rbc.challenge.Position.X.Scale<0.9 and not rbc.frame.Visible
+				end
+				local moved = false
+				while active() do
+					local entry = state.fastShowerQueue(root,field,opts)[1]
+					if not entry then break end
+					if state.walkOwned() and not state.cancelOwnedMotion(coroutine.running()) then break end
+					if not active() then break end
+					local request = state.beginMotion(character,human,root)
+					local ok,again = pcall(function()
+						if not request.current() or not active() then return end
+						local star, pair = entry.star, entry.pair
+						local pos = star.Position
+						local tween = TweenService:Create(root,TweenInfo.new(entry.travel,Enum.EasingStyle.Linear),{CFrame=CFrame.new(pos)})
+						assert(request.scope.add("tween",function() tween:Cancel() end))
+						if not request.current() or not active() or not tracked.showers[star] then return end
+						tween:Play()
+						moved = true
+						while RunService.Heartbeat:Wait() and request.current() and active() do
+							state.checkFarmPass()
+							if opts and opts.checkPuff then opts.checkPuff() end
+							if not request.current() or not active() then return end
+							if not tracked.showers[star] or pair and not tracked.showers[pair] or os.clock()>=entry.deadline then
+								tracked.showerClock[star]=nil
+								if pair then tracked.showerClock[pair]=nil end
+								return true
+							end
+							local head = state.fastShowerQueue(root,field,opts,star)[1]
+							if not head or head.star~=star or star.Position~=pos then return true end
+							pair = pair or head.pair
+						end
+					end)
+					request.close(false)
+					if not ok then error(again,0) end
+					if not again then break end
+				end
+				return moved
+			end
+			-- END FLIGHT TIMING
 			local function showers(opts)
 				if opts.nowait or not cfg.autofarm.farmshowers then return end
-				local fast = cfg.detected.fastshowertween
-				if opts.rbc and fast then return end
-				local best, score
-				local now = os.clock()
+				if not next(tracked.showers) then return end
+				if cfg.detected.fastshowertween then
+					if opts.rbc or opts.ignorefield then return end
+					local root = flightParts()
+					if not root then return end
+					local entry = state.fastShowerQueue(root,currentField,opts)[1]
+					if entry then return "Shower",entry.star end
+					return
+				end
+				local best, oldest
+				local now, speed = os.clock(), getHumanoid().WalkSpeed
 				for item in pairs(tracked.showers) do
 					local age = state.showerAge(item,now)
-					if not age then continue end
-					if not fast then
-						local speed = getHumanoid().WalkSpeed
-						local d = distanceTo(item.Position,true)
-						if d > 0 and (speed <= 0 or d/speed+age >= 1.9) then continue end
-						if age >= 1.9 then continue end
-					end
-					local value = -age
-					if (not best or value < score) and eligible(opts,item.Position) then best,score=item,value end
+					if not age or age>=1.9 then continue end
+					local d = distanceTo(item.Position,true)
+					if d>0 and (speed<=0 or d/speed+age>=1.9) then continue end
+					if (not best or age>oldest) and eligible(opts,item.Position) then best,oldest=item,age end
 				end
 				if best then return "Shower",best end
 			end
@@ -62049,19 +62137,22 @@ do
 					return true
 				end)
 			end
-			local function lobTarget(opts)
-				if not cfg.autofarm.farmlobs or not state.lobs or opts.rbc or opts.rbcPrep or opts.precisionPrep
+			function state.lobTarget(opts)
+				if not cfg.autofarm.farmlobs or not state.lobs or not next(state.lobs.live) or opts.rbc or opts.rbcPrep or opts.precisionPrep
 					or opts.loot or opts.ignorefield or opts.nowait or state.serverHopActive or state.convertRun then return end
-				local item=state.lobs.select(workspace:GetServerTimeNow(),getRootPart().Position,getHumanoid().WalkSpeed,
+				local root,human=flightParts()
+				if not root then return end
+				local item=state.lobs.select(workspace:GetServerTimeNow(),root.Position,human.WalkSpeed,
 					cfg.autofarm,cfg.detected,function(point)
 						if opts.origin and opts.range and (point-opts.origin).Magnitude>opts.range then return false end
 						return eligible(opts,point)
-					end)
+					end, cfg.detected.fastlobtween and state.pingLead() or 0)
 				if item then return "Lob",item end
 			end
 			function state.collectLob(item,opts)
-				local lobs,root,humanoid=state.lobs,getRootPart(),getHumanoid()
-				local epoch,field=state.farmEpoch,currentField
+				local root,humanoid=flightParts()
+				if not root or not state.lobs then return end
+				local lobs,epoch,field=state.lobs,state.farmEpoch,currentField
 				local request
 				local function valid()
 					return state and cfg and (not request or request.current()) and state.lobs==lobs and lobs.live[item.id]==item and epoch==state.farmEpoch
@@ -62069,8 +62160,7 @@ do
 						and not state.convertRun and currentField==field and root.Parent and humanoid.Health>0
 						and workspace:GetServerTimeNow()<item.deadline
 				end
-				if not valid() then return end
-				if state.walkOwned() then return end
+				if not valid() or state.walkOwned() or select(2,state.lobTarget(opts))~=item then return end
 				request=state.beginMotion(root.Parent,humanoid,root)
 				state.lobMove=request
 				assert(request.scope.add("lob",function()
@@ -62079,28 +62169,12 @@ do
 				local point=item.Position
 				local tween
 				local function move()
-					if item.fast and lobs.fast(item.name,cfg.detected) then
-						-- Fast Lob Tween must not arrive at the start of the arc.
-						-- Schedule the short tween so it lands at the final catch
-						-- point well before the catch window closes; the last
-						-- few server ticks can otherwise miss a catch.
-						local catchAt=item.catchAt or (item.start+item.flight.TimeFloor)
+					if not valid() then return end
+					if item.fast then
 						local duration=(point-root.Position).Magnitude/400
-						local departAt=catchAt-duration-0.3
-						while workspace:GetServerTimeNow()<departAt and valid() do
-							state.checkFarmPass()
-							if opts.checkPuff then opts.checkPuff() end
-							RunService.Heartbeat:Wait()
-						end
-						if not valid() then return end
-						if lobs.fast(item.name,cfg.detected) then
-							duration=(point-root.Position).Magnitude/400
-							tween=TweenService:Create(root,TweenInfo.new(duration,Enum.EasingStyle.Linear),{CFrame=CFrame.new(point)*root.CFrame.Rotation})
-							assert(request.scope.add("tween",function() tween:Cancel() end))
-							tween:Play()
-						else
-							humanoid:MoveTo(point)
-						end
+						tween=TweenService:Create(root,TweenInfo.new(duration,Enum.EasingStyle.Linear),{CFrame=CFrame.new(point)*root.CFrame.Rotation})
+						assert(request.scope.add("tween",function() tween:Cancel() end))
+						tween:Play()
 					else
 						humanoid:MoveTo(point)
 					end
@@ -62185,7 +62259,7 @@ do
 					if dupes then ordinaryKind,ordinaryItem=state.dupeTarget(opts,true) end
 					local lob
 					if cfg.autofarm.farmlobs then
-						kind,lob=decide("Lob",lobTarget,opts)
+						kind,lob=decide("Lob",state.lobTarget,opts)
 					end
 					local candidate=opts.rankedPickup
 					if lob and lob.starRank and opts.rankPickups and
@@ -62215,7 +62289,7 @@ do
 			function state.tideReady(field)
 				if not (field and currentField == field and cfg.autofarm.tidesweep and buffs["Tidal Surge"])
 					or cfg.rbc.enabled or state.rbcTransfer or state.stop or state.convertRun or state.serverHopActive
-					or state.fasttween or currentFieldName == HUB_FIELD_NAME then return false end
+					or currentFieldName == HUB_FIELD_NAME then return false end
 				if cfg.autofarm.patternenabled and not (cfg.autofarm.patternblacklist and cfg.autofarm.patternblacklist[currentFieldName]) then return false end
 				for star in pairs(tracked.showers) do
 					if state.showerAge(star,os.clock()) and getFieldAt(star.Position)==field then return false end
@@ -62918,7 +62992,7 @@ do
 			if id == "1629547638" then return true end
 			return id ~= nil and tokenPriority.autofarm ~= nil and tokenPriority.autofarm[id] == true
 		end
-		local function waitForToken(token, options, request, check)
+		local function waitForToken(token, options, request, check, interrupt)
 			local seconds = math.clamp(tonumber(cfg.autofarm.tokenhold) or 0, 0, 2)
 			if seconds <= 0 or not state.tokenCollectHook or token.Name == true then return end
 			if cfg.autofarm.smarttokenpriority and not priorityToken(token) then return end
@@ -62935,7 +63009,7 @@ do
 			humanoid:MoveTo(root.Position)
 			local untilClock = os.clock() + seconds
 			while os.clock() < untilClock do
-				if options.rbc and state.rbc.TakeShower() then return "abort" end
+				if interrupt() or options.rbc and state.rbc.TakeShower() then return "abort" end
 				if (options.rbc or options.rbcPrep) and state.rbc.Escape() then return "abort" end
 				if options.showerPrep and not state.rbc.NeedTokens(options.showerPrep) then return "abort" end
 				local alive = RunService.Heartbeat:Wait()
@@ -62947,18 +63021,28 @@ do
 			return "timeout"
 		end
 		local function collectToken(token,options)
+			-- Let the current walk release its own lease before handing off.
+			local lob
+			local function interrupt()
+				if cfg.autofarm.farmlobs then
+					lob=select(2,state.lobTarget(options))
+					return lob~=nil
+				end
+				return false
+			end
 			if options.snailPath and not options.snailPath(token,token.Position) then return true end
 			local reached = false
 			if state.canSteer and not (options.rbc or options.rbcPrep or options.showerPrep) and state.canSteer(token.Position) then
 				local done = state.shortWalk(token.Position,true,3.8,function()
 					if options.checkPuff then options.checkPuff() end
-					return not tokenStillPresent(token) or options.snailPath and not options.snailPath(token,token.Position)
+					return interrupt() or not tokenStillPresent(token) or options.snailPath and not options.snailPath(token,token.Position)
 				end)
+				if lob then return state.collectLob(lob,options) end
 				if done == false or not tokenStillPresent(token) then return true end
 				reached = distanceTo(token.Position,true) < 4
 				if not reached then tracked.deferTarget(token) return true end
 			end
-			return state.withFieldMotion(function(request, check)
+			local done = state.withFieldMotion(function(request, check)
 				if not reached then
 					request.humanoid:MoveTo(token.Position)
 					local deadline = os.clock() + 1 + distanceTo(token.Position, true) / math.max(1,request.humanoid.WalkSpeed)
@@ -62971,6 +63055,7 @@ do
 						local alive = RunService.Heartbeat:Wait()
 						check()
 						if options.checkPuff then options.checkPuff() check() end
+						if interrupt() then return true end
 						if not alive or not tokenStillPresent(token) or distanceTo(token.Position) > 200 then
 							return
 						end
@@ -62987,7 +63072,7 @@ do
 				end
 
 				if reached then
-					local hold = waitForToken(token, options, request, check)
+					local hold = waitForToken(token, options, request, check, interrupt)
 					if hold == "gone" or hold == "abort" then return true end
 					if not tokenStillPresent(token) then return true end
 				end
@@ -62995,6 +63080,8 @@ do
 				tracked.deferTarget(token)
 				return true
 			end)
+			if lob then return state.collectLob(lob,options) end
+			return done
 		end
 		-- BEGIN PRECISE HOLD
 		local function holdPrecise(item, options)
@@ -63084,12 +63171,13 @@ do
 			end
 
 			if targetKind == "Shower" then
-				return collectObject(targetObject, "showers", 5, true, nil, cfg.detected.fastshowertween,nil,nil,interrupt)
+				if cfg.detected.fastshowertween then return state.takeFastShowers(options) end
+				return collectObject(targetObject, "showers", 5, true, nil, nil,nil,nil,interrupt)
 			end
 
 			if targetKind == "Combo Coconut" then
 				local before = cfg.autofarm.comboamount ~= 0 and tracked.comboSnapshot()
-				local done, reason = collectObject(targetObject, "combococonuts", 10, true, nil, cfg.detected.fastcoconuttween, nil, nil, interrupt)
+				local done, reason = collectObject(targetObject, "combococonuts", 10, true, nil, cfg.detected.fastcombococonuttween, nil, nil, interrupt)
 				if done and not reason and distanceTo(targetObject.Position,true) <= 10 then tracked.confirmCombo(before) end
 				return done
 			end
@@ -63462,7 +63550,7 @@ do
 			end
 			local function update()
 				local root,hum = parts()
-				if state.stop or state.stopface or state.fasttween or state.convertRun or not cfg.autofarm.enabled
+				if state.stop or state.stopface or state.convertRun or not cfg.autofarm.enabled
 					or not root or not threads:Get("Autofarm") then releaseFace() return end
 				if active and active.quest then
 					if root ~= active.root or active.epoch ~= state.farmEpoch then releaseFace() end
@@ -65058,7 +65146,8 @@ do
 				end
 
 				goTo(antChallenge.Platform.Position, "Ant Challenge")
-				task.wait(cfg.vars.tweenspeed > 20 and 6 or cfg.vars.tweenspeed > 10 and 4 or 2)
+				local velocity = state.tweenVelocity()
+				task.wait(velocity > 200 and 6 or velocity > 100 and 4 or 2)
 				current()
 				if antChallenge.Busy.Value then
 					return
@@ -65677,20 +65766,13 @@ do
 			local function rewards(name, target, before, current)
 				if lootTime[name] then
 					local options={ignoreflower=true,ignorefield=true,ignoreprio=true,origin=target,range=25,loot2=true,loot=true}
-					local previous=state.stopfasttween
-					state.stopfasttween=true
-					local ok,result=pcall(function()
-						local deadline=os.clock()+4
-						while current() and not pickTarget(options) and os.clock()<deadline do RunService.Heartbeat:Wait() end
-						if not current() then return end
-						if name=="Stockings" then farmFor(options,1) task.wait(0.2) end
-						if not current() then return end
-						farmFor(options,lootTime[name])
-						if name=="Honey Wreath" then return true end
-					end)
-					if state then state.stopfasttween=previous end
-					if not ok then error(result,0) end
-					return result
+					local deadline=os.clock()+4
+					while current() and not pickTarget(options) and os.clock()<deadline do RunService.Heartbeat:Wait() end
+					if not current() then return end
+					if name=="Stockings" then farmFor(options,1) task.wait(0.2) end
+					if not current() then return end
+					farmFor(options,lootTime[name])
+					if name=="Honey Wreath" then return true end
 				elseif name=="Honeystorm" or name=="Snow Machine" then
 					local honey=name=="Honeystorm"
 					local id=honey and "1472135114" or "6087969886"
@@ -66311,7 +66393,7 @@ do
 			return true
 		end
 		local function claim(run)
-			if state.convertRun or state.fasttween or state.serverHopActive or state.convertBlenderBusy
+			if state.convertRun or state.serverHopActive or state.convertBlenderBusy
 				or state.blenderMoving
 				or state.passOwner and state.passOwner~=run.owner then return false end
 			serial+=1
@@ -66687,7 +66769,7 @@ do
 		local function observeConversion()
 			local character,epoch = localPlayer.Character,state.farmEpoch
 			local root=alive(character)
-			if not root or state.stop or state.convertRun or state.fasttween or state.serverHopActive
+			if not root or state.stop or state.convertRun or state.serverHopActive
 				or state.convertBlenderBusy or not cfg.autofarm.enabled then return end
 			state.checkFarmPass()
 			local stats=localPlayer:FindFirstChild("CoreStats")
@@ -66730,7 +66812,7 @@ do
 			local remaining=balloon and blessing()
 			-- Cache and blessing reads can yield. Sample the live bag and field only after them.
 			if not state or not cfg or epoch~=state.farmEpoch or localPlayer.Character~=character
-				or state.stop or state.convertRun or state.fasttween or state.convertBlenderBusy
+				or state.stop or state.convertRun or state.convertBlenderBusy
 				or state.serverHopActive or not cfg.autofarm.enabled or version~=settingsRevision() or alive(character)~=root then return end
 			if localPlayer:FindFirstChild("CoreStats")~=stats or stats:FindFirstChild("Pollen")~=pollen
 				or stats:FindFirstChild("Capacity")~=capacity then state.fullBag=nil return end
@@ -69217,7 +69299,6 @@ end
 			if state.stop then return "stop" end
 			if state.serverHopActive then return "hop" end
 			if state.convertRun then return "convert" end
-			if state.fasttween then return "fast tween" end
 			local robot = cfg.rbc.enabled and state.rbc
 			if robot then
 				if robot.frame.Visible then return "RBC menu" end
@@ -69385,7 +69466,6 @@ end
 		local function finishCombat(run, deferred)
 			if not state or state.combatRun ~= run then return end
 			state.combatRun = nil
-			state.stopfasttween = run.fast
 			if run.priority then run.priority["3030569073"] = run.cloudVial end
 			if run.thorn and tracked and tracked.avoid[run.thorn] == 8 then tracked.avoid[run.thorn] = run.oldRadius end
 			if run.watching and threads then pcall(threads.Cancel, threads, "windyfield") end
@@ -69408,7 +69488,7 @@ end
 			if previous then finishCombat(previous,true) end
 			local run={owner=coroutine.running(),epoch=state.farmEpoch,session=state.rbcEpoch,
 				character=localPlayer and localPlayer.Character,hop=state.serverHopAction,crabOnly=crabOnly}
-			run.fast,run.platform,run.observed=state.stopfasttween,state.platform,{}
+			run.platform,run.observed=state.platform,{}
 			state.combatRun=run
 			local ok,err=pcall(function()
 				for attempt = 1, 4 do
@@ -69486,7 +69566,6 @@ end
 					local vector9 = Vector3.new(182, 5, 150)
 					local v132 = "down"
 					local now2 = os.clock()
-					state.stopfasttween = true
 					state.observeCombat(v131)
 					reportStatus(3, nil, "King Beetle")
 
@@ -69529,7 +69608,6 @@ end
 
 					if getHumanoid().Health == 0 or os.clock() - now2 >= 300 then
 						toyUse.time.kingbeetle = os.clock()
-						state.stopfasttween = nil
 						return true
 					end
 
@@ -69553,8 +69631,6 @@ end
 						end
 						break
 					end
-
-					state.stopfasttween = nil
 				end
 			end
 
@@ -69628,8 +69704,6 @@ end
 						return true
 					end
 
-					state.stopfasttween = true
-
 					state.observeCombat(v131)
 					while state.checkCombat() and not (not v131.Parent or getHumanoid().Health == 0 or not (os.clock() - now < 150)) do
 						if RunService.Heartbeat:Wait() then
@@ -69685,7 +69759,6 @@ end
 
 					if getHumanoid().Health == 0 or os.clock() - now >= 150 then
 						toyUse.time.tunnelbear = os.clock()
-						state.stopfasttween = nil
 						return true
 					end
 
@@ -69710,8 +69783,6 @@ end
 						end
 						break
 					end
-
-					state.stopfasttween = nil
 
 					if cfg.vars.movement == "Walk" then
 						getHumanoid().Health = 0
@@ -69767,7 +69838,6 @@ end
 
 						local v133 = nil
 						local target2 = nil
-						state.stopfasttween = true
 						state.observeCombat(v131)
 						reportStatus(3, nil, "Coconut Crab")
 
@@ -69835,7 +69905,6 @@ end
 
 						if getHumanoid().Health == 0 then
 							toyUse.time.crab = os.clock()
-							state.stopfasttween = nil
 							return true
 						end
 					else
@@ -69884,7 +69953,6 @@ end
 							return true
 						end
 
-						state.stopfasttween = true
 						state.observeCombat(v131)
 						reportStatus(3, nil, "Coconut Crab")
 
@@ -69933,7 +70001,6 @@ end
 
 						if not ok2 then
 							toyUse.time.crab = os.clock()
-							state.stopfasttween = nil
 							return true
 						end
 					end
@@ -69948,8 +70015,6 @@ end
 						goToField()
 						farmStep({ loot = true })
 					end
-
-					state.stopfasttween = nil
 				end
 			end
 
@@ -73585,9 +73650,13 @@ end
 			local a,b=star.Position,other.Position
 			return (a.X-b.X)^2+(a.Z-b.Z)^2<=1
 		end,
-		ShowerBlocked = function(pos,entities)
-			for _,lane in ipairs(rbc.Hazards(entities)) do
-				if rbc.LaneDistance(pos,lane,0)<=lane[4] or not rbc.EdgeClear(pos,pos,lane,0.12,0) then return true end
+		-- TargetBlocked checks the route. Also cover the ticks spent at the landing spot.
+		ShowerBlocked = function(pos,lanes,travel,lead)
+			local now=os.clock()
+			for _,lane in ipairs(lanes) do
+				local age=lane.time and math.max(0,now-lane.time) or 0
+				if rbc.LaneDistance(pos,lane,age)<=lane[4]
+					or not rbc.EdgeClear(pos,pos,lane,math.max(0.12,lead),age+travel) then return true end
 			end
 			return false
 		end,
@@ -73751,7 +73820,7 @@ end
 		end,
 		Escape = function()
 			if not position or not vector or not cfg or not cfg.rbc.enabled or state.stop
-				or state.convertRun or state.fasttween or state.serverHopActive or state.unloading then return false end
+				or state.convertRun or state.serverHopActive or state.unloading then return false end
 			local character=localPlayer.Character
 			local root=character and character:FindFirstChild("HumanoidRootPart")
 			local human=character and character:FindFirstChild("Humanoid")
@@ -73772,7 +73841,7 @@ end
 			if target==p and not hold then return false end
 			-- Interrupt only our own pickup. A foreign worker's tween/lease wins.
 			state.checkFarmPass()
-			if not state or state.stop or state.unloading or state.convertRun or state.fasttween or state.serverHopActive
+			if not state or state.stop or state.unloading or state.convertRun or state.serverHopActive
 				or not cfg.rbc.enabled or state.rbcEpoch~=frame.epoch or state.farmEpoch~=frame.farm
 				or localPlayer.Character~=character or human.Parent~=character or root.Parent~=character
 				or human.Health<=0 or currentField~=frame.field or os.clock()>=frame.validUntil then return false end
@@ -73792,78 +73861,8 @@ end
 			if not ok then error(err,0) end
 			return true
 		end,
-		FastShower = function()
-			if not cfg.detected or not cfg.detected.fastshowertween or not cfg.autofarm.farmshowers
-				or not tracked.showers or not next(tracked.showers) then return end
-			local root = getRootPart()
-			local field = root and getFieldAt(root.Position)
-			if not field then return end
-			local best,oldest,nearest
-			local lanes,now=rbc.Hazards(tracked),os.clock()
-			for star,start in pairs(tracked.showers) do
-				if tracked.cooling and tracked.cooling(star) then continue end
-				if star.Name ~= true and not star.Parent then continue end
-				local pos = star.Position
-				if getFieldAt(pos) ~= field or rbc.TargetBlocked(star,pos,lanes,400) then continue end
-				local stamp=tracked.showerClock and tracked.showerClock[star]
-				if stamp and now-stamp>=2 then continue end
-				local age=stamp or (star.Name==true and star.Start or start)
-				local distance = (root.Position-pos).Magnitude
-				if not best or age < oldest or age == oldest and distance < nearest then
-					best,oldest,nearest = star,age,distance
-				end
-			end
-			return best
-		end,
 		TakeShower = function()
-			local star=rbc.FastShower()
-			if not star then return false end
-			local root,humanoid=getRootPart(),getHumanoid()
-			local function active()
-				return tracked and cfg and cfg.rbc.enabled and cfg.detected.fastshowertween and cfg.autofarm.farmshowers
-					and rbc.challenge.Visible and rbc.challenge.Position.X.Scale<0.9 and not rbc.frame.Visible
-					and not state.stop and not state.serverHopActive and not state.convertRun
-					and getRootPart()==root and root and root.Parent and humanoid and humanoid.Health>0
-			end
-			if not active() then return false end
-			state.cancelWalk()
-			while star and active() do
-				local request=state.beginMotion(root.Parent,humanoid,root)
-				local ok,consumed=pcall(function()
-					local pos=star.Position
-					local tween=TweenService:Create(root,TweenInfo.new(distanceTo(pos)/400,Enum.EasingStyle.Linear),{CFrame=CFrame.new(pos)})
-					assert(request.scope.add("tween",function() tween:Cancel() end))
-					tween:Play()
-					local check,paired=os.clock()+0.04,nil
-					local clock=tracked.showerClock
-					local born=clock[star] or os.clock()
-					while request.current() and active() and tracked.showers[star] do
-						if not paired then
-							for other in pairs(tracked.showers) do
-								if rbc.SameDrop(star,other,clock) then paired=other break end
-							end
-						end
-						if (paired and not tracked.showers[paired]) or os.clock()-born>=2 then break end
-						if not RunService.Heartbeat:Wait() or not request.current() or not active() then return end
-						if os.clock()>=check then
-							if rbc.ShowerBlocked(pos,tracked) then
-								if tracked.deferTarget then tracked.deferTarget(star,0.5) end
-								return
-							end
-							check=os.clock()+0.04
-						end
-					end
-					if not request.current() or not active() then return end
-					clock[star]=-math.huge
-					if paired then clock[paired]=-math.huge end
-					return true
-				end)
-				request.close(false)
-				if not ok then error(consumed,0) end
-				if not consumed then return true end
-				star=rbc.FastShower()
-			end
-			return true
+			return state.takeFastShowers()
 		end,
 		HasPrecise = function()
 			if not gameApi or type(gameApi.Cache) ~= "function" then return nil end
@@ -78479,7 +78478,8 @@ end
 			and currentFieldName == HUB_FIELD_NAME
 			and workspace.FlowerZones:FindFirstChild(HUB_FIELD_NAME) ~= nil
 			and state and not state.stop and not state.convertRun
-			and not state.serverHopActive and not state.fasttween and not state.stopfasttween
+			and not state.serverHopActive and not state.combatRun
+			and not (state.farmPass and state.farmPass.task == "Toys")
 			and threads and threads:Get("Autofarm") ~= nil
 	end
 	state.hubActive = hubActive
@@ -78661,15 +78661,12 @@ end
 	autofarmLoop = function()
 		while RunService.Heartbeat:Wait() do
 			if state.convertRun then continue end
-			if not state.stop and not state.fasttween and not state.serverHopActive then
+			if not state.stop and not state.serverHopActive then
 				if getHumanoid().Health == 0 then
 					localPlayer.CharacterAdded:Wait()
 					task.wait(1)
-					state.stopface = nil
-				else
-					state.stopface = nil
-					state.stopfasttween = nil
 				end
+				state.stopface = nil
 
 				state.passOwner, state.passEpoch = coroutine.running(), state.farmEpoch
 				state.farmPass = {profile = state.config, nextProbe = 0}
@@ -83651,7 +83648,7 @@ function Engine.FarmAnomaly()
 	if not hasAnomalies or not Anomaly or Anomaly.Destroyed then return false end
 	if not (cfg and state and tracked) then return false end
 	if cfg.autofarm.enabled ~= true then return false end
-	if state.stop or state.convertRun or state.fasttween or state.serverHopActive then
+	if state.stop or state.convertRun or state.serverHopActive then
 		return false
 	end
 	local anomalyCfg = cfg.hive and cfg.hive.anomaly
@@ -83664,7 +83661,7 @@ function Engine.FarmAnomaly()
 		if Engine.Destroyed or not Anomaly or Anomaly.Destroyed then return true end
 		if not (cfg and state and tracked) then return true end
 		if cfg.autofarm.enabled ~= true then return true end
-		if state.stop or state.convertRun or state.fasttween or state.serverHopActive then
+		if state.stop or state.convertRun or state.serverHopActive then
 			return true
 		end
 		local current = cfg.hive and cfg.hive.anomaly
@@ -87493,8 +87490,7 @@ threads:Add("Auto Glitter", function()
 			and os.time() - (type(cache.Materials.glitter) == "table" and tonumber(cache.Materials.glitter.time) or 0) >= interval
 			and os.clock() - lastUse >= interval
 			and not gameGui.MinigameLayer.Visible
-			and not state.stop
-			and not state.fasttween then
+			and not state.stop then
 
 			-- Use Glitter on whichever Autofarm field is active right now (including Field 2/3).
 			-- Never switch fields or stop the farming route just to use it.
@@ -91384,7 +91380,22 @@ Falls back to Crosshair colour only if the event feed is unavailable.]],
 
 				local cannonSwitch = nil
 				local jumpSwitch = nil
-				local tweenSpeedSlider = nil
+				local walkSpeedSlider, walkBonusSlider
+				local tweenMethod, tweenSpeedSlider, tweenBonusSlider
+				local function syncMovement()
+					if not tweenBonusSlider then return end
+					local walk = cfg.vars.movement == "Walk"
+					local adaptiveWalk = cfg.vars.walkspeedmethod == "Recommended: Adaptive"
+					local adaptiveTween = cfg.vars.tweenmethod == "Recommended: Adaptive"
+					cannonSwitch.SetVisible(walk)
+					jumpSwitch.SetVisible(walk)
+					walkSpeedSlider.SetVisible(not adaptiveWalk)
+					walkBonusSlider.SetVisible(adaptiveWalk)
+					tweenMethod.SetVisible(not walk)
+					tweenSpeedSlider.SetVisible(not walk and not adaptiveTween)
+					tweenBonusSlider.SetVisible(not walk and adaptiveTween)
+					Movement.Refresh()
+				end
 
 				local Movement2 = Movement.AddDropdown("Movement", { "Tween", "Walk" }, nil, function(newMovement, oldMovement)
 					if cannonSwitch then
@@ -91403,11 +91414,7 @@ Falls back to Crosshair colour only if the event feed is unavailable.]],
 							beeGate.Frame.CanCollide = false
 						end
 
-						local isWalk = newMovement == "Walk"
-						cannonSwitch.SetVisible(isWalk)
-						jumpSwitch.SetVisible(isWalk)
-						tweenSpeedSlider.SetVisible(not isWalk)
-						Movement.Refresh()
+						syncMovement()
 
 						pcall(function()
 							UserSettings().GameSettings.TouchCameraMovementMode = 1
@@ -91455,8 +91462,6 @@ Falls back to Crosshair colour only if the event feed is unavailable.]],
 				end, "vars", "jumpshortcuts")
 
 				controls["Use Red Cannon"] = cannonSwitch
-				local walkSpeedSlider = nil
-				local multiplierSlider = nil
 
 				if cfg.vars.walkspeed > 90 then
 					cfg.vars.walkspeed = 90
@@ -91466,7 +91471,7 @@ Falls back to Crosshair colour only if the event feed is unavailable.]],
 					cfg.vars.tweenspeed = 90
 				end
 
-				Movement.AddSwitch("Enable Walk Speed", function(enabled)
+				local walkSpeedSwitch = Movement.AddSwitch("Enable Walk Speed", function(enabled)
 					if not enabled then
 						threads:Cancel("walkspeed")
 						if state.restoreWalkSpeed then state.restoreWalkSpeed(getHumanoid()) elseif getHumanoid() then getHumanoid().WalkSpeed=16 end
@@ -91482,41 +91487,21 @@ Falls back to Crosshair colour only if the event feed is unavailable.]],
 					end
 				end, "vars", "walkspeedenabled")
 
-				local dynamicSpeedSwitch = Movement.AddSwitch("Dynamic Walk Speed", function(n)
-					if walkSpeedSlider then
-						walkSpeedSlider.SetTitle(n and "Maximum Walk Speed" or "Walk Speed")
-						multiplierSlider.SetVisible(n)
-						Movement.Refresh()
-					end
-				end, "vars", "walkdynamic", { Tooltip = "Uses the multiplier only after cached PlayerMovespeed agrees with live modifiers and tiles." })
-
-				walkSpeedSlider = Movement.AddSlider("Walk Speed", nil, 30, 90, "vars", "walkspeed", { Left = true })
-				multiplierSlider = Movement.AddSlider("Walk Speed Multiplier", nil, 1, 2, "vars", "walkspeed2", { Left = true, Decimal = true })
-
-				tweenSpeedSlider = Movement.AddSlider("Tween Speed", function()
-					if threads:Get("Autofarm") then
-						threads:Cancel("Autofarm")
-						stopMovement()
-
-						if not state.stop and cfg.autofarm.enabled and not threads:Get("Autofarm") then
-							threads:Add("Autofarm", autofarmLoop)
-						end
-					end
-				end, 1, 90, "vars", "tweenspeed", { Left = true,
-					Tooltip = "Base regular tween movement speed. Fast Lob Tween is separate.",
+				Movement.AddDropdown("Walk Speed Method", Profiles.speedMethods, nil, syncMovement, "vars", "walkspeedmethod", {
+					Tooltip = "Adaptive follows your current game speed and buffs. The Precise Speed Limit still applies.",
 				})
+				walkSpeedSlider = Movement.AddSlider("Walk Speed", nil, 30, 90, "vars", "walkspeed", { Left = true })
+				walkBonusSlider = Movement.AddSlider("Walk Speed Bonus (%)", nil, 0, 50, "vars", "walkspeedadaptivebonus", { Left = true })
+
+				tweenMethod = Movement.AddDropdown("Tween Method", Profiles.speedMethods, nil, syncMovement, "vars", "tweenmethod", {
+					Tooltip = "Adaptive uses game speed and buffs for regular movement. Fast tweens keep their own speed.",
+				})
+				tweenSpeedSlider = Movement.AddSlider("Tween Speed", nil, 1, 90, "vars", "tweenspeed", { Left = true })
+				tweenBonusSlider = Movement.AddSlider("Tween Speed Bonus (%)", nil, 0, 50, "vars", "tweenadaptivebonus", { Left = true })
 
 				Movement.AddLabel("If your character is sliding or stuck on ledges change it")
 				Movement.Toggle(true, true)
-				dynamicSpeedSwitch.Set(cfg.vars.walkdynamic)
 				Movement2.Set(cfg.vars.movement)
-				table.insert(K.refresh,function()
-					local walk = cfg.vars.movement == "Walk"
-					cannonSwitch.SetVisible(walk)
-					jumpSwitch.SetVisible(walk)
-					tweenSpeedSlider.SetVisible(not walk)
-					Movement.Refresh()
-				end)
 
 				Movement.Toggle(true)
 				Settings.Inline(function(parent,y,width)
@@ -92184,198 +92169,25 @@ Are you sure you want to enable it?]])
 					if state.syncFarmFields then state.syncFarmFields() end
 					saveConfig()
 				end,"detected","hubfield",{Tooltip="Adds Hub Field to the main field cards only. Enable it, then choose Hub Field as a normal farm field."})
-				local now2 = nil
-
-				local function flyTo(target, trackedCategory)
-					if state.convertRun or cfg.autofarm.enabled or state.walkOwned() then return end
-					local character = localPlayer.Character
-					local humanoid = character and character:FindFirstChild("Humanoid")
-					local root = character and character:FindFirstChild("HumanoidRootPart")
-					if not root or not humanoid or humanoid.Health <= 0 then return end
-					local request = state.beginMotion(character, humanoid, root)
-					local ok, err = pcall(function()
-						local deadline, reachedNear = os.clock() + 5, false
-						state.alignMotion(request, target.Position, 200, 300, false)
-						while request.current() do
-							if not RunService.Heartbeat:Wait() or not request.current() then return end
-							if state.fasttween or state.convertRun or cfg.autofarm.enabled or state.stop or state.serverHopActive then return end
-							if trackedCategory == "showers" and not state.showerAge(target,os.clock()) then break end
-							if (trackedCategory == "combococonuts" or trackedCategory == "coconuts") and not tracked.coconutRemaining(target,trackedCategory) then break end
-							if not reachedNear and distanceTo(target.Position, true) < 4 then
-								humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
-								reachedNear = true
-							end
-							if target.Name == true and not tracked[trackedCategory][target] or target.Name ~= true and not target.Parent then break end
-							if os.clock() >= deadline then break end
-						end
-						if request.current() then
-							tracked[trackedCategory][target] = nil
-							return reachedNear
-						end
-					end)
-					request.close(false)
-					if not ok then logger.warn("Flight failed", err) return end
-					return err
+				local function fastSwitch(title,key,tooltip)
+					local switch, confirm
+					switch = detectedFolder.AddSwitch(title, function(on)
+						if not on or not switch then return end
+						local now = os.clock()
+						if confirm and now - confirm <= 4 then confirm = nil return end
+						confirm = now
+						switch.Set(false)
+						ui.Notify(title, "Fast movement can get you reset. Enable again within 4 seconds to confirm.")
+					end, "detected", key, {Apply=false, Tooltip=tooltip})
+					return switch
 				end
-
-				detectedFolder.AddSwitch("Run without autofarm", function(enabled)
-					if not enabled or not (not state.stop and not threads:Get("fasttween")) then
-						if not enabled then
-							threads:Cancel("fasttween")
-						end
-					else
-						threads:Add("fasttween", function()
-							while RunService.Heartbeat:Wait() do
-								if not state.stop and not state.fasttween and not state.serverHopActive and not cfg.autofarm.enabled then
-									if getHumanoid().Health == 0 then
-										localPlayer.CharacterAdded:Wait()
-										task.wait(1)
-									end
-
-									local field = getFieldAt(getRootPart().Position)
-									local nearest = nil
-									local flying = nil
-
-									if cfg.autofarm.farmcombococonuts then
-										local comboamount = cfg.autofarm.comboamount
-										if next(tracked.combococonuts) and not tracked.comboLimitReached(comboamount) then
-											for k in pairs(tracked.combococonuts) do
-												if tracked.coconutSlack(k,"combococonuts",300,4) and getFieldAt(k.Position) == field then
-													local distance = distanceTo(k.Position, true)
-
-													if not nearest or distance < nearest.d then
-														nearest = { d = distance, v = k }
-													end
-												end
-											end
-
-											if nearest then
-												local nearestTarget = nearest.v
-
-												local before = comboamount ~= 0 and tracked.comboSnapshot()
-												flying = true
-												if flyTo(nearestTarget, "combococonuts") then tracked.confirmCombo(before) end
-											end
-										end
-									end
-
-									if not flying and not (not cfg.detected.fastshowertween or not cfg.autofarm.farmshowers) then
-										for k in pairs(tracked.showers) do
-											local age = state.showerAge(k,os.clock())
-
-											if age and (not nearest or age > nearest.t) and getFieldAt(k.Position) == field then
-												nearest = { t = age, v = k }
-											end
-										end
-
-										if nearest then
-											flying = true
-											flyTo(nearest.v, "showers")
-										end
-									end
-
-									if not flying and not (not cfg.detected.fastcoconuttween or not cfg.autofarm.farmcoconuts and (not cfg.convert.coconut or not (cfg.convert.coconutAt <= localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100))) then
-										local coconutNearest = nil
-										for k in pairs(tracked.coconuts) do
-											local slack = tracked.coconutSlack(k,"coconuts",300,4)
-											if slack and slack <= 0.08 and getFieldAt(k.Position) == field then
-												if not coconutNearest or slack < coconutNearest.t then
-													coconutNearest = { t = slack, v = k }
-												end
-											end
-										end
-
-										if coconutNearest then
-											flyTo(coconutNearest.v, "coconuts")
-										end
-									end
-								end
-							end
-						end)
-					end
-				end, "detected", "background")
-
-				local fastLob,confirmLob
-				fastLob=detectedFolder.AddSwitch("Fast Lob Tween",function(on)
-					if not on or not fastLob then return end
-					if not confirmLob or os.clock()-confirmLob>4 then
-						confirmLob=os.clock()
-						fastLob.Set(false)
-						ui.Notify("Fast Lob Tween","Fast movement can get you reset. Enable again within 4 seconds to confirm.")
-					else confirmLob=nil end
-				end,"detected","fastlobtween",
-					{Apply=false,Tooltip="Requires Farm Lobs. Only selected types use fast movement. Other types use normal walking."})
+				local fastLob = fastSwitch("Fast Lob Tween","fastlobtween",
+					"Requires Farm Lobs. Only selected types use fast movement. Other types use normal walking.")
 				detectedFolder.AddDropdown("Allowed Fast Lobs",state.lobNames,false,nil,"detected","fastloballowed",
 					{Multiple=true,ItemIcons=state.lobIcons,ParentSwitch=fastLob})
-				local fastShowerSwitch = nil
-
-				fastShowerSwitch = detectedFolder.AddSwitch("Fast Shower Tween", function(n)
-					if n and fastShowerSwitch and (not now2 or os.clock() - now2 > 4) then
-						now2 = os.clock()
-						fastShowerSwitch.Set(false)
-						ui.Notify("Fast Shower Tween", "This feature is detected and can get you reset.\nAre you sure you want to enable it?")
-					end
-				end, "detected", "fastshowertween", { Apply = false })
-
-				local fastCoconutSwitch = nil
-
-				fastCoconutSwitch = detectedFolder.AddSwitch("Fast Coconut Tween", function(n)
-					if n and fastCoconutSwitch and (not now2 or os.clock() - now2 > 4) then
-						now2 = os.clock()
-						fastCoconutSwitch.Set(false)
-						ui.Notify("Fast Coconut Tween", "This feature is detected and can get you reset.\nAre you sure you want to enable it?")
-					end
-				end, "detected", "fastcoconuttween", { Apply = false })
-
-				local fastRareSwitch = nil
-
-				fastRareSwitch = detectedFolder.AddSwitch("Fast Tween To Rares", function(n)
-					if n and fastRareSwitch and (not now2 or os.clock() - now2 > 4) then
-						now2 = os.clock()
-						fastRareSwitch.Set(false)
-						ui.Notify("Fast Tween To Rares", "This feature is detected and can get you reset.\nAre you sure you want to enable it?")
-					end
-				end, "detected", "fastraretween", { Apply = false })
-
-				local eggIconIds = {
-					Sticker = "Sticker",
-					["Gold Egg"] = "1471849394",
-					["Diamond Egg"] = "1471850677",
-					["Mythic Egg"] = "4520739302",
-					["Gifted Gold Egg"] = "1987255318",
-					["Gifted Diamond Egg"] = "1987257040",
-					["Gifted Mythic Egg"] = "6134473023",
-					["Star Egg"] = "2007771339",
-					["Gingerbread Bear"] = "6077173317",
-					["Tropical Drink"] = "3835877932",
-					["Marshmallow Bee"] = "3027672238",
-					["Super Smoothie"] = "5144657109",
-					["Purple Potion"] = "4935580111",
-					["Loaded Dice"] = "8055428094",
-					["Caustic Wax"] = "8277781666",
-					["Swirled Wax"] = "8277783113",
-					Turpentine = "8310376128",
-					Neonberry = "4483267595",
-					["Cloud Vial"] = "3030569073",
-					["Blue Extract"] = "2495936060",
-					["Red Extract"] = "2495935291",
-					["Star Treat"] = "2028603146",
-					["Star Jelly"] = "2319943273",
-					["Magic Bean"] = "2529092020",
-					Enzymes = "2584584968",
-					Glitter = "2542899798",
-					Glue = "2504978518",
-					Oil = "2545746569",
-				}
-
-				detectedFolder.AddDropdown("Rares List", eggIconIds, true, function(selectedRares)
-					local rares = state.rares
-
-					for k, iconId in pairs(eggIconIds) do
-						rares[iconId] = selectedRares[k] and true or nil
-					end
-				end, "detected", "rares", { Multiple = true })
-
+				fastSwitch("Fast Shower Tween","fastshowertween")
+				fastSwitch("Fast Coconut Tween","fastcoconuttween")
+				fastSwitch("Fast Combo Coconut Tween","fastcombococonuttween")
 				detectedFolder.Toggle(true, true)
 				local Diagnostics = debug_.AddFolder("Diagnostics")
 				Diagnostics.AddButton("Start Scorch Analytics",function()

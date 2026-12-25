@@ -5,7 +5,7 @@ return function(path,names)
 	local icons={
 		["2000457501"]="Inspire", ["1442859163"]="Red Boost", ["3877732821"]="White Boost",
 		["1442700745"]="Rage", ["1629649299"]="Focus", ["4519549299"]="Inferno",
-		["177997841"]="Glob", ["1472135114"]="Honey Gift", ["6087969886"]="Snowflake",
+		["177997841"]="Glob", ["1952683491"]="Honey Gift", ["1472135114"]="Honey Gift", ["6087969886"]="Snowflake",
 	}
 	local function identify(data)
 		local id=tostring(data.Icon):match("%d+")
@@ -55,8 +55,8 @@ return function(path,names)
 	local function fast(name,detected)
 		return detected.fastlobtween and detected.fastloballowed and detected.fastloballowed[name]==true
 	end
-	local function selectLob(now,root,speed,af,detected,allowed)
-		local best,bestBoost,bestOrder,bestTime
+	local function selectLob(now,root,speed,af,detected,allowed,pingLead)
+		local best,bestTier,bestDeadline,bestBoost,bestOrder,bestTime
 		local reach=math.max(0,path.Reach()-1)
 		for id,item in pairs(live) do
 			if now>=item.deadline then live[id]=nil continue end
@@ -73,23 +73,55 @@ return function(path,names)
 			local useFast=fast(name,detected)
 			local velocity=useFast and 400 or speed
 			if velocity<=0 then continue end
-			-- Find the first reachable spot during descent, allowing for replication.
-			local first=math.max(flight.TimeUp,elapsed+0.05)
+			-- Prefer the latest catchable point before the Lob lands.
+			-- A Lob that is caught while still high in its arc is not
+			-- actually inside the catch volume; standing at the
+			-- landing point (near TimeFloor) is what registers it.
+			local first=math.max(flight.TimeUp+0.001,elapsed+0.05)
 			local last=flight.TimeFloor-0.045
 			if first>last then continue end
+			local chosen,chosenT
 			for step=0,12 do
-				local t=first+(last-first)*step/12
+				local t=last-(last-first)*step/12
+				if not path.CanCatchAt(flight,t) then continue end
 				local point=path.CatchSpotAt(flight,t)
-				local delta=(root-point).Magnitude
-				if delta>reach+velocity*(t-elapsed-0.04) then continue end
-				if not path.CanCatchAt(flight,t) or not allowed(point) then continue end
-				local at=item.start+t
-				if not best or boost<bestBoost or boost==bestBoost and (rank<bestOrder or rank==bestOrder and at<bestTime) then
-					best,bestBoost,bestOrder,bestTime=item,boost,rank,at
-					item.Position,item.fast=point,useFast
-					item.starRank=if boost<512 then boost else nil
+				if not allowed(point) then continue end
+				local ballY
+				if type(path.PositionAt)=="function" then
+					local ball=path.PositionAt(flight,t)
+					if typeof(ball)=="Vector3" then ballY=ball.Y end
 				end
+				local vertical=ballY and math.abs(ballY-point.Y) or 0
+				local remaining=t-elapsed-(useFast and pingLead or 0.04)
+				if remaining<0 then continue end
+				local shortfall=math.max(0,(root-point).Magnitude-velocity*remaining)
+				if shortfall*shortfall+vertical*vertical>reach*reach then continue end
+				chosen,chosenT=point,t
 				break
+			end
+			if not chosen then continue end
+			local at=item.start+chosenT
+			-- Re-evaluate from the current root before ranking. A future
+			-- high-priority Lob must not mask another one due now.
+			local departAt=at-(root-chosen).Magnitude/velocity-(useFast and pingLead or 0.04)
+			if now+0.12<departAt then continue end
+			-- Starred Lobs always jump ahead of ordinary ones. Within a
+			-- priority tier, select the one whose catch window closes
+			-- first so a cluster can be cleared in order without losing
+			-- the later Lobs. Star/lob ranks only break deadline ties.
+			local tier=if boost<512 then 0 else 1
+			local better=not best
+				or tier<bestTier
+				or tier==bestTier and item.deadline~=bestDeadline and item.deadline<bestDeadline
+				or tier==bestTier and item.deadline==bestDeadline and boost<bestBoost
+				or tier==bestTier and item.deadline==bestDeadline and boost==bestBoost
+					and (rank<bestOrder or rank==bestOrder and at<bestTime)
+			if better then
+				best,bestTier,bestDeadline,bestBoost,bestOrder,bestTime=item,tier,item.deadline,boost,rank,at
+				item.Position,item.fast=chosen,useFast
+				item.catchAt,item.departAt=at,departAt
+				item.targetT=chosenT
+				item.starRank=if boost<512 then boost else nil
 			end
 		end
 		return best

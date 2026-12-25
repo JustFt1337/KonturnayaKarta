@@ -53,6 +53,12 @@ local buffs = {}
 local threads, connections = {list={}}, {list={}}
 local RunService = {Heartbeat={Wait=function() coroutine.yield() return 0.1 end}}
 local localPlayer = {Name="me",UserId=7,CharacterRemoving=signal()}
+localPlayer.FindFirstChild = workspace.FindFirstChild
+local function coreStats(pollen)
+	local stats = folder("CoreStats")
+	stats.Pollen, stats.Capacity = {Value=pollen}, {Value=100}
+	return stats
+end
 local function changeProfile()
 -- INSERT PROFILE
 end
@@ -121,6 +127,45 @@ do
 	timers[2]()
 	assert(not next(tracked.precise2) and not next(tracked.precisegroup))
 end
+do
+	local controls, prompts = {}, 0
+	local ui = {Notify=function() prompts += 1 end}
+	local detectedFolder = {AddDropdown=function() end}
+	function detectedFolder.AddSwitch(title, callback, section, key, options)
+		assert(section=="detected" and options.Apply==false)
+		local control = {title=title}
+		function control.Set(on) control.on=on callback(on) end
+		controls[key]=control
+		return control
+	end
+	local function fastSwitch(title,key,tooltip)
+	-- INSERT FAST SWITCHES
+	local regular, combo = controls.fastcoconuttween, controls.fastcombococonuttween
+	assert(regular.title=="Fast Coconut Tween" and combo.title=="Fast Combo Coconut Tween")
+	regular.Set(true)
+	combo.Set(true)
+	assert(prompts==2 and not regular.on and not combo.on, "confirmation must be per switch")
+	regular.Set(true)
+	assert(regular.on and not combo.on)
+	combo.Set(true)
+	assert(regular.on and combo.on and prompts==2)
+end
+do
+	local tracked = {tokens={},tokenlink={}}
+	local threadCount, timers = 0, {}
+	local threads = {Launch=function(_,i,seconds,fn) timers[i]=fn end}
+	local events = {TokenSpawn = function(tokenData)
+	-- INSERT TOKEN SPAWN
+	}
+	events.TokenSpawn({Icon="rbxassetid://1471849394",Rainbow=true,Dur=2})
+	events.TokenSpawn({Icon="rbxassetid://1629547638",Dur=3})
+	local rare,link = next(tracked.tokens),next(tracked.tokenlink)
+	assert(rare.Rainbow and rare.ExpiresAt==now+2 and link.ExpiresAt==now+3)
+	timers[1]()
+	assert(not next(tracked.tokens) and tracked.tokenlink[link])
+	timers[2]()
+	assert(not next(tracked.tokenlink))
+end
 local launch = task.spawn
 task.spawn = function() error("scheduler refused") end
 assert(not pcall(threads.Add, threads, "rejected", function() end))
@@ -177,7 +222,7 @@ local function v129(options)
 	options.gooquest = cfg.autoquest.goo
 end
 local function pickBoostedField() setField("B","Boosters") end
-local function distanceTo() return 1 end
+local function distanceTo(pos) return pos.X end
 -- INSERT FARM WORLD
 workspace.Particles = folder("Particles")
 local function put(root, item)
@@ -478,7 +523,7 @@ do
 	tracked.combococonuts[incomplete]=nil
 end
 state.combofield = "C"
-tracked.combococonuts[{Name=true,Points=1}] = true
+tracked.combococonuts[{Name=true,Points=1,End=now+2.4}] = true
 assert(state.chooseFarmField().combo and currentField == C and state.fieldReason == "CocoCombo")
 state.passOwner, state.passEpoch = coroutine.running(), state.farmEpoch
 changeProfile()
@@ -688,6 +733,9 @@ farmState:Place({point(6,A)}, "Basic")
 assert(placed == 1)
 device.Owner = {Value="someone else",IsA=function() return true end}
 farmState:Place({point(6,A)}, "Basic")
+assert(placed == 1, "pending sprinkler must not be sent twice")
+pending[#pending]() -- placement timed out without our device
+farmState:Place({point(6,A)}, "Basic")
 assert(placed == 2)
 device.Owner.Value = localPlayer.UserId
 farmState:Place({point(6,A), point(7,A)}, "Basic")
@@ -857,7 +905,6 @@ do
 		end
 		return pos.field
 	end
-	local function distanceTo(pos) return pos.X end
 	local function isPathClear() return false end
 	tracked.tokens,tracked.tokenlink,tracked.tokenCollected = {},{},{}
 	local touchedMarks = {}
@@ -933,6 +980,14 @@ do
 	workspace.Collectibles = root
 	do
 		-- Exercise real selection and movement as petals fan out from a popped bloom.
+		local tweenTarget
+		local TweenInfo = {new=function(duration) return duration end}
+		local CFrame = {new=function(p) return p end}
+		local Enum = {EasingStyle={Linear=1},EasingDirection={Out=1}}
+		local TweenService = {Create=function(_,rootPart,duration,goal)
+			assert(rootPart==body and duration==goal.CFrame.X/400)
+			return {Play=function() tweenTarget=goal.CFrame end, Cancel=function() tweenTarget=nil end}
+		end}
 		local collectObject = function(
 		-- INSERT COLLECT
 		local function dispatchTarget(
@@ -985,7 +1040,7 @@ do
 		far.Position=point(11,A)
 		now+=0.12
 		aborted(co)
-		assert(human.target.X==8)
+		assert(human.target==body.Position and not state.walkOwned(), "stale petal chase must halt")
 		state.passOwner,state.passEpoch=owner,epoch
 		co=coroutine.create(dispatchTarget)
 		run(co,opts)
@@ -1025,6 +1080,31 @@ do
 		run(co)
 		assert(coroutine.status(co)=="dead" and tracked.cooling(part))
 		take(src,part)
+		-- Each fast switch controls both reachability and motion for its own disk.
+		local previousDetected=cfg.detected
+		tracked.coconuts,tracked.combococonuts={},{}
+		af.farmcoconuts,af.farmcombococonuts,af.comboamount=true,true,0
+		for _,combo in {false,true} do
+			local disks = combo and tracked.combococonuts or tracked.coconuts
+			local target = {Name=true,Position=point(40,A)}
+			for _,flags in {{false,false},{true,false},{false,true},{true,true}} do
+				cfg.detected = {fastcoconuttween=flags[1],fastcombococonuttween=flags[2]}
+				local fast = flags[combo and 2 or 1]
+				disks[target],target.End=true,now+0.2
+				assert((select(2,pickTarget({}))==target)==fast, "wrong coconut forecast speed")
+				if not fast then target.End=now+(40-(combo and 10 or 2))/human.WalkSpeed+0.1 end
+				human.target=nil
+				local collect=coroutine.create(dispatchTarget)
+				run(collect,{})
+				if fast then assert(tweenTarget==target.Position and not human.target)
+				else assert(human.target==target.Position and not tweenTarget) end
+				disks[target]=nil
+				run(collect)
+				assert(coroutine.status(collect)=="dead" and not tweenTarget and not state.walkOwned())
+			end
+		end
+		af.farmcoconuts,af.farmcombococonuts=false,false
+		cfg.detected=previousDetected
 		currentFieldName=priorName
 		now,human.target=before,prior
 		af.farmblooms,af.farmpetals=nil,nil
@@ -1082,7 +1162,8 @@ do
 		take(root,link)
 		af.farmcombococonuts = false
 		priority({})
-		state.rbc = {PriorityToken=function() return a end}
+		state.rbc = {PriorityToken=function() return a end, HazardSnapshot=function() return {} end,
+			TargetBlocked=function() return false end, ShowerBlocked=function() return false end, SameDrop=function() return false end}
 		same({rbc=true},nil)
 		state.rbc.PriorityToken = function() end
 		same({showerPrep=true},nil)
@@ -1111,6 +1192,8 @@ do
 		same({nowait=true},nil)
 		assert(pickTarget({nowait=true}) == "Precise")
 		cfg.detected.fastshowertween = true
+		local beforeShower = body.Position
+		body.Position = setmetatable(point(0,A), {__sub=function(a,b) return {Magnitude=math.abs(a.X-b.X)} end})
 		local fx={Name=true,Start=1700000000,Position=point(4,A)}
 		tracked.showers[fx],tracked.showerClock[fx]=true,now-1
 		assert(select(2,pickTarget({}))==fx)
@@ -1121,6 +1204,7 @@ do
 		same({rbc=true},nil)
 		assert(pickTarget({rbc=true}) == "Precise")
 		cfg.detected.fastshowertween = false
+		body.Position = beforeShower
 		human.WalkSpeed=0
 		assert(pickTarget({})=="Precise")
 		human.WalkSpeed=16
@@ -1146,7 +1230,7 @@ do
 			af.trackprecise = true
 			tracked.precise2[3].Mark = false
 			assert(pickTarget({}) == "Precise2Purple")
-			localPlayer.CoreStats = {Pollen={Value=75},Capacity={Value=100}}
+			localPlayer.CoreStats = coreStats(75)
 			cfg.convert.standInPrecise,cfg.convert.standInPreciseAt = true,75
 			assert(pickTarget({}) == "Precise2Convert")
 			assert(pickTarget({precisionPrep=true,nowait=true}) == "Precise2")
@@ -1182,9 +1266,9 @@ do
 			af.preciserefresh = 60
 			assert(not state.preciseRefreshSkip({}))
 			af.preciserefresh, cfg.convert.standInPrecise, cfg.convert.standInPreciseAt = 30, true, 75
-			localPlayer.CoreStats = {Pollen={Value=75},Capacity={Value=100}}
+			localPlayer.CoreStats = coreStats(75)
 			assert(not state.preciseRefreshSkip({}))
-			localPlayer.CoreStats = {Pollen={Value=74},Capacity={Value=100}}
+			localPlayer.CoreStats = coreStats(74)
 			assert(state.preciseRefreshSkip({}))
 			buffs.Precision.Percent.Size.Y.Scale = 0.4
 			assert(not state.preciseRefreshSkip({}))
@@ -1230,10 +1314,10 @@ do
 			state.precise = true
 			tracked.precise2 = {record(1,11),record(2,22)}
 			tracked.precisegroup = {11,22}
-			state.preciseGroupLock = {Group=11,At=now}
+			state.preciseGroupLock = {Group=11,At=now,Epoch=state.farmEpoch}
 			local kind, item = pickTarget({nowait=true})
 			assert(kind=="Precise2" and item.Group==11)
-			state.preciseGroupLock = {Group=22,At=now}
+			state.preciseGroupLock = {Group=22,At=now,Epoch=state.farmEpoch}
 			kind, item = pickTarget({nowait=true})
 			assert(kind=="Precise2" and item.Group==22)
 			af.farmprecise, af.farmprecisemark, af.trackprecise = oldPrecise, oldMark, oldTrack
@@ -1290,7 +1374,7 @@ do
 			body.Position = oldBody
 		end
 		af.farmprecise,af.farmshowers = false,false
-		local combo = {Name=true,Points=5,Position=point(5,A)}
+		local combo = {Name=true,Points=5,Position=point(5,A),End=now+2.4}
 		tracked.combococonuts[combo]=true
 		af.farmcombococonuts,af.comboamount=true,0
 		same({},nil)
@@ -1299,6 +1383,8 @@ do
 		for _,limit in ipairs({1,20,21,99}) do
 			af.comboamount,combo.Points,tracked.comboamount=limit,limit,nil
 			assert(pickTarget({})=="Combo Coconut")
+			assert(not tracked.comboamount, "selection alone must not confirm combo")
+			tracked.comboamount = {time=now,amount=limit,epoch=state.farmEpoch,character=localPlayer.Character}
 			assert(pickTarget({})~="Combo Coconut")
 			tracked.comboamount.time=now-30.1
 			assert(pickTarget({})=="Combo Coconut")
@@ -1452,7 +1538,7 @@ do
 		-- An ordinary Lob no longer masks an allowed starred duplicate.
 		local lob={name="Inspire"}
 		workspace.GetServerTimeNow=function() return now end
-		state.lobs={select=function() return lob end}
+		state.lobs={live={lob},select=function() return lob end}
 		af.farmlobs,af.farmdupedtokens=true,true
 		af.abilityRanks={Focus=2,Inspire=1}
 		priority({Focus=true})

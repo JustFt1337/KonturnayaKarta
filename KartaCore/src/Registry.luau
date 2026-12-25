@@ -1,28 +1,53 @@
 -- One owner per key. A lease identifies a registration, never just a name.
+-- Weak keys keep diagnostics from extending the lifetime of a scope.
+local scopes = setmetatable({}, {__mode = "k"})
+local function resources()
+    local owners, leases, connections = 0, 0, 0
+    for entries in pairs(scopes) do
+        owners += 1
+        for _, entry in pairs(entries) do
+            leases += 1
+            if entry.kind == "connection" then connections += 1 end
+        end
+    end
+    return {owners = owners, leases = leases, connections = connections}
+end
+
 local function new()
     local live, count, closed, failures = {}, 0, false, 0
     local serial = 0
 
-    local function retire(key, id, reason)
+    -- Invalidate the lease before entering any external code, including a
+    -- reentrant close(). Batch shutdown releases all owners before disposal.
+    local function detach(key, id)
         local entry = live[key]
-        if not entry or entry.id ~= id then return false end
+        if not entry or entry.id ~= id then return end
         live[key] = nil
         count -= 1
+        if count == 0 then scopes[live] = nil end
         entry.token.retire = nil
         entry.token.open = nil
-        if reason then
-            local ok, err = pcall(entry.dispose, reason)
-            if not ok then
-                failures += 1
-                return true, type(err) == "string" and err or "non-string cleanup error"
-            end
+        return entry
+    end
+
+    local function dispose(entry, reason)
+        local ok, err = pcall(entry.dispose, reason)
+        if not ok then
+            failures += 1
+            return type(err) == "string" and err or "non-string cleanup error"
         end
+    end
+
+    local function retire(key, id, reason)
+        local entry = detach(key, id)
+        if not entry then return false end
+        if reason then return true, dispose(entry, reason) end
         return true
     end
 
     local function isOpen() return not closed end
 
-    local function add(key, dispose)
+    local function add(key, dispose, kind)
         if closed then return nil, "Closed" end
         assert(type(key) == "string" and key ~= "" and type(dispose) == "function")
         if live[key] then return nil, "Duplicate" end
@@ -30,7 +55,8 @@ local function new()
         local id = serial
         -- A retired lease must not keep the owner or sibling disposers alive.
         local token = {retire = retire, open = isOpen}
-        live[key] = {id = id, dispose = dispose, token = token}
+        live[key] = {id = id, dispose = dispose, token = token, kind = kind}
+        if count == 0 then scopes[live] = true end
         count += 1
         local function active()
             return token.open ~= nil and token.open()
@@ -52,12 +78,15 @@ local function new()
         local errors = {}
         if closed then return errors end
         closed = true
-        local keys = {}
-        for key in pairs(live) do table.insert(keys, key) end
-        table.sort(keys, function(a, b) return live[a].id > live[b].id end)
-        for _, key in ipairs(keys) do
-            local _, err = retire(key, live[key].id, "Closed")
-            if err then table.insert(errors, {key = key, message = err}) end
+        local batch = {}
+        for key, entry in pairs(live) do
+            entry.key = key
+            table.insert(batch, detach(key, entry.id))
+        end
+        table.sort(batch, function(a, b) return a.id > b.id end)
+        for _, entry in ipairs(batch) do
+            local err = dispose(entry, "Closed")
+            if err then table.insert(errors, {key = entry.key, message = err}) end
         end
         return errors
     end
@@ -70,4 +99,4 @@ local function new()
     })
 end
 
-return table.freeze({new = new})
+return table.freeze({new = new, resources = resources})

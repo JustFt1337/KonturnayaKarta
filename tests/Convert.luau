@@ -12,6 +12,9 @@ local character = {
 }
 local pollen = {Value=99}
 local localPlayer = {Character=character,SpawnPos={Value=root},CoreStats={Pollen=pollen,Capacity={Value=100}}}
+local function node(t) t.FindFirstChild=function(self,k) return self[k] end return t end
+node(localPlayer)
+node(localPlayer.CoreStats)
 local function getHumanoid() return hum end
 local function equipAccessory(name,_,check) assert(check()) equipped=name end
 local state={farmEpoch=1,conversions=0,bees=25,checkFarmPass=function() end}
@@ -222,23 +225,24 @@ assert(not state.convertRun and state.lastConvert.finish=="cancelled")
 cfg.autofarm.enabled=true beat=nil
 c.instantToggle=true
 c.instantType={["Micro Converter"]=true}
-assert(not shouldConvert(true) and uses==1)
-assert(not shouldConvert(true) and uses==1)
+assert(shouldConvert() and uses==0, "probing must not spend")
+assert(not state.tryConversion() and uses==1)
+assert(not state.tryConversion() and uses==1)
 now+=5 c.instantType={["Ticket Converters"]=true}
-assert(not shouldConvert(true) and uses==2)
+assert(not state.tryConversion() and uses==2)
 c.instantType={["Honey Wreath"]=true}
-assert(shouldConvert(true) and uses==2)
+assert(state.tryConversion() and uses==2)
 state.beesmas=true cfg.beesmas.honeymaskforwreath=true
-assert(not shouldConvert(true) and uses==3 and equipped=="Fire Mask")
+assert(not state.tryConversion() and uses==3 and equipped=="Fire Mask")
 
 c.instantType={Whirligig=true} c.convertHiveBalloon=true start=now-1000 away=40
 timeline(function() away=0 amount=0 pollen.Value=0 end)
 convertHoney() drained() assert(uses==4)
 c.convertHiveBalloon=false
 pollen.Value=100 c.coconut=true c.coconutAt=80
-assert(not shouldConvert(true) and uses==5)
+assert(not state.tryConversion() and uses==5)
 now+=11 c.coconut=false cfg.beesmas.snowflake=true cfg.beesmas.snowflakeAt=80
-assert(not shouldConvert(true) and uses==6)
+assert(not state.tryConversion() and uses==6)
 gameGui.RBChallenge.Visible=true
 pollen.Value=15
 timeline(function(i) if i==3 then pollen.Value=0 signal.Value="Idle" end end)
@@ -280,7 +284,6 @@ state.farmEpoch+=1 assert(shouldConvert())
 local folder=workspace.Balloons.HiveBalloons
 local model={PlayerName={Value="other"},BalloonRoot=root}
 local label={Text="1.25M"}
-local function node(t) t.FindFirstChild=function(self,k) return self[k] end return t end
 model.BalloonBody=node({GuiAttach=node({Gui=node({Bar=node({TextLabel=label})})})})
 node(model)
 folder.GetChildren=function() return {model} end

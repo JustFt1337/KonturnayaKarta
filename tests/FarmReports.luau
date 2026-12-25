@@ -64,7 +64,8 @@ local root={AssemblyLinearVelocity={X=3,Z=4}}
 local hum={WalkSpeed=40,MoveDirection={Magnitude=1},GetState=function() return {Value=8} end}
 local localPlayer={Character={FindFirstChild=function() return root end,FindFirstChildOfClass=function() return hum end},
 	CoreStats={Honey={Value=10},Pollen={Value=80},Capacity={Value=100}},GetNetworkPing=function() return 0.1 end}
-local cfg={vars={walkspeedenabled=true,walkspeed=45,walkspeed2=1.5},autofarm={enabled=true,farmprecise=true},convert={}}
+local cfg={vars={walkspeedenabled=true,walkspeed=45,walkspeedmethod="Recommended: Adaptive",walkspeedadaptivebonus=25},
+	autofarm={enabled=true,farmprecise=true},convert={}}
 local state={precisionSnapshot=function() return {stacks=10,remaining=30} end}
 -- INSERT ANALYTICS
 local tracked={precise2={sample={Part={},Position={X=1,Y=2,Z=3},Mark=true,Group="sample",SeenAt=now}},precisegroup={sample="sample"}}
@@ -96,6 +97,8 @@ for i=1,182 do
 	R.action("Token")
 	tick()
 end
+local row=R.session.rows[#R.session.rows]
+assert(row[7]==1 and row[8]==45 and row[9]==1.25, "adaptive bonus must keep the diagnostic multiplier format")
 local function drain()
 	local co=coroutine.create(function() R.sendOne(dir) end)
 	while coroutine.status(co)~="dead" do assert(coroutine.resume(co)) end

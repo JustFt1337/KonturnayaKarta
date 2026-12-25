@@ -45,6 +45,7 @@ local RunService={Heartbeat={Wait=function() coroutine.yield() return true end}}
 local task={wait=coroutine.yield}
 local logger={warn=function(_,err) error(err) end}
 local setFacing
+-- INSERT LIVE FLAME
 -- INSERT RELEASE
 local function flame(p,t,dark)
 	local effectData={P=p,T=t,D=dark}

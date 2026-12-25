@@ -46,7 +46,7 @@ local function new(init)
         run += 1
         scope = Registry.new()
         local register = scope.add
-        local function add(key, dispose)
+        local function add(key, dispose, kind)
             assert(type(dispose) == "function")
             return register(key, function(reason)
                 local release = hold()
@@ -58,7 +58,7 @@ local function new(init)
                 open = false
                 release()
                 if not ok then error(err, 0) end
-            end)
+            end, kind)
         end
         local ok, err = pcall(init, add, run)
         if not ok then

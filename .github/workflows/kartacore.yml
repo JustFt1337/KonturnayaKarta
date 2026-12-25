@@ -35,7 +35,13 @@ jobs:
       - name: Compile release and check Anti-Lag lifecycle
         run: |
           ./build/luau-compile --null release
+          ./build/luau-compile --binary release > build/release.luac
           python3 tests/antilag.py ./build/luau
+      - name: Check flight timing, tween and WalkSpeed methods, and precise tracking
+        run: |
+          python3 tests/Flights.py ./build/luau
+          python3 tests/motion.py ./build/luau
+          python3 tests/trackprecise.py ./build/luau
       - name: Test and demonstrate
         run: python3 KartaCore/check.py ./build/luau
       - name: Test Server Hop controller, history and integration

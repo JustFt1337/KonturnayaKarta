@@ -8,6 +8,8 @@ do
  local os={clock=function() return now end,time=function() return now end}
  local state={ability={},farmEpoch=1,checkFarmPass=function() end,boostsgrid={Parent=true}}
  local localPlayer={Character={},CoreStats={Pollen={Value=0},Capacity={Value=100}}}
+ function localPlayer:FindFirstChild(name) return self[name] end
+ localPlayer.CoreStats.FindFirstChild=localPlayer.FindFirstChild
  local currentField=true
  local function getFieldAt() return true end
  local function distanceTo(p) return p.X end
@@ -49,6 +51,9 @@ do
  ${section("-- BEGIN FARM ENGINE","collectObject = function(")}
  local walked
  local function walkTo(point) walked=point end
+ function state.withFieldMotion(fn)
+  return fn({humanoid={MoveTo=function(_,point) walkTo(point) end}},state.checkFarmPass)
+ end
  local heartbeat
  local RunService={Heartbeat={Wait=function() now+=0.1 if heartbeat then heartbeat() end return true end}}
  ${section("local function walkOnto(targetObject", "local function collectToken(token,options)")}

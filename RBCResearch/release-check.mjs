@@ -106,6 +106,7 @@ function UDim2.fromOffset(x,y) return setmetatable({x=x,y=y},offsetMeta) end
 local Color3={fromHex=function(x) return x end}
 local upgradeNames=${upgradeNames}
 `;
+const timing = source.slice(source.indexOf("-- BEGIN FLIGHT TIMING"), source.indexOf("-- END FLIGHT TIMING"));
 const vm = await LuauState.createAsync();
 try {
     vm.loadstring(source, "ReleaseCompileOnly", true);
@@ -115,7 +116,7 @@ try {
     const run = vm.loadstring(
         "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal position,vector,getHumanoid,TweenService,TweenInfo,Enum,CFrame\nlocal getRootPart, Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\nlocal connections, watchRbcMobs, currentField, setField, goToField, farmStep, convertHoney\n" + watcher + "\n" + toys + "\nrbc = {\n" +
         helpers + "\n" + handlers + "\n}\n" +
-        controller + "\n" + cog + "\n" + stubs + overlay + picker + groupPage + itemEditor + "\n" + fixtures,
+        timing + "\n" + controller + "\n" + cog + "\n" + stubs + overlay + picker + groupPage + itemEditor + "\nreturn (function()\n" + fixtures + "\nend)()",
         "ReleaseMenuSynthetic", true);
     const [count] = await run();
     console.log(count + " release menu assertions passed");

@@ -47,12 +47,12 @@ assert [line for line in guards if line] == [
     "if state.convertRun then return end",
     "if state.serverHopActive then return end",
 ]
-assert "if not state.stop and not state.fasttween and not state.serverHopActive then" in src
+assert "if not state.stop and not state.serverHopActive then" in between("autofarmLoop = function()", "state.passOwner, state.passEpoch =")
 assert "and not state.serverHopActive\n\t\t\tand not (cfg.rbc.enabled" in src
 assert "if settings and not gameGui.MinigameLayer.Visible and not state.serverHopActive then" in src
 assert "if not state.stop and not state.stopdig and not state.serverHopActive" in src
 assert "and not (state.hubActive and state.hubActive()) then" in src
-assert "if not state.stop and not state.fasttween and not state.serverHopActive and not cfg.autofarm.enabled then" in src
+assert 'threads:Add("fasttween"' not in src and "state.fasttween" not in src
 assert "if state.serverHopActive then return end\n\t\t\t\t\tthreads:Add(\"face\"" in src
 assert "state.serverHopActive = true" in src and "state.serverHopActive = nil" in src
 assert "local only = state.serverHopAction" in src
@@ -68,7 +68,7 @@ assert 'elseif route.kind == "job" then' in src
 assert "function flow.rejoin(reason, selectedRoutes)" in src
 assert "state.newTeleportFlow = newTeleportFlow" in src
 assert "if state.serverHopTeleportFlow and state.serverHopTeleportFlow.onTeleportInitFailed" in src
-assert "not state.serverHopTransfer and not state.serverHopActive" in src
+assert "not session.serverHopTransfer and not session.serverHopActive" in src
 
 assert "local function createServerHop(env)" in src
 assert "function client:start()" in src and "function client:stop(reason)" in src

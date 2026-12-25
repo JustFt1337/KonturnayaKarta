@@ -31,6 +31,21 @@ assert(not Profiles.read(schema, error, error, "broken"))
 assert(not Profiles.decode(schema, function() return schema end, "[]"))
 assert(decode({misc = {anonymous = false}, toys = {route = {"a"}}}))
 assert(not schema.misc.anonymous and schema.toys.route == false)
+local movement = {
+    vars={walkspeedmethod="Flat", tweenmethod="Flat", walkspeedadaptivebonus=0, tweenadaptivebonus=0},
+    detected={fastcoconuttween=false, fastcombococonuttween=false},
+}
+local old = {vars={walkdynamic=true, walkspeed2=1.49},detected={rares={Ticket=true},fastraretween=true,background=true}}
+local converted = assert(Profiles.decode(movement, function() return old end, "{}"))
+assert(converted.vars.walkspeedmethod=="Recommended: Adaptive" and converted.vars.walkspeedadaptivebonus==49)
+assert(converted.vars.walkdynamic==nil and converted.vars.walkspeed2==nil and next(converted.detected)==nil)
+assert(old.vars.walkdynamic and old.detected.rares.Ticket)
+for _,prefix in {"walkspeed","tween"} do
+    local method,bonus=prefix.."method",prefix.."adaptivebonus"
+    assert(Profiles.validate(movement,{vars={[method]="Recommended: Adaptive",[bonus]=50}}))
+    assert(not Profiles.validate(movement,{vars={[method]="Dynamic"}}))
+    for _,value in {-1,1.5,51,false,"1"} do assert(not Profiles.validate(movement,{vars={[bonus]=value}})) end
+end
 print("Profile validation OK")
 
 Profiles.defaults = schema

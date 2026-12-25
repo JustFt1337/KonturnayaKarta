@@ -78,9 +78,31 @@ def contracts(tree):
                 call='RBC table'
             result.append(call)
     return result
-before,after=contracts(root),contracts(newroot)
-assert before==after and len(before)==543,(len(before),len(after))
-print('543 call sites mapped, incl. RBC table and mobile visibility')
+# Keep the original catalogue for Studio. Compare production calls to the
+# immediate pre-P5 release, including changes introduced since the UI port.
+p4 = subprocess.check_output(["git", "show", "88358db020bdcb79acd37b200ea094c2fa30b9f3:release"], cwd=repo)
+before, after = contracts(Parser(lang).parse(p4).root_node), contracts(newroot)
+def unchanged(calls):
+    return [c for c in calls if not c.startswith(("Movement.", "detectedFolder."))]
+
+assert unchanged(before) == unchanged(after), (len(before), len(after))
+assert "RBC table" in after
+movement = [c for c in after if c.startswith("Movement.")]
+for key in ("walkspeed", "tween"):
+    for kind, suffix in (("Dropdown", "method"), ("Slider", "adaptivebonus"), ("Slider", "")):
+        name = "tweenspeed" if key == "tween" and not suffix else key + suffix
+        matches = [c for c in movement if c.startswith("Movement.Add" + kind) and f'"vars", "{name}"' in c]
+        assert len(matches) == 1, name
+        if suffix == "adaptivebonus":
+            assert "nil, 0, 50," in matches[0] and "Decimal" not in matches[0]
+ui = updated.decode("utf8").split('local Movement = config.AddFolder("Movement")', 1)[1]
+for label in ("Fast Tween To Rares", "Run Without Autofarm", "Dynamic Walk Speed", "Dynamic WalkSpeed",
+              '"walkdynamic"', '"walkspeed2"', '"fastraretween"', '"rares"'):
+    assert label not in ui, label
+for title, key in (("Lob", "lob"), ("Shower", "shower"), ("Coconut", "coconut"), ("Combo Coconut", "combococonut")):
+    assert ui.count(f'fastSwitch("Fast {title} Tween","fast{key}tween"') == 1, title
+assert any("Farm Hub Field" in c for c in after) and any("Allowed Fast Lobs" in c for c in after)
+print(f"{len(after)} production call sites checked, {len(rows)} legacy Studio fixtures")
 for t in tabs:
     print(t,sum(counts[t].values()),counts[t]['AddFolder'],sum(f[1]==tabs.index(t)+1 and f[5] and not f[6] for f in fixtures))
 if len(sys.argv)>1:
