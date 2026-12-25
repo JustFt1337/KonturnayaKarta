@@ -2427,4 +2427,43 @@ do
 	settings.enabled=false
 	eq(due(session,settings,2006,nil,5,true),nil)
 end
+do
+	local oldRunning, oldChallenge, oldFrame = rbc.RunningSnapshot, rbc.challenge, rbc.frame
+	local oldEnabled = cfg.rbc.enabled
+	local oldAutofarm, oldAutoquest = cfg.autofarm, cfg.autoquest
+	cfg.autofarm = {enabled=true}
+	cfg.autoquest = {enabled=true}
+	-- Live Michael Swarm can run the challenge while RBChallengeInfo is still
+	-- off-screen (Position.X.Scale=1.25). The cache, not the popup position,
+	-- must select the active-round branch.
+	rbc.RunningSnapshot=function() return {RoundState="Running",Round=2} end
+	rbc.challenge={Visible=true,Position={X={Scale=1.25},Y={Scale=-0.75}}}
+	rbc.frame={Visible=false}
+	for _,autofarm in ipairs({true,false}) do
+		for _,autoquest in ipairs({true,false}) do
+			cfg.rbc.enabled=true
+			cfg.autofarm.enabled=autofarm
+			cfg.autoquest.enabled=autoquest
+			eq(rbc.RoundActive(),true)
+			eq(rbc.CanPrepare(),false)
+		end
+	end
+	cfg.rbc.enabled=false
+	eq(rbc.RoundActive(),true)
+	eq(rbc.CanPrepare(),false)
+	cfg.rbc.enabled=true
+	-- No live round and hidden UI: preparation is allowed.
+	rbc.RunningSnapshot=function() return nil end
+	rbc.challenge={Visible=false,Position={X={Scale=1.25},Y={Scale=-0.75}}}
+	eq(rbc.RoundActive(),false)
+	eq(rbc.CanPrepare(),true)
+	-- Older clients can still signal the active round through the UI.
+	rbc.challenge={Visible=true,Position={X={Scale=0.5},Y={Scale=-0.75}}}
+	eq(rbc.RoundActive(),true)
+	eq(rbc.CanPrepare(),false)
+	rbc.RunningSnapshot,rbc.challenge,rbc.frame=oldRunning,oldChallenge,oldFrame
+	cfg.rbc.enabled=oldEnabled
+	cfg.autofarm=oldAutofarm
+	cfg.autoquest=oldAutoquest
+end
 return count

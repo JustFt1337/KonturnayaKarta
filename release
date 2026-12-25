@@ -8049,7 +8049,7 @@ end
 end)
 
     return UI.Account({
-        build = "cda62f42", style = launchStyle(),
+        build = "726c8982", style = launchStyle(),
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })
@@ -63074,7 +63074,23 @@ do
 			for _,entry in pairs(map) do
 				if entry.Body==token then inMap=true break end
 			end
-			if not inMap then return end
+			if not inMap then
+				-- Toy collectibles are not in the ability-token animator map.
+				-- Still give the game's pickup event a short, bounded chance
+				-- before falling back to a jump/defer.
+				if options and options.toyLoot then
+					check()
+					request.humanoid:MoveTo(request.root.Position)
+					local untilClock=os.clock()+math.min(seconds,0.4)
+					while os.clock()<untilClock do
+						local alive=RunService.Heartbeat:Wait()
+						if not alive or not tokenStillPresent(token) then return "gone" end
+						check()
+					end
+					return "timeout"
+				end
+				return
+			end
 			check()
 			local humanoid, root = request.humanoid, request.root
 			humanoid:MoveTo(root.Position)
@@ -63091,6 +63107,33 @@ do
 			end
 			return "timeout"
 		end
+		-- BEGIN TOKEN JUMP
+		local function tryHighTokenJump(token, options, request, check, interrupt)
+			if not token or not request or not request.root or not request.humanoid then return false end
+			if token.Position.Y - request.root.Position.Y < 2 then return false end
+			local deadline = os.clock() + (options and options.loot and 4 or 1.5)
+			local nextJump = 0
+			while tokenStillPresent(token) and os.clock() < deadline do
+				if interrupt and interrupt() then return not tokenStillPresent(token) end
+				local now = os.clock()
+				if now >= nextJump and token.Position.Y - request.root.Position.Y >= 2 then
+					pcall(function()
+						request.humanoid.Jump = true
+						request.humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+					end)
+					nextJump = now + 0.35
+				end
+				pcall(function()
+					request.humanoid:MoveTo(Vector3.new(token.Position.X, request.root.Position.Y, token.Position.Z))
+				end)
+				local alive = RunService.Heartbeat:Wait()
+				if check then check() end
+				if not alive then break end
+				if distanceTo(token.Position, true) > 8 then break end
+			end
+			return not tokenStillPresent(token)
+		end
+		-- END TOKEN JUMP
 		local function collectToken(token,options)
 			-- Let the current walk release its own lease before handing off.
 			local lob
@@ -63147,8 +63190,15 @@ do
 					if hold == "gone" or hold == "abort" then return true end
 					if not tokenStillPresent(token) then return true end
 				end
+				-- Stockings and toy loot spawn a few studs above the standing
+				-- root. The flat reach test succeeds below them, so jump while
+				-- the token is still present instead of deferring it forever.
+				if tokenStillPresent(token) and distanceTo(token.Position, true) <= 6
+					and token.Position.Y - request.root.Position.Y >= 2 then
+					if tryHighTokenJump(token, options, request, check, interrupt) then return true end
+				end
 
-				tracked.deferTarget(token)
+				tracked.deferTarget(token, options.loot and 0.25 or nil)
 				return true
 			end)
 			if lob then return state.collectLob(lob,options) end
@@ -65860,13 +65910,29 @@ do
 			}
 			local function rewards(name, target, before, current)
 				if lootTime[name] then
-					local options={ignoreflower=true,ignorefield=true,ignoreprio=true,origin=target,range=36,loot2=true,loot=true}
+					local options={ignoreflower=true,ignorefield=true,ignoreprio=true,origin=target,range=36,loot2=true,loot=true,toyLoot=true}
 					local deadline=os.clock()+(lootSpawn[name] or 4)
 					while current() and not pickTarget(options) and os.clock()<deadline do RunService.Heartbeat:Wait() end
 					if not current() then return end
-					if name=="Stockings" then farmFor(options,1) task.wait(0.2) end
-					if not current() then return end
-					farmFor(options,lootTime[name])
+					if name=="Stockings" then
+						-- The three reward items spawn quickly but sit above the
+						-- standing hitbox. Retry the live tokens with jumps until
+						-- they are gone or a hard 20s window expires.
+						local hardDeadline=os.clock()+20
+						local idleSince=os.clock()
+						while current() and os.clock()<hardDeadline do
+							if pickTarget(options) then
+								idleSince=os.clock()
+								farmFor(options,1)
+							else
+								if os.clock()-idleSince>=1 then break end
+								RunService.Heartbeat:Wait()
+							end
+						end
+					else
+						if not current() then return end
+						farmFor(options,lootTime[name])
+					end
 					if name=="Honey Wreath" then return true end
 				elseif name=="Honeystorm" or name=="Snow Machine" then
 					local honey=name=="Honeystorm"
@@ -72777,14 +72843,22 @@ end
 			if not live or live.RoundState ~= "Running" or expected and round ~= expected then return end
 			return live, data, round
 		end,
+		-- The game can keep a visible RBChallengeInfo off-screen while the server
+		-- round is already Running (PopupStack conflict). A hidden UI still means the
+		-- round is not active; when visible, the cache overrides the bad position.
+		RoundActive = function()
+			if not rbc.challenge.Visible then return false end
+			if rbc.RunningSnapshot() then return true end
+			return rbc.challenge.Position.X.Scale < 0.9
+		end,
 		QuitRound = function(expected)
 			if rbc.starttime then
 				local delay = 0.25 - (os.clock() - rbc.starttime)
 				if delay > 0 then task.wait(delay) end
 			end
 			local live = rbc.RunningSnapshot(expected)
-			if not live or not cfg or not cfg.rbc.enabled or rbc.frame.Visible or not rbc.challenge.Visible
-				or rbc.challenge.Position.X.Scale >= 0.9 or rbc.RoundAction(cfg.rbc, live, expected) ~= "quit" then return false end
+			if not live or not cfg or not cfg.rbc.enabled or rbc.frame.Visible or not rbc.RoundActive()
+				or rbc.RoundAction(cfg.rbc, live, expected) ~= "quit" then return false end
 			local now = os.clock()
 			if rbc.quitRound == expected and now - rbc.quitTime < 4 then return false end
 			rbc.quitRound, rbc.quitTime = expected, now
@@ -73292,8 +73366,7 @@ end
 			return {Pollen=preset,Kinds=kinds}
 		end,
 		CanPrepare = function()
-			return cfg and cfg.rbc.enabled and not rbc.frame.Visible
-				and not (rbc.challenge.Visible and rbc.challenge.Position.X.Scale < 0.9)
+			return cfg and cfg.rbc.enabled and not rbc.frame.Visible and not rbc.RoundActive()
 		end,
 		EntryStatus = function()
 			local ok, data = pcall(gameApi.Cache, gameApi)
@@ -74044,7 +74117,7 @@ end
 			return kind == "boosters" and cfg.boosters.enabled2 == true
 		end,
 		ToyReady = function(kind, round)
-			if not rbc.ToyEnabled(kind, round) or rbc.frame.Visible or not rbc.challenge.Visible or rbc.challenge.Position.X.Scale >= 0.9 then return false end
+			if not rbc.ToyEnabled(kind, round) or rbc.frame.Visible or not rbc.RoundActive() then return false end
 			local live = rbc.RunningSnapshot(round)
 			return live ~= nil and rbc.RoundAction(cfg.rbc, live, round) == "play"
 		end,
@@ -74496,7 +74569,7 @@ end
 				if not active() or not state or state.stop or state.unloading or state.farmEpoch ~= epoch
 					or state.rbcEpoch ~= session or not cfg or cfg.rbc ~= settings or not settings.enabled
 					or not character or character ~= localPlayer.Character or rbc.frame.Visible
-					or not rbc.challenge.Visible or rbc.challenge.Position.X.Scale >= 0.9 then return false end
+					or not rbc.RoundActive() then return false end
 				local live,data = rbc.RunningSnapshot(round)
 				if not live or rbc.RoundAction(settings,live,round) ~= "play" then return false end
 				local fresh = rbc.ReadTaskGroups(live,data)
@@ -74736,7 +74809,7 @@ end
 		end,
 		DriveStep = function(round, live, data, groups)
 			rbc.RefreshDrivePending()
-			if not cfg or not cfg.rbc.enabled or rbc.frame.Visible or not rbc.challenge.Visible or rbc.challenge.Position.X.Scale >= 0.9 then return end
+			if not cfg or not cfg.rbc.enabled or rbc.frame.Visible or not rbc.RoundActive() then return end
 			if type(data) ~= "table" or type(live) ~= "table" or not groups or groups.remaining == 0 or rbc.RoundKey(live.Round) ~= round then return end
 			local settings = cfg.rbc
 			local controller, session, epoch = state, state.rbcEpoch, state.farmEpoch
@@ -74754,8 +74827,8 @@ end
 			local flags = rbc.DriveFlags(groups, settings.preset)
 			local function valid(color, count, previous)
 				local latest, fresh = rbc.RunningSnapshot(round)
-				if not latest or not cfg or cfg.rbc ~= settings or not settings.enabled or not rbc.challenge.Visible
-					or rbc.frame.Visible or rbc.challenge.Position.X.Scale >= 0.9 or controller.stop or controller.unloading
+				if not latest or not cfg or cfg.rbc ~= settings or not settings.enabled or not rbc.RoundActive()
+					or rbc.frame.Visible or controller.stop or controller.unloading
 					or controller.rbcEpoch ~= session or controller.farmEpoch ~= epoch or rbc.driveState ~= state
 					or character ~= localPlayer.Character or humanoid.Health <= 0 then return end
 				if rbc.RoundAction(settings,latest,round) ~= "play" or rbc.DriveCount(fresh.Eggs,color) ~= count then return end
@@ -74824,7 +74897,7 @@ end
 			if not rules and (not target or settings.goomethod ~= "Gumdrops") then return end
 			-- Travelling to the field can outlast the quest or the round.
 			local live, data, current = rbc.RunningSnapshot(round)
-			if not live or current ~= round or not settings.enabled or not rbc.challenge.Visible then return end
+			if not live or current ~= round or not settings.enabled or not rbc.RoundActive() then return end
 			local groups = rbc.ReadTaskGroups(live, data)
 			if not groups or groups.remaining == 0 then return end
 			local quests, mobs = {}, {}
@@ -74892,7 +74965,7 @@ end
 			local deadline = os.clock() + (gold and 6 or 1)
 			local function current()
 				return state and not state.stop and state.rbcEpoch == epoch and state.farmEpoch == farm
-					and state.config == profile and cfg and cfg.rbc.enabled and self.challenge.Visible
+					and state.config == profile and cfg and cfg.rbc.enabled and self.RoundActive()
 					and currentField == field and availableFields[field.Name]
 			end
 			local function target()
@@ -74999,10 +75072,10 @@ end
 		local endScreen = box and box.EndScreen and box.EndScreen.Visible == true
 		local collector = rbc.collectorLease
 		local maskLease = rbc.maskLease
-		local collectorStop = collector and (not activeSession() or not cfg.rbc.tool or not rbc.challenge.Visible
+		local collectorStop = collector and (not activeSession() or not cfg.rbc.tool or not rbc.RoundActive()
 			or endScreen or collector.epoch ~= state.farmEpoch or collector.session ~= epoch
 			or collector.settings ~= cfg.rbc)
-		local maskStop = maskLease and (not activeSession() or maskLease.profileMask and not cfg.rbc.mask or not rbc.challenge.Visible
+		local maskStop = maskLease and (not activeSession() or maskLease.profileMask and not cfg.rbc.mask or not rbc.RoundActive()
 			or endScreen or maskLease.epoch ~= state.farmEpoch or maskLease.session ~= epoch
 			or maskLease.settings and maskLease.settings ~= cfg.rbc)
 		if collectorStop then rbc.ReleaseCollector() end
@@ -75275,7 +75348,7 @@ end
 			local now = os.clock()
 
 			if not visible then
-				while activeSession() and not rbc.frame.Visible and (not rbc.challenge.Visible or rbc.challenge.Position.X.Scale >= 0.9) and os.clock() - now < 2 do
+				while activeSession() and not rbc.frame.Visible and not rbc.RoundActive() and os.clock() - now < 2 do
 					RunService.Heartbeat:Wait()
 				end
 			elseif not completedRounds or completedRounds > 4 then
@@ -75299,7 +75372,7 @@ end
 				end
 			end
 			return true
-		elseif rbc.challenge.Visible and rbc.challenge.Position.X.Scale < 0.9 then
+		elseif rbc.RoundActive() then
 			local activeChallenge, _, currentRound = rbc.RunningSnapshot()
 			if not activeChallenge then error("return", 0) end
 			rbc.menuCharge = nil
@@ -75318,7 +75391,7 @@ end
 			local now = os.clock()
 
 			while true do
-				if not rbc.challenge.Visible or not (rbc.challenge.Position.X.Scale < 0.9) or not (os.clock() - now < 300) then
+				if not rbc.RoundActive() or not (os.clock() - now < 300) then
 					break
 				else
 					if not RunService.Heartbeat:Wait() then
@@ -75332,14 +75405,14 @@ end
 							task.wait(0.15)
 							continue
 						end
-						if not activeSession() or not rbc.challenge.Visible then error("return", 0) end
+						if not activeSession() or not rbc.RoundActive() then error("return", 0) end
 
 						if rbc.TakeShower() then continue end
 						for _, convertTask in ipairs(groups.convert) do
 							local value = localPlayer.CoreStats.Pollen.Value
 							if value >= convertTask.remaining or bagPercent() > (cfg.rbc.preset == "Blue" and 50 or 25) then
 								convertHoney(true)
-								if not activeSession() or not rbc.challenge.Visible then error("return", 0) end
+								if not activeSession() or not rbc.RoundActive() then error("return", 0) end
 								live, data, liveRound = rbc.RunningSnapshot(currentRound)
 								if not live or liveRound ~= currentRound then error("return", 0) end
 								groups = rbc.ReadTaskGroups(live, data)
@@ -75357,7 +75430,7 @@ end
 						end
 						if rbc.DriveStep(currentRound, live, data, groups) then continue end
 						local cogmowerTask = #groups.cogs > 0
-						if not activeSession() or not rbc.challenge.Visible then error("return", 0) end
+						if not activeSession() or not rbc.RoundActive() then error("return", 0) end
 						if rbc:HandleCogmowers(cogmowerTask, currentRound) then
 							continue
 						elseif cogmowerTask and groups.remaining == #groups.cogs then

@@ -17,7 +17,7 @@ def section(name):
     return src.split(begin, 1)[1].split(end, 1)[0]
 
 
-for name in ("TWEEN RETIRE", "SIDE TASK PRIORITY", "TOY COOLDOWN", "TOY UNAVAILABLE", "TOY LOOT"):
+for name in ("TWEEN RETIRE", "SIDE TASK PRIORITY", "TOY COOLDOWN", "TOY UNAVAILABLE", "TOY LOOT", "TOKEN JUMP"):
     marker = "-- INSERT " + name
     assert spec.count(marker) == 1, marker
     spec = spec.replace(marker, section(name))
@@ -27,6 +27,12 @@ assert "request.tween = true" in src
 assert "request.tweenConstraints" in src
 assert "function state.alignMotion(request" in src
 assert "not questHasActiveTasks(cfg.autoquest, questData)" in src
+assert "elseif rbc.RoundActive() then" in src
+assert "if not rbc.RoundActive() or not (os.clock() - now < 300) then" in src
+assert 'if not activeSession() or not rbc.RoundActive() then error("return", 0) end' in src
+assert "local function tryHighTokenJump" in src
+assert "tracked.deferTarget(token, options.loot and 0.25 or nil)" in src
+assert "local hardDeadline=os.clock()+20" in src
 assert "if not timer and not paid" not in src
 assert 'if not paid and name~="Blue Portal" and name~="Red Portal" then' in src
 assert "local function parseToyCooldown" in src

@@ -176,4 +176,61 @@ eq(now, 7, "samovar spawn timeout")
 eq(farmCalls, 1, "samovar bounded farm call")
 eq(farmCounts[1], 16, "samovar collect window")
 
-print("P5 fixes: tween cleanup, quest/snail priority, toy cooldown and token waits passed")
+-- Stockings keeps retrying live tokens instead of leaving after one miss.
+now = 0
+farmCalls = 0
+pickTarget = function(opts)
+	farmOptions = opts
+	return "Token", {Position={X=0,Y=3,Z=0}}
+end
+farmFor = function(opts, maxCount)
+	farmCalls += 1
+	farmCounts[farmCalls] = maxCount
+	farmOptions = opts
+	now += 2
+end
+rewards("Stockings", target, nil, current)
+assert(farmCalls >= 2, "Stockings retries")
+assert(now >= 20 and now <= 22, "Stockings hard timeout "..tostring(now))
+-- No remaining token: wait briefly for a late wave, then leave bounded.
+now = 0
+farmCalls = 0
+pickTarget = noToken
+farmFor = function(opts, maxCount) farmCalls += 1 end
+rewards("Stockings", target, nil, current)
+eq(farmCalls, 0, "Stockings no target")
+assert(now >= 3 and now <= 5, "Stockings no-target bound "..tostring(now))
+
+-- ===== high Stockings token: jump until collected, with a bounded timeout =====
+do
+	local clock = 0
+	local os = {clock=function() return clock end}
+	local token = {Parent=true, Position={X=0,Y=7,Z=0}}
+	local root = {Position={X=0,Y=4,Z=0}}
+	local humanoid = {Jump=false, jumps=0}
+	function humanoid:MoveTo() end
+	function humanoid:ChangeState() self.jumps += 1 end
+	local request = {root=root, humanoid=humanoid}
+	local RunService = {Heartbeat={}}
+	function RunService.Heartbeat:Wait()
+		clock += 0.1
+		if clock >= 0.5 then token.Parent = nil end
+		return true
+	end
+	local function tokenStillPresent(t) return t.Parent ~= nil end
+	local function distanceTo() return 0 end
+	local Enum = {HumanoidStateType={Jumping={}}}
+	local Vector3 = {new=function(x,y,z) return {X=x,Y=y,Z=z} end}
+	-- INSERT TOKEN JUMP
+	local ok = tryHighTokenJump(token,{loot=true},request,function() end,function() return false end)
+	eq(ok,true,"high token jump collect")
+	assert(humanoid.jumps >= 1, "high token jump issued")
+	clock = 0
+	local stuck = {Parent=true, Position={X=0,Y=7,Z=0}}
+	RunService.Heartbeat.Wait = function() clock += 0.1 return true end
+	local ok2 = tryHighTokenJump(stuck,{loot=true},request,function() end,function() return false end)
+	eq(ok2,false,"high token timeout")
+	assert(clock <= 5, "high token timeout bounded "..tostring(clock))
+end
+
+print("P5 fixes: tween cleanup, quest/snail priority, toy cooldown/token waits, Stockings jump and RBC active state passed")

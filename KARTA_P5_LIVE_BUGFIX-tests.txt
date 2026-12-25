@@ -1,0 +1,279 @@
+Karta P5 live bugfix test log
+Date: 2026-12-25 23:30:49 +03:00
+Branch: feat/karta-p5
+Base commit: e7db9ba
+Build id: 726c8982
+Release SHA-256: 14D4955F8B629C8272538EE78B78F9C2C7EA1F4F8B8FA8DCCF7F8B2CDBD3055C
+Release lines: 95668
+
+===== python tests/P5Fixes.py =====
+RESULT: PASS (python tests/P5Fixes.py)
+P5 fixes: tween cleanup, quest/snail priority, toy cooldown/token waits, Stockings jump and RBC active state passed
+
+===== python tests/motion.py =====
+RESULT: PASS (python tests/motion.py)
+Movement: Flat, Adaptive, live buffs, RBCDisable, Precise caps and restoration passed
+
+===== python tests/farming.py =====
+RESULT: PASS (python tests/farming.py)
+Farming: n=1200 move=0% full=10.59 before=3.65 index=3.15 calls=1200 heapDelta=255.0KB
+Farming: n=1200 move=10% full=8.93 before=6.32 index=5.02 calls=3960 heapDelta=750.0KB
+Farming: n=1200 move=100% full=8.89 before=29.78 index=21.58 calls=28800 heapDelta=-2745.0KB
+Farming: n=4800 move=0% full=75.82 before=19.73 index=18.86 calls=4800 heapDelta=1210.0KB
+Farming: n=4800 move=10% full=74.14 before=50.81 index=29.27 calls=15840 heapDelta=2997.0KB
+Farming: n=4800 move=100% full=59.32 before=155.93 index=108.78 calls=115200 heapDelta=-2716.0KB
+Farming: live world feeds, puff ordering, rebind, loot and cancellation passed
+Scorch analytics: counters, timing, objects, partial stars, export and retention passed
+Farm reports: disk queue, consent, chunking, continuity, recovery and disconnect passed
+Convert integrated decisions and lifecycle passed
+Face integrated ownership, tracker selection and refresh passed
+Puff forecast research fixture passed
+
+===== python tests/profiles.py =====
+RESULT: PASS (python tests/profiles.py)
+Profile selection OK
+Profile validation OK
+Profile persistence and diagnostics OK
+Editor save contract OK
+Read-only profile comparison OK
+Profile editor boundaries and new RBC upgrade rules OK
+Profile copy, verification and delete failures OK
+Profile previews and history OK
+12 legacy profile fixtures OK
+
+===== python tests/antilag.py =====
+RESULT: PASS (python tests/antilag.py)
+Visual controls, presets, rollback, stale callbacks, 100 cycles OK
+10k mixed apply 15.147 ms, visits 10009, peak 15.061 ms, resources 10, heap delta 2762.0 KiB, scans 2
+Recommended: 30673 flowers + 10000 parts in 67.396 ms, no heartbeat
+Immediate apply, rollback, destroy, zero residual resources OK
+Nested switches, multiselect, profile migration and category isolation OK
+
+===== python tests/Flights.py =====
+RESULT: PASS (python tests/Flights.py)
+Flights: token handoff, dynamic Lob window, ping EMA, shower order, pairing, hazard and motion cancellation passed
+
+===== python tests/trackprecise.py =====
+RESULT: PASS (python tests/trackprecise.py)
+Track Precise handler regression cases passed
+Track Precise observer dispatch passed
+Colour-based Track Precise tracker passed
+Track Precise regression tests passed
+
+===== python tests/serverhop.py =====
+RESULT: PASS (python tests/serverhop.py)
+Server Hop enable, disable, selected-event union and priority OK
+Server Hop visited history and JobId avoidance OK
+Server Hop history persistence and reset after N hops OK
+Server Hop repeated failures and automatic stop OK
+Server Hop with no selected event does not hop OK
+Server Hop respects external stop lock OK
+Server Hop recovers if a started teleport never leaves the server OK
+Server Hop same-server return counts as a hop failure OK
+Server Hop event handoff, rescan and no-event hop OK
+Server Hop manual history reset OK
+Server Hop integration and icon contracts OK
+
+===== python tests/hubfield.py =====
+RESULT: PASS (python tests/hubfield.py)
+HUB_FIELD_ADAPTER_TEST_OK
+
+===== python tests/services.py =====
+RESULT: PASS (python tests/services.py)
+Farming: n=1200 move=0% full=9.02 before=3.21 index=3.49 calls=1200 heapDelta=254.0KB
+Farming: n=1200 move=10% full=10.45 before=6.54 index=5.33 calls=3960 heapDelta=750.0KB
+Farming: n=1200 move=100% full=9.93 before=28.50 index=18.64 calls=28800 heapDelta=-1538.0KB
+Farming: n=4800 move=0% full=67.18 before=17.37 index=30.58 calls=4800 heapDelta=1210.0KB
+Farming: n=4800 move=10% full=71.44 before=49.48 index=37.96 calls=15840 heapDelta=2998.0KB
+Farming: n=4800 move=100% full=75.68 before=167.13 index=121.93 calls=115200 heapDelta=-1905.0KB
+Farming: live world feeds, puff ordering, rebind, loot and cancellation passed
+Scorch analytics: counters, timing, objects, partial stars, export and retention passed
+Farm reports: disk queue, consent, chunking, continuity, recovery and disconnect passed
+Convert integrated decisions and lifecycle passed
+Face integrated ownership, tracker selection and refresh passed
+Puff forecast research fixture passed
+
+===== python tests/services.py --soak =====
+RESULT: PASS (python tests/services.py --soak)
+1000 cycles, no retained callbacks	165
+frame, post-GC KiB	70000	13303
+frame, post-GC KiB	140000	13303
+frame, post-GC KiB	210000	13303
+frame, post-GC KiB	280000	13303
+baseline/peak KiB	13291	26587	steps	120000	max delay ms	1006.0000000230502	overruns	0	timeStops	0
+scheduler ms avg 0.001625 p50 0.000400 p95 0.005800 p99 0.008800 max 0.422200 >2ms 0
+full ms avg 0.001864 p50 0.000600 p95 0.006100 p99 0.009200 max 0.422600 >2ms 0
+outside ms avg 0.000240 p50 0.000200 p95 0.000400 p99 0.000500 max 0.221000 >2ms 0
+
+===== python KartaCore/check.py =====
+RESULT: PASS (python KartaCore/check.py)
+2	count	Completed	2
+3	empty	Skipped	empty input
+4	broken	Failed	synthetic failure
+5	waiting	Cancelled	Closed
+run	2	Destroyed	resources	0
+active	0
+1	count	Cancelled	Closed
+1	expired	Cancelled	Closed
+1	empty	Cancelled	Closed
+1	broken	Cancelled	Closed
+1	waiting	Cancelled	Closed
+demo\Main.luau 0.0192s
+
+===== python KartaUI/integration/check.py =====
+RESULT: PASS (python KartaUI/integration/check.py)
+669 production call sites checked, 543 legacy Studio fixtures
+Home 7 1 0
+Farming 123 11 74
+Combat 83 13 56
+Quests 39 5 31
+Planters 54 6 34
+Toys 114 17 53
+Stats 6 1 0
+RBC 54 6 42
+Dashboard 6 1 0
+Config 27 6 2
+Debug 30 3 0
+
+===== python tests/mutation_preview.py =====
+RESULT: PASS (python tests/mutation_preview.py)
+Mutation preview checks passed
+
+===== python tests/RankLayout.py =====
+RESULT: PASS (python tests/RankLayout.py)
+	end
+end
+local petals=0
+for name,hex in pairs(state.petalBackgrounds) do
+	local data=buffs.GetType(name.." Petal")
+	assert(data.Color:ToHex()==hex and manifest["petal/bloom"].id==data.Icon)
+	petals+=1
+end
+assert(petals==13)
+view.host:Destroy()
+return string.format("Nested layout, drag and folder OK. %d buff definitions and %d petals verified.",matched,petals)
+
+
+===== luau KartaUI/tests/Transactions.luau =====
+RESULT: PASS (luau KartaUI/tests/Transactions.luau)
+Settings transactions OK
+
+===== node KartaConfig/check.mjs =====
+RESULT: PASS (node KartaConfig/check.mjs)
+Switch 289
+Slider 85
+Dropdown 91
+TextBox 12
+Modal 8
+BeeModal 1
+AmuletModal 7
+Priorities 1
+Profile fields	714
+Imported 1 · Existing 1 · Failed 1
+3 settings imported
+KartaConfig checks passed
+
+===== node tests/AtlasImport.mjs =====
+RESULT: PASS (node tests/AtlasImport.mjs)
+Atlas import checks passed
+AtlasImport checks passed
+
+===== node tests/LiveConfig.mjs =====
+RESULT: PASS (node tests/LiveConfig.mjs)
+Farming cards, field slots and automatic passive visibility OK
+Drag priority and failed save rollback OK
+Live configuration: Movement, Walk Speed, Auto Dig, Autofarm, rollback and 50 profile switches OK
+
+===== node tests/RuntimeFixes.mjs =====
+RESULT: PASS (node tests/RuntimeFixes.mjs)
+Initial Track Precise/Track Mobs callbacks OK
+Idempotent GUI destroy and reinitialization OK
+Unknown, normalized and removed buff icons OK
+Runtime regression checks passed
+
+===== node tests/Planters.mjs =====
+RESULT: PASS (node tests/Planters.mjs)
+Planters OK: release compile, assets, harvest goals, nectar selection, card refresh and four widths
+
+===== node tests/RBCRejoin.mjs =====
+RESULT: PASS (node tests/RBCRejoin.mjs)
+RBC rejoin timeout and bounded fallback OK
+RBC rejoin successful public fallback OK
+RBC rejoin repeated failure bounded and unblocked OK
+RBC rejoin refuses concurrent teleports OK
+RBC rejoin preserves VIP server route OK
+RBC rejoin OnTeleport Failed state fallback OK
+RBC rejoin rejected teleport call fallback OK
+Shared teleport flow job route and separate transfer field OK
+Shared teleport flow repeats a non-terminal job failure OK
+Shared teleport flow public fallback for a terminal job failure OK
+Shared teleport flow respects the custom active predicate OK
+RBC Auto Rejoin checks passed
+
+===== node tests/FarmingRuntime.mjs =====
+RESULT: PASS (node tests/FarmingRuntime.mjs)
+
+===== node KartaUI/account/check.mjs =====
+RESULT: PASS (node KartaUI/account/check.mjs)
+W2 native release, account lifecycle and device contracts passed
+
+===== node RBCResearch/lifecycle.mjs =====
+RESULT: PASS (node RBCResearch/lifecycle.mjs)
+RBC lifecycle passed
+
+===== node RBCResearch/release-check.mjs =====
+RESULT: PASS (node RBCResearch/release-check.mjs)
+79 RBC settings checked (66 direct bindings)
+Release compiled (not executed)
+1963 release menu assertions passed
+
+===== node --test RedBoosting/*.test.js =====
+RESULT: PASS (node --test RedBoosting/*.test.js)
+✔ signals use explicit observed data, preserve input indices and skip unfinished stars (3.2348ms)
+✔ missing metrics, sparse marks, charge resets and heat do not imply failures (0.4406ms)
+✔ per-session settings and exact boundaries are repeatable (0.8498ms)
+✔ viewer keeps valid sessions, filters fields and exports the selected rows (52.1837ms)
+ℹ tests 22
+ℹ suites 0
+ℹ pass 22
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 194.7824
+
+===== python RBCResearch/bundle.py =====
+RESULT: PASS (python RBCResearch/bundle.py)
+
+===== node RBCResearch/test.mjs =====
+RESULT: PASS (node RBCResearch/test.mjs)
+Standalone demo compiled (not executed)
+357 assertions passed
+
+===== luau-compile --binary release =====
+RESULT: PASS (luau-compile --binary release)
+
+===== KartaUI/build.py idempotence =====
+RESULT: PASS (KartaUI dist stable)
+
+FAILED:
+
+
+===== LIVE MCP POTASSIUM (PID 40640, PlaceId 1537690962, fthftyhd2) =====
+Stockings live spawn points (RewardPos.WorldPosition; root at platform 232.77,35.13,232.80):
+  RewardPos1 244.24,38.21,243.43  deltaY=3.09  flat=15.64
+  RewardPos2 232.51,38.21,243.43  deltaY=3.09  flat=10.63
+  RewardPos3 223.06,38.21,243.43  deltaY=3.09  flat=14.40
+  Platform 232.77,30.78,232.80; Stockings Cooldown=3600; ButtonText="Check inside the Stockings (53:17)".
+Smart Wait live:
+  cfg.autofarm.tokenhold=0.3; smarttokenpriority=false; state.tokenCollectHook=true; tokenAnimatorMap()=99 entries.
+RBC live:
+  After Resume: log "RBC menu Quest RoboBearQuestSelect", "Bee RoboBearBeeSelect", "Round RoboBearRoundStart"; active challenge Running.
+  Thread stack while bot did nothing:
+    :75424 function rbcStep (task.wait(0.1), entry == "wait")
+    :75567 function rbcAmuletCheck
+    :78797 autofarmLoop
+  Cache: ActiveChallenge.RoundState="Running", RoundProgressPercent=0, Score=0; rbc.challenge.Visible=true, Position.X.Scale=1.25.
+  Rounds 1-4 all ended Score=0; user paused with "Paused".
+  UI/active diagnosis: visible RBChallengeInfo at X.Scale=1.25 (off-screen) made old rbcStep skip active branch; cache Running remained and EntryStatus returned "wait".
+Final build 726c8982 not hot-reloaded into the already running Karta instance; live diagnosis was on the running build.
