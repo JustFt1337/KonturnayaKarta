@@ -62,10 +62,11 @@ local function position(x)
 	return setmetatable({x=x}, {__sub=function(a,b) return {Magnitude=math.abs(a.x-b.x)} end})
 end
 local stopMovement = function() end
-local alignment, closed, tweenTo
+local alignment, closed, tweenTo, lastRequest
 function state.checkFarmPass() end
 function state.beginMotion()
-	return {current=function() return not closed end, close=function() closed=true end}
+	lastRequest = {current=function() return not closed end, close=function() closed=true end}
+	return lastRequest
 end
 function state.alignMotion(_, _, _, velocity)
 	alignment = {MaxVelocity=velocity}
@@ -85,8 +86,11 @@ function RunService.Heartbeat:Wait()
 end
 -- INSERT TWEEN
 root.Position = position(0)
+root.Anchored, human.PlatformStand, human.Sit = true, true, true
 tweenTo(position(50))
 assert(closed)
+assert(lastRequest and lastRequest.tween == true, "tweenTo must mark the motion request")
+assert(root.Anchored == false and human.PlatformStand == false and human.Sit == false, "tween start must clear movement blockers")
 walk(60)
 now = 1
 cache.PlayerMovespeed = nil -- expired Haste, rebuild from source even without a cached total

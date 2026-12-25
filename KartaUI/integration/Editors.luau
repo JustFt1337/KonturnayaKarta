@@ -208,7 +208,11 @@ local function form(api, title, read, write, build, validate)
 	end, true)
 end
 local effects = {
+	["Autocomplete"] = "One Bee option always continues a Hive Combo.",
 	["Botnet"] = "+25% Bee Gather Pollen\n+1 Cog per round",
+	["DDoS"] = "Bees with Bomb Abilities have a 10% chance to lob their Bomb when attacking and gathering.",
+	["Monetize"] = "+1 Cog per round per active Hive Combo.",
+	["Multi-Core"] = "Grants x1.04 Pollen and Capacity per active Hive Combo.",
 	["Credit"] = "+2 Cogs per round",
 	["Defragment"] = "×1.5 Capacity\n×0.9 Critical Power",
 	["Homepage"] = "×1.25 Pollen from Sunflower Field\n×1.25 Pollen from Dandelion Field\n×1.25 Pollen from Mushroom Field\n×1.25 Pollen from Blue Flower Field",
@@ -273,12 +277,13 @@ local effects = {
 	["Normalize"] = "×2 Pollen\n×2 Bee Attack\n×0 Critical Chance",
 	["Pop-Up"] = "×2 Bubble Pollen\n×1.5 Bubble Lifespan\n+3 Blue Bee Attack\n-4 Cogs per round",
 	["Proxy"] = "Collecting a Haste token grants +2% Dodge Chance for 20 seconds. Stacks up to 10 times.",
+	["Refactor"] = "Boosts Pollen from Bee Abilities by lowering Convert Rate.",
 	["Refractor"] = "×1.1 Bee Ability Pollen\n×0.9 Convert Rate",
 	["Respec: Blue"] = "×0.6 Blue Pollen\n×1.25 White Pollen\n×1.25 Red Pollen",
 	["Respec: Red"] = "×0.6 Red Pollen\n×1.25 Blue Pollen\n×1.25 White Pollen",
 	["Respec: White"] = "×0.6 White Pollen\n×1.25 Blue Pollen\n×1.25 Red Pollen",
 }
-effects.Refactor = effects.Refractor
+effects.Refractor = effects.Refractor or effects.Refactor
 function E.effectText(text)
 	local lines = {}
 	for line in (text.."\n"):gmatch("(.-)\n") do
@@ -302,15 +307,15 @@ local function tiers(rows)
 end
 local upgradeGrades = {
 	Red = tiers({
-		S="Botnet|Credit|Homepage|Multithread|Nullify|Outsource|Router|SSD: Red|Demarcate|Virtual Pet|Bruteforce|Corrupt|Pseudo-RNG|The Cloud",
-		A="Blue Screen|Crypto|Subscribe|FOV|Network|NFT|Torrent|Refactor|Refractor|Bluetooth|Fluid Simulation|Optimize|Overclock|Reboot|Stack Overflow",
+		S="Botnet|Credit|Homepage|Multithread|Multi-Core|Nullify|Outsource|Router|SSD: Red|Demarcate|Virtual Pet|Bruteforce|Corrupt|Pseudo-RNG|The Cloud",
+		A="Blue Screen|Crypto|Subscribe|FOV|Network|NFT|Torrent|Refactor|Refractor|Bluetooth|Fluid Simulation|Optimize|Overclock|Reboot|Stack Overflow|Autocomplete|DDoS|Monetize",
 		B="Defragment|Overfit: White|Sharpen|Expansion|GPU|RAM|F5|Furnace",
 		C="Overfit: Blue|Overfit: Red|Equalize|SSD: White|VPN|Proxy",
 		D="APM|SSD: Blue|Base-15|Client-Side|Respec: Blue",
 	}),
 	Blue = tiers({
-		S="Multithread|Homepage",
-		A="Botnet|Credit|Overfit: Blue|Overfit: White|Sharpen|Blue Screen|Commit|Equalize|Nullify|FOV|F5|HDD|Inject|Malware|Pop-Up|Refactor|Refractor|RGB|Virtual Pet|Bluetooth|Fluid Simulation|Optimize|Overclock|Reboot",
+		S="Multithread|Homepage|Multi-Core",
+		A="Botnet|Credit|Overfit: Blue|Overfit: White|Sharpen|Blue Screen|Commit|Equalize|Nullify|FOV|F5|HDD|Inject|Malware|Pop-Up|Refactor|Refractor|RGB|Virtual Pet|Bluetooth|Fluid Simulation|Optimize|Overclock|Reboot|Autocomplete|DDoS|Monetize",
 		B="Defragment|Iterate|RAM|GPU|Router|Respec: Red|Respec: White|Bruteforce|Pseudo-RNG|Stack Overflow|The Cloud",
 		C="Invert|Trojan|Corrupt|Base-15",
 	}),
@@ -318,7 +323,8 @@ local upgradeGrades = {
 local gradeOrder = {S=1,A=2,B=3,C=4,D=5}
 local blueHints = {Botnet="Through R14", Credit="Through R15", RAM="Through R5", F5="After R10", GPU="From R16",
 	["Pop-Up"]="After R5", FOV="Through R15", ["Stack Overflow"]="Through R13", ["Overfit: Blue"]="Aim for 4–6 levels",
-	["Respec: Red"]="Late rounds only", ["Respec: White"]="Only if white is no longer needed"}
+	["Respec: Red"]="Late rounds only", ["Respec: White"]="Only if white is no longer needed",
+	Autocomplete="Combo build", DDoS="Bomb build", Monetize="Combo income", ["Multi-Core"]="Combo build"}
 local beeHints = {
 	Red={Digital="1",Precise="2",Spicy="3 · R8+",Vicious="4",Tabby="5",Bear="6",Basic="7",Vector="8 · R10+",Tadpole="9 · R15+",Windy="10 · R15+"},
 	Blue=tiers({S="Bear|Vicious|Windy|Precise|Shocked|Tabby|Tadpole|Bubble", A="Commander|Looker|Fuzzy|Rage|Music",

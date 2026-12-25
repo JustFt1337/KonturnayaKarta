@@ -1231,6 +1231,21 @@ do
 		end
 		if preset~="White" then eq(list[1].grade,"S") end
 	end
+	for _,name in ipairs({"Autocomplete","DDoS","Monetize","Multi-Core"}) do
+		assert(table.find(upgradeNames,name), "missing live RBC upgrade in UI: "..name)
+		local rows=E.upgradeRows(api,{name})
+		eq(#rows,1)
+		eq(rows[1].id,name)
+		assert(rows[1].tip and rows[1].tip~="", "missing live RBC description: "..name)
+	end
+	local savedPreset=config.preset
+	for _,preset in ipairs({"Red","Blue"}) do
+		config.preset=preset
+		for _,name in ipairs({"Autocomplete","DDoS","Monetize","Multi-Core"}) do
+			assert(E.upgradeRows(api,{name})[1].grade, "missing guide grade: "..preset.." "..name)
+		end
+	end
+	config.preset=savedPreset
 	api.env.incomeUpgrades=function() return rbc.cogupgrades end
 	config.upgrades={Credit={false,true,2,{}}}
 	for _,enabled in ipairs({true,false}) do

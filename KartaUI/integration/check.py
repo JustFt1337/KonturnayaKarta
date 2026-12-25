@@ -83,10 +83,13 @@ def contracts(tree):
 p4 = subprocess.check_output(["git", "show", "88358db020bdcb79acd37b200ea094c2fa30b9f3:release"], cwd=repo)
 before, after = contracts(Parser(lang).parse(p4).root_node), contracts(newroot)
 def unchanged(calls):
-    return [c for c in calls if not c.startswith(("Movement.", "detectedFolder."))]
+    return [c for c in calls if not c.startswith(("Movement.", "detectedFolder.", "rbcUpgradeFolder.AddModal("))]
 
 assert unchanged(before) == unchanged(after), (len(before), len(after))
 assert "RBC table" in after
+upgrade_modal = next((c for c in after if c.startswith('rbcUpgradeFolder.AddModal("Configure Upgrades"')), "")
+for name in ("Autocomplete", "DDoS", "Monetize", "Multi-Core"):
+    assert f'"{name}"' in upgrade_modal, name
 movement = [c for c in after if c.startswith("Movement.")]
 for key in ("walkspeed", "tween"):
     for kind, suffix in (("Dropdown", "method"), ("Slider", "adaptivebonus"), ("Slider", "")):

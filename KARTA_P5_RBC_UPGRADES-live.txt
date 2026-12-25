@@ -1,0 +1,82 @@
+Karta P5 live RBCUpgrades snapshot
+Source: ReplicatedStorage.RBCUpgrades, Michael Swarm (PlaceId 1537690962), live client PID 40640
+Time: 2026-12-25 Europe/Moscow
+Upgrade count: 73
+Rarity buckets from GetUpgrades(): Common=9, Rare=21, Epic=30, Legendary=13
+RARITY_TO_COST: Common=6..8, Rare=9..11, Epic=12..14, Legendary=15..18; MAX_INFLATION=0.25
+CogCostOverride=nil means the rarity range above is used. PoolOdds/KeepBetweenRounds are live fields.
+
+Name|Rarity|MaxStacks|CogCostOverride|PoolOdds|KeepBetweenRounds|Status
+APM|Rare|1|nil|nil|nil|
+Autocomplete|Epic|1|nil|1|nil|NEW_IN_P5_FIX
+Bandwidth|Epic|1|nil|1|nil|
+Base-15|Epic|10|nil|nil|nil|
+beeBay|Epic|1|nil|1|nil|
+Blue Screen|Rare|1|nil|nil|nil|
+Bluetooth|Legendary|1|3|1|nil|
+Botnet|Common|1|nil|1|nil|
+Bruteforce|Legendary|1|nil|1|nil|
+Client-Side|Epic|1|nil|1|nil|
+Codec|Legendary|1|nil|1|nil|
+Commit|Rare|2|nil|1|nil|
+Corrupt|Legendary|1|nil|1|nil|
+Credit|Common|3|nil|1|nil|
+Crypto|Rare|3|nil|1|nil|
+DDoS|Epic|1|nil|1|nil|NEW_IN_P5_FIX
+Defragment|Common|10|5|1|nil|
+Demarcate|Epic|1|nil|nil|nil|
+Dynamo|Rare|10|nil|1|nil|
+Equalize|Rare|1|nil|1|nil|
+Expansion|Rare|100|nil|1|nil|
+F5|Epic|1|nil|1|true|
+Fission|Epic|1|nil|1|nil|
+Fluid Simulation|Legendary|1|nil|1|nil|
+FOV|Epic|1|nil|1|nil|
+Furnace|Epic|1|nil|1|nil|
+GPU|Rare|3|nil|1|nil|
+HDD|Epic|1|nil|1|nil|
+Homepage|Common|10|3|1|nil|
+Inject|Epic|1|nil|1|nil|
+Invert|Epic|1|nil|nil|nil|
+Iterate|Common|100|nil|1|nil|
+Malware|Epic|3|nil|nil|nil|
+Monetize|Rare|1|nil|1|nil|NEW_IN_P5_FIX
+Multi-Core|Legendary|1|nil|1|nil|NEW_IN_P5_FIX
+Multithread|Rare|1|nil|1|nil|
+Network|Epic|1|nil|1|nil|
+NFT|Epic|1|nil|1|nil|
+Normalize|Epic|1|nil|1|nil|
+Nullify|Rare|2|nil|1|nil|
+Optimize|Legendary|25|nil|1|nil|
+Outsource|Rare|3|nil|1|nil|
+Overclock|Legendary|1|nil|1|nil|
+Overfit: Blue|Common|10|5|1|nil|
+Overfit: Red|Common|10|5|1|nil|
+Overfit: White|Common|10|nil|1|nil|
+Pop-Up|Epic|1|nil|1|nil|
+Proxy|Epic|1|nil|nil|nil|
+Pseudo-RNG|Legendary|1|nil|1|nil|
+RAM|Rare|10|nil|1|nil|
+Reboot|Legendary|1|nil|1|true|
+Refactor|Epic|10|nil|1|nil|LIVE_NAME_REFACTOR
+Respec: Blue|Epic|2|nil|1|nil|
+Respec: Red|Epic|2|nil|1|nil|
+Respec: White|Epic|2|nil|1|nil|
+RGB|Epic|1|nil|1|nil|
+Router|Rare|10|nil|1|nil|
+Saturate|Rare|3|nil|1|nil|
+Sharpen|Common|10|5|1|nil|
+SSD: Blue|Rare|3|3|1|nil|
+SSD: Red|Rare|3|nil|1|nil|
+SSD: White|Rare|3|nil|1|nil|
+Stack Overflow|Legendary|1|nil|1|nil|
+Subscribe|Rare|1|nil|1|nil|
+Synchronize|Epic|1|nil|1|nil|
+The Cloud|Legendary|3|nil|1|nil|
+Torrent|Epic|1|nil|1|nil|
+Trojan|Epic|10|nil|nil|nil|
+Virtual Pet|Epic|1|nil|1|nil|
+Virus|Rare|3|nil|1|nil|
+VPN|Rare|3|nil|1|nil|
+White Noise|Epic|1|nil|1|nil|
+Wifi|Legendary|10|nil|1|nil|

@@ -8049,7 +8049,7 @@ end
 end)
 
     return UI.Account({
-        build = "4859e495", style = launchStyle(),
+        build = "cda62f42", style = launchStyle(),
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })
@@ -12971,7 +12971,11 @@ local function form(api, title, read, write, build, validate)
 	end, true)
 end
 local effects = {
+	["Autocomplete"] = "One Bee option always continues a Hive Combo.",
 	["Botnet"] = "+25% Bee Gather Pollen\n+1 Cog per round",
+	["DDoS"] = "Bees with Bomb Abilities have a 10% chance to lob their Bomb when attacking and gathering.",
+	["Monetize"] = "+1 Cog per round per active Hive Combo.",
+	["Multi-Core"] = "Grants x1.04 Pollen and Capacity per active Hive Combo.",
 	["Credit"] = "+2 Cogs per round",
 	["Defragment"] = "×1.5 Capacity\n×0.9 Critical Power",
 	["Homepage"] = "×1.25 Pollen from Sunflower Field\n×1.25 Pollen from Dandelion Field\n×1.25 Pollen from Mushroom Field\n×1.25 Pollen from Blue Flower Field",
@@ -13036,12 +13040,13 @@ local effects = {
 	["Normalize"] = "×2 Pollen\n×2 Bee Attack\n×0 Critical Chance",
 	["Pop-Up"] = "×2 Bubble Pollen\n×1.5 Bubble Lifespan\n+3 Blue Bee Attack\n-4 Cogs per round",
 	["Proxy"] = "Collecting a Haste token grants +2% Dodge Chance for 20 seconds. Stacks up to 10 times.",
+	["Refactor"] = "Boosts Pollen from Bee Abilities by lowering Convert Rate.",
 	["Refractor"] = "×1.1 Bee Ability Pollen\n×0.9 Convert Rate",
 	["Respec: Blue"] = "×0.6 Blue Pollen\n×1.25 White Pollen\n×1.25 Red Pollen",
 	["Respec: Red"] = "×0.6 Red Pollen\n×1.25 Blue Pollen\n×1.25 White Pollen",
 	["Respec: White"] = "×0.6 White Pollen\n×1.25 Blue Pollen\n×1.25 Red Pollen",
 }
-effects.Refactor = effects.Refractor
+effects.Refractor = effects.Refractor or effects.Refactor
 function E.effectText(text)
 	local lines = {}
 	for line in (text.."\n"):gmatch("(.-)\n") do
@@ -13065,15 +13070,15 @@ local function tiers(rows)
 end
 local upgradeGrades = {
 	Red = tiers({
-		S="Botnet|Credit|Homepage|Multithread|Nullify|Outsource|Router|SSD: Red|Demarcate|Virtual Pet|Bruteforce|Corrupt|Pseudo-RNG|The Cloud",
-		A="Blue Screen|Crypto|Subscribe|FOV|Network|NFT|Torrent|Refactor|Refractor|Bluetooth|Fluid Simulation|Optimize|Overclock|Reboot|Stack Overflow",
+		S="Botnet|Credit|Homepage|Multithread|Multi-Core|Nullify|Outsource|Router|SSD: Red|Demarcate|Virtual Pet|Bruteforce|Corrupt|Pseudo-RNG|The Cloud",
+		A="Blue Screen|Crypto|Subscribe|FOV|Network|NFT|Torrent|Refactor|Refractor|Bluetooth|Fluid Simulation|Optimize|Overclock|Reboot|Stack Overflow|Autocomplete|DDoS|Monetize",
 		B="Defragment|Overfit: White|Sharpen|Expansion|GPU|RAM|F5|Furnace",
 		C="Overfit: Blue|Overfit: Red|Equalize|SSD: White|VPN|Proxy",
 		D="APM|SSD: Blue|Base-15|Client-Side|Respec: Blue",
 	}),
 	Blue = tiers({
-		S="Multithread|Homepage",
-		A="Botnet|Credit|Overfit: Blue|Overfit: White|Sharpen|Blue Screen|Commit|Equalize|Nullify|FOV|F5|HDD|Inject|Malware|Pop-Up|Refactor|Refractor|RGB|Virtual Pet|Bluetooth|Fluid Simulation|Optimize|Overclock|Reboot",
+		S="Multithread|Homepage|Multi-Core",
+		A="Botnet|Credit|Overfit: Blue|Overfit: White|Sharpen|Blue Screen|Commit|Equalize|Nullify|FOV|F5|HDD|Inject|Malware|Pop-Up|Refactor|Refractor|RGB|Virtual Pet|Bluetooth|Fluid Simulation|Optimize|Overclock|Reboot|Autocomplete|DDoS|Monetize",
 		B="Defragment|Iterate|RAM|GPU|Router|Respec: Red|Respec: White|Bruteforce|Pseudo-RNG|Stack Overflow|The Cloud",
 		C="Invert|Trojan|Corrupt|Base-15",
 	}),
@@ -13081,7 +13086,8 @@ local upgradeGrades = {
 local gradeOrder = {S=1,A=2,B=3,C=4,D=5}
 local blueHints = {Botnet="Through R14", Credit="Through R15", RAM="Through R5", F5="After R10", GPU="From R16",
 	["Pop-Up"]="After R5", FOV="Through R15", ["Stack Overflow"]="Through R13", ["Overfit: Blue"]="Aim for 4–6 levels",
-	["Respec: Red"]="Late rounds only", ["Respec: White"]="Only if white is no longer needed"}
+	["Respec: Red"]="Late rounds only", ["Respec: White"]="Only if white is no longer needed",
+	Autocomplete="Combo build", DDoS="Bomb build", Monetize="Combo income", ["Multi-Core"]="Combo build"}
 local beeHints = {
 	Red={Digital="1",Precise="2",Spicy="3 · R8+",Vicious="4",Tabby="5",Bear="6",Basic="7",Vector="8 · R10+",Tadpole="9 · R15+",Windy="10 · R15+"},
 	Blue=tiers({S="Bear|Vicious|Windy|Precise|Shocked|Tabby|Tadpole|Bubble", A="Commander|Looker|Fuzzy|Rage|Music",
@@ -15074,7 +15080,6 @@ function E.amulet(api, title, key, fixed)
 	end
 end
 return E
-
 end)()
 local Views = (function()
 local V = {}
@@ -20354,10 +20359,57 @@ do
 			end
 		end)
 	end
+	-- BEGIN TWEEN RETIRE
+	local function resetTweenPhysics(humanoid, root)
+		if not humanoid or not root then return end
+		pcall(function() root.Anchored = false end)
+		pcall(function()
+			root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+			root.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+		end)
+		pcall(function() humanoid.PlatformStand = false end)
+		pcall(function() humanoid.Sit = false end)
+		local ok, current = pcall(function() return humanoid:GetState() end)
+		if ok and (current == Enum.HumanoidStateType.FallingDown or current == Enum.HumanoidStateType.Ragdoll
+			or current == Enum.HumanoidStateType.Physics) then
+			pcall(function() humanoid:ChangeState(Enum.HumanoidStateType.GettingUp) end)
+			local floorOk, floor = pcall(function() return humanoid.FloorMaterial end)
+			local air = Enum.Material and Enum.Material.Air
+			if floorOk and floor ~= nil and floor ~= air then
+				pcall(function() humanoid:ChangeState(Enum.HumanoidStateType.Running) end)
+			end
+		end
+		pcall(function() humanoid:Move(Vector3.new(0, 0, 0), false) end)
+	end
+	local function finishTween(request)
+		local character, humanoid, root = request.character, request.humanoid, request.root
+		if not character or not humanoid or not root then return end
+		if localPlayer.Character ~= character or humanoid.Parent ~= character or root.Parent ~= character then return end
+		if humanoid.Health and humanoid.Health <= 0 then return end
+		if request.tweenConstraints then
+			for _, constraint in ipairs(request.tweenConstraints) do
+				pcall(function() if constraint.Parent then constraint:Destroy() end end)
+			end
+			request.tweenConstraints = nil
+		end
+		if request.tweenChanged then
+			for part in pairs(request.tweenChanged) do
+				if part.Parent and not part.CanCollide then part.CanCollide = true end
+			end
+			request.tweenChanged = nil
+		end
+		resetTweenPhysics(humanoid, root)
+	end
 	local function retire(request, halt)
 		if not request or active ~= request then return false end
 		active = nil
 		for _, err in ipairs(request.scope.close()) do warn("Motion", err.message) end
+		-- Tween movement is Physics-state and must not hand a residual
+		-- constraint, velocity, ragdoll or anchored root to the next task.
+		if request.tween then
+			finishTween(request)
+			return true
+		end
 		local valid = request.humanoid.Parent and request.root.Parent and localPlayer.Character == request.character
 		if valid then
 			local immediate = halt and not request.completed
@@ -20380,6 +20432,7 @@ do
 		end
 		return true
 	end
+	-- END TWEEN RETIRE
 	function state.walkOwned() return active ~= nil end
 	function state.cancelWalk()
 		state.walkVersion = (state.walkVersion or 0) + 1
@@ -20649,6 +20702,10 @@ do
 		local character, humanoid, rootPart = request.character, request.humanoid, request.root
 		local AlignPosition = Instance.new("AlignPosition")
 		assert(request.scope.add("position", function() AlignPosition:Destroy() end))
+		if request.tween then
+			request.tweenConstraints = request.tweenConstraints or {}
+			request.tweenConstraints[#request.tweenConstraints + 1] = AlignPosition
+		end
 		AlignPosition.Mode = Enum.PositionAlignmentMode.OneAttachment
 		AlignPosition.Attachment0 = rootPart.RootAttachment
 		AlignPosition.Responsiveness = responsiveness
@@ -20658,12 +20715,17 @@ do
 		AlignPosition.Parent = rootPart
 		local AlignOrientation = Instance.new("AlignOrientation")
 		assert(request.scope.add("orientation", function() AlignOrientation:Destroy() end))
+		if request.tween then
+			request.tweenConstraints = request.tweenConstraints or {}
+			request.tweenConstraints[#request.tweenConstraints + 1] = AlignOrientation
+		end
 		AlignOrientation.Attachment0 = rootPart.RootAttachment
 		AlignOrientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
 		AlignOrientation.RigidityEnabled = true
 		AlignOrientation.CFrame = rootPart.CFrame
 		AlignOrientation.Parent = rootPart
 		local changed = {}
+		if request.tween then request.tweenChanged = changed end
 		local previous = humanoid:GetState()
 		assert(request.scope.add("physics", function()
 			for part in pairs(changed) do
@@ -20717,7 +20779,16 @@ do
 		state.checkFarmPass()
 		if character ~= localPlayer.Character or humanoid.Health <= 0 then error("return", 0) end
 		stopMovement()
+		-- A prior landing/menu may have anchored or seated the character. Clear
+		-- those movement blockers before the tween takes ownership; the same
+		-- fields are forced again after every tween termination.
+		pcall(function()
+			rootPart.Anchored = false
+			humanoid.PlatformStand = false
+			humanoid.Sit = false
+		end)
 		local request = state.beginMotion(character, humanoid, rootPart)
+		request.tween = true
 		local session = state.convertRun
 		local function releaseTween(completed)
 			if completed ~= nil then request.completed = completed end
@@ -65667,6 +65738,25 @@ do
 				["a meteor shower is in progress"]=180,
 				["you need pollen"]=30,
 			}
+			-- BEGIN TOY COOLDOWN
+			-- TimeString emits MM:SS or H:MM:SS; playtime toys append " Playtime".
+			local function parseToyCooldown(label)
+				local text = string.lower(label or "")
+				local digits, suffix = text:match("^%s*([%d:]+)%s*(.-)%s*$")
+				if not digits then return nil end
+				suffix = string.gsub(suffix or "", "%s+", " ")
+				if suffix ~= "" and suffix ~= "s" and suffix ~= "sec" and suffix ~= "secs"
+					and suffix ~= "seconds" and suffix ~= "playtime" then return nil end
+				local h, m, s = digits:match("^(%d+):(%d+):(%d+)$")
+				if h then return tonumber(h) * 3600 + tonumber(m) * 60 + tonumber(s) end
+				local mm, ss = digits:match("^(%d+):(%d+)$")
+				if mm then return tonumber(mm) * 60 + tonumber(ss) end
+				local seconds = digits:match("^%d+$")
+				if seconds then return tonumber(seconds) end
+				return nil
+			end
+			-- END TOY COOLDOWN
+			-- BEGIN TOY UNAVAILABLE
 			local function unavailable(self, name, message)
 				local text = string.lower(message or "")
 				if text:find("this wreath looks frankly uninspired",1,true) then
@@ -65689,22 +65779,19 @@ do
 					setTimer(name,nil)
 					return
 				end
-				-- Price and rank can appear before the countdown.
+				-- Price and rank can appear before the countdown. The live
+				-- Gingerbread House text uses "(H:MM:SS Playtime)".
 				for label in text:gmatch("%(([^)]+)%)") do
-					local digits = label:match("^%s*([%d:]+)s?%s*$")
-					if digits then
-						local h,m,s = digits:match("^(%d+):(%d+):(%d+)$")
-						if not s then m,s = digits:match("^(%d+):(%d+)$") end
-						if not s then s = digits:match("^%d+$") end
-						if s then
-							setTimer(name,os.time()+(tonumber(h) or 0)*3600+(tonumber(m) or 0)*60+tonumber(s))
-							return
-						end
+					local seconds = parseToyCooldown(label)
+					if seconds then
+						setTimer(name, os.time() + seconds)
+						return
 					end
 				end
 				setTimer(name,os.time()+30)
 				logger.warn("Unavailable toy",name,text)
 			end
+			-- END TOY UNAVAILABLE
 
 			local function travel(name, target, current)
 				if name=="Night Memory Match" and cfg.vars.movement=="Tween" then
@@ -65759,14 +65846,22 @@ do
 				return count
 			end
 
+			-- BEGIN TOY LOOT
 			local lootTime = {
-				["Honey Wreath"]=12, ["Beesmas Feast"]=10, ["Honeyday Candles"]=1,
+				["Honey Wreath"]=12, ["Beesmas Feast"]=10, ["Honeyday Candles"]=3,
 				Samovar=16, Stockings=5, ["Onett's Lid Art"]=12,
+			}
+			-- Maximum live spawn window after activation (server effects):
+			-- Feast 0.9s, Stockings 0.05s, Samovar 1.8s + 30*0.15s, Candles 2.25s,
+			-- Lid Art 2.0s, Wreath 1.8s.  The collection task remains bounded.
+			local lootSpawn = {
+				["Honey Wreath"]=4, ["Beesmas Feast"]=3, ["Honeyday Candles"]=4,
+				Samovar=7, Stockings=3, ["Onett's Lid Art"]=4,
 			}
 			local function rewards(name, target, before, current)
 				if lootTime[name] then
-					local options={ignoreflower=true,ignorefield=true,ignoreprio=true,origin=target,range=25,loot2=true,loot=true}
-					local deadline=os.clock()+4
+					local options={ignoreflower=true,ignorefield=true,ignoreprio=true,origin=target,range=36,loot2=true,loot=true}
+					local deadline=os.clock()+(lootSpawn[name] or 4)
 					while current() and not pickTarget(options) and os.clock()<deadline do RunService.Heartbeat:Wait() end
 					if not current() then return end
 					if name=="Stockings" then farmFor(options,1) task.wait(0.2) end
@@ -65820,6 +65915,7 @@ do
 					task.wait(1.5)
 				end
 			end
+			-- END TOY LOOT
 
 			toyUse.Do = function(self, name, probe, stillValid, activateConverter)
 				if not stillValid and name:find("Field Booster",1,true) and not toyUse.Outside("boosters") then return end
@@ -65840,7 +65936,7 @@ do
 					if inventory:Has({[pass]=10}) then self.time[name]=os.clock() return end
 					inventory.time[pass]=nil
 				end
-				if not timer and not paid and name~="Blue Portal" and name~="Red Portal" then
+				if not paid and name~="Blue Portal" and name~="Red Portal" then
 					local message,color = secureCall(gameApi.ToysText,localPlayer,toy)
 					if not current() then return end
 					if not message or color=="Red" then return unavailable(self,name,message) end
@@ -65882,7 +65978,13 @@ do
 					if not current() then return end
 					if paid or name=="Snowbear" or name=="Robo Party Cake" then return true end
 					if pass then inventory.time[pass]=nil end
-					result=rewards(name,target,before,current)
+					local farmPass = state.passOwner == coroutine.running() and state.farmPass
+					local previousToyLoot = farmPass and farmPass.toyLoot
+					if farmPass and lootTime[name] then farmPass.toyLoot = true end
+					local rewardsOk, rewardsResult = pcall(rewards, name, target, before, current)
+					if farmPass then farmPass.toyLoot = previousToyLoot end
+					if not rewardsOk then error(rewardsResult, 0) end
+					result=rewardsResult
 				end
 				if name=="Glue Dispenser" then leaveGlue(self,character,epoch,current) end
 				return result
@@ -69341,6 +69443,12 @@ end
 
 		local function sideBlocker(pass, field)
 			local reason = protectedWindow(field)
+			if pass and pass.toyLoot and reason and (reason == "Pop Star" or reason == "Scorching Star"
+				or reason == "Gummy Star" or reason == "Tidal Surge" or reason == "Star Shower") then
+				-- Let a short, already-started toy loot window finish before
+				-- the next star/shower dispatch; RBC/convert owners still win.
+				reason = nil
+			end
 			if reason or not pass then return reason end
 			if cfg.convert.convertHoney or cfg.convert.convertHiveBalloon then
 				local now = os.clock()
@@ -77313,6 +77421,17 @@ end
 	end
 -- END FARM OVERRIDES
 
+	-- BEGIN SIDE TASK PRIORITY
+	-- Active AutoQuest work owns the field. In particular a Snail quest must
+	-- not be interleaved with the separate Snail training task every pass.
+	local function questHasActiveTasks(autoquest, data)
+		if type(autoquest) ~= "table" or not autoquest.enabled then return false end
+		if type(data) ~= "table" then return false end
+		if type(data.data) == "table" and #data.data > 0 then return true end
+		if type(data.data2) == "table" and #data.data2 > 0 then return true end
+		return false
+	end
+	-- END SIDE TASK PRIORITY
 	local function v134()
 		if state.convertRun then return end
 		-- Server Hop is the exclusive owner of the main cycle while enabled.
@@ -77386,7 +77505,7 @@ end
 		if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not state.tryConversion() then
 			reportStatus(1)
 
-			if cfg.combat.snail and state.bees >= 15 then
+			if cfg.combat.snail and state.bees >= 15 and not questHasActiveTasks(cfg.autoquest, questData) then
 				state.runSideTask("Snail", killStumpSnail)
 			end
 
@@ -91254,14 +91373,18 @@ Falls back to Crosshair colour only if the event feed is unavailable.]],
 					"Overfit: White",
 					"Sharpen",
 					"APM",
+					"Autocomplete",
 					"Blue Screen",
 					"Commit",
 					"Crypto",
+					"DDoS",
 					"Dynamo",
 					"Equalize",
 					"Expansion",
 					"GPU",
 					"Multithread",
+					"Monetize",
+					"Multi-Core",
 					"Nullify",
 					"Outsource",
 					"RAM",

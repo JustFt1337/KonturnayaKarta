@@ -1,0 +1,42 @@
+"""Exercise P5 tween, side-task, Beesmas toy and RBC upgrade regressions."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+src = (root / "release").read_text(encoding="utf-8")
+spec = (root / "tests/P5Fixes.luau").read_text(encoding="utf-8")
+
+
+def section(name):
+    begin = "-- BEGIN " + name + "\n"
+    end = "-- END " + name
+    assert src.count(begin) == 1, begin
+    assert src.count(end) == 1, end
+    return src.split(begin, 1)[1].split(end, 1)[0]
+
+
+for name in ("TWEEN RETIRE", "SIDE TASK PRIORITY", "TOY COOLDOWN", "TOY UNAVAILABLE", "TOY LOOT"):
+    marker = "-- INSERT " + name
+    assert spec.count(marker) == 1, marker
+    spec = spec.replace(marker, section(name))
+
+# Static integration contracts for the fixes.
+assert "request.tween = true" in src
+assert "request.tweenConstraints" in src
+assert "function state.alignMotion(request" in src
+assert "not questHasActiveTasks(cfg.autoquest, questData)" in src
+assert "if not timer and not paid" not in src
+assert 'if not paid and name~="Blue Portal" and name~="Red Portal" then' in src
+assert "local function parseToyCooldown" in src
+assert 'lootTime = {\n\t\t\t\t["Honey Wreath"]=12, ["Beesmas Feast"]=10, ["Honeyday Candles"]=3,' in src
+for name in ("Autocomplete", "DDoS", "Monetize", "Multi-Core"):
+    assert ('["' + name + '"] =') in src, "missing RBC effect: " + name
+    assert ('\n\t\t\t\t\t"' + name + '",') in src, "missing RBC UI row: " + name
+    assert ('"' + name + '"') in src, "missing RBC name: " + name
+
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "P5Fixes.luau"
+    path.write_text(spec, encoding="utf-8")
+    subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "luau", str(path)], check=True, timeout=30)

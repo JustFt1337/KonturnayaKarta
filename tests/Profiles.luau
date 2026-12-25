@@ -94,7 +94,12 @@ for _, invalid in {
 } do
     assert(not Profiles.validate(controls, invalid))
 end
-print("Profile editor boundaries OK")
+local newUpgrades={}
+for _,name in ipairs({"Refactor","Autocomplete","DDoS","Monetize","Multi-Core"}) do
+    newUpgrades[name]={true,false,1,{}}
+end
+assert(Profiles.validate(controls, {rbc={upgrades=newUpgrades}}))
+print("Profile editor boundaries and new RBC upgrade rules OK")
 
 for _, failure in {"read", "write", "verify", "activate", "delete", "ok"} do
     local storage = {A="original"}
