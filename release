@@ -8049,7 +8049,7 @@ end
 end)
 
     return UI.Account({
-        build = "7cdd02b7", style = launchStyle(),
+        build = "01529304", style = launchStyle(),
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })
@@ -78922,6 +78922,34 @@ do
 	table.sort(combos, function(a, b) return a.index < b.index end)
 end
 Core.combos = combos
+-- A non-empty selection is a user constraint: only these combos need plans
+-- or a queue. Auto Select explicitly passes forceAll=true to scan the catalog.
+function Core.combosForSelection(selected, forceAll)
+	local limited = not forceAll and type(selected) == "table" and next(selected) ~= nil
+	local out = {}
+	for _, combo in ipairs(combos) do
+		if not limited or selected[combo.name] then
+			out[#out + 1] = combo
+		end
+	end
+	return out
+end
+function Core.queueForSelection(selected, analysis)
+	local order = {}
+	if type(selected) ~= "table" then return order end
+	for name in pairs(selected) do
+		local combo = comboByName[name]
+		if combo then
+			local plan = type(analysis) == "table" and analysis[name] or nil
+			order[#order + 1] = { combo = combo, score = plan and plan.score or 1e18 }
+		end
+	end
+	table.sort(order, function(a, b)
+		if a.score ~= b.score then return a.score < b.score end
+		return a.combo.index < b.combo.index
+	end)
+	return order
+end
 Core.hasHiveCombos = hasHiveCombos
 Core.hasSlotSwapper = SlotSwapperModule ~= nil
 
@@ -79541,6 +79569,7 @@ local function findExistingSource(ctx, t, needGifted, combo, excludeKeys, usedKe
 end
 
 local function planForPlacement(combo, placement, opts, ctx, allowed)
+	Core.planCalls = (Core.planCalls or 0) + 1
 	local plan = {
 		combo = combo, placement = placement, feasible = true,
 		reasons = {}, warnings = {}, slots = {}, groups = {},
@@ -80052,6 +80081,7 @@ local function planForPlacement(combo, placement, opts, ctx, allowed)
 	-- combo, the server will keep only one of them. Prefer non-overlapping
 	-- placements; otherwise explicitly break the old combo outside our cells.
 	local activeConflicts = {}
+	if not opts.tokenInPlace then
 	for _, ac in ipairs(ctx.active or {}) do
 		local overlap = false
 		for _, pc in ipairs(ac.placement.cells) do
@@ -80105,6 +80135,7 @@ local function planForPlacement(combo, placement, opts, ctx, allowed)
 				end
 			end
 		end
+	end
 	end
 	plan.activeConflicts = activeConflicts
 	local breakCount = #activeConflicts
@@ -80357,7 +80388,11 @@ local function analyzeTokenCombo(combo, opts, snapshot)
 		for _, cell in ipairs(p.cells) do
 			local k = key(cell.x, cell.y)
 			if not selected[k] then inPlace = false end
-			if protectedCells[k] or activeCells[k] then
+			-- The user explicitly marked these cells Rollable. An active combo
+			-- sitting on a selected cell must not block the in-place target; the
+			-- old active combo is intentionally broken by rolling that cell.
+			-- Non-selected active/protected cells retain their protection.
+			if protectedCells[k] or (activeCells[k] and not selected[k]) then
 				ok = false
 				break
 			end
@@ -80380,7 +80415,11 @@ local function analyzeTokenCombo(combo, opts, snapshot)
 				end
 			end
 		end
-		if ok then
+		if ok and not inPlace and opts.useSwappers == false then
+			-- No selected target cells and no Slot-Swappers: this footprint is
+			-- guaranteed to fail. Skipping it avoids dozens of full-hive planner
+			-- runs per combo (the source of the analysis FPS drop).
+		elseif ok then
 			considered += 1
 			local allowedPlan = { [pinned] = true }
 			for _, k in ipairs(selectedKeys) do allowedPlan[k] = true end
@@ -84107,6 +84146,7 @@ local KUState = {
 	initialRJ = 0,
 	workersGeneration = 0,
 	analysisTicket = 0,
+	analysisGeneration = 0,
 	statusText = "Ready",
 	filter = "all",
 	search = "",
@@ -84421,6 +84461,8 @@ local function kuToggleSelection(combo, value)
 		end
 	end
 	KUState.selected[combo.name] = value and true or nil
+	KUState.analysisStale = true
+	if KUState.requestAnalysis then KUState.requestAnalysis(0.15) end
 	if not value and KUState.filter == "selected" and next(KUState.selected) == nil then
 		KUState.filter = "all"
 	end
@@ -84472,22 +84514,46 @@ local function kuReasonCategory(reason)
 	return "Other"
 end
 
-local function kuRecomputeAnalysis()
+local function kuRecomputeAnalysis(forceAll)
 	if type(KUCore.combos) ~= "table" or type(KUCore.analyzeCombo) ~= "function" then return end
+	local generation = (KUState.analysisGeneration or 0) + 1
+	KUState.analysisGeneration = generation
 	local disc = type(KUCore.discoveredSet) == "function" and KUCore.discoveredSet() or {}
 	KUState.discovered = disc
 	for name in pairs(KUState.selected) do
 		if disc[name] then KUState.selected[name] = nil end
 	end
 	if KUState.filter == "selected" and next(KUState.selected) == nil then KUState.filter = "all" end
+	local selectedOnly = forceAll ~= true and type(KUState.selected) == "table" and next(KUState.selected) ~= nil
+	local list
+	if type(KUCore.combosForSelection) == "function" then
+		list = KUCore.combosForSelection(KUState.selected, forceAll == true)
+	else
+		list = {}
+		for _, combo in ipairs(KUCore.combos) do
+			if not selectedOnly or KUState.selected[combo.name] then list[#list + 1] = combo end
+		end
+	end
+	if selectedOnly then
+		-- Unselected combos must not consume planner time or leak stale plans.
+		for name in pairs(KUState.analysis) do
+			if not KUState.selected[name] then KUState.analysis[name] = nil end
+		end
+	end
 	-- Read once per pass, but give each plan its own mutable cell records.
 	local snapshot=cacheGet()
-	for _, combo in ipairs(KUCore.combos) do
+	local sliceStart=os.clock()
+	for _, combo in ipairs(list) do
 		if disc[combo.name] then
 			KUState.analysis[combo.name] = nil
 		else
 			local ok, plan = pcall(KUCore.analyzeCombo, combo, KUComboOptions, snapshot)
 			KUState.analysis[combo.name] = ok and plan or nil
+		end
+		if os.clock() - sliceStart >= 0.004 then
+			RunService.Heartbeat:Wait()
+			if KUState.analysisGeneration ~= generation then return end
+			sliceStart = os.clock()
 		end
 	end
 	KUState.analysisStale = false
@@ -84518,7 +84584,9 @@ KUState.onOptionsChanged = kuOnOptionsChanged
 
 local function kuAutoSelect()
 	if KUState.running then return end
-	if KUState.analysisStale then kuRecomputeAnalysis() end
+	if KUState.analysisStale or next(KUState.selected) ~= nil then
+		kuRecomputeAnalysis(true)
+	end
 	local hasAllowed = false
 	for _, value in pairs(KUState.ephemeral.allowed or {}) do
 		if value then hasAllowed = true; break end
@@ -84661,6 +84729,7 @@ local function kuRunComboWorker(order, generation)
 		if type(KUCore.captureOriginalRollSettings) == "function" then KUCore.captureOriginalRollSettings() end
 		if type(KUCore.clearRollSettings) == "function" then KUCore.clearRollSettings() end
 		if type(KUCore.ensureNearHive) == "function" then KUCore.ensureNearHive() end
+		local sliceStart = os.clock()
 		for i, item in ipairs(order) do
 			if KUState.stopRequested then break end
 			KUState.queueIndex = i
@@ -84708,7 +84777,11 @@ local function kuRunComboWorker(order, generation)
 			completed = i
 			KUState.workerDone = i
 			kuSetStatus("Building: " .. tostring(i) .. " / " .. tostring(#order))
-			kuRecomputeAnalysis()
+			if next(KUState.selected) ~= nil then kuRecomputeAnalysis() end
+			if os.clock() - sliceStart >= 0.004 then
+				RunService.Heartbeat:Wait()
+				sliceStart = os.clock()
+			end
 			task.wait(0.05)
 		end
 	end)
@@ -84720,7 +84793,7 @@ local function kuRunComboWorker(order, generation)
 		KUState.stopRequested = false
 		local text = (stopped and "Stopped. Processed " or "Done. Processed ") .. tostring(completed) .. " / " .. tostring(#order)
 		kuSetStatus(text)
-		kuRecomputeAnalysis()
+		if next(KUState.selected) ~= nil then kuRecomputeAnalysis() end
 		kuRefreshComboRows()
 		kuRefreshSettings()
 		kuLog(text)
@@ -84751,16 +84824,30 @@ local function kuStartCombos()
 		kuNotify("Combo Unlocker", msg)
 		return
 	end
+	local hasSelection = false
+	for _ in pairs(KUState.selected) do hasSelection = true; break end
+	if not hasSelection then
+		local msg = "No combos selected. Pick combos on the left or press Auto Select."
+		kuSetStatus(msg)
+		kuLog(msg)
+		kuNotify("Combo Unlocker", msg)
+		return
+	end
 	if KUState.analysisStale then kuRecomputeAnalysis() end
-	local order = {}
-	for name in pairs(KUState.selected) do
-		local combo = nil
-		for _, c in ipairs(KUCore.combos or {}) do
-			if c.name == name then combo = c; break end
-		end
-		if combo then
-			local plan = KUState.analysis[name]
-			order[#order + 1] = { combo = combo, score = (plan and plan.score) or 1e18 }
+	local order
+	if type(KUCore.queueForSelection) == "function" then
+		order = KUCore.queueForSelection(KUState.selected, KUState.analysis)
+	else
+		order = {}
+		for name in pairs(KUState.selected) do
+			local combo = nil
+			for _, c in ipairs(KUCore.combos or {}) do
+				if c.name == name then combo = c; break end
+			end
+			if combo then
+				local plan = KUState.analysis[name]
+				order[#order + 1] = { combo = combo, score = (plan and plan.score) or 1e18 }
+			end
 		end
 	end
 	if #order == 0 then
