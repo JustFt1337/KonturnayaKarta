@@ -635,7 +635,10 @@ RunService={Heartbeat={Wait=function()
 	return true
 end}}
 local popup={Visible=false}
-localPlayer.PlayerGui={ScreenGui={RewardsPopUp=popup}}
+state.isRbcReward=function(item) return not item.foreign end
+local function childOf(gui, name) return gui[name] end
+localPlayer.PlayerGui={FindFirstChild=childOf,ScreenGui={RewardsPopUp=popup,FindFirstChild=childOf}}
+popup.Parent=localPlayer.PlayerGui.ScreenGui
 controls={["Auto RBC"]={Set=function(on) limits.enabled=on end}}
 local menu={TitleBar={Title={Text="Round 16"}},EndScreen={Visible=false,InfoLbl={Text="localized"}},
 	StartRoundButton={Visible=true},QuestSelectScreen={Visible=false},BeeSelectScreen={Visible=false},
@@ -679,19 +682,141 @@ liveRound.FinishedRound=nil
 eq(rbc.CompletedRounds("localized"),nil)
 eq(rbc.CompletedRounds("Rounds Completed: 9"),9)
 eq(rbc.CompletedRounds("Rounds Completed: 99"),nil)
+eq(rbc.CompletedRounds("localized",{PendingSummary={RoundsCompleted=12}}),12)
 liveRound.FinishedRound=15
 rbc.frame.Visible=true
 rbc.challenge.Visible=false
 menu.EndScreen.Visible=true
-popup.Visible=true
-local handled=0
-handleAmuletPopup=function() handled+=1 end
-secureCall=function() end
+menu.StartRoundButton.Visible=false
+local handled, closed=0,0
+handleAmuletPopup=function() handled+=1 popup.Visible=false end
+secureCall=function(f) f() end
+gameApi.RoboBearGuiClose=function() closed+=1 rbc.frame.Visible=false end
+gameApi.Event=function(_,name,...)
+	eq(select("#",...),0)
+	table.insert(sentEvents,name)
+	popup.Visible=true
+end
+-- Lost, no StartRoundButton. A FireServer-style nil reply still closes the prompt.
 rbcAmuletCheck()
 eq(sentEvents[3],"RoboBearClaimRewards")
 eq(#sentEvents,3)
 eq(handled,1)
+eq(closed,1)
 eq(limits.enabled,false)
+do
+	limits.enabled=true
+	limits.disableroundend=false
+	local oldCache,oldEvent=gameApi.Cache,gameApi.Event
+	local data={RoboChallenges={}, Eggs={RoboPass=2}}
+	gameApi.Cache=function() return data end
+	rbc.rewardReceipt=nil
+	-- Reconnect with the end screen and an already delivered amulet.
+	rbc.frame.Visible,popup.Visible=true,true
+	rbcAmuletCheck()
+	eq(#sentEvents,3)
+	eq(closed,2)
+	eq(handled,2)
+	eq(popup.Visible,false)
+	-- A popup can outlive the controller and even the challenge itself.
+	popup.Visible=true
+	rbcAmuletCheck()
+	eq(handled,3)
+	eq(#sentEvents,3)
+	-- Cache-only recovery, no RoboBearPrompt. Do not travel or buy a new pass.
+	data.RoboChallenges.ActiveChallenge={RoundState="Lost",FinishedRound=6,PendingRewards={}}
+	eq(rbc.EntryStatus(),"rewards")
+	-- An unrelated offer must never stand in for the pending challenge receipt.
+	popup.foreign,popup.Visible=true,true
+	rbcAmuletCheck()
+	eq(rbc.rewardReceipt,nil)
+	eq(#sentEvents,3)
+	eq(handled,4)
+	popup.foreign=false
+	gameApi.Event=function(_,name)
+		table.insert(sentEvents,name)
+	end
+	rbcAmuletCheck()
+	eq(sentEvents[4],"RoboBearClaimRewards")
+	rbcAmuletCheck()
+	eq(#sentEvents,4)
+	popup.Visible=true
+	rbcAmuletCheck()
+	eq(handled,5)
+	rbcAmuletCheck()
+	eq(#sentEvents,4)
+	data.RoboChallenges.ActiveChallenge={RoundState="Claiming"}
+	eq(rbc.EntryStatus(),"wait")
+	eq(rbc.RewardsDue({RoundState="Running"}),false)
+	eq(rbc.RewardsDue({RoundState="Complete"}),false)
+	eq(rbc.RewardsDue({PendingSummary={RoundsCompleted=8}}),true)
+	-- No amulet after an early defeat. Cache removal confirms the claim.
+	rbc.rewardReceipt=nil
+	rbc.frame.Visible=true
+	data.RoboChallenges.ActiveChallenge={RoundState="Lost",FinishedRound=2}
+	gameApi.Event=function(_,name)
+		table.insert(sentEvents,name)
+		data.RoboChallenges.ActiveChallenge=nil
+	end
+	rbcAmuletCheck()
+	eq(sentEvents[5],"RoboBearClaimRewards")
+	eq(closed,3)
+	rbc.rewardReceipt.sent-=3
+	rbcAmuletCheck()
+	eq(rbc.rewardReceipt,nil)
+	eq(#sentEvents,5)
+	-- Stop or a changed profile during the cache read cancels dispatch.
+	rbc.frame.Visible=true
+	gameApi.Cache=function() state.stop=true return data end
+	rbcStep()
+	eq(#sentEvents,5)
+	state.stop=nil
+	rbc.frame.Visible=false
+	-- A restored running round with off-screen HUD and no quest yet must
+	-- dispatch the shower before waiting for the first task group.
+	local previousChallenge,previousWatch,previousTake = rbc.challenge,watchRbcMobs,rbc.TakeShower
+	local count = 0
+	rbc.challenge={Visible=true,Position={X={Scale=1.25}}}
+	watchRbcMobs=function() end
+	gameApi.Cache=function() return data end
+	data.RoboChallenges.ActiveChallenge={RoundState="Running",Round=6}
+	rbc.TakeShower=function()
+		count+=1
+		rbc.challenge.Visible=false
+		return true
+	end
+	eq(rbcStep(),true)
+	eq(count,1)
+	eq(#sentEvents,5)
+	rbc.challenge,watchRbcMobs,rbc.TakeShower=previousChallenge,previousWatch,previousTake
+	-- No acknowledgement. Bound retries, then accept the late reward without
+	-- another claim or a repeated warning.
+	local oldUI, attempts, warnings = ui, 0, 0
+	ui={Notify=function() warnings+=1 end}
+	data.RoboChallenges.ActiveChallenge={RoundState="Lost",FinishedRound=8}
+	gameApi.Event=function(_,name)
+		eq(name,"RoboBearClaimRewards")
+		attempts+=1
+	end
+	for i=1,5 do
+		rbcStep()
+		rbcStep()
+		eq(attempts,math.min(i,3))
+		rbc.rewardReceipt.sent-=10
+	end
+	eq(warnings,1)
+	eq(rbc.rewardReceipt.stalled,true)
+	popup.Visible=true
+	rbcStep()
+	eq(handled,6)
+	eq(rbc.rewardReceipt.delivered,true)
+	data.RoboChallenges.ActiveChallenge=nil
+	rbcStep()
+	eq(rbc.rewardReceipt,nil)
+	eq(attempts,3)
+	ui=oldUI
+	gameApi.Cache,gameApi.Event=oldCache,oldEvent
+end
 -- RBC toy settings and the real stacker handler, with fake travel and payments.
 do
 	local round={RoundState="Running",Round=20}
@@ -2016,7 +2141,9 @@ local function combatScenario(round, mode, species)
 	cfg = {rbc={enabled=true,preset="Blue"},beesmas={roboparty=false},toys={},convert={},combat={},autofarm={},face={}}
 	rbc.frame={Visible=false}
 	rbc.challenge={Visible=true,Position={X={Scale=0}}}
-	localPlayer={PlayerGui={ScreenGui={RewardsPopUp={Visible=false}}}}
+	local screen={FindFirstChild=childOf}
+	screen.RewardsPopUp={Visible=false,Parent=screen}
+	localPlayer={PlayerGui={ScreenGui=screen,FindFirstChild=childOf}}
 	gameApi.Cache=function() return data end
 	secureCall=function(fn,...) return fn(...) end
 	rbc.taskTypes={["Collect Pollen"]={GetStat=stat},["Defeat Monsters"]={GetStat=stat}}

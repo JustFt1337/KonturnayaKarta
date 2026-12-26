@@ -8049,7 +8049,7 @@ end
 end)
 
     return UI.Account({
-        build = "dbf7ccea", style = launchStyle(),
+        build = "45fd57d5", style = launchStyle(),
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })
@@ -9200,7 +9200,8 @@ gameApi.Setup = function(api)
 	api.EggTypes = require(ReplicatedStorage.EggTypes).GetTypes
 	api.StatReqs = require(ReplicatedStorage.StatReqs).Check
 	api.BeeMutations = require(ReplicatedStorage.BeeStats.BeeMutations)
-	api.Amulets = require(game.ReplicatedStorage.Amulets).ModsDescription
+	local amulets = require(ReplicatedStorage.Amulets)
+	api.Amulets, api.AmuletDefinition = amulets.ModsDescription, amulets.GetTypeDef
 	api.StatModifiers = require(ReplicatedStorage.StatModifiers).Description
 	api.ResolveModValue = require(ReplicatedStorage.StatModifiers).ResolveModValue
 	api.ModsBySource = require(ReplicatedStorage.StatModifiers).GetModsBySource
@@ -19615,7 +19616,10 @@ end
 			end
 		end
 		if not enable or connections:Get("npcbees") then
-			if not enable and not wantsWindy() and not wantsFireflies() then
+			if enable then
+				-- The other consumer may have subscribed before Windy or Fireflies was enabled.
+				for _, child in ipairs(workspace.NPCBees:GetChildren()) do trackChild(child, true) end
+			elseif not wantsWindy() and not wantsFireflies() then
 				connections:Cancel("npcbees")
 				connections:Cancel("npcbees2")
 				table.clear(tracked.windy)
@@ -55381,6 +55385,19 @@ do
 			if type(effectData) ~= "table" or not tracked then
 				return true
 			end
+			-- FallingStar can arrive before its disk, or without one. Observe it
+			-- independently of the retired visual suppression branch.
+			if effectName == "FallingStar" or effectName == "BeesmasLightsFallingStar" then
+				if cfg.autofarm.farmshowers and effectData.Target == localPlayer and typeof(effectData.Pos) == "Vector3" then
+					local star = {Name=true, Position=effectData.Pos}
+					tracked.showers[star],tracked.showerClock[star] = true,os.clock()
+					threadCount += 1
+					threads:Launch(threadCount, 2, function()
+						if tracked then tracked.clearDisk(star) end
+					end)
+				end
+				return true
+			end
 			tracked.precise2 = tracked.precise2 or {}
 			tracked.precisegroup = tracked.precisegroup or {}
 			if effectName == "LocalTargetPracticeBeam" and effectData.Player and effectData.Player ~= localPlayer then
@@ -55434,18 +55451,7 @@ do
 						elseif not (effectName ~= "Bubble" or effectData.Action ~= "Pop") then
 							tracked.bubbles[effectData.ID] = nil
 						elseif effectName ~= "FallingCoconut" or effectData.Target ~= localPlayer and not effectData.Combo then
-							if (effectName == "FallingStar" or effectName == "BeesmasLightsFallingStar") and effectData.Target == localPlayer then
-								local showerEntry = { Name = true, Position = effectData.Pos, Start = os.time() }
-								threadCount += 1
-								tracked.showers[showerEntry] = true
-								tracked.showerClock[showerEntry] = os.clock()
-
-								threads:Launch(threadCount, 2, function()
-									if tracked then
-										tracked.clearDisk(showerEntry)
-									end
-								end)
-							elseif not (effectName ~= "LocalFlames" or effectData.A ~= "N" or effectData.PID ~= localPlayer.UserId) then
+							if not (effectName ~= "LocalFlames" or effectData.A ~= "N" or effectData.PID ~= localPlayer.UserId) then
 								-- BEGIN FLAME REFRESH
 								local point = effectData.P
 								local duration = math.clamp(effectData.T,0,12)
@@ -55948,130 +55954,113 @@ do
 	}
 
 	do
-		local function amuletStatKind(statText)
-			if string.find(statText, "+Passive:") then
-				return "+Passive:"
+		-- BEGIN REWARD OFFERS
+		-- The game owns both buttons, their debounce and QuestionBox.Ask. Deliver a
+		-- normal click to the visible control, never run its callback on a farm worker.
+		local function clickReward(screen, button)
+			if state.robloxMenu or not screen.Enabled or not button or not button.Visible or not button.Active or not button.Interactable then return false end
+			local center = button.AbsolutePosition + button.AbsoluteSize / 2
+			for _, hit in ipairs(localPlayer.PlayerGui:GetGuiObjectsAtPosition(center.X, center.Y)) do
+				if hit == button or hit:IsDescendantOf(button) then
+					local point = center + getService("GuiService"):GetGuiInset()
+					VirtualInputManager:SendMouseButtonEvent(point.X, point.Y, 0, true, game, 1)
+					VirtualInputManager:SendMouseButtonEvent(point.X, point.Y, 0, false, game, 1)
+					return true
+				end
+				if hit.Active then break end
 			end
-
-			if string.find(statText, "-%d*%%") then
-				return "-%"
-			end
-
-			if string.find(statText, "%%") then
-				return "+%"
-			end
-
-			if not string.find(statText, "+") then
-				return "x"
-			end
-			return "+"
+			return false
 		end
 
-		local function amuletMatches(modConfig, amuletTitle)
-			local popupLines = {}
+		local function clean(value)
+			return (value or ""):gsub("<[bB][rR]%s*/?>", "\n"):gsub("<[^>]+>", ""):match("^%s*(.-)%s*$")
+		end
 
-			for match in string.gmatch(localPlayer.PlayerGui.ScreenGui.RewardsPopUp.AmuletFrame.InfoNew.Text, "[^\r\n]+") do
-				table.insert(popupLines, match)
+		local function child(node, key)
+			return node and node:FindFirstChild(key)
+		end
+
+		local function label(node, key)
+			local part = child(node, key)
+			return part and clean(part.Text) or ""
+		end
+
+		-- A popup can already be open when Karta starts. Item-only rewards clear
+		-- the descriptions, but the game leaves the last amulet title in place.
+		local function readOffer(popup)
+			local frame = child(popup, "AmuletFrame")
+			if frame then
+				return label(frame, "Title"), label(frame, "InfoNew"), label(frame, "InfoOld"),
+					child(popup, "NoButton"), child(popup, "YesButton")
 			end
-
-			if not state.amulets then
-				state.amulets = HttpService:JSONDecode(game:HttpGet(getUrl("amulets.json")))
+			local choose = child(popup, "ChooseFrame")
+			if not choose then return end
+			local function stats(container)
+				local holder = child(child(child(popup, "StatsFrame"), container), "Stats")
+				local lines = {}
+				for i=1,4 do
+					local row = child(holder, "Stat"..i)
+					if row and row.Visible then table.insert(lines, clean(label(row, "Value").." "..label(row, "Title"))) end
+				end
+				return table.concat(lines, "\n")
 			end
+			return label(child(popup, "NameBG"), "TextLabel"), stats("NewContainer"), stats("OldContainer"),
+				child(child(choose, "KEEPBG"), "ClickButton"), child(child(choose, "REPLACEBG"), "ClickButton"), true
+		end
 
-			local amuletPools = state.amulets[amuletTitle]
-			local hasMods = nil
+		function state.isRbcReward(popup)
+			local title, new = readOffer(popup)
+			local heading = label(popup, "Title")
+			return title and new ~= "" and title:match("Cog Amulet$") ~= nil
+				or heading:find("Robo Bear Challenge", 1, true) ~= nil
+		end
 
-			for _, modGroup in pairs(modConfig) do
-				for k, modEntry in pairs(modGroup) do
-					if not (k == "Amount" or not modEntry[1]) then
-						hasMods = true
-						break
+		local function poolsFor(title)
+			if gameApi.AmuletDefinition then
+				local ok, definition = pcall(secureCall, gameApi.AmuletDefinition, title)
+				if ok and type(definition) == "table" and type(definition.Mods) == "table" then return definition.Mods end
+			end
+			local ok, data = pcall(ui.env.amulets)
+			return ok and type(data) == "table" and data[title] or nil
+		end
+
+		local function amuletMatches(rules, title, text)
+			local pools = poolsFor(title)
+			if not pools or type(rules) ~= "table" or text == "" then return end
+			local stats = {}
+			for raw in text:gmatch("[^\r\n]+") do
+				local line = clean(raw):gsub("%s+", " ")
+				local prefix, amount, unit, name = line:match("^([xX+%-]?)([%d,]+%.?%d*)(%%?) (.+)$")
+				if name then
+					local value = tonumber((amount:gsub(",", "")))
+					if not value then return end
+					if prefix == "" or prefix == "X" then prefix = "x" end
+					stats[prefix..unit.." "..name] = unit == "%" and value / 100 or value
+				elseif line:find("+Passive: ", 1, true) == 1 then
+					stats[line] = true
+				end
+			end
+			if not next(stats) then return end
+			local configured = false
+			for key, group in pairs(rules) do
+				local pool = pools[tonumber(tostring(key):match("^P(%d+)$"))]
+				if not pool or type(group) ~= "table" then return end
+				local count, matched = 0, 0
+				for name, rule in pairs(group) do
+					if type(rule) ~= "table" or not rule[1] then continue end
+					configured = true
+					count += 1
+					local value = stats[name]
+					if value == true or type(value) == "number" and type(rule[3]) == "number" and value >= rule[3] then
+						matched += 1
+					elseif rule[2] then
+						return false
 					end
 				end
+				local limit = if type(pool.Select) == "function" then 2 else tonumber(pool.Select) or 1
+				if matched < math.min(count, limit) then return false end
 			end
-
-			if not hasMods then
-				ui.Notify("Auto " .. amuletTitle, "No mods configured")
-				return
-			end
-
-			for k, groupMods in pairs(modConfig) do
-				local poolInfo = amuletPools[tonumber(string.match(k, "%d+"))]
-				local select = poolInfo and poolInfo.Select or 1
-				local wantedCount = 0
-				local requiredCount = 0
-				local matchedCount = 0
-
-				for k2, modOption in pairs(groupMods) do
-					if not (k2 == "Amount" or not modOption[1]) then
-						wantedCount += 1
-
-						if modOption[2] then
-							requiredCount += 1
-						end
-					end
-				end
-
-				if select < requiredCount then
-					ui.Notify("Auto " .. amuletTitle, "Required mods exceed pool amount")
-					return
-				end
-
-				if not (wantedCount > 0) then
-					continue
-				end
-				local neededMatches = wantedCount
-
-				if select < neededMatches then
-					neededMatches = select
-				end
-
-				for k2, wantedMod in pairs(groupMods) do
-					if not (k2 == "Amount" or not wantedMod[1]) then
-						for _, popupLine in ipairs(popupLines) do
-							if string.match(popupLine, "%s(.+)") ~= string.match(k2, "%s(.+)") or amuletStatKind(popupLine) ~= amuletStatKind(k2) then
-								continue
-							end
-							local amountText, percentSign, statName = string.match(string.gsub(popupLine, ",", ""), "([x+%-]?%d+%.?%d*)(%%?) (.+)")
-
-							if not amountText then
-								if not string.match(popupLine, "%+Passive: (.+)") then
-									continue
-								end
-								matchedCount += 1
-								break
-							end
-
-							local lineValue = tonumber(string.sub(amountText, 2)) or tonumber(amountText)
-
-							if string.find(popupLine, "%", 1, true) then
-								lineValue /= 100
-							end
-
-							if wantedMod[3] <= lineValue then
-								matchedCount += 1
-								break
-							end
-
-							if not wantedMod[2] then
-								continue
-							end
-							return false
-						end
-					end
-
-					if matchedCount ~= neededMatches then
-						continue
-					end
-					break
-				end
-
-				if matchedCount ~= neededMatches then
-					return false
-				end
-			end
-
-			return true
+			return configured or nil
 		end
 
 		local function cogStats(text)
@@ -56132,7 +56121,7 @@ do
 					table.remove(gained,best)
 					replaced[prior.name]=true
 				end
-				if matched < math.min(wanted, pools[index].Select or 1) then return false end
+				if matched < math.min(wanted, tonumber(pools[index].Select) or 1) then return false end
 			end
 			if not configured then return false end
 			local improved = false
@@ -56147,63 +56136,124 @@ do
 			return improved
 		end
 
-		handleAmuletPopup = function(blockingGui)
-			local rewardsPopUp = localPlayer.PlayerGui.ScreenGui.RewardsPopUp
-			local text = rewardsPopUp.AmuletFrame.Title.Text
-			local amuletKind = cfg.amulet.ant and string.find(text, "Ant Amulet") ~= nil and "ant" or cfg.amulet.kb and string.find(text, "King Beetle Amulet") ~= nil and "kb" or cfg.amulet.rbc and string.find(text, "Cog Amulet") ~= nil and "rbc" or cfg.amulet.sb and string.find(text, "Stick Bug Amulet") ~= nil and "sb" or cfg.amulet.snail and string.find(text, "Shell Amulet") ~= nil and "snail"
-
-			local keepOld = false
-			local cog = amuletKind == "rbc"
-			if cog then
-				local tier = text:match("^(%a+) Cog Amulet$")
-				keepOld = true
-				local settings = cfg.amulet
-				if not settings.rbc2 and tier and (settings.cogtiers or {})[tier] then
-					local frame = rewardsPopUp.AmuletFrame
-					local old = frame:FindFirstChild("InfoOld")
-					local ok, better = pcall(function()
-						if not state.amulets then
-							state.amulets = HttpService:JSONDecode(game:HttpGet(getUrl("amulets.json")))
-						end
-						return old and cogBetter(old.Text, frame.InfoNew.Text, (settings.cogpools or {})[tier], state.amulets[text],cfg.rbc.preset,ui.editors.cogRank)
-					end)
-					keepOld = not (ok and better)
-				end
-			elseif amuletKind then
-				keepOld = cfg.amulet[amuletKind .. "2"] or not cfg.amulet[amuletKind .. "4"] or not string.find(text, cfg.amulet[amuletKind .. "3"])
+		local kinds = {["Ant Amulet"]="ant", ["King Beetle Amulet"]="kb", ["Cog Amulet"]="rbc",
+			["Stick Bug Amulet"]="sb", ["Shell Amulet"]="snail", ["Snail Amulet"]="snail"}
+		local function rewardDecision(settings, title, new, old, partial)
+			local tier, name = title:match("^(%a+) (.+ Amulet)$")
+			local key = kinds[title] or kinds[name]
+			if not key or not (settings[key] or settings[key.."2"]) then return end
+			if settings[key.."2"] then return false end
+			if key == "rbc" then
+				if not tier or not (settings.cogtiers or {})[tier] or partial then return false end
+				return cogBetter(old, new, (settings.cogpools or {})[tier], poolsFor(title), cfg.rbc.preset, ui.editors.cogRank)
 			end
-			if keepOld then
-				local noButton = rewardsPopUp.NoButton
+			if key ~= "kb" and tier ~= settings[key.."3"] then return false end
+			if not settings[key.."4"] then return false end
+			if partial then return end -- the compact view truncates the description
+			return amuletMatches(settings[key.."4"], title, new)
+		end
 
-				while (not blockingGui or not blockingGui.Visible) and rewardsPopUp.Visible do
-					input:pressButton(noButton, true, true)
-				end
-			elseif amuletKind then
-				if not cog and not amuletMatches(cfg.amulet[amuletKind .. "4"], text) then
-					local noButton = rewardsPopUp.NoButton
+		local offer
+		local function canDecide()
+			return state and not state.stop and not state.disconnect and not state.unloading and not state.serverHopActive
+				and cfg and cfg.autofarm.enabled
+		end
 
-					while (not blockingGui or not blockingGui.Visible) and rewardsPopUp.Visible do
-						input:pressButton(noButton, true, true)
-					end
-				else
-					local questionBox = localPlayer.PlayerGui.ScreenGui.QuestionBox
-					local yesButton = rewardsPopUp.YesButton
-					local now = os.clock()
-
-					while not questionBox.Visible and os.clock() - now < 2 and (not cog or rewardsPopUp.Visible and rewardsPopUp.AmuletFrame.Title.Text == text) do
-						input:pressButton(yesButton, true, true)
-					end
-
-					if questionBox.Visible then
-						local yesButton2 = questionBox.Box.YesButton
-
-						while questionBox.Visible do
-							input:pressButton(yesButton2, true, true)
-						end
-					end
-				end
+		handleAmuletPopup = function()
+			local current = offer
+			if not current or not canDecide() then return end
+			local screen, popup = current.screen, current.popup
+			local question = child(screen, "QuestionBox")
+			if not popup.Visible or not question or question.Visible then return end
+			local title, new, old, no, yes, partial = readOffer(popup)
+			if not title then return end
+			if current.title ~= title or current.new ~= new or current.old ~= old then
+				current = {title=title, new=new, old=old, screen=screen, popup=popup, at=os.clock()}
+				offer = current
+			end
+			-- RewardsPopUp ignores the first half-second, even on a reconnect.
+			if current.sent or os.clock() - current.at < 0.55 then return end
+			local settings, epoch, profile = cfg.amulet, state.farmEpoch, state.config
+			local replace
+			if new == "" then
+				local slot = child(child(popup, "ItemFrame"), "Slot1")
+				if old ~= "" or not slot or not slot.Visible then return end
+				replace = false
+			else
+				replace = rewardDecision(settings, title, new, old, partial)
+				if replace == nil then return end
+			end
+			local function same()
+				if not canDecide() or current ~= offer or not popup.Visible or settings ~= cfg.amulet
+					or epoch ~= state.farmEpoch or profile ~= state.config or screen ~= localPlayer.PlayerGui.ScreenGui then return false end
+				local t, n, o, a, b = readOffer(popup)
+				return title == t and n == new and o == old and a == no and b == yes
+			end
+			if current.sent or not same() or question.Visible then return end
+			local target = if replace then yes else no
+			current.sent = clickReward(screen, target)
+			if not current.sent or not replace then return end
+			-- Only answer the new question opened by this particular Replace.
+			local deadline = os.clock() + 2
+			while same() and not question.Visible and os.clock() < deadline do RunService.Heartbeat:Wait() end
+			if not same() or not question.Visible then return end
+			local box = child(question, "Box")
+			if label(box, "TextBox") ~= "Equip the new amulet?" then return end
+			task.wait(0.25)
+			if same() and question.Visible and child(screen, "QuestionBox") == question
+				and label(box, "TextBox") == "Equip the new amulet?" then
+				clickReward(screen, child(box, "YesButton"))
 			end
 		end
+
+		-- Let the game receive manual input even with a Karta modal or Hide BSS UI.
+		-- Lifetime is tied to the GUI, independently of Autofarm / Stop Everything.
+		local playerGui = localPlayer.PlayerGui
+		local function observe()
+			local screen = child(playerGui, "ScreenGui")
+			local popup, question = child(screen, "RewardsPopUp"), child(screen, "QuestionBox")
+			local function update()
+				if not state or state.unloading or child(playerGui, "ScreenGui") ~= screen then return end
+				if popup and popup.Visible then
+					if not offer or offer.popup ~= popup then
+						offer = {screen=screen, popup=popup}
+						offer.title, offer.new, offer.old = readOffer(popup)
+						offer.at = os.clock()
+						-- Combat or a menu may own the farm loop for several seconds.
+						local seen = offer
+						task.delay(0.6, function()
+							if offer == seen and canDecide() then handleAmuletPopup() end
+						end)
+					end
+				else
+					offer = nil
+				end
+				local visible = offer ~= nil or question and question.Visible or false
+				if visible == (state.rewardOpen == true) then return end
+				state.rewardOpen = visible
+				ScreenGui.Enabled = not visible and not state.robloxMenu
+				if state.refreshBss then state.refreshBss() end
+			end
+			local function bind(key, signal, fn)
+				connections:Cancel(key)
+				if signal then connections:Add(key, signal:Connect(fn)) end
+			end
+			local function changed(node)
+				if node.Name == "RewardsPopUp" or node.Name == "QuestionBox" then observe() end
+			end
+			bind("rewardAdded", screen and screen.ChildAdded, changed)
+			bind("rewardRemoved", screen and screen.ChildRemoved, changed)
+			bind("rewardVisibility", popup and popup:GetPropertyChangedSignal("Visible"), update)
+			bind("rewardQuestion", question and question:GetPropertyChangedSignal("Visible"), update)
+			update()
+		end
+		local function changedScreen(node)
+			if node.Name == "ScreenGui" then observe() end
+		end
+		connections:Add("rewardMount", playerGui.ChildAdded:Connect(changedScreen))
+		connections:Add("rewardUnmount", playerGui.ChildRemoved:Connect(changedScreen))
+		observe()
+		-- END REWARD OFFERS
 
 		-- BEGIN AMULET GENERATORS
 		local function runGenerator(star)
@@ -56223,12 +56273,12 @@ do
 				if not RunService.Heartbeat:Wait() or not active() then return end
 				if not rules or star and not tier then return ui.Notify(id, "No amulet config set") end
 				local title = star and tier .. " " .. kind or kind
-				local label = title .. " Generator"
-				local generator = workspace.Toys[label]
+				local generatorName = title .. " Generator"
+				local generator = workspace.Toys[generatorName]
 				local screen = localPlayer.PlayerGui.ScreenGui
 				local popup, button = screen.RewardsPopUp, gameGui.ActivateButton
 				if popup.Visible or screen.QuestionBox.Visible then return ui.Notify(id, "Resolve the current offer first") end
-				goTo(generator.Platform.Position, label)
+				goTo(generator.Platform.Position, generatorName)
 				while active() and not popup.Visible and not screen.QuestionBox.Visible do
 					if star then
 						if localPlayer.CoreStats.Honey.Value <= 1e10 then return end
@@ -56244,35 +56294,43 @@ do
 					if not active() or popup.Visible or screen.QuestionBox.Visible then return end
 					secureCall(gameApi.Toys, localPlayer, generator)
 					if active() and star and tier == "Supreme" and localPlayer.CoreStats.Honey.Value > 5e11 then
-						input:questionBox(cfg.misc.rolldouble, 2, active)
+						local question = screen.QuestionBox
+						local untilAt = os.clock() + 2
+						while active() and not question.Visible and not popup.Visible and os.clock() < untilAt do
+							RunService.Heartbeat:Wait()
+						end
+						if question.Visible then
+							local box = question.Box
+							task.wait(0.25)
+							if not active() or not question.Visible or popup.Visible
+								or label(box, "TextBox") ~= "Spend 500 billion honey to guarantee 2 passive abilities?" then return end
+							if not clickReward(screen, if cfg.misc.rolldouble then box.YesButton else box.NoButton) then return end
+						end
 					end
 					deadline = os.clock() + 2
 					while active() and not popup.Visible and os.clock() < deadline do
 						RunService.Heartbeat:Wait()
 					end
-					task.wait(0.5)
-					local frame = popup.AmuletFrame
-					local function titleMatches()
-						local currentTitle = frame.Title and frame.Title.Text
-						return type(currentTitle) == "string" and currentTitle:find(title, 1, true) ~= nil
-					end
-					if not active() or not popup.Visible or not titleMatches() then return end
-					local text = frame.InfoNew.Text
-					if not text:find("%S") then return end
-					local match = amuletMatches(rules, title)
+					task.wait(0.55)
+					if not active() or not popup.Visible or screen.QuestionBox.Visible then return end
+					local current = offer
+					local name, text, _, keep, _, partial = readOffer(popup)
+					if name ~= title or text == "" or partial then return end
+					local match = amuletMatches(rules, title, text)
 					local function sameOffer()
-						return active() and popup.Visible and popup.AmuletFrame == frame and titleMatches()
-							and frame.InfoNew.Text == text
+						if not active() or not current or offer ~= current or not popup.Visible then return false end
+						local nextName, nextText = readOffer(popup)
+						return nextName == name and nextText == text
 					end
 					if not sameOffer() then return end
 					if match ~= false then
-						ui.Notify(id, "Waiting for your decision. Disable automation to leave the offer open.")
+						ui.Notify(id, "Matching amulet found. Choose Keep Old or Replace in the game.")
 						deadline = os.clock() + 120
 						while sameOffer() and os.clock() < deadline do task.wait(0.25) end
 						return
 					end
 					-- Decline only a confirmed mismatch, once. Never reroll on a lost response.
-					input:pressButton(popup.NoButton, true, true)
+					if screen.QuestionBox.Visible or not clickReward(screen, keep) then return end
 					deadline = os.clock() + 2
 					while sameOffer() and os.clock() < deadline do RunService.Heartbeat:Wait() end
 					if popup.Visible then return end
@@ -56305,11 +56363,12 @@ do
 	end
 
 	closePopups = function()
+		-- Never dismiss a player-owned question, including a manual Replace.
+		if state.rewardOpen then handleAmuletPopup() return end
 		local dialog = gameGui.Dialog
 		local beeStats = localPlayer.PlayerGui.ScreenGui.BeeStats
 		local beePopUp = localPlayer.PlayerGui.ScreenGui.BeePopUp
 		local windShrineGui = localPlayer.PlayerGui.ScreenGui.WindShrineGui
-		local questionBox = localPlayer.PlayerGui.ScreenGui.QuestionBox
 		local quantityBox = localPlayer.PlayerGui.ScreenGui.QuantityBox
 
 		if dialog.Visible then
@@ -56331,14 +56390,6 @@ do
 
 			if dialog.Visible then
 				skipDialog(dialog)
-			end
-		end
-
-		if questionBox.Visible then
-			local noButton = questionBox.Box.NoButton
-
-			while questionBox.Visible do
-				input:pressButton(noButton, true, true)
 			end
 		end
 
@@ -56364,10 +56415,6 @@ do
 			while not (not beePopUp.Visible or not (beePopUp.AbsoluteSize.X > 10)) do
 				RunService.Heartbeat:Wait()
 			end
-		end
-
-		if localPlayer.PlayerGui.ScreenGui.RewardsPopUp.Visible then
-			handleAmuletPopup()
 		end
 
 		local minigameLayer = gameGui.MinigameLayer
@@ -60244,8 +60291,8 @@ do
 					return
 				end
 				if type(name)~="string" then return end
-				if state.petalFeedOnly then
-					if name=="PluckedPetal" and state.observeLocalFX then state.observeLocalFX(name,data) end
+				if state.limitedFlightFeed and name~="FallingStar" and name~="BeesmasLightsFallingStar" then
+					if name=="PluckedPetal" and cfg.autofarm.petalforecast and state.observeLocalFX then state.observeLocalFX(name,data) end
 					return
 				end
 				if state.observeLocalFX then state.observeLocalFX(name,data) end
@@ -60280,8 +60327,8 @@ do
 					elseif notify then ui.Notify("Lobs","LobPath unavailable. Collection paused.") end
 				elseif not cfg.autofarm.farmlobs then state.clearLobs() end
 				local otherFeed=cfg.autofarm.farmlobs or cfg.puffshrooms.predict or cfg.rbc.trackmobs or cfg.autofarm.trackprecise
-				state.petalFeedOnly=cfg.autofarm.petalforecast and not otherFeed
-				if not otherFeed and not state.petalFeedOnly then
+				state.limitedFlightFeed=not otherFeed
+				if not otherFeed and not cfg.autofarm.petalforecast and not cfg.autofarm.farmshowers then
 					connections:Cancel("flightFX")
 					state.flightFeed=nil
 					return
@@ -62059,11 +62106,14 @@ do
 						or human.Health<=0 or not cfg.detected.fastshowertween or not cfg.autofarm.farmshowers then return false end
 					if opts then return currentField==field and cfg.autofarm.enabled end
 					local rbc=state.rbc
-					return session==state.rbcEpoch and cfg.rbc.enabled and rbc.challenge.Visible
-						and rbc.challenge.Position.X.Scale<0.9 and not rbc.frame.Visible
+					return session==state.rbcEpoch and cfg.rbc.enabled and not rbc.frame.Visible
 				end
 				local moved = false
-				while active() do
+				-- The challenge panel can be off-screen while the server is Running.
+				-- Check the round at dispatch and on each heartbeat, not for each star.
+				while active() and (opts or state.rbc.RoundActive()) do
+					state.checkFarmPass()
+					if not active() then break end
 					local entry = state.fastShowerQueue(root,field,opts)[1]
 					if not entry then break end
 					if state.walkOwned() and not state.cancelOwnedMotion(coroutine.running()) then break end
@@ -62081,6 +62131,7 @@ do
 						while RunService.Heartbeat:Wait() and request.current() and active() do
 							state.checkFarmPass()
 							if opts and opts.checkPuff then opts.checkPuff() end
+							if not opts and not state.rbc.RoundActive() then return end
 							if not request.current() or not active() then return end
 							if not tracked.showers[star] or pair and not tracked.showers[pair] or os.clock()>=entry.deadline then
 								tracked.showerClock[star]=nil
@@ -63522,7 +63573,7 @@ do
 				end
 			end
 		end
-			if options.mob and state.rbc.Pursue(options) then return end
+			if options.mob and (state.rbc.TakeShower() or state.rbc.Pursue(options)) then return end
 			-- A round without a pickup can hold its safe position. Keep ordinary field roaming unchanged.
 			if not collectTarget(options) and not options.rbc and not options.ignoreflower and not state.walkOwned() and (not nextMoveTime or nextMoveTime < os.clock()) then
 				local target = randomFieldPosition(options)
@@ -69225,6 +69276,22 @@ end
 		end
 	end
 
+	function state.mondoReady(mondo)
+		if not mondo or not mondo.Parent or not mondo:FindFirstChild("HumanoidRootPart") then return false end
+		local human = mondo:FindFirstChildOfClass("Humanoid")
+		if human and human.Health <= 0 then return false end
+		if cfg.combat.mondochicktime >= 15 then return true end
+		local gui = mondo:FindFirstChild("MonsterGui", true)
+		if not gui then return false end
+		for _, row in ipairs(gui:GetChildren()) do
+			local bar = row.Name == "BarRow" and row:FindFirstChild("Bar")
+			if bar and bar:FindFirstChild("NumberLabel") and bar:FindFirstChild("FillBar")
+				and bar.NumberLabel.Text:find("Time",1,true) then
+				return cfg.combat.mondochicktime >= bar.FillBar.Size.X.Scale * 15
+			end
+		end
+		return false
+	end
 	local function killMondo(v126, v127)
 		local current = state.fightCheck()
 		local mondo = tracked.mondo
@@ -69291,19 +69358,7 @@ end
 		end
 
 		if not v126 and cfg.combat.mondochicktime < 15 then
-			local scale = nil
-
-			for _, child in ipairs(mondo.Head.GuiAttachment.MonsterGui:GetChildren()) do
-				if not (child.Name ~= "BarRow" or not child:FindFirstChild("Bar") or not string.find(child.Bar.NumberLabel.Text, "Time")) then
-					scale = child.Bar.FillBar.Size.X.Scale
-					break
-				end
-			end
-
-			if not scale or cfg.combat.mondochicktime < scale * 15 then
-				return
-			end
-
+			if not state.mondoReady(mondo) then return end
 			if not (not cfg.combat.demonmask or not cfg.combat.dmwhitelist or not cfg.combat.dmwhitelist["Mondo Chick"]) then
 				if state.combatMask then state.combatMask() else equipAccessory("Demon Mask",true) end
 			end
@@ -69507,35 +69562,49 @@ end
 		error("return", 0)
 	end
 
+	-- BEGIN SIDE TASK PRIORITY
+	-- Active AutoQuest work owns the field. In particular a Snail quest must
+	-- not be interleaved with the separate Snail training task every pass.
+	local function questHasActiveTasks(autoquest, data)
+		if type(autoquest) ~= "table" or not autoquest.enabled then return false end
+		if type(data) ~= "table" then return false end
+		if type(data.data) == "table" and #data.data > 0 then return true end
+		if type(data.data2) == "table" and #data.data2 > 0 then return true end
+		return false
+	end
+	-- END SIDE TASK PRIORITY
+
 	local v127, v128, v129
 
 	do
-		-- A cloud can precede replication of its mob. Once a level is visible it
-		-- takes precedence over that hint, even if the cloud has not despawned yet.
-		local function windyLevel(field)
+		-- BEGIN WINDY TARGET
+		local function windyFieldAllowed(field)
+			return field and availableFields[field.Name]
+				and (field.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab))
+		end
+
+		-- A confirmed monster outranks the visual NPC. Its field can be nil in flight.
+		local function liveWindy()
 			local observed
 			for mob in pairs(tracked.windymob) do
+				if not mob.Parent then continue end
 				local root = mob:FindFirstChild("HumanoidRootPart")
+				local human = mob:FindFirstChildOfClass("Humanoid")
 				local level = mob:FindFirstChild("Level")
-				local value = level and tonumber(level.Value)
-				if mob.Parent and root and value and (not field or getFieldAt(root.Position) == field) then
-					if cfg.combat.windymin <= value and value <= cfg.combat.windymax then return true,mob end
-					observed = false
-				end
+				local value = tonumber(level and level.Value or mob.Name:match("%d+"))
+				if not root or not value then continue end
+				observed = false
+				if human and human.Health <= 0 or value < cfg.combat.windymin or value > cfg.combat.windymax then continue end
+				local field = getFieldAt(root.Position)
+				if not field or windyFieldAllowed(field) then return true, mob, root, field end
 			end
 			return observed
 		end
 
-		local function v130(field, point, cloudOnly)
-			if not cloudOnly then
-				local valid = windyLevel(field)
-				if valid ~= nil or not point then return valid end
-			end
-			if point then
-				for cloud in pairs(tracked.world("clouds")) do
-					local plane = cloud:FindFirstChild("Plane")
-					if plane and (point - plane.Position).Magnitude < 10 then return true end
-				end
+		local function windyCloud(point)
+			for cloud in pairs(tracked.world("clouds")) do
+				local plane = cloud:FindFirstChild("Plane")
+				if plane and (point - plane.Position).Magnitude < 10 then return true end
 			end
 		end
 
@@ -69565,7 +69634,8 @@ end
 					for k in pairs(tracked[kind]) do
 						local level = tonumber(string.match(k.Name, "%d+"))
 						local root = k:FindFirstChild("HumanoidRootPart")
-						if not root or not level or level < cfg.combat.viciousmin or level > cfg.combat.viciousmax then
+						local human = k:FindFirstChildOfClass("Humanoid")
+						if not k.Parent or human and human.Health <= 0 or not root or not level or level < cfg.combat.viciousmin or level > cfg.combat.viciousmax then
 							continue
 						end
 						local field = getFieldAt(root.Position)
@@ -69583,14 +69653,33 @@ end
 		end
 
 		function state.serverHopScanWindy()
+			local live, mob, root, zone = liveWindy()
+			if live ~= nil then
+				if zone then return {kind="windy", field=zone.Name, target=root, mob=mob} end
+				return
+			end
 			for k in pairs(tracked.windy) do
-				local field = getFieldAt(k.Position)
-				if field and availableFields[field.Name]
-					and (field.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab))
-					and v130(field, k.Position) then
+				local field = k.Parent and getFieldAt(k.Position)
+				if windyFieldAllowed(field) and windyCloud(k.Position) then
 					return { kind = "windy", field = field.Name, target = k }
 				end
 			end
+		end
+		-- END WINDY TARGET
+
+		local function snailBlocker()
+			local combat = cfg.combat
+			if not combat.snail or state.bees < 15 then return "Snail disabled" end
+			if questHasActiveTasks(cfg.autoquest, questData) then return "AutoQuest" end
+			if cfg.stickbug.enabled then
+				local info = localPlayer.PlayerGui.ScreenGui.ChallengeInfo.SBChallengeInfo
+				if info.Visible and info.Position.X.Scale < 0.9 then return "Stick Bug" end
+			end
+			if combat.killmondochick and state.bees >= 25 and state.mondoReady(tracked.mondo) then return "Mondo" end
+			if combat.killvicious and (next(tracked.vicious) or next(tracked.giftedvicious))
+				and state.serverHopScanVicious() then return "Vicious" end
+			if cfg.sprouts.enabled and findSprout() then return "Sprout" end
+			if cfg.puffshrooms.enabled and findPuffshroom() then return "Puff" end
 		end
 
 -- BEGIN SIDE TASK ADMISSION
@@ -69600,6 +69689,7 @@ end
 			if state.stop then return "stop" end
 			if state.serverHopActive then return "hop" end
 			if state.convertRun then return "convert" end
+			if state.rewardOpen then return "Reward" end
 			local robot = cfg.rbc.enabled and state.rbc
 			if robot then
 				if robot.frame.Visible then return "RBC menu" end
@@ -69625,10 +69715,24 @@ end
 
 		-- Owner > protected field > optional work. Convert retains its own
 		-- policy and spending path, only its read-only decision is sampled here.
-		local function protectedWindow(field)
+		local function protectedWindow(field, name)
 			local owner = state.reservedFarmOwner()
+			if owner then return owner end
+			local run = state.combatRun
+			if run and run.windy then
+				if name == "Bosses" and run.owner == coroutine.running() then return end
+				return "Windy Bee"
+			end
+			if cfg.combat.killwindy and next(tracked.windymob) and liveWindy() then
+				if name == "windy" or name == "Bosses" and (not run or not run.checkedWindy) then return end
+				return "Windy Bee"
+			end
+			if name == "Snail" then
+				local reason = snailBlocker()
+				if reason then return reason end
+			end
 			local shower = false
-			if not field and not owner and cfg.autofarm.farmshowers and currentField and next(tracked.showers) then
+			if not field and cfg.autofarm.farmshowers and currentField and next(tracked.showers) then
 				local now = os.clock()
 				for item in pairs(tracked.showers) do
 					if state.showerAge(item, now) and getFieldAt(item.Position) == currentField then
@@ -69640,8 +69744,9 @@ end
 			return if field then owner else state.sideTaskReason(cfg.autofarm, buffs, owner, shower)
 		end
 
-		local function sideBlocker(pass, field)
-			local reason = protectedWindow(field)
+		local function sideBlocker(pass, name)
+			local field = name == "Field"
+			local reason = protectedWindow(field, name)
 			if pass and pass.toyLoot and reason and (reason == "Pop Star" or reason == "Scorching Star"
 				or reason == "Gummy Star" or reason == "Tidal Surge" or reason == "Star Shower") then
 				-- Let a short, already-started toy loot window finish before
@@ -69660,7 +69765,7 @@ end
 					if not ok then error(due, 0) end
 					-- The cache read may yield across a new star or a committed RBC choice.
 					if not state or pass ~= state.farmPass then error("return", 0) end
-					reason = protectedWindow(field)
+					reason = protectedWindow(field, name)
 					if not state or pass ~= state.farmPass or pass.profile ~= state.config or state.passEpoch ~= state.farmEpoch then
 						error("return", 0)
 					end
@@ -69680,7 +69785,7 @@ end
 
 		function state.checkFarmTask(pass)
 			if pass.cancelled then error("return", 0) end
-			local reason = os.clock() >= pass.deadline and "task timeout" or sideBlocker(pass, pass.task == "Field")
+			local reason = os.clock() >= pass.deadline and "task timeout" or sideBlocker(pass, pass.task)
 			if reason then
 				pass.cancelled = true
 				decision(pass.task, reason, true)
@@ -69691,7 +69796,7 @@ end
 		function state.admitSideTask(name)
 			state.checkFarmPass()
 			local pass = state.passOwner == coroutine.running() and state.farmPass
-			local reason = sideBlocker(pass)
+			local reason = sideBlocker(pass, name)
 			decision(name, reason)
 			return reason == nil, reason
 		end
@@ -69775,7 +69880,6 @@ end
 			state.combatRun = nil
 			if run.priority then run.priority["3030569073"] = run.cloudVial end
 			if run.thorn and tracked and tracked.avoid[run.thorn] == 8 then tracked.avoid[run.thorn] = run.oldRadius end
-			if run.watching and threads then pcall(threads.Cancel, threads, "windyfield") end
 			if state.platform and state.platform ~= run.platform then
 				local platform = state.platform
 				state.platform = nil
@@ -69809,6 +69913,90 @@ end
 			if not ok then error(err,0) end
 		end
 
+		-- One coroutine owns travel, attack and handoff. A nil field during flight
+		-- is not a despawn. A missing model gets a short replication grace period.
+		local function killWindyBee(target, combat, only)
+			local run = state.combatRun
+			local activeMob, k = target.mob, target.target
+			local field2 = getFieldAt(k.Position)
+			if not field2 then return end
+			run.windy = true
+			reportStatus(3, nil, "Windy Bee")
+			if not activeMob then
+				-- Wake a cloud only while the matching NPC is still present.
+				setField(field2.Name, "Combat")
+				goToField()
+				local deadline, nextJump = os.clock() + 6, 0
+				while (combat.killwindy or only == "windy") and k.Parent and field2 do
+					if os.clock() >= deadline then break end
+					state.checkCombat()
+					local live, mob, root = liveWindy()
+					if live == false then return end
+					if live then activeMob, k = mob, root break end
+					field2 = getFieldAt(k.Position)
+					if field2 == currentField and windyCloud(k.Position) then
+						if distanceTo(k.Position, true) < 10 then
+							if os.clock() >= nextJump then
+								disableJumpRequests()
+								nextJump = os.clock() + 0.3
+							end
+						else
+							getHumanoid():MoveTo(k.Position)
+						end
+					end
+					if not RunService.Heartbeat:Wait() then return end
+				end
+				if not activeMob then tracked.windy[k] = nil return end
+			end
+			state.observeCombat(activeMob)
+			while combat.killwindy or only == "windy" do
+				local deadline = os.clock() + 5
+				local human = run.observed[activeMob]
+				local live, mob, root, field
+				repeat
+					if not RunService.Heartbeat:Wait() then break end
+					state.checkCombat()
+					if human and human.Health <= 0 or not (combat.killwindy or only == "windy") then break end
+					live, mob, root, field = liveWindy()
+				until live ~= nil or os.clock() >= deadline
+				if not live then break end
+				activeMob, k = mob, root
+				state.observeCombat(activeMob)
+				if not field then
+					if not run.priority then
+						run.priority = tokenPriority.sprout
+						run.cloudVial = run.priority["3030569073"]
+						run.priority["3030569073"] = true
+						if currentField == field2 then
+							farmStep({loot=true, ignoreflower=true, avoid=tracked.avoid, origin=getRootPart().Position, range=18})
+						end
+					end
+					continue
+				end
+				if run.priority then
+					run.priority["3030569073"] = run.cloudVial
+					run.priority = nil
+				end
+				if field ~= field2 or currentField ~= field then
+					field2 = field
+					logger.log("Windy Bee: Found in", field.Name)
+					setField(field.Name, "Combat")
+				end
+				goToField()
+				state.checkCombat()
+				if not k.Parent or not activeMob.Parent or getFieldAt(k.Position) ~= field then continue end
+				local mondo = field.Name == "Mountain Top Field" and tracked.mondo
+				local avoid = tracked.avoid
+				local body = mondo and mondo:FindFirstChild("HumanoidRootPart")
+				if body then
+					avoid = table.clone(avoid)
+					avoid[body.Position] = 40
+				end
+				farmStep({loot=true, avoid=avoid, origin=k.Position, range=body and 58 or 50})
+			end
+			state.recordCombatOutcome("windy", activeMob, not activeMob.Parent, k.Position)
+		end
+
 		function state.bossPass(crabOnly)
 			local combat = cfg.combat
 			local bees = state.bees
@@ -69822,6 +70010,17 @@ end
 				if only then return only == kind end
 				return state.admitSideTask(kind)
 			end
+
+			if allowed("windy") and (combat.killwindy or only == "windy") then
+				local target = state.serverHopScanWindy()
+				if target then
+					killWindyBee(target, combat, only)
+					return
+				end
+				-- The first observation may itself occur between fields.
+				if liveWindy() then return end
+			end
+			state.combatRun.checkedWindy = true
 
 			if not (not cfg.stickbug.enabled or cfg.vars.movement ~= "Tween") and allowed("stickbug") then
 				stickBugChallenge()
@@ -70523,201 +70722,6 @@ end
 				end
 			end
 
-			if allowed("windy") and (combat.killwindy or only == "windy") then
-				for k in pairs(tracked.windy) do
-					local field2 = getFieldAt(k.Position)
-					local v132 = false
-					local v133 = 0
-
-					while state.checkCombat() and not field2 and v133 < 25 do
-						task.wait(1)
-						v133 += 1
-						field2 = getFieldAt(k.Position)
-					end
-
-					if not field2 then
-						tracked.windy[k] = nil
-					elseif not (not availableFields[field2.Name] or not ((field2.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) and v130(field2, k.Position))) then
-						reportStatus(3, nil, "Windy Bee")
-						logger.log("Windy Bee: Found in", field2.Name)
-						setField(field2.Name, "Combat")
-						goToField()
-						local now = os.clock()
-
-
-						local exitTo3 = nil
-
-						while state.checkCombat() do
-							if windyLevel(field2) ~= nil or not v130(nil, k.Position, true) then
-								exitTo3 = 1
-								break
-							else
-								if not RunService.Heartbeat:Wait() then
-									exitTo3 = 1
-									break
-								elseif os.clock() - now > 6 then
-									exitTo3 = 2
-									break
-								else
-									local z = k.Position.Z
-									local vector2 = Vector3.new(k.Position.X, getRootPart().Position.Y, z)
-									local now2 = os.clock()
-									local now3 = os.clock()
-									getHumanoid():MoveTo(vector2)
-
-									while RunService.Heartbeat:Wait() and state.checkCombat() do
-										local now4 = os.clock()
-
-										if now4 - now2 > 3 or not (not (distanceTo(vector2, true) < 10) and not (distanceTo(vector2) > 200)) then
-											getHumanoid():MoveTo(getRootPart().Position)
-											break
-										else
-											if now4 - now3 > 0.1 then
-												getHumanoid():MoveTo(vector2)
-												now3 = now4
-											end
-
-											local z2 = k.Position.Z
-											vector2 = Vector3.new(k.Position.X, getRootPart().Position.Y, z2)
-										end
-									end
-
-									if not (distanceTo(vector2) > 200) then
-										disableJumpRequests()
-										continue
-									end
-								end
-
-								break
-							end
-						end
-
-						if exitTo3 ~= 1 then
-							if exitTo3 == 2 then tracked.windy[k] = nil end
-							return true
-						end
-
-						-- Wait briefly for Level and HumanoidRootPart after the cloud vanishes.
-						local deadline = os.clock() + 2
-						local eligible, activeMob = windyLevel(field2)
-						while eligible == nil and k.Parent and os.clock() < deadline do
-							if state.stop or not RunService.Heartbeat:Wait() then return end
-							state.checkCombat()
-							eligible, activeMob = windyLevel(field2)
-						end
-						if eligible and k.Parent then
-							state.observeCombat(activeMob)
-							threads:Cancel("windyfield")
-							local run=state.combatRun
-							run.watching=true
-
-							threads:Add("windyfield", function()
-								while true do
-									if not k.Parent then
-										return
-									else
-										if not RunService.Heartbeat:Wait() then
-											return
-										end
-										local field = getFieldAt(k.Position)
-										v133 = 0
-
-										while not field and v133 < 25 do
-											if not v130() then
-												field2 = nil
-												return
-											end
-											v132 = true
-											if not run.priority then
-												run.priority=tokenPriority.sprout
-												run.cloudVial=run.priority["3030569073"]
-											end
-											run.priority["3030569073"] = true
-											v133 += 1
-											task.wait(1)
-											field = getFieldAt(k.Position)
-										end
-
-										if not field then
-											tracked.windy[k] = nil
-											field2 = nil
-											return
-										end
-
-										if not availableFields[field.Name] or not (field.Name ~= "Coconut Field" or mobCooldown(monsterSpawners.CoconutCrab)) then
-											field2 = nil
-											return
-										end
-
-										if field.Name ~= field2.Name then
-											if not v130(field) then
-												break
-											end
-											logger.log("Windy Bee: Found in", field.Name)
-
-
-										end
-
-										task.wait(5)
-										if not state or state.combatRun~=run or run.epoch~=state.farmEpoch or not k.Parent or not v130(field) then break end
-										field2 = field
-										v132 = false
-										setField(field2.Name, "Combat")
-									end
-								end
-
-								field2 = nil
-							end)
-
-							while (combat.killwindy or only == "windy") and k.Parent and field2 do
-								if not RunService.Heartbeat:Wait() then
-									break
-								end
-								state.checkCombat()
-								if not field2 or not k.Parent then break end
-								local liveField = getFieldAt(k.Position)
-								if liveField then
-									local valid,mob=windyLevel(liveField)
-									if not valid then break end
-									activeMob=mob
-								end
-								goToField()
-
-								if not field2 or field2.Name ~= "Mountain Top Field" or not tracked.mondo then
-									if not v132 then
-										farmStep({
-											loot = true,
-											avoid = tracked.avoid,
-											origin = k.Position + Vector3.new(0, -15, 0),
-											range = 50,
-										})
-									else
-										farmStep({ loot = true })
-									end
-								else
-									local v134 = { [tracked.mondo.HumanoidRootPart.Position] = 40 }
-
-									for k2, v135 in pairs(tracked.avoid) do
-										v134[k2] = v135
-									end
-
-									farmStep({
-										avoid = v134,
-										origin = k.Position + Vector3.new(0, -15, 0),
-										skipoverlap = true,
-										range = 58,
-									})
-								end
-							end
-
-							threads:Cancel("windyfield")
-							run.watching=nil
-							if run.priority then run.priority["3030569073"]=run.cloudVial run.priority=nil end
-							state.recordCombatOutcome("windy",activeMob,not activeMob.Parent,k.Position)
-						end
-					end
-				end
-			end
 		end
 
 		local function v131(v132, v133)
@@ -72864,12 +72868,14 @@ end
 			end
 			return "play"
 		end,
-		CompletedRounds = function(label)
-			local ok, data = pcall(gameApi.Cache, gameApi)
-			local challenges = ok and type(data) == "table" and data.RoboChallenges
-			local live = type(challenges) == "table" and challenges.ActiveChallenge
-			if type(live) == "table" and (live.RoundState == "Complete" or live.RoundState == "Lost") then
-				local count = live.FinishedRound
+		CompletedRounds = function(label, live)
+			if live == nil then
+				local ok, data = pcall(gameApi.Cache, gameApi)
+				local challenges = ok and type(data) == "table" and data.RoboChallenges
+				live = type(challenges) == "table" and challenges.ActiveChallenge
+			end
+			if type(live) == "table" and (live.RoundState == "Complete" or live.RoundState == "Lost" or live.PendingSummary) then
+				local count = live.FinishedRound or type(live.PendingSummary) == "table" and live.PendingSummary.RoundsCompleted
 				if count == 0 or rbc.RoundKey(count) then return rbc.RoundKey(count) or 0 end
 			end
 			local count = type(label) == "string" and tonumber(string.match(label, "Rounds Completed:%s*(%d+)"))
@@ -73047,7 +73053,7 @@ end
 		end,
 		-- Retry only the original free input while its menu and offer still match.
 		FreeMenu = {RoboBearQuestSelect=true, RoboBearBeeSelect=true, RoboBearUpgradeLock=true,
-			RoboBearRoundStart=true, RoboBearClaimRewards=true},
+			RoboBearRoundStart=true},
 		MenuWait = function(pending, challenge, round)
 			if pending.round ~= round or not pending.screen.Visible then return false end
 			if pending.lock then
@@ -73069,7 +73075,7 @@ end
 			end
 			local elapsed = os.clock() - pending.at
 			if elapsed >= 9 and rbc.FreeMenu[pending.command] and (not pending.stage or current) then
-				if pending.attempts >= 3 or pending.closing then return "stalled" end
+				if pending.attempts >= 3 then return "stalled" end
 				return "retry"
 			end
 			if elapsed >= 30 and pending == rbc.menuCharge and current then return "skipPaid" end
@@ -73501,12 +73507,17 @@ end
 		CanPrepare = function()
 			return cfg and cfg.rbc.enabled and not rbc.frame.Visible and not rbc.RoundActive()
 		end,
+		RewardsDue = function(active)
+			return type(active) == "table" and active.RoundState ~= "Running" and active.RoundState ~= "Claiming"
+				and (active.RoundState == "Lost" or type(active.PendingSummary) == "table" or type(active.PendingRewards) == "table")
+		end,
 		EntryStatus = function()
 			local ok, data = pcall(gameApi.Cache, gameApi)
 			if not ok or type(data) ~= "table" or type(data.Eggs) ~= "table" or type(data.RoboChallenges) ~= "table" then return "wait" end
 			local active = data.RoboChallenges.ActiveChallenge
 			if type(active) == "table" then
-				if active.RoundState == "Running" then return "wait" end
+				if rbc.RewardsDue(active) then return "rewards" end
+				if active.RoundState == "Running" or active.RoundState == "Claiming" then return "wait" end
 				return "resume"
 			end
 			local passes = data.Eggs.RoboPass
@@ -74639,7 +74650,7 @@ end
 				local untilAt, epoch = os.clock() + 0.3, state.rbcEpoch
 				state.walk(point, true, 2, function()
 					if os.clock() >= untilAt or not body.Parent or not cfg.rbc.enabled or state.rbcEpoch ~= epoch
-						or not rbc.RoundActive() or rbc.Escape() then return true end
+						or not rbc.RoundActive() or rbc.TakeShower() or rbc.Escape() then return true end
 					local now = body.Position
 					return (now.X-mob.X)^2 + (now.Z-mob.Z)^2 > 6^2
 				end)
@@ -75305,10 +75316,89 @@ end
 		rbc.ResetChallenge()
 	end
 
+	-- Claiming is independent of the start button and its selection receipts.
+	-- The game closes its prompt locally, even when there is no amulet to offer.
+	local function rewardPhase(activeSession, popup, box)
+		local ending = box and box.EndScreen and box.EndScreen.Visible
+		local ok, data = pcall(gameApi.Cache, gameApi)
+		if not activeSession() or not popup.Parent or popup.Parent ~= localPlayer.PlayerGui:FindFirstChild("ScreenGui") then return true end
+		local challenges = ok and type(data) == "table" and data.RoboChallenges
+		local live = type(challenges) == "table" and challenges.ActiveChallenge
+		local pending = rbc.RewardsDue(live)
+		local receipt = rbc.rewardReceipt
+		if receipt and (receipt.epoch ~= state.rbcEpoch or receipt.farm ~= state.farmEpoch or receipt.profile ~= state.config) then
+			receipt, rbc.rewardReceipt = nil, nil
+		end
+		if state.rewardOpen and not popup.Visible then return true end
+		if popup.Visible and not state.isRbcReward(popup) then
+			handleAmuletPopup()
+			return true
+		end
+		if not ending and not pending and not receipt then
+			if popup.Visible then handleAmuletPopup() return true end
+			return state.rewardOpen == true
+		end
+
+		if not receipt then
+			local label = ending and box.EndScreen.InfoLbl
+			local completed = rbc.CompletedRounds(label and label.Text, live or false)
+			if ending and (not rbc.frame.Visible or rbc.frame.MainFrame.Box ~= box or not box.EndScreen.Visible) then return true end
+			receipt = {epoch=state.rbcEpoch, farm=state.farmEpoch, profile=state.config, attempts=0, completed=completed}
+			rbc.rewardReceipt = receipt
+			rbc.ResetChallenge()
+		end
+		if popup.Visible then
+			-- A mounted reward is itself the receipt. Replaying a claim on startup
+			-- can race the user's choice or the following challenge.
+			receipt.delivered = true
+		elseif not receipt.delivered and (ending or pending) then
+			local now = os.clock()
+			if receipt.sent and now - receipt.sent < 9 then return true end
+			if receipt.attempts >= 3 then
+				if not receipt.stalled then
+					receipt.stalled = true
+					ui.Notify("RBC", "No reward confirmation after three attempts. Check the reward screen.")
+				end
+				return true
+			end
+			receipt.sent, receipt.attempts = now, receipt.attempts + 1
+			local sent, result = pcall(gameApi.Event, gameApi, "RoboBearClaimRewards")
+			if not activeSession() then return true end
+			if not sent or result == false or result == "rejected" then
+				logger.warn("RBC reward claim failed", tostring(result))
+				return true
+			end
+			receipt.delivered = result == true
+		end
+		if ending and rbc.frame.Visible and rbc.frame.MainFrame.Box == box and box.EndScreen.Visible then
+			secureCall(gameApi.RoboBearGuiClose)
+			if not activeSession() then return true end
+		end
+		if popup.Visible then
+			if state.isRbcReward(popup) then receipt.delivered = true end
+			handleAmuletPopup()
+			if not activeSession() or popup.Visible then return true end
+		end
+		-- A RemoteEvent returns nil. Allow replication to deliver a late offer
+		-- before rejoining, disabling the controller or starting the next round.
+		if not receipt.delivered and (not challenges or pending or os.clock() - (receipt.sent or 0) < 2) then return true end
+		if rbc.frame.Visible and box and box.EndScreen.Visible or state.rewardOpen then return true end
+		if pending and receipt.finished then return true end
+		if not pending then rbc.rewardReceipt = nil end
+		if receipt.finished then return false end
+		receipt.finished = true
+		if rbc.RoundAction(cfg.rbc, {FinishedRound=receipt.completed}, nil) == "disable" then
+			disableRBC()
+		elseif cfg.rbc.autorejoin then
+			rbc.CheckRejoin(true, receipt.completed)
+		end
+		return true
+	end
+
 	local function rbcStep()
 		local epoch, farm, profile = state.rbcEpoch, state.farmEpoch, state.config
 		local function activeSession()
-			return state and state.rbcEpoch == epoch and state.farmEpoch == farm and state.config == profile
+			return state and not state.stop and not state.unloading and not state.serverHopActive and state.rbcEpoch == epoch and state.farmEpoch == farm and state.config == profile
 				and cfg and cfg.rbc.enabled
 		end
 		local function expireMenu()
@@ -75320,6 +75410,13 @@ end
 			if stale(rbc.menuCharge, 90) then rbc.menuCharge = nil end
 			if not rbc.frame.Visible or stale(rbc.menuPending, 30) then rbc.menuPending = nil end
 		end
+		if not activeSession() then return end
+		local screen = localPlayer.PlayerGui:FindFirstChild("ScreenGui")
+		local rewardsPopUp = screen and screen:FindFirstChild("RewardsPopUp")
+		if not rewardsPopUp then return end
+		rbc.frame = screen:FindFirstChild("RoboBearPrompt") or rbc.frame
+		local info = screen:FindFirstChild("ChallengeInfo")
+		rbc.challenge = info and info:FindFirstChild("RBChallengeInfo") or rbc.challenge
 		expireMenu()
 		local box = rbc.frame.Visible and rbc.frame.MainFrame and rbc.frame.MainFrame.Box
 		local endScreen = box and box.EndScreen and box.EndScreen.Visible == true
@@ -75334,12 +75431,11 @@ end
 		if collectorStop then rbc.ReleaseCollector() end
 		if maskStop then rbc.DefaultMask() end
 		if (collectorStop or maskStop) and not activeSession() then return end
-		rbc.ValidatePrecision()
-		local rewardsPopUp = localPlayer.PlayerGui.ScreenGui.RewardsPopUp
-
-		if not rbc.frame.Visible and rewardsPopUp.Visible then
-			handleAmuletPopup(rbc.frame)
+		if rewardPhase(activeSession, rewardsPopUp, box) then
+			task.wait(0.1)
+			return
 		end
+		rbc.ValidatePrecision()
 
 		if cfg.rbc.materialsenabled and not rbc.HasMaterials(cfg.rbc) then
 			controls["Auto Use Materials"].Set(false)
@@ -75363,11 +75459,7 @@ end
 			end
 		end
 
-		if not rewardsPopUp.Visible and not (rbc.frame.Visible and rbc.frame.MainFrame.Box.EndScreen.Visible) then
-			local completed=rbc.RejoinSession.completed
-			rbc.RejoinSession.completed=nil
-			if rbc.CheckRejoin(completed~=nil,completed) then return true end
-		end
+		if rbc.CheckRejoin() then return true end
 		local between, entry
 		if rbc.CanPrepare() then
 			if cfg.rbc.disableroundend then between = rbc.BetweenRoundsAction() end
@@ -75379,12 +75471,10 @@ end
 			local questSelectScreen = box.QuestSelectScreen
 			local beeSelectScreen = box.BeeSelectScreen
 			local upgradeSelectScreen = box.UpgradeSelectScreen
-			local visible = box.EndScreen.Visible
-			local completedRounds
 			-- The outer farm loop can re-enter rbcStep every heartbeat. Keep the pending action
 			-- on the menu snapshot, including after this invocation yields control.
 			local function submit(request)
-				if not activeSession() or not rbc.frame.Visible or not request.screen.Visible then return end
+				if not activeSession() or not rbc.frame.Visible or not request.screen.Visible or box.EndScreen.Visible or rewardsPopUp.Visible then return end
 				local command, now = request.command, os.clock()
 				local purchase = command == "RoboBearReroll" or command == "RoboBearUpgradeSelect"
 				if rbc[command] and now - rbc[command] < 0.3 then return end
@@ -75396,7 +75486,7 @@ end
 				rbc.menuPending = request
 				if not request.stage then
 					rbc.starttime, rbc.driveState = now, nil
-					if not request.endScreen and cfg.rbc.autorejoin then rbc.RejoinSession.round=request.round end
+					if cfg.rbc.autorejoin then rbc.RejoinSession.round=request.round end
 				end
 				local ok, result
 				if request.lock then
@@ -75413,11 +75503,6 @@ end
 					logger.warn("RBC menu command failed", command, tostring(result))
 				else
 					logger.log("RBC menu", request.stage or "Round", command, request.index or "")
-					-- FireServer returns nil even when a packet was dropped. Wait for
-					-- the reward popup or a positive reply before closing the prompt.
-					if request.endScreen and result == true and rbc.frame.Visible and box.EndScreen.Visible then
-						secureCall(gameApi.RoboBearGuiClose)
-					end
 				end
 			end
 
@@ -75431,16 +75516,16 @@ end
 				if not activeSession() then error("return", 0) end
 				if not rbc.frame.Visible then break end
 				if rbc.frame.MainFrame.Box ~= box then return end
-				visible = box.EndScreen.Visible
+				if box.EndScreen.Visible or rewardsPopUp.Visible then return true end
 				expireMenu()
 				local pending, skipPaid = rbc.menuPending, false
 				if pending and (pending.box ~= box or not pending.screen.Visible
-					or pending.endScreen ~= visible or pending.command == "RoboBearRoundStart" and
+					or pending.command == "RoboBearRoundStart" and
 					(questSelectScreen.Visible or beeSelectScreen.Visible or upgradeSelectScreen.Visible ~= pending.upgradeVisible)) then
 					rbc.menuPending, pending = nil, nil
 				end
 				local challenge, data, round
-				if not visible then
+				do
 					challenge, data, round = rbc.MenuSnapshot(box)
 					if not challenge then
 						task.wait(0.1)
@@ -75464,16 +75549,6 @@ end
 					end
 				end
 				if pending then
-					if visible and rewardsPopUp.Visible then
-						completedRounds = completedRounds or rbc.CompletedRounds(box.EndScreen.InfoLbl.Text)
-						if not pending.closing then
-							pending.closing = true
-							secureCall(gameApi.RoboBearGuiClose)
-						end
-						if not rbc.frame.Visible then break end
-						task.wait(0.5)
-						return
-					end
 					local status = rbc.MenuWait(pending, challenge, round)
 					if status == "retry" then
 						if pending.lock then
@@ -75481,10 +75556,6 @@ end
 							if not lock then return end
 							if lock.ImageTransparency == 0 then rbc.menuPending = nil continue end
 							pending.lock = lock
-						end
-						if visible and pending.rewardText ~= box.EndScreen.InfoLbl.Text then
-							rbc.menuPending = nil
-							continue
 						end
 						if pending.command == "RoboBearRoundStart" and pending.upgradeVisible then
 							local current = rbc.MenuOffer(challenge, "Upgrade")
@@ -75510,7 +75581,7 @@ end
 					rbc.menuPending = nil
 				end
 
-				if not visible and (questSelectScreen.Visible or beeSelectScreen.Visible or upgradeSelectScreen.Visible and (cfg.rbc.cogupgrades or cfg.rbc.upgradesenabled)) then
+				if questSelectScreen.Visible or beeSelectScreen.Visible or upgradeSelectScreen.Visible and (cfg.rbc.cogupgrades or cfg.rbc.upgradesenabled) then
 					local button = box.RerollButton
 					local canRoll = not skipPaid and button and button.Visible and button.BackgroundTransparency == 0
 						and rbc.CanPayRoll(data, round)
@@ -75518,7 +75589,7 @@ end
 						local offer = rbc.MenuOffer(challenge, stage)
 						if offer then
 							submit({screen=screen, stage=stage, round=round, offer=offer, count=count, lock=lock, lockIndex=lockIndex,
-								command=command, index=index, endScreen=false})
+								command=command, index=index})
 						end
 					end
 					if questSelectScreen.Visible then
@@ -75566,7 +75637,7 @@ end
 				if startRoundButton.Visible then
 					-- The cache can mutate in place during the input cooldown.
 					local upgrading = upgradeSelectScreen.Visible
-					local startOffer = not visible and upgrading and rbc.MenuOffer(challenge, "Upgrade")
+					local startOffer = upgrading and rbc.MenuOffer(challenge, "Upgrade")
 					if rbc.starttime then
 						local starttime = rbc.starttime
 						local sinceStartRound = os.clock() - starttime
@@ -75578,10 +75649,9 @@ end
 
 					if not activeSession() or not rbc.frame.Visible or not startRoundButton.Visible then error("return", 0) end
 					if rbc.frame.MainFrame.Box ~= box then return end
-					if visible ~= box.EndScreen.Visible or upgrading ~= upgradeSelectScreen.Visible then continue end
-					if visible then
-						completedRounds = rbc.CompletedRounds(box.EndScreen.InfoLbl.Text)
-					else
+					if box.EndScreen.Visible or rewardsPopUp.Visible then return true end
+					if upgrading ~= upgradeSelectScreen.Visible then continue end
+					do
 						local latest, _, latestRound = rbc.MenuSnapshot(box)
 						if not latest or latestRound ~= round or rbc.RoundAction(cfg.rbc, latest, latestRound) ~= "play" then continue end
 						if upgrading and rbc.MenuOffer(latest, "Upgrade") ~= startOffer then continue end
@@ -75589,40 +75659,16 @@ end
 						if rbc.CheckRejoin() then return true end
 						-- Selection is committed: never close this prompt to farm buffs.
 					end
-					submit({screen=startRoundButton, round=round, endScreen=visible, upgradeVisible=upgradeSelectScreen.Visible,
-						rewardText=visible and box.EndScreen.InfoLbl.Text,
-						startOffer=startOffer,
-						command=visible and "RoboBearClaimRewards" or "RoboBearRoundStart"})
+					submit({screen=startRoundButton, round=round, upgradeVisible=upgradeSelectScreen.Visible,
+						startOffer=startOffer, command="RoboBearRoundStart"})
 				end
 			end
 
 			if not activeSession() then return end
 			if not rbc.frame.Visible then rbc.menuPending = nil end
 			local now = os.clock()
-
-			if not visible then
-				while activeSession() and not rbc.frame.Visible and not rbc.RoundActive() and os.clock() - now < 2 do
-					RunService.Heartbeat:Wait()
-				end
-			elseif not completedRounds or completedRounds > 4 then
-				while activeSession() and not rewardsPopUp.Visible and os.clock() - now < 2 do
-					RunService.Heartbeat:Wait()
-				end
-			end
-
-			if not activeSession() then return end
-			if visible then
-				rbc.ResetChallenge()
-				if rbc.RoundAction(cfg.rbc, { FinishedRound = completedRounds }, nil) == "disable" then
-					if rewardsPopUp.Visible then handleAmuletPopup(rbc.frame) end
-					disableRBC()
-					return
-				end
-				if cfg.rbc.autorejoin then
-					if rewardsPopUp.Visible then handleAmuletPopup(rbc.frame) end
-					if not rewardsPopUp.Visible then rbc.CheckRejoin(true,completedRounds)
-					else rbc.RejoinSession.completed=completedRounds end
-				end
+			while activeSession() and not rbc.frame.Visible and not rewardsPopUp.Visible and not rbc.RoundActive() and os.clock() - now < 2 do
+				RunService.Heartbeat:Wait()
 			end
 			return true
 		elseif rbc.RoundActive() then
@@ -75644,6 +75690,7 @@ end
 			local now = os.clock()
 
 			while true do
+				if rbc.frame.Visible or rewardsPopUp.Visible then return true end
 				if not rbc.RoundActive() or not (os.clock() - now < 300) then
 					break
 				else
@@ -75653,6 +75700,7 @@ end
 						if not activeSession() then error("return", 0) end
 						local live, data, liveRound = rbc.RunningSnapshot(currentRound)
 						if not live or liveRound ~= currentRound then error("return", 0) end
+						if rbc.TakeShower() then continue end
 						local groups = rbc.ReadTaskGroups(live, data)
 						if not groups or groups.remaining == 0 then
 							task.wait(0.15)
@@ -75660,7 +75708,6 @@ end
 						end
 						if not activeSession() or not rbc.RoundActive() then error("return", 0) end
 
-						if rbc.TakeShower() then continue end
 						for _, convertTask in ipairs(groups.convert) do
 							local value = localPlayer.CoreStats.Pollen.Value
 							if value >= convertTask.remaining or bagPercent() > (cfg.rbc.preset == "Blue" and 50 or 25) then
@@ -75750,6 +75797,8 @@ end
 			disableRBC()
 			rbc.DefaultMask()
 			return
+		elseif entry == "rewards" then
+			return true
 		elseif entry == "wait" then
 			task.wait(0.1)
 			return
@@ -75833,11 +75882,7 @@ end
 			goTo(roboBear.Platform.Position, "Robo Bear")
 			if not rbc.CanPrepare() then return end
 
-			if not (not rbc.frame.Visible and (not rewardsPopUp.Visible or not string.find(rewardsPopUp.AmuletFrame.Title.Text, "Cog Amulet"))) then
-				handleAmuletPopup(rbc.frame)
-			end
-
-			if not rbc.CanPrepare() then return end
+			if rewardsPopUp.Visible or not rbc.CanPrepare() then return true end
 			-- Recheck after travel, before the irreversible transition into selection.
 			if not selectionPending and (not rbc.PrepStillValid(entry,prepRound) or not rbc.PreparationReady(prepRound)) then return true end
 			input:open(dialog, "Robo Bear", "NPCs", roboBear)
@@ -77751,17 +77796,6 @@ end
 	end
 -- END FARM OVERRIDES
 
-	-- BEGIN SIDE TASK PRIORITY
-	-- Active AutoQuest work owns the field. In particular a Snail quest must
-	-- not be interleaved with the separate Snail training task every pass.
-	local function questHasActiveTasks(autoquest, data)
-		if type(autoquest) ~= "table" or not autoquest.enabled then return false end
-		if type(data) ~= "table" then return false end
-		if type(data.data) == "table" and #data.data > 0 then return true end
-		if type(data.data2) == "table" and #data.data2 > 0 then return true end
-		return false
-	end
-	-- END SIDE TASK PRIORITY
 	local function v134()
 		if state.convertRun then return end
 		-- Server Hop is the exclusive owner of the main cycle while enabled.
@@ -77835,10 +77869,6 @@ end
 		if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not state.tryConversion() then
 			reportStatus(1)
 
-			if cfg.combat.snail and state.bees >= 15 and not questHasActiveTasks(cfg.autoquest, questData) then
-				state.runSideTask("Snail", killStumpSnail)
-			end
-
 			if not (not cfg.convert.autoHoneyMask and not cfg.combat.demonmask or not (cfg.vars.movement == "Tween" or cfg.convert.defaultMask ~= "Demon Mask")) then
 				if not localPlayer.Character:FindFirstChild(cfg.convert.defaultMask) then
 					state.runSideTask("Default mask", equipAccessory, cfg.convert.defaultMask)
@@ -77849,7 +77879,7 @@ end
 				state.runSideTask("Spore", farmPuffshroom)
 			end
 			if state.reservedFarmOwner() then return end
-			-- A long field pattern yields to RBC / Convert, never to its own star window.
+			-- The field yields to owners, conversion and live Windy, never to its own star window.
 			state.beginFarmTask("Field")
 			local options = state.chooseFarmField()
 
@@ -77862,6 +77892,12 @@ end
 				return
 			end
 
+			-- chooseFarmField refreshed AutoQuest and dispatched its side work.
+			if cfg.combat.snail and state.bees >= 15 and not questHasActiveTasks(cfg.autoquest, questData) then
+				state.runSideTask("Snail", killStumpSnail)
+			end
+
+			-- Stump selected as the actual farm field still requires the Snail safety route.
 			if currentFieldName == "Stump Field" then
 				killStumpSnail(true)
 			end
@@ -78748,7 +78784,6 @@ end
 				state.serverHopAction = nil
 				serverHopAutofarmRunning = threads:Get("Autofarm") ~= nil
 				threads:Cancel("Autofarm")
-				threads:Cancel("windyfield")
 				threads:Cancel("stickbugfield")
 				threads:Cancel("Lawnmower")
 				threads:Cancel("face")
@@ -78759,7 +78794,6 @@ end
 				cancelServerHopTransfer()
 				state.serverHopActive = nil
 				state.serverHopAction = nil
-				threads:Cancel("windyfield")
 				if serverHopAutofarmRunning and cfg.autofarm.enabled and not state.stop and not threads:Get("Autofarm") then
 					threads:Add("Autofarm", autofarmLoop)
 				end
@@ -79125,11 +79159,15 @@ end
 				local n, O = pcall(function()
 					if cfg.rbc.enabled then
 						rbcAmuletCheck()
+						local receipt = cfg.rbc.enabled and rbc.rewardReceipt
+						if state.rewardOpen or receipt and not receipt.finished and not receipt.stalled then return end
 					end
 
+					if state.rewardOpen then handleAmuletPopup() return end
 					if state.reservedFarmOwner() then return end
 					operation = "closePopups"
 					closePopups()
+					if state.rewardOpen then return end
 					operation = "plantOnly"
 					if tracked.plantOnly() and not cfg.rbc.enabled and state.runSideTask("Plant only", farmSprouts) then
 						task.wait(0.25)
@@ -87854,11 +87892,13 @@ end)
 -- END FARM UNLOAD
 
 connections:Add("robloxmenu", getService("GuiService").MenuOpened:Connect(function()
+	state.robloxMenu = true
 	ScreenGui.Enabled = false
 end))
 
 connections:Add("robloxmenu2", getService("GuiService").MenuClosed:Connect(function()
-	ScreenGui.Enabled = true
+	state.robloxMenu = nil
+	ScreenGui.Enabled = not state.rewardOpen
 end))
 
 do
@@ -88789,7 +88829,7 @@ from each cast and checks colour when events are missing.]],
 				farmFolder.AddSlider("Minimum Time Left To Farm Precise (secs)", nil, 0, 60, "autofarm", "precisemin", { Left = true })
 
 				passive("Star Shower")
-				pass.AddSwitch("Farm Showers", nil, "autofarm", "farmshowers")
+				pass.AddSwitch("Farm Showers", function(on) state.syncFlightFeed(on) end, "autofarm", "farmshowers")
 				passive("Guiding Star")
 				showPassive=guidingControls(pass)
 				ownOnly=pass.AddSwitch("Only My Guiding Star",nil,"autofarm","guidingOwnOnly",
@@ -89457,10 +89497,6 @@ from each cast and checks colour when events are missing.]],
 				windyFolder.AddSwitch("Auto Kill Windy Bee", function(n)
 					watchNpcBees(n)
 					watchClouds(n)
-
-					if not n then
-						threads:Cancel("windyfield")
-					end
 				end, "combat", "killwindy")
 
 				controls["Auto Donate Cloud Vials"] = windyFolder.AddSwitch("Auto Donate Cloud Vials", nil, "combat", "donatevials", { Tooltip = "Auto toys also needs to be enabled" })
@@ -92538,7 +92574,8 @@ Are you sure you want to enable it?]])
 					local function refresh(k)
 						if not controller then return end
 						if tokenFilters[k] then k = "tokens" end
-						return controller.apply(k, cfg.antilag[k] == true, cfg.antilag.honeytokens == true, cfg.antilag.hiddenparticles, cfg.antilag.treattokens == true)
+						local enabled = cfg.antilag[k] == true and not (k == "bssui" and state.rewardOpen)
+						return controller.apply(k, enabled, cfg.antilag.honeytokens == true, cfg.antilag.hiddenparticles, cfg.antilag.treattokens == true)
 					end
 					local function sync()
 						for _, entry in ipairs(settingsOrder) do
@@ -92559,6 +92596,7 @@ Are you sure you want to enable it?]])
 							})
 						end
 					end
+					state.refreshBss = function() refresh("bssui") end
 					table.insert(K.refresh, sync)
 					services.bindVisuals(function(Registry, add)
 						controller = AntiLagController({
@@ -92649,7 +92687,7 @@ Are you sure you want to enable it?]])
 					"Requires Farm Lobs. Only selected types use fast movement. Other types use normal walking.")
 				detectedFolder.AddDropdown("Allowed Fast Lobs",state.lobNames,false,nil,"detected","fastloballowed",
 					{Multiple=true,ItemIcons=state.lobIcons,ParentSwitch=fastLob})
-				fastSwitch("Fast Shower Tween","fastshowertween")
+				fastSwitch("Fast Shower Tween","fastshowertween","Requires Farm Showers. Uses fast movement for safe drops in your field, including during RBC.")
 				fastSwitch("Fast Coconut Tween","fastcoconuttween")
 				fastSwitch("Fast Combo Coconut Tween","fastcombococonuttween")
 				detectedFolder.Toggle(true, true)

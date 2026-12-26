@@ -98,7 +98,7 @@ const stackTo = source.indexOf("\n\t\tlocal function discardStickers()", stackFr
 if (outsideFrom < 0 || outsideTo <= outsideFrom || stackFrom < 0 || stackTo <= stackFrom)
     throw new Error("Missing RBC toy helpers");
 const toys = source.slice(outsideFrom, outsideTo) + "\n" + source.slice(stackFrom, stackTo);
-const cog = source.slice(source.indexOf("local function cogStats("),source.indexOf("handleAmuletPopup = function(blockingGui)"));
+const cog = source.slice(source.indexOf("local function cogStats("),source.indexOf("local kinds = {[\"Ant Amulet\"]"));
 const upgradeNames = uiBlock.match(/AddModal\("Configure Upgrades", (\{[\s\S]*?\}), 135, "RBC Upgrades"\)/)?.[1];
 if (!upgradeNames || (upgradeNames.match(/"/g) || []).length < 120) throw new Error("Upgrade list incomplete");
 const stubs = `local Vector2={new=function(x,y) return {X=x,Y=y} end}

@@ -1,0 +1,272 @@
+-- Run the production reward controller against a small GUI and the game's click delays.
+local now, queued, calls = 0, {}, {}
+local os = {clock=function() return now end}
+local task = {}
+function task.delay(delay, fn) table.insert(queued,{now+delay, fn}) end
+local function advance(dt)
+	now += dt
+	for i=#queued,1,-1 do
+		if queued[i][1] <= now then table.remove(queued,i)[2]() end
+	end
+end
+task.wait=advance
+local RunService={Heartbeat={Wait=function() advance(.05) return true end}}
+local function signal()
+	local listeners={}
+	return {
+		Connect=function(_,fn)
+			listeners[fn]=true
+			return {Disconnect=function() listeners[fn]=nil end}
+		end,
+		fire=function(_,...) for fn in pairs(table.clone(listeners)) do fn(...) end end,
+	}
+end
+local function node(name)
+	local item={Name=name,ChildAdded=signal(),ChildRemoved=signal(),changed=signal(),Visible=false}
+	function item:FindFirstChild(key) return self[key] end
+	function item:GetPropertyChangedSignal(key) assert(key=="Visible") return self.changed end
+	function item:show(v) self.Visible=v self.changed:fire() end
+	return item
+end
+local function button(name,x)
+	local b=node(name)
+	b.AbsolutePosition,b.AbsoluteSize=vector.create(x,0,0),vector.create(20,12,0)
+	b.Visible,b.Active,b.Interactable=true,true,true
+	function b:IsDescendantOf() return false end
+	return b
+end
+local function labelNode(text) return {Text=text} end
+local playerGui,screen=node("PlayerGui"),node("ScreenGui")
+local popup,question,frame,box=node("RewardsPopUp"),node("QuestionBox"),node("AmuletFrame"),node("Box")
+playerGui.ScreenGui,screen.RewardsPopUp,screen.QuestionBox=screen,popup,question
+popup.AmuletFrame,question.Box=frame,box
+screen.Enabled=true
+frame.Title,frame.InfoNew,frame.InfoOld=labelNode("Diamond Cog Amulet"),labelNode("+8% Pollen"),labelNode("+7% Pollen")
+local keep,replace,yes,no=button("keep",10),button("replace",40),button("yes",70),button("no",100)
+popup.NoButton,popup.YesButton=keep,replace
+box.YesButton,box.NoButton,box.TextBox=yes,no,labelNode("")
+local localPlayer={PlayerGui=playerGui, CoreStats={Honey={Value=9e11}}}
+local ScreenGui={Enabled=true}
+local state={farmEpoch=1, config="A",stop=true}
+local cfg={autofarm={enabled=true},amulet={rbc2=true},rbc={preset="Blue"},misc={}}
+local connections,threads={list={}},{list={}}
+-- INSERT OWNERS
+local function getService(name)
+	assert(name=="GuiService")
+	return {GetGuiInset=function() return vector.create(0,36,0) end}
+end
+local blocked, busy, pending, stopOnAsk, ignore, foreign
+local byX={[20]=keep,[50]=replace,[80]=yes,[110]=no}
+function playerGui:GetGuiObjectsAtPosition(x,y)
+	assert(y==6)
+	if blocked then return {{IsDescendantOf=function() return false end,Active=true}} end
+	return {byX[x]}
+end
+local nativeClicks=0
+local function press(b)
+	assert(not ScreenGui.Enabled and screen.Enabled, "modal overlaps game")
+	nativeClicks+=1
+	if b==keep then
+		assert(not busy)
+		busy=true
+		popup:show(false)
+		task.delay(.2,function() busy=false end)
+	elseif b==replace then
+		assert(not question.Visible)
+		box.TextBox.Text=foreign and "Spend tickets?" or "Equip the new amulet?"
+		question:show(true)
+		if stopOnAsk then state.stop=true end
+	elseif b==yes or b==no then
+		assert(question.Visible)
+		question:show(false)
+		if b==yes then popup:show(false) end
+	end
+end
+local VirtualInputManager={}
+function VirtualInputManager:SendMouseButtonEvent(x,y,index,down)
+	assert(y==42 and index==0)
+	if down then assert(not pending) pending=x return end
+	assert(pending==x) pending=nil
+	local b=byX[x]
+	table.insert(calls,b.Name)
+	if not ignore then press(b) end
+end
+local game,gameApi={},{}
+local ui={editors={},env={amulets=function() error("unnecessary load") end},Notify=function() end}
+local function secureCall(fn,...) return fn(...) end
+local changeOffer
+gameApi.AmuletDefinition=function(title)
+	if changeOffer then frame.InfoNew.Text="+9% Pollen" end
+	return {Mods={{Select=1},{Select=2},{Select=function() error("must not reroll") end}}}
+end
+local handleAmuletPopup,autoStarAmulet,autoMoonAmulet
+local logger={warn=function(_,e) error(e) end}
+local closures, generatorCalls = 0,0
+local gameGui={ActivateButton={BackgroundColor3=1}}
+local Color3={fromRGB=function() return 1 end}
+local workspace={Toys=setmetatable({},{__index=function(_,name) return {Name=name,Platform={Position=5}} end})}
+local input={pressActivateButton=function() return "Use" end}
+local function goTo() end
+local controls=setmetatable({},{__index=function() return {Set=function(on) assert(not on) closures+=1 end} end})
+local function show(title,text)
+	frame.Title.Text,frame.InfoNew.Text=title,text or "+8% Pollen"
+	popup:show(true)
+end
+gameApi.Toys=function(_,gen)
+	generatorCalls+=1
+	show(gen.Name:gsub(" Generator$",""),if generatorCalls==1 then "+3% Pollen" else "+11% Pollen")
+	if generatorCalls==2 then task.delay(1,function() press(replace) press(yes) end) end
+end
+popup.Visible=true
+-- INSERT OFFERS
+
+-- Already open on startup, Stop Everything, player can click either choice.
+advance(1)
+handleAmuletPopup()
+assert(#calls==0 and state.rewardOpen and not ScreenGui.Enabled and state.isRbcReward(popup))
+press(keep)
+assert(not state.rewardOpen and ScreenGui.Enabled)
+advance(.3)
+show("King Beetle Amulet")
+advance(.6)
+press(replace)
+advance(.3)
+press(yes)
+assert(#calls==0 and nativeClicks==3)
+state.stop=false
+local rule={P1={["+% Pollen"]={true,true,.075}}}
+for key,title in pairs({rbc="Diamond Cog Amulet", ant="Diamond Ant Amulet", kb="King Beetle Amulet",
+	sb="Diamond Stick Bug Amulet",snail="Diamond Shell Amulet"}) do
+	local before=#calls
+	cfg.amulet={[key.."2"]=true}
+	show("<b>"..title.."</b>")
+	advance(.49)
+	handleAmuletPopup()
+	assert(#calls==before)
+	advance(.12)
+	assert(#calls==before+1 and calls[#calls]=="keep" and not popup.Visible,key)
+	advance(.3)
+	cfg.amulet={[key]=true,[key.."3"]=key=="kb" and "Bronze" or "Diamond",[key.."4"]=rule,
+		cogtiers={Diamond=true},cogpools={Diamond=rule}}
+	show(title)
+	advance(.65)
+	assert(#calls==before+3 and calls[#calls-1]=="replace" and calls[#calls]=="yes",key)
+	assert(not popup.Visible and not question.Visible)
+	show(title,"+5% Pollen")
+	advance(.65)
+	assert(#calls==before+4 and calls[#calls]=="keep" and not popup.Visible)
+	advance(.25)
+end
+assert(amuletMatches({P1={["+% Pollen"]={true,true,.05},["+% Capacity"]={true,false,.01}}},"Moon Amulet","+8% Capacity")==false)
+assert(amuletMatches({P2={["+ Capacity"]={true,false,1200},["x Pollen"]={true,false,1.1}}},"Moon Amulet","+1,200 Capacity\nx1.10 Pollen"))
+assert(amuletMatches({P3={["+Passive: Star Saw"]={true,true},["+Passive: Pop Star"]={true,true}}},
+	"Supreme Star Amulet","+Passive: Pop Star\n+Passive: Star Saw"))
+assert(amuletMatches(rule,"Moon Amulet","?")==nil)
+local before=#calls
+cfg.amulet={ant=true,ant3="Diamond",ant4=rule}
+-- Unknown dialogs and the user's own questions must remain untouched.
+show("Moon Amulet")
+assert(not state.isRbcReward(popup))
+advance(.7)
+press(replace)
+advance(.3)
+handleAmuletPopup()
+assert(#calls==before and question.Visible)
+press(no)
+press(keep)
+advance(.3)
+-- Same UI instance but different stats after a yielding lookup.
+changeOffer=true
+show("Diamond Ant Amulet")
+advance(.7)
+assert(#calls==before)
+changeOffer=false
+popup:show(false)
+-- No click through another control. No duplicate while waiting for the game.
+cfg.amulet.ant2=true
+blocked=true
+show("Diamond Ant Amulet")
+advance(1)
+assert(#calls==before)
+blocked,ignore=false,true
+state.robloxMenu=true
+handleAmuletPopup()
+assert(#calls==before)
+state.robloxMenu=false
+for i=1,8 do handleAmuletPopup() advance(.2) end
+assert(#calls==before+1 and popup.Visible and calls[#calls]=="keep")
+ignore=false
+-- A second offer can replace the content of a still-mounted popup.
+frame.InfoNew.Text="+11% Pollen"
+handleAmuletPopup()
+advance(.65)
+handleAmuletPopup()
+assert(#calls==before+2 and not popup.Visible)
+advance(.3)
+-- Stop in the middle of confirmation. A foreign question must not receive Yes.
+cfg.amulet.ant2=false
+for _,stop in {true,false} do
+	stopOnAsk,foreign=stop,not stop
+	show("Diamond Ant Amulet")
+	advance(.7)
+	assert(calls[#calls]=="replace" and question.Visible and not ScreenGui.Enabled)
+	press(no)
+	press(keep)
+	state.stop=false
+	advance(.3)
+end
+stopOnAsk,foreign=false,false
+-- A plain item popup may retain the prior title. No use of stale rules.
+frame.InfoOld.Text=""
+popup.ItemFrame=node("ItemFrame")
+popup.ItemFrame.Slot1={Visible=true}
+show("Diamond Ant Amulet","")
+advance(.7)
+assert(calls[#calls]=="keep" and not popup.Visible)
+advance(.3)
+-- Compact GUI offers support decline without relying on a truncated stat list.
+popup.AmuletFrame=nil
+popup.NameBG=node("NameBG")
+popup.NameBG.TextLabel=labelNode("Diamond Ant Amulet")
+popup.ChooseFrame=node("ChooseFrame")
+popup.ChooseFrame.KEEPBG=node("KEEPBG")
+popup.ChooseFrame.KEEPBG.ClickButton=keep
+popup.StatsFrame=node("StatsFrame")
+local group=node("NewContainer")
+popup.StatsFrame.NewContainer=group
+group.Stats=node("Stats")
+local stat=node("Stat1")
+stat.Visible,stat.Title,stat.Value=true,labelNode("Pollen"),labelNode("+8%")
+group.Stats.Stat1=stat
+cfg.amulet.ant2=true
+popup:show(true)
+advance(.7)
+assert(not popup.Visible)
+advance(.3)
+popup.AmuletFrame=frame
+-- Explicit Moon/Star workers pause Autofarm. Only decline known misses.
+-- A successful roll remains for the player's own Replace and confirmation.
+for _,star in {false,true} do
+	state.stop=true
+	cfg.amulet={moon4=rule,star4=rule,star3="Diamond"}
+	local id=star and "Auto Star Amulet" or "Auto Moon Amulet"
+	threads.list[id]=coroutine.running()
+	generatorCalls=0
+	before=#calls
+	if star then autoStarAmulet() else autoMoonAmulet() end
+	assert(#calls==before+1 and calls[#calls]=="keep" and generatorCalls==2 and not popup.Visible,id)
+end
+assert(closures==2)
+-- Replaced reward frame, menu overlap, unmount and unload.
+screen.RewardsPopUp=node("RewardsPopUp")
+screen.ChildRemoved:fire(popup)
+popup:show(true)
+assert(not state.rewardOpen)
+screen.RewardsPopUp:show(true)
+assert(state.rewardOpen and not ScreenGui.Enabled)
+state.robloxMenu=true
+screen.RewardsPopUp:show(false)
+assert(not ScreenGui.Enabled)
+connections:CancelAll()
+assert(not next(connections.list))
+print("Amulets: native manual clicks, startup, seven kinds, item rewards, Stop, confirmation, remount and cleanup passed")

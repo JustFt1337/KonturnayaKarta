@@ -11,7 +11,7 @@ local tracked = {mech={}}
 local state, cfg = {rbcEpoch=1,farmEpoch=1}, {rbc={enabled=true},autofarm={}}
 local rbc
 rbc = {
-	Motion={}, RoundActive=function() return true end, Escape=function() return false end, FieldLanes=function() end,
+	Motion={}, RoundActive=function() return true end, Escape=function() return false end, TakeShower=function() return false end, FieldLanes=function() end,
 	Velocity = function(key,p,v,now,ordinary) -- INSERT VELOCITY
 	MobBody = function(model) -- INSERT BODY
 	Mob = function(kind, targetField, groups, preferred) -- INSERT MOB

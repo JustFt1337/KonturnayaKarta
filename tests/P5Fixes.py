@@ -58,3 +58,16 @@ with tempfile.TemporaryDirectory() as tmp:
         hive = hive.replace("-- INSERT " + name, src[start:src.index(last, start)])
     path.write_text(hive, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "luau", str(path)], check=True, timeout=30)
+
+    priorities = (root / "tests/Priorities.luau").read_text(encoding="utf-8")
+    for marker, start, end in (
+        ("PASS", "function state.checkFarmPass()", "setField = function(fieldName"),
+        ("OUTCOME", "function state.recordCombatOutcome(", "getAggroMobs = function()"),
+        ("MONDO", "function state.mondoReady(", "local function killMondo("),
+        ("DISPATCH", "local function killStumpSnail(", "questData = {"),
+        ("FIELD", "local function v134()", 'if currentFieldName ~= "Mountain Top Field" or not tracked.mondo then'),
+    ):
+        begin = src.index(start)
+        priorities = priorities.replace("-- INSERT " + marker, src[begin:src.index(end, begin)])
+    path.write_text(priorities, encoding="utf-8")
+    subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)

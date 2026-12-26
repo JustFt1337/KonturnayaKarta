@@ -159,3 +159,122 @@ assert(state.takeFastShowers({}) and #plays==5 and cancels==6 and not state.walk
 tick=function() now+=2 end
 assert(state.takeFastShowers({}) and not state.walkOwned() and #queue()==0)
 print("Flights: token handoff, dynamic Lob window, ping EMA, shower order, pairing, hazard and motion cancellation passed")
+
+-- Reproduce the live PopupStack layout, with the challenge panel visible
+-- off-screen. Drive the real FX subscription, field dispatcher and token handoff.
+do
+	local function getHumanoid() return human end
+	local function getRootPart() return root end
+	local function typeof(item) return type(item)=="table" and item.X and "Vector3" or type(item) end
+	local threadCount,timers=0,{}
+	local threads={Launch=function(_,i,seconds,fn) assert(seconds==2) timers[i]=fn end}
+	local tokenFilter
+	tokenFilter={
+		-- INSERT LOCALFX
+	}
+	local listener
+	local fx={IsA=function(_,name) return name=="RemoteEvent" end,OnClientEvent={Connect=function(_,fn)
+		listener=fn
+		return {Disconnect=function() listener=nil end}
+	end}}
+	local function child(t,k) return t[k] end
+	local ReplicatedStorage={FindFirstChild=child, Events={FindFirstChild=child,LocalFX=fx}}
+	local connections={Get=child,Add=function(t,k,c) t[k]=c end,
+		Cancel=function(t,k) if t[k] then t[k]:Disconnect() t[k]=nil end end}
+	state.effects={signal=function(source) return source end}
+	function tracked.clearDisk(item) tracked.showers[item],tracked.showerClock[item]=nil,nil end
+	cfg.rbc,cfg.puffshrooms,cfg.vars={enabled=true},{},{movement="Walk"}
+	cfg.autofarm.farmlobs,cfg.autofarm.enabled=false,false
+	-- INSERT FEED
+	state.syncFlightFeed(false)
+	assert(listener and state.flightFeed)
+	local live={Round=5,RoundState="Running"}
+	local gameApi={Cache=function() return {RoboChallenges={ActiveChallenge=live}} end}
+	local rbc=state.rbc
+	local position,vector=point(0),{X=120,Z=100}
+	local Vector3={new=function(x) return point(x) end}
+	local options={
+		-- INSERT PURSUE
+		-- INSERT ROUNDKEY
+		-- INSERT RUNNING
+		-- INSERT CACHE
+		-- INSERT TAKE
+	}
+	for name,fn in pairs(options) do rbc[name]=fn end
+	rbc.challenge={Visible=true,Position={X={Scale=1.1}}}
+	rbc.frame={Visible=false}
+	rbc.FieldLanes=function() end
+	rbc.Escape=function() return false end
+	rbc.PriorityToken=function() end
+	state.passOwner,state.passEpoch,state.rbcEpoch=coroutine.running(),state.farmEpoch,3
+	-- INSERT PASS
+	-- INSERT SHOWERS
+	state.specialTarget=showers
+	local walked
+	local function collectObject(target,kind)
+		assert(kind=="showers" and not cfg.detected.fastshowertween)
+		walked=target
+	end
+	local pickTarget,collectTarget,farmStep
+	-- INSERT PICK
+	-- INSERT DISPATCH
+	table.clear(tracked.showers)
+	table.clear(plays)
+	listener("__Batch",{{"FallingStar",{Target={},Pos=point(12)}},{"FallingStar",{Target=localPlayer}}})
+	assert(not next(tracked.showers))
+	for i,mode in ipairs({"Walk","Tween"}) do
+		cfg.vars.movement=mode
+		listener(i==1 and "FallingStar" or "BeesmasLightsFallingStar",{Target=localPlayer,Pos=point(25)})
+		local fxStar=assert(next(tracked.showers))
+		local marker=star(25,0)
+		marker.Name,marker.Parent="WarningDisk",true
+		tick=function()
+			assert(#plays==i and plays[i].X==25 and state.walkOwned())
+			tracked.clearDisk(marker)
+		end
+		farmStep({rbc=true,mob=i==2 and {Parent=true,Position=point(45)} or nil})
+		assert(#plays==i and not walked and not state.walkOwned() and not tracked.showerClock[fxStar])
+		timers[i]()
+		assert(not next(tracked.showers))
+	end
+	local falling=star(18,1)
+	local token={Position=point(40),Parent=true}
+	tick=function() tracked.clearDisk(falling) end
+	assert(collectToken(token,{rbc=true}) and #plays==3 and plays[3].X==18 and not state.walkOwned())
+	local marker=star(8,0.5)
+	rbc.frame.Visible=true
+	assert(not rbc.TakeShower())
+	rbc.frame.Visible=false
+	live.RoundState="Menu"
+	assert(not rbc.TakeShower())
+	live.RoundState="Running"
+	marker.blocked=true
+	assert(not rbc.TakeShower())
+	marker.blocked=false
+	state.passEpoch-=1
+	assert(not pcall(rbc.TakeShower) and #plays==3 and not state.walkOwned())
+	state.passEpoch=state.farmEpoch
+	tick=function() rbc.challenge.Visible=false end
+	assert(rbc.TakeShower() and #plays==4 and not state.walkOwned())
+	rbc.challenge.Visible=true
+	cfg.detected.fastshowertween=false
+	farmStep({rbc=true})
+	assert(walked==marker and #plays==4)
+	-- A fresh star interrupts the owned approach inside Pursue, before the next field pass.
+	cfg.detected.fastshowertween=true
+	tracked.clearDisk(marker)
+	function state.segmentBlocked() return false end
+	function state.walk(_,_,_,cancel)
+		state.withFieldMotion(function(request)
+			local late=star(17,0.2)
+			tick=function() tracked.clearDisk(late) end
+			assert(cancel() and not request.current())
+		end)
+	end
+	farmStep({rbc=true,mob={Parent=true,Position=point(45)}})
+	assert(#plays==5 and plays[5].X==17 and not state.walkOwned())
+	cfg.autofarm.farmshowers=false
+	state.syncFlightFeed(false)
+	assert(not listener)
+	print("RBC Fast Shower: off-screen round, FX and disk, Walk/Tween, mob and token handoff, safety and stop passed")
+end

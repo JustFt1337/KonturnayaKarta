@@ -144,6 +144,7 @@ AntiLagController = function(...)
 	return c
 end
 local Diagnostics = {AddButton=function(name, fn) buttons["Diagnostics/"..name]=fn end}
+local state = {}
 -- BIND VISUALS
 -- No heartbeat is advanced in this test. All changes must be visible on return.
 local function toggle(k,v) entries[k].Set(v) end
@@ -282,7 +283,14 @@ for k in pairs(entries) do
 		light.Changed:fire("Brightness")
 		assert(light.Brightness==0)
 	elseif k=="particles" then assert(not emitter.Enabled and puff.Enabled)
-	elseif k=="bssui" then assert(not bss.Enabled)
+	elseif k=="bssui" then
+		assert(not bss.Enabled)
+		state.rewardOpen=true
+		state.refreshBss()
+		assert(bss.Enabled and cfg.antilag.bssui)
+		state.rewardOpen=false
+		state.refreshBss()
+		assert(not bss.Enabled)
 	elseif k=="norender" then assert(not rendering and frames==1)
 	elseif k=="textures" then assert(not mesh.CastShadow) end
 	toggle(k,false)

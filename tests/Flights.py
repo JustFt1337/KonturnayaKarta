@@ -29,6 +29,17 @@ if len(sys.argv) > 1:
         "TIMING": eligible + timing + selection,
         "TOKENS": block("local function tokenIconId(", "-- BEGIN PRECISE HOLD"),
         "PAIR": block("SameDrop = function(star,other,clock)", "ShowerBlocked = function("),
+        "LOCALFX": block("LocalFX = function(owner, effectName, effectData)", "ClientCall = function(callName, callArg)"),
+        "FEED": block("local function emit(name,data)", "\n\t\tend\n\t\t-- BEGIN FARM ABILITY WINDOWS"),
+        "ROUNDKEY": block("RoundKey = function(value)", "ValidNumber = function(value)"),
+        "RUNNING": block("RunningSnapshot = function(expected)", "QuitRound = function(expected)"),
+        "CACHE": block("ChallengeSnapshot = function()", "MenuSnapshot = function(box)"),
+        "TAKE": block("TakeShower = function()", "HasPrecise = function()"),
+        "PURSUE": block("Pursue = function(options)", "FieldOptions = function("),
+        "PASS": block("function state.checkFarmPass()", "setField = function(fieldName, reason)"),
+        "SHOWERS": block("local function showers(opts)", "local petalReach = 2"),
+        "PICK": block("pickTarget = function(opts)", "collectObject = function(object,"),
+        "DISPATCH": block("local function dispatchTarget(options,measurement)", "walkPattern = function()"),
     }.items():
         spec = spec.replace("-- INSERT " + marker, code)
     with tempfile.TemporaryDirectory() as tmp:

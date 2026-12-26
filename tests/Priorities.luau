@@ -1,0 +1,206 @@
+-- Production boss dispatch, farm admission and v134 through field entry.
+local clock, tick, step = 0, 0
+local os={clock=function() return clock end}
+local RunService={Heartbeat={Wait=function()
+	tick+=1
+	assert(tick<20,"stalled priority loop")
+	clock+=1
+	if step then step(tick) end
+	return true
+end}}
+local a,b,stump={Name="Rose Field"},{Name="Spider Field"},{Name="Stump Field"}
+local zones={[a.Name]=a,[b.Name]=b,[stump.Name]=stump}
+local availableFields={[a.Name]=true,[b.Name]=true,[stump.Name]=true}
+local function getFieldAt(position) return position.field end
+local function spawn(name, field, level)
+	local m={Parent=true,Name=name,Humanoid={Health=100},Level=level and {Value=level}}
+	m.HumanoidRootPart={Parent=m,Position={field=field}}
+	function m:FindFirstChild(name) return self[name] end
+	m.FindFirstChildOfClass=m.FindFirstChild
+	return m
+end
+local stick={Visible=false,Position={X={Scale=0}}}
+local localPlayer={Character=spawn("me",a),Name="me",PlayerGui={ScreenGui={ChallengeInfo={SBChallengeInfo=stick}}}}
+local state={bees=35,config={},farmEpoch=1,rbcEpoch=1}
+local cfg={combat={killwindy=true,windymin=3,windymax=15,snail=true,viciousmin=1,viciousmax=12,mondochicktime=15},
+	autofarm={},convert={},beesmas={},rbc={},vars={movement="Tween"},autoquest={},stickbug={},sprouts={},puffshrooms={},
+	toys={conversions=4},planters={},ant={},face={}}
+local tracked={windy={},windymob={},avoid={},vicious={},giftedvicious={},stumpsnail={},mobs={}}
+local reporting={stats={["Total Windy Kills"]=0}}
+local tokenPriority={sprout={["3030569073"]=false}}
+local logger={log=function() end}
+local buffs, questData = {}, {}
+local currentField, currentFieldName, path, picks, sprout
+local function setField(name)
+	state.checkFarmPass()
+	currentFieldName,currentField=name,zones[name]
+	table.insert(path,name)
+end
+local function goToField() state.checkFarmPass() end
+local function farmStep(opts)
+	state.checkFarmPass()
+	if state.combatRun then
+		assert(opts.origin.field==currentField)
+		if opts.ignoreflower then
+			assert(tokenPriority.sprout["3030569073"])
+			return
+		end
+		assert(not state.admitSideTask("Combat") and not state.admitSideTask("Snail"))
+	end
+	picks+=1
+end
+local function reset()
+	state.passOwner,state.passEpoch=coroutine.running(),state.farmEpoch
+	state.farmPass={profile=state.config,nextProbe=0}
+	state.conversions=0
+	currentField,currentFieldName,path,picks,tick,step=nil,nil,{},0,0,nil
+end
+local function reportStatus() end
+local function findSprout() return sprout end
+local function findPuffshroom() end
+local function mobCooldown() return false end
+local function stickBugChallenge() error("stick stole Windy") end
+local function shouldConvert() return false end
+local monsterSpawners={StumpSnail={},MushroomBush={Name="MushroomBush",Position={field=a},MonsterType="Ladybug"}}
+local function getRootPart() return {Position={field=currentField}} end
+local function farmSprouts() end
+-- INSERT PASS
+-- INSERT OUTCOME
+-- INSERT MONDO
+-- INSERT DISPATCH
+end -- boss and quest scope
+-- INSERT FIELD
+	end
+end
+
+local function fight()
+	return state.runSideTask("Bosses",v127)
+end
+local function cancelled(fn)
+	local ok,why=pcall(fn)
+	assert(not ok and why=="return",tostring(why))
+end
+
+-- No NPC is required for a live monster. Carry the owner through flight, late replication and level-up.
+reset()
+local windy=spawn("Windy Bee",a,8)
+tracked.windymob[windy]=true
+cfg.stickbug.enabled,stick.Visible=true,true
+cfg.combat.killmondochick,cfg.combat.killvicious=true,true
+tracked.mondo=spawn("Mondo Chick",b,8)
+tracked.vicious[spawn("Vicious Bee (Lvl 8)",a,8)]=true
+assert(not state.admitSideTask("Field mob") and not state.admitSideTask("Snail"))
+step=function(n)
+	if n==2 then windy.HumanoidRootPart.Position={field=nil} end
+	if n==3 then
+		assert(tokenPriority.sprout["3030569073"])
+		windy.Parent,windy.HumanoidRootPart.Parent=nil,nil
+		tracked.windymob[windy]=nil
+	end
+	if n==5 then windy=spawn("Windy Bee",b,9) tracked.windymob[windy]=true end
+	if n==6 then windy.Humanoid.Health=0 end
+end
+assert(fight())
+assert(not state.combatRun and picks==2 and #path==2 and path[1]==a.Name and path[2]==b.Name)
+assert(not tokenPriority.sprout["3030569073"] and reporting.stats["Total Windy Kills"]==1)
+assert(not state.serverHopScanWindy())
+
+-- Real Snail launch gates honor only active and configured events.
+local function blocked(label)
+	local ok,why=state.admitSideTask("Snail")
+	assert(not ok and why==label,tostring(why))
+end
+blocked("Stick Bug")
+stick.Visible=false
+blocked("Mondo")
+cfg.combat.mondochicktime=1
+blocked("Vicious")
+cfg.combat.giftedvicious=true
+assert(state.admitSideTask("Snail"))
+cfg.sprouts.enabled,sprout=true,true
+blocked("Sprout")
+sprout=nil
+cfg.rbc.enabled=true
+state.rbc={frame={Visible=false},challenge={Visible=false},ChallengeSnapshot=function() return {RoundState="Running"} end}
+blocked("RBC round")
+cfg.rbc.enabled=false
+cfg.autoquest.enabled=true
+questData.data2={{Type="Mob"}}
+blocked("AutoQuest")
+questData.data2={}
+cfg.combat.killmondochick,cfg.combat.killvicious,cfg.stickbug.enabled=false,false,false
+cfg.sprouts.enabled=false
+local snail=spawn("Stump Snail",stump,6)
+snail.Target={Value=localPlayer}
+tracked.stumpsnail[snail]=true
+state.escapeSnail=function() return false end
+
+-- Empty pre-pass quest cache, real v134 must wait for chooseFarmField to load tasks.
+reset()
+state.chooseFarmField=function()
+	questData.data={{Type="Farm"}}
+	setField(b.Name)
+	return {}
+end
+v134()
+assert(#path==1 and path[1]==b.Name and picks==0)
+reset()
+state.chooseFarmField=function()
+	questData.data={}
+	setField(a.Name)
+	return {}
+end
+cancelled(v134)
+assert(currentField==stump and picks==1)
+
+-- An event spawning after admission must cancel a Snail walk as well.
+for _,event in ipairs({"Mondo","Windy","Vicious","Stick Bug","Sprouts"}) do
+	reset()
+	cancelled(function()
+		assert(state.runSideTask("Snail",function()
+			if event=="Mondo" then cfg.combat.killmondochick,cfg.combat.mondochicktime=true,15
+			elseif event=="Windy" then windy.Humanoid.Health=100
+			elseif event=="Vicious" then cfg.combat.killvicious,cfg.combat.giftedvicious=true,false
+			elseif event=="Stick Bug" then cfg.stickbug.enabled,stick.Visible=true,true
+			else cfg.sprouts.enabled,sprout=true,true end
+			state.checkFarmPass()
+		end))
+	end)
+	assert(state.farmPass.cancelled,event)
+	cfg.combat.killmondochick,cfg.combat.killvicious,cfg.stickbug.enabled,cfg.sprouts.enabled=false,false,false,false
+	windy.Humanoid.Health,stick.Visible,sprout=0,false,nil
+end
+
+-- A spawn during an ordinary monster trip aborts it at the next production checkpoint.
+reset()
+cfg.combat.killLadybug=true
+cfg.toys.interrupt=true
+step=function()
+	windy=spawn("Windy Bee",b,8)
+	tracked.windymob[windy]=true
+end
+cancelled(function() state.runInterrupts(false) end)
+assert(state.farmPass.cancelled and state.lastDeferred:find("Windy Bee",1,true))
+reset()
+windy.Level.Value=20
+assert(state.admitSideTask("Snail"))
+windy.Level.Value=8
+availableFields[b.Name]=nil
+assert(state.admitSideTask("Snail"))
+availableFields[b.Name]=true
+cfg.combat.killwindy=false
+assert(state.admitSideTask("Snail"))
+cfg.combat.killwindy=true
+step=function(n)
+	if n==2 then windy.HumanoidRootPart.Position={field=nil} end
+	if n==3 then state.rbc.frame.Visible=true cfg.rbc.enabled=true end
+end
+cancelled(fight)
+assert(not state.combatRun and not tokenPriority.sprout["3030569073"])
+cfg.rbc.enabled=false
+reset()
+windy.HumanoidRootPart.Position={field=b}
+step=function(n) if n==2 then windy.Parent=nil end end
+assert(fight())
+assert(tick<10 and state.admitSideTask("Snail") and reporting.stats["Total Windy Kills"]==1)
+print("Priorities: Windy flight and handoff, ordinary combat cancellation, RBC, Snail and refreshed AutoQuest passed")
