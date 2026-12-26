@@ -19,6 +19,7 @@ for key, start, end in (
     ("ESCAPE", "LaneDistance = function(pos,lane,arrival)", "TakeShower = function()"),
     ("COCONUT", "function tracked.coconutRemaining(", "function tracked.comboSnapshot()"),
     ("AGE", "function state.showerAge(", "function state.fastShowerQueue("),
+    ("LIVENESS", "-- BEGIN TOKEN LIVENESS", "-- END TOKEN LIVENESS"),
     ("DEADLINES", "local function tokenDeadlines(", "local function nearest(opts, group)"),
     ("TOKEN", "local function tokenIconId(", "-- BEGIN PRECISE HOLD"),
     ("COLLECT", "collectObject = function(object,", "local function waitUntilNear("),

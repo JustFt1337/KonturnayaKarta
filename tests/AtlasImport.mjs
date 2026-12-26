@@ -64,6 +64,7 @@ cases.oldKeys.amulet.ant = true;
 cases.oldKeys.amulet.ant2 = {Type: "Diamond", P1: {["+ Bee Attack"]: [true, true, 5]}};
 cases.oldKeys.amulet.antold = false;
 cases.mixed = clone(defaults);
+cases.mixed.ant = {waitforbees:true};
 Object.assign(cases.mixed.detected, {fastcombococonut:true, fastcombococonuttween:false, fastcoconut:true});
 Object.assign(cases.mixed.vars, {smartws:true, walkspeed2:1.45, walkspeedmethod:"Flat", walkspeedadaptivebonus:4});
 Object.assign(cases.mixed.vars, {glidertweencover:true, smartgliderdash:true});
@@ -87,6 +88,7 @@ cases.mixed.amulet.ant2 = {Type: "Diamond", P1: {["+ Bee Attack"]: [true, true, 
 cases.mixed.amulet.ant3 = "Gold";
 cases.mixed.amulet.ant4 = {P1: {["+ Bee Attack"]: [true, false, 3]}};
 cases.invalid = clone(defaults);
+cases.invalid.ant = {waitforbees:1};
 Object.assign(cases.invalid.vars, {smartws:true, tweenmethod:"Unknown", tweenadaptivebonus:51});
 Object.assign(cases.invalid.vars, {glidertweencover:"true", smartgliderdash:1});
 cases.invalid.rbc.passcooldown = 30;
@@ -218,6 +220,7 @@ assert(raw.antilag.stations==false and raw.antilag.marks==nil)
 assert(raw.planters.nectar.comfortingmin2==16 and raw.planters.rewards.smoothie==false)
 assert(raw.sprouts.rarity3==false and raw.puffshrooms.blacklistedfields==false)
 assert(snap.vars.walkspeedmethod=="Flat" and snap.vars.walkspeedadaptivebonus==0)
+assert(snap.ant.waitforbees==false)
 assert(snap.vars.glidertweencover==false and snap.vars.smartgliderdash==false)
 assert(snap.vars.walkdynamic==nil and snap.vars.walkspeed2==nil and snap.vars.smartws==nil)
 assert(not snap.detected.fastcoconuttween and not snap.detected.fastcombococonuttween)
@@ -276,6 +279,7 @@ assert(osnap.rbc.buydrives and next(osnap.rbc.buydrives)==nil)
 -- Mixed Atlas/Karta data keeps the current Karta fields authoritative.
 local mraw,mreport,msnap=parseCase("mixed")
 assert(msnap.vars.walkspeedmethod=="Flat" and msnap.vars.walkspeedadaptivebonus==4)
+assert(msnap.ant.waitforbees==true)
 assert(msnap.vars.glidertweencover and msnap.vars.smartgliderdash)
 assert(msnap.detected.fastcoconuttween and not msnap.detected.fastcombococonuttween)
 assert(msnap.rbc.maxround==17 and not msnap.rbc.stoproundend)
@@ -296,6 +300,7 @@ assert(has(ireport.defaults,"vars.tweenmethod") and has(ireport.defaults,"vars.t
 for _,key in {"glidertweencover","smartgliderdash"} do
 	assert(isnap.vars[key]==false and has(ireport.defaults,"vars."..key))
 end
+assert(isnap.ant.waitforbees==false and has(ireport.defaults,"ant.waitforbees"))
 assert(isnap.rbc.passcooldown==0)
 assert(has(ireport.defaults,"rbc.passcooldown"))
 comboDefaults(isnap.rbc)
@@ -342,6 +347,7 @@ files["KK/configs/BadAtlasProfile.json"]=json({amulet={star3=123}})
 assert(not pcall(migration.switch,"BadAtlasProfile"))
 assert(files["KK/configs/BadAtlasProfile.json"]==json({amulet={star3=123}}))
 local native=migration.default()
+native.ant.waitforbees=true
 native.amulet.ant=true
 native.amulet.ant3="Diamond"
 native.amulet.ant4={P1={["+ Bee Attack"]={true,true,5}}}
@@ -351,6 +357,7 @@ native.rbc.buydrives=false
 files["KK/configs/KartaNative.json"]=json({version=1,settings=native})
 assert(pcall(migration.switch,"KartaNative"))
 assert(mc.amulet.ant and mc.amulet.ant3=="Diamond" and mc.amulet.ant4.P1["+ Bee Attack"][1]==true)
+assert(mc.ant.waitforbees)
 assert(next(mc.amulet.cogtiers)==nil and next(mc.amulet.cogpools)==nil)
 assert(next(mc.rbc.buydrives)==nil)
 assert(pcall(migration.switch,"Preset 1"))
@@ -368,6 +375,7 @@ assert(r6.maxround==8 and r6.stoproundend and r6.upgradesenabled and r6.beeprior
 migration.switch("R6Legacy")
 assert(mc.detected.fastcombococonuttween and not mc.detected.fastcoconuttween)
 assert(mc.vars.walkspeedmethod=="Recommended: Adaptive" and mc.vars.walkspeedadaptivebonus==32)
+assert(mc.ant.waitforbees==false)
 assert(mc.vars.glidertweencover==false and mc.vars.smartgliderdash==false)
 local af=mc.autofarm
 assert(af.autoxflame and af.xflametokens==23,"lost Scorching threshold")

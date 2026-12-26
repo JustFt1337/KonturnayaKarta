@@ -18,6 +18,7 @@ mt.__index={
 }
 local function model(t)
 	t.Parent=true
+	t.Transparency=0
 	function t:FindFirstChild(name) return self[name] end
 	function t:IsA(class) return (self.ClassName or "Model")==class end
 	return t
@@ -42,13 +43,13 @@ function human:Move(unit)
 end
 local character=model({HumanoidRootPart=root,Humanoid=human})
 human.Parent,root.Parent=character,character
-local localPlayer={Character=character,CharacterRemoving=signal,GetNetworkPing=function() return 0.12 end}
+local localPlayer={UserId=321,Character=character,CharacterRemoving=signal,GetNetworkPing=function() return 0.12 end}
 local function getRootPart() return root end
 local function getHumanoid() return human end
 local function distanceTo(at) return (root.Position-at).Magnitude end
 local pending={}
 local task={delay=function(dt,fn) table.insert(pending,{at=now+dt,run=fn}) end}
-local Enum={EasingStyle={Linear=true}}
+local Enum={EasingStyle={Linear=true},PlaybackState={Playing=true}}
 local TweenInfo={new=function(duration) return duration end}
 local CFrame={new=function(pt) return setmetatable({Position=pt},{__mul=function(a) return a end}) end}
 local TweenService={Create=function(_,part,duration,props)
@@ -101,11 +102,12 @@ end)()
 -- A short descending catch window at a fixed spot isolates the choice of route.
 local path={
 	Make=function(_,goal,_,_,_,duration) return {TimeUp=duration/2,TimeFloor=duration,goal=goal} end,
-	CanCatchAt=function(f,t) return t>=f.TimeFloor-0.05 and t<=f.TimeFloor end,
+	CanCatchAt=function(f,t) return t>=f.TimeFloor-0.05 and t<f.TimeFloor end,
 	CatchSpotAt=function(f) return f.goal end,
 	Reach=function() return 4 end,
 }
 state.lobs=tracker(path,{"Focus","Inspire"})
+-- INSERT OBSERVE
 local opts,walls
 local function reset()
 	assert(not state.walkOwned() and not state.lobMove and not tween,"leaked Lob motion")
@@ -126,8 +128,8 @@ local function reset()
 end
 -- Issue observations just inside the departure window, well after the apex.
 local function lob(goal,id,icon,delay)
-	local eta=distanceTo(goal)/400+state.pingLead()-0.002+(delay or 0)
-	return assert(state.lobs.observe({ID=id or 1,Start=origin,Goal=goal,StartTime=server()+eta+0.045-1,
+	local eta=distanceTo(goal)/state.lobs.antSpeed+state.pingLead()-0.002+(delay or 0)
+	return assert(state.lobs.observe({ID=id or 1,Start=origin,Goal=goal,StartTime=server()+eta+0.05-1,
 		FlightTime=1,Icon=icon or "1629649299"},server()))
 end
 local function ant(at,speed,name)
@@ -281,9 +283,9 @@ assert(chosen()==other,"an unsafe, earlier Lob masked a safe one")
 reset()
 local safe=lob(target)
 tick=function()
-	if server()>=safe.catchAt then
-		assert(path.CanCatchAt(safe.flight,server()-safe.start) and distanceTo(target)<0.01)
-		state.lobs.observe({Caught=safe.id},server())
+	if path.CanCatchAt(safe.flight,server()-safe.start) then
+		assert(distanceTo(target)<0.01)
+		state.lobs.observe({Caught=safe.id,By=localPlayer.UserId},server())
 	end
 end
 assert(select(2,state.specialTarget(opts,true))==safe and state.collectLob(safe,opts))
@@ -301,7 +303,7 @@ for _,hz in ipairs({30,60,144}) do
 		calls+=1
 		assert(calls<hz,"skipped the departure window")
 	end
-	assert(server()>=candidate.departAt and candidate.catchAt-server()>=distanceTo(target)/400)
+	assert(server()>=candidate.departAt and candidate.catchAt-server()>=distanceTo(target)/state.lobs.antSpeed)
 end
 
 -- Run the production loot-only Ant loop through pickTarget and dispatch, with
@@ -367,9 +369,9 @@ do
 	state.precisionTarget=function() error("Ant loot should not resume Precise") end
 	tick=function()
 		if not ball then ball=lob(target) return end
-		if server()<ball.catchAt then return end
+		if not path.CanCatchAt(ball.flight,server()-ball.start) then return end
 		assert(started and distanceTo(target)<0.01)
-		state.lobs.observe({Caught=ball.id},server())
+		state.lobs.observe({Caught=ball.id,By=localPlayer.UserId},server())
 		challenge.Busy.Value=false
 	end
 	doAntChallenge()
@@ -460,8 +462,7 @@ do
 				local waiting,alarm,escaped
 				state.commonTarget=function() return "Token",item end
 				state.tokenAnimatorMap=function()
-					assert(distanceTo(item.Position)<=1.5)
-					waiting=true
+					if distanceTo(item.Position)<=1.5 then waiting=true end
 					return {{Body=item}}
 				end
 				tick=function()
@@ -523,9 +524,9 @@ local token=model({Position=p(140)})
 tick=function()
 	if not started then
 		assert(walk==token.Position and state.walkOwned())
-	elseif server()>=delayed.catchAt then
+	elseif path.CanCatchAt(delayed.flight,server()-delayed.start) then
 		assert(distanceTo(target)<0.01)
-		state.lobs.observe({Caught=delayed.id},server())
+		state.lobs.observe({Caught=delayed.id,By=localPlayer.UserId},server())
 	end
 end
 assert(not chosen() and collectToken(token,opts) and cancelled and not state.lobs.live[delayed.id])
@@ -542,8 +543,7 @@ for _,steer in ipairs({false,true}) do
 		cfg.autofarm.tokenhold=1.5
 		state.tokenCollectHook=true
 		state.tokenAnimatorMap=function()
-			assert(distanceTo(item.Position)<=1.5)
-			waited=true
+			if distanceTo(item.Position)<=1.5 then waited=true end
 			return {{Body=item}}
 		end
 		tick=function()
@@ -584,7 +584,7 @@ for _,stop in ipairs({function() opts.ant.challenge.Busy.Value=false end, functi
 	reset()
 	local ended=lob(target)
 	tick=stop
-	assert(chosen()==ended and state.collectLob(ended,opts))
+	assert(chosen()==ended and not state.collectLob(ended,opts))
 	assert(cancelled and server()<ended.catchAt and (not walk or distanceTo(walk)==0),"kept moving after the challenge")
 end
 
@@ -592,7 +592,7 @@ end
 reset()
 local blocked=lob(target)
 tick=function() opts.avoid[target]=5 end
-assert(chosen()==blocked and state.collectLob(blocked,opts))
+assert(chosen()==blocked and not state.collectLob(blocked,opts))
 assert(cancelled and cancelled-started<=step+1e-6 and distanceTo(walk)==0)
 assert(not state.walkOwned() and not state.lobMove)
 
@@ -605,7 +605,7 @@ local function surprise(hold)
 	local moving=hold and ant(p(153))
 	tick=function()
 		if danger or (distanceTo(target)<0.01)~=hold then return end
-		assert(tween==target and state.lobMove and state.walkOwned())
+		assert((hold or tween) and state.lobMove and state.walkOwned())
 		danger,hitAt=root.Position,now
 		if hold then
 			moving.HumanoidRootPart.Position=p(danger.X-4)
@@ -613,8 +613,8 @@ local function surprise(hold)
 			walls.WallLeft.Door2.BrickColor.Name="Really red"
 		end
 	end
-	assert(chosen()==item and state.collectLob(item,opts))
-	assert(danger and cancelled and cancelled-hitAt<=step and server()<item.deadline,"held a threatened Lob until timeout")
+	assert(chosen()==item and not state.collectLob(item,opts))
+	assert(danger and cancelled and cancelled-hitAt<=step+1e-6 and server()<item.deadline,"held a threatened Lob until timeout")
 	assert(not tween and not state.lobMove and not state.walkOwned())
 	assert(walk and getFieldAt(walk) and (walk-danger).Magnitude>1,"no retreat after cancellation")
 	advance()
@@ -626,4 +626,146 @@ local function surprise(hold)
 end
 surprise(false)
 surprise(true)
-print("Ant Lob: timing, hazards, token handoff, disabled mode, Precise, SteerTo, AntiGlide and Ant Pass passed")
+-- Heartbeat-level motion safety at 30 Hz. The fire may appear between
+-- selection and arrival, inside a segment yet outside either endpoint.
+do
+	local oldStep=step
+	step=1/30
+	for _,when in ipairs({"approach","hold","grace"}) do
+		reset()
+		local item=lob(target)
+		local prior,ignited,at=root.Position
+		tick=function()
+			assert((root.Position-prior).Magnitude<=6.001,"moved too far before the next fire scan")
+			prior=root.Position
+			if when=="hold" and distanceTo(target)>0.01 or when=="grace" and server()<item.deadline+0.07 then return end
+			assert(not ignited,"continued an unsafe approach or hold")
+			ignited,at=now,root.Position
+			-- The part is on the floor, away from the root vertically.
+			local x=at.X+(when=="approach" and 11 or -4)
+			tracked.antfire[model({Position=v(x,30.52,at.Z)})]=true
+		end
+		assert(chosen()==item and not state.collectLob(item,opts))
+		assert(ignited==now and not tween and not state.walkOwned() and opts.lobAttempted)
+		assert(next(opts.antZones) and not item.caught)
+		if when=="approach" then
+			assert(distanceTo(at)<0.01 and distanceTo(target)>20,"crossed a new fire")
+		else
+			assert(walk and (walk-at).Magnitude>1,"no dodge on a new fire under the root")
+		end
+	end
+	step=oldStep
+end
+
+-- Keep the same request through an in-flight correction and a late Bounce.
+-- The old timer must never expire a new arc. CatchSpotAt, not the height
+-- of the animated ball, defines the 3D interception center.
+do
+	local original={Make=path.Make,CanCatchAt=path.CanCatchAt,CatchSpotAt=path.CatchSpotAt,Reach=path.Reach}
+	path.Reach=function() return 9.025 end
+	path.Make=function(_,goal,floor,top,_,duration)
+		return {TimeUp=0.25,TimeFloor=duration,goal=goal,FloorY=floor,TopY=top}
+	end
+	path.MakeFrom=function(pos,velocity,gravity,floor,top)
+		assert(gravity==35 and floor==34 and top==36)
+		return {TimeUp=0.22,TimeFloor=1.1,goal=pos,velocity=velocity,FloorY=floor,TopY=top}
+	end
+	path.CanCatchAt=function(f,t) return t>=f.TimeUp and t<f.TimeFloor end
+	path.CatchSpotAt=function(f,t)
+		local point=f.goal+(f.velocity or Vector3.zero)*t
+		return v(point.X,f.TopY+3,point.Z)
+	end
+	path.PositionAt=function(f,t) return path.CatchSpotAt(f,t)+v(0,20,0) end
+	local function launch()
+		state.observeLob({ID=300,Start=origin,Goal=target,Icon="1629649299",FloorY=31,TopY=35,StartTime=server(),
+			GroundBounces=1,FlightTime=0.70})
+		return assert(state.lobs.live[300])
+	end
+	local function bounce(start)
+		state.observeLob({Bounce=300,StartTime=start,Pos=p(124),Velocity=v(-24,30,0),
+			Gravity=35,GroundBounces=0,FloorY=34,TopY=36})
+	end
+	for _,late in ipairs({false,true}) do
+		reset()
+		step=1/30
+		timeout=now+3
+		local item=launch()
+		local lease,firstAim,updated
+		local deadline,expiry=item.deadline,item.expires
+		assert(math.abs(expiry-deadline-0.45)<1e-6 and chosen()==item)
+		tick=function()
+			lease=lease or state.lobMove
+			assert(lease and lease==state.lobMove and lease.current(),"lost the lease at Bounce")
+			if item.arc==1 then
+				if late and server()<deadline+0.31 then
+					if server()>deadline then
+						assert(not chosen() and state.lobs.live[300]==item,"select evicted the old arc before Bounce")
+					end
+					return
+				end
+				local start=late and deadline or server()
+				bounce(start)
+				bounce(start) -- replay of the same packet
+				assert(item.arc==2 and item.start==start and item.groundBounces==0 and state.lobs.live[300]==item)
+				return
+			end
+			assert(item.Position and item.Position.Y==39 and state.lobs.live[300]==item,"old timer evicted the bounce")
+			firstAim=firstAim or item.Position
+			if (item.Position-firstAim).Magnitude>1 then updated=true end
+			local t=server()-item.start
+			if t>=0.65 then
+				assert(updated and path.CanCatchAt(item.flight,t) and distanceTo(path.CatchSpotAt(item.flight,t))<path.Reach())
+				assert(server()<item.deadline-0.35 and (not late or server()>expiry))
+				state.observeLob({Caught=300,By=localPlayer.UserId})
+			end
+		end
+		assert(state.collectLob(item,opts) and item.caught and item.by==localPlayer.UserId)
+		assert(not state.walkOwned() and not state.lobMove and not tween and not state.lobs.live[300])
+		step=0.01
+	end
+	reset()
+	local unsafe=launch()
+	tick=function()
+		bounce(server())
+		tracked.antfire[model({Position=p(90)})]=true
+	end
+	assert(chosen()==unsafe and not state.collectLob(unsafe,opts))
+	assert(unsafe.arc==2 and not tween and not state.walkOwned() and root.Position.X<80)
+	reset()
+	local expired=launch()
+	now+=1.17
+	bounce(expired.deadline)
+	assert(expired.arc==1 and not chosen() and not state.lobs.live[300],"revived an expired Lob")
+	-- A faulty feed that continues to deliver arcs cannot keep ownership forever.
+	reset()
+	timeout=now+5
+	local endless=launch()
+	local start=now
+	tick=function()
+		if server()-endless.start>0.42 then bounce(server()) end
+	end
+	assert(chosen()==endless and not state.collectLob(endless,opts))
+	assert(endless.arc>5 and now-start>=4 and now-start<4.03 and not state.walkOwned() and not tween)
+	path.MakeFrom,path.PositionAt=nil,nil
+	for name,fn in pairs(original) do path[name]=fn end
+end
+
+-- Neither a completed tween nor deadline expiry is a catch. A matching
+-- late confirmation succeeds, but a different player's catch ends the job.
+for _,case in ipairs({"mine","other","unknown","timeout"}) do
+	reset()
+	local item=lob(target)
+	tick=function()
+		if server()<item.deadline+0.13 then
+			state.observeLob({Caught=999,By=localPlayer.UserId})
+		elseif case~="timeout" then
+			state.observeLob({Caught=item.id,By=if case=="mine" then localPlayer.UserId elseif case=="other" then 888 else nil})
+		end
+	end
+	assert(chosen()==item)
+	local caught=state.collectLob(item,opts)
+	assert(caught==(case=="mine") and server()>=item.deadline+0.13 and server()<item.deadline+0.27)
+	assert(not state.walkOwned() and not state.lobMove and not tween)
+	assert(not chosen() and not state.lobs.live[item.id])
+end
+print("Ant Lob: timed hazards, 30 Hz fire, Bounce, Caught/By, timeout, token handoff, Precise, AntiGlide and Ant Pass passed")

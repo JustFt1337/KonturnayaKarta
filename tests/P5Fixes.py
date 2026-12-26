@@ -60,6 +60,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     pickup = (root / "tests/TokenPickup.luau").read_text(encoding="utf-8")
     pickup = pickup.replace("-- INSERT FARM WALK", section("FARM WALK"))
+    pickup = pickup.replace("-- INSERT LIVENESS", section("TOKEN LIVENESS"))
     for name, first, last in (
         ("REGISTRY", "local Registry = (function()", "local Lifecycle = (function()"),
         ("PICKUP", "local function tokenIconId(", "-- BEGIN PRECISE HOLD"),

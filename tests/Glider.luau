@@ -167,6 +167,7 @@ state.farmCore={Registry=Registry}
 -- INSERT PLANNER
 -- INSERT COCONUT
 -- INSERT AGE
+-- INSERT LIVENESS
 -- INSERT DEADLINES
 -- INSERT TOKEN
 -- INSERT COLLECT
@@ -314,19 +315,21 @@ for _,case in ipairs({"ability","loot","normal","short","late","timeout","vim","
 end
 reset()
 -- The real animator deadline and final Smart Wait both use a physical token.
-local physical={Name="Part",Parent=true,FindFirstChild=child,Position=point(32),FrontDecal={Texture="rbxassetid://777"}}
-local seen,expires=0,workspace:GetServerTimeNow()+3
-state.tokenAnimatorMap=function()
-	seen+=1
-	if seen>1 then
-		assert(mode==modes.Running and distanceTo(physical.Position)<1.5,"airborne Smart Wait")
-	end
-	return {{Body=physical,EndTime=expires}}
+local physical={Name="Part",Parent=true,Transparency=0,FindFirstChild=child,Position=point(32),
+	FrontDecal={Texture="rbxassetid://777",Transparency=0}}
+local waiting,expires=false,workspace:GetServerTimeNow()+3
+local smartWait=waitForToken
+waitForToken=function(...)
+	assert(mode==modes.Running and distanceTo(physical.Position)<1.5,"airborne Smart Wait")
+	waiting=true
+	return smartWait(...)
 end
+state.tokenAnimatorMap=function() return {{Body=physical,EndTime=expires}} end
 cfg.autofarm.tokenhold=0.25
 tokenPriority.autofarm["777"]=true
-tick=function() if seen>1 then tracked.tokenCollected[physical]=true end end
-assert(collectToken(physical,{}) and not physical.deferred and requests==2 and seen==2)
+tick=function() if waiting then tracked.tokenCollected[physical]=true end end
+assert(collectToken(physical,{}) and not physical.deferred and requests==2 and waiting)
+waitForToken=smartWait
 cfg.autofarm.tokenhold=nil
 reset()
 local unknown=token(36,1)

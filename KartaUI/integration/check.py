@@ -103,6 +103,9 @@ for call, binding in zip(combo_controls, combo_bindings):
 showers = 'pass.AddSwitch("Farm Showers", function(on) state.syncFlightFeed(on) end, "autofarm", "farmshowers")'
 ants = 'antFolder.AddSwitch("Auto Ant Challenge", function(on) watchFlowers(on) end, "ant", "enabled")'
 assert after.count(showers) == 1 and after.count(ants) == 1
+wait_bees = [c for c in after if '"ant", "waitforbees"' in c]
+assert len(wait_bees) == 1 and wait_bees[0].startswith('antFolder.AddSwitch("Wait For Bees", nil, "ant", "waitforbees",')
+assert 'Tooltip = "' in wait_bees[0] and "60 seconds" in wait_bees[0]
 finish_groups = 'farmFolder.AddSwitch("Finish Precise Groups", nil, "autofarm", "precisegroup"'
 finish_hint = 'Tooltip = "After choosing a Precise target, finish the reachable targets of that group before collecting tokens."'
 assert sum(c.startswith(finish_groups) and finish_hint in c for c in after) == 1
@@ -112,7 +115,7 @@ def unchanged(calls):
     # Pin the flight and fire subscriptions and the retirement of the Windy worker.
     result = []
     for c in calls:
-        if c in combo_controls:
+        if c in combo_controls or c in wait_bees:
             continue
         if c.startswith(("Movement.", "detectedFolder.", "rbcUpgradeFolder.AddModal(", whirligig)):
             continue

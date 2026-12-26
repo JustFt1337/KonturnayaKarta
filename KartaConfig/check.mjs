@@ -187,6 +187,12 @@ assert(lob.detected.fastlobtween and lob.detected.fastloballowed.Focus and not l
 assert(not k.snapshot({}).detected.fastlobtween and not k.snapshot({}).autofarm.farmlobs)
 do
 	local defaults = k.default()
+	assert(defaults.ant.waitforbees==false and k.snapshot({ant={enabled=true}}).ant.waitforbees==false)
+	for _,bad in {1,"false",{}} do
+		local settings={ant={waitforbees=bad}}
+		assert(not pcall(k.parse,json({version=1,settings=settings})))
+		assert(k.snapshot(settings).ant.waitforbees==false)
+	end
 	assert(defaults.vars.walkspeedmethod=="Flat" and defaults.vars.tweenmethod=="Flat")
 	assert(defaults.vars.walkspeedadaptivebonus==0 and defaults.vars.tweenadaptivebonus==0)
 	for _,key in {"glidertweencover","smartgliderdash"} do
@@ -244,6 +250,7 @@ end
 c.autofarm.comboamount,c.misc.sprinkleronly=99,true
 c.vars.tweenmethod,c.vars.walkspeedmethod="Recommended: Adaptive","Recommended: Adaptive"
 c.vars.tweenadaptivebonus,c.vars.walkspeedadaptivebonus=50,1
+c.ant.waitforbees=true
 c.vars.glidertweencover,c.vars.smartgliderdash=true,true
 c.detected.fastcoconuttween,c.detected.fastcombococonuttween=false,true
 local full=json(k.snapshot(c))
@@ -251,6 +258,7 @@ k.flush(true)
 assert(not files[file]:find("secret%-42") and not files[file]:find('"left"'))
 local k2,c2=boot(42)
 local exportedVars=k.parse(k.export("Preset 1")).vars
+assert(c2.ant.waitforbees and k.parse(k.export("Preset 1")).ant.waitforbees)
 assert(c2.vars.glidertweencover and c2.vars.smartgliderdash)
 assert(exportedVars.glidertweencover and exportedVars.smartgliderdash)
 assert(c2.rbc.whirligig==true)

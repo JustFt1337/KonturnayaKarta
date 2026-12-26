@@ -1184,11 +1184,12 @@ do
 		now,human.target=before,prior
 		af.farmblooms,af.farmpetals=nil,nil
 	end
-	local function make(x,field,icon)
+	local function make(x,field,icon,transparency)
 		local item = folder("C")
-	item.IsA = function() return true end
+		item.IsA = function() return true end
 		item.Position = point(x,field)
-		if icon then item.FrontDecal = {Texture="rbxassetid://"..icon} end
+		item.Transparency = transparency or 0
+		if icon then item.FrontDecal = {Texture="rbxassetid://"..icon,Transparency=0} end
 		return put(root,item)
 	end
 	local a = make(9,A,123)
@@ -1507,6 +1508,42 @@ do
 	end
 	priority(nil)
 	expect(b,"Fallback")
+	do
+		local ghost = 0.699999988079071
+		local rare = make(1,A,123,ghost)
+		assert(not tracked.tokens[rare] and not tracked.fieldTokens(A,false)[rare])
+		expect(b,"Fallback")
+		rare.Transparency = 0
+		expect(rare,"Fallback") -- became visible after ChildAdded
+		local record = {Body=rare}
+		local scans = 0
+		state.tokenAnimatorMap = function()
+			scans += 1
+			return {[61]=record,unrelated={Body=c,Transparency=ghost}}
+		end
+		for _, hidden in ipairs({0,1}) do
+			rare.LocalTransparencyModifier,rare.FrontDecal.LocalTransparencyModifier = hidden,hidden
+			scans = 0
+			expect(rare,"Fallback")
+			assert(scans==1,"one animator lookup per selection, regardless of token count")
+			rare.Transparency = ghost
+			assert(not tracked.fieldTokens(A,false)[rare],"unchanged Position left a ghost in the index")
+			expect(b,"Fallback")
+			rare.Transparency,rare.FrontDecal.Transparency = 0,0.5
+			expect(b,"Fallback")
+			rare.FrontDecal.Transparency,record.Transparency = 0,ghost
+			expect(b,"Fallback") -- live b has no animator entry
+			record.Transparency = 0.499
+			expect(rare,"Fallback")
+			tracked.tokenCollected[rare] = true
+			expect(b,"Fallback")
+			tracked.tokenCollected[rare] = nil
+		end
+		state.tokenAnimatorMap = function() error("map unavailable") end
+		expect(rare,"Fallback")
+		state.tokenAnimatorMap = nil
+		take(root,rare)
+	end
 	af.abilityRanks,af.lootRanks={Focus=1},{Treat=2}
 	expect(a,"Fallback")
 	priority({Treat=true})
@@ -1537,7 +1574,7 @@ do
 	c.Position = point(1,A)
 	expect(c,"Priority")
 	take(root,c)
-	late.FrontDecal = {Texture="rbxassetid://1629547638"}
+	late.FrontDecal = {Texture="rbxassetid://1629547638",Transparency=0}
 	priority({Link=true})
 	expect(late,"Link")
 	priority({})
@@ -1554,6 +1591,24 @@ do
 	local stale = root.ChildAdded.last
 	root = folder("Collectibles")
 	workspace.Collectibles = root
+	do
+		-- Initial snapshot: reject an already claimed treasure and a link
+		-- visible in the world whose animator entry is already faded.
+		local treasure = make(1,A,1952796032,0.699999988079071)
+		local link = make(2,A,1629547638)
+		local record = {Body=link,Transparency=0.7}
+		state.tokenAnimatorMap=function() return {[61]=record} end
+		tracked.syncTokens()
+		assert(not tracked.tokens[treasure] and not tracked.tokenlink[link])
+		expect(nil,"Idle")
+		record.Transparency=0
+		assert(tracked.fieldTokens(A,false)[link] and tracked.tokenlink[link])
+		record.Transparency=0.5
+		assert(not tracked.fieldTokens(A,false)[link])
+		take(root,treasure)
+		take(root,link)
+		state.tokenAnimatorMap=nil
+	end
 	expect(nil,"Idle")
 	stale(a)
 	assert(not tracked.tokens[a])

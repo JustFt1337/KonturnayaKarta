@@ -41,6 +41,9 @@ tokenFilter = {
 -- INSERT PLANNER
 -- INSERT ROUTE
 -- INSERT SELECTOR
+local workspace = {GetServerTimeNow=function() return now end}
+local function flightParts() return getRootPart(),human end
+-- INSERT LOB
 local showers, petals, puppy, coconuts, bloom = skip, skip, skip, skip, skip
 -- INSERT SPECIAL
 local pickTarget
@@ -99,6 +102,54 @@ local function count()
 	local n=0
 	for _ in pairs(tracked.precise2) do n += 1 end
 	return n
+end
+
+-- A live, due Lob must wait even while the selector is between two beams.
+-- Probe the production gate from inside collectObject and followMarks.
+do
+	local ball = {starRank=1}
+	cfg.detected, cfg.autofarm.farmlobs = {}, true
+	state.lobs = {live={ball},select=function() return ball end}
+	assert(state.lobTarget({})=="Lob")
+	local wait = RunService.Heartbeat.Wait
+	local begin, finish = state.startPreciseChase, state.finishPreciseChase
+	function state.startPreciseChase()
+		state.preciseChase={character=localPlayer.Character,epoch=state.farmEpoch}
+		return state.preciseChase
+	end
+	function state.finishPreciseChase() state.preciseChase=nil end
+	for _,stand in {false,true} do
+		reset()
+		for i=1,3 do beam("Make",i,100,i*10) end
+		state.preciseStandReady = function() return stand end
+		local ticks = 0
+		function RunService.Heartbeat:Wait()
+			if state.preciseChase then
+				local lock = state.preciseGroupLock
+				state.preciseGroupLock=nil
+				assert(not state.lobTarget({}),"Lob interrupted an active Precise chase")
+				state.preciseGroupLock=lock
+				ticks+=1
+			end
+			return wait()
+		end
+		dispatchTarget({})
+		assert(ticks>0 and not state.preciseChase)
+		if not stand then
+			assert(not state.lobTarget({}),"Lob interrupted an unfinished group")
+			local af=cfg.autofarm
+			local collect, mark = af.farmprecise, af.farmprecisemark
+			af.farmprecise, af.farmprecisemark = false, true
+			assert(not state.lobTarget({}),"Lob interrupted Precise Mark")
+			af.farmprecise, af.farmprecisemark = collect, mark
+			dispatchTarget({})
+			dispatchTarget({})
+		end
+		assert(state.lobTarget({})=="Lob","finished group retained the field")
+	end
+	RunService.Heartbeat.Wait=wait
+	state.startPreciseChase,state.finishPreciseChase,state.preciseStandReady=begin,finish,skip
+	state.lobs,cfg.autofarm.farmlobs,cfg.detected=nil,nil,nil
 end
 
 -- Dispatched casts stay together even when another full cast becomes cheaper,

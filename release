@@ -8077,7 +8077,7 @@ end
 end)
 
     return UI.Account({
-        build = "e07eb621", style = launchStyle(),
+        build = "4ab6bd66", style = launchStyle(),
         -- Verification is disabled for the main release; remove this flag to restore it.
         offline = true,
         vault = clientVault(),
@@ -8332,7 +8332,7 @@ local cfg = {
 		star3 = false,
 		star4 = false,
 	},
-	ant = { enabled = false, antpass = false },
+	ant = { enabled = false, antpass = false, waitforbees = false },
 	beesmas = {
 		beesmasfeast = false,
 		candles = false,
@@ -12136,7 +12136,7 @@ return function(UI, env, editors, views)
 		commands = {},
 		env = env,
 		assets = UI.AssetProvider.new(env.manifest or {}),
-		pending = {},
+		pending = {labels = {}},
 		UI = UI,
 		editors = editors,
 	}
@@ -12199,18 +12199,35 @@ return function(UI, env, editors, views)
 		return false, restored
 	end
 	-- END BRIDGE DIRTY
+	-- Producers include farm workers that cannot access the UI instances.
+	-- The app displays one toast at a time. Preserve every message in the log.
 	local function notify(title, detail)
+		if api.closed then return end
 		local message = tostring(title) .. " · " .. tostring(detail)
 		if env.log then
 			env.log(message)
 		end
-		if api.window then
-			api.window:Notify(title,detail)
-		else
-			api.pending[1] = {title,detail}
-		end
+		api.pending.notice = {title, detail}
 	end
 	api.Notify = notify
+	local function renderLabel(row)
+		for obj, render in row.targets do
+			if obj.Parent then render() end
+		end
+	end
+	function api.flushPending()
+		local w, pending = api.window, api.pending
+		if not w or w.dead or api.closed then return end
+		local notice = pending.notice
+		if notice then
+			pending.notice = nil
+			pcall(w.Notify, w, notice[1], notice[2])
+		end
+		for row in pairs(pending.labels) do
+			pending.labels[row] = nil
+			pcall(renderLabel, row)
+		end
+	end
 	function api.AddTab(name)
 		local tab = { name = name, icon = name, sections = {}, idx = #api.pages + 1 }
 		table.insert(api.pages, tab)
@@ -12264,11 +12281,7 @@ return function(UI, env, editors, views)
 						else
 							row[k] = v
 						end
-						for obj, render in row.targets do
-							if obj.Parent then
-								render()
-							end
-						end
+						if not api.closed then api.pending.labels[row] = true end
 					end,
 				})
 			end
@@ -12786,6 +12799,9 @@ return function(UI, env, editors, views)
 			Assets = api.assets,
 			Pages = api.pages,
 			Cleanup = function()
+				api.closed = true
+				api.pending.notice = nil
+				table.clear(api.pending.labels)
 				if api.services then api.services.destroy() end
 				if env.store then pcall(env.store.flush) end
 				for _, off in connections do
@@ -12800,9 +12816,6 @@ return function(UI, env, editors, views)
 		local started, reason = api.services.start()
 		if not started then w:Notify("Local services: " .. reason) end
 		views.attach(api)
-		if api.pending[1] then
-			w:Notify(table.unpack(api.pending[1]))
-		end
 		return w
 	end
 	return api
@@ -16795,6 +16808,8 @@ return function(api, logger)
 	local following, order = true, 0
 	local lastStatus, phase, field, detail, seen
 	local limit = 120
+	local dirty, unread, resetRows = false, 0, false
+	local size, origin = Vector2.zero, Vector2.zero
 
 	-- Keep the hot path independent of UI construction, Dashboard and network state.
 	function api.ObserveActivity(kind, location, action)
@@ -16822,6 +16837,7 @@ return function(api, logger)
 		x,y,width,height = bounds(viewport,left,top,a,h)
 		panel.Position = UDim2.fromOffset(x,y)
 		panel.Size = UDim2.fromOffset(width,height)
+		size, origin = Vector2.new(width,height), Vector2.new(x,y)
 	end
 	local function bottom()
 		return math.max(0, layout.AbsoluteContentSize.Y-scroll.AbsoluteSize.Y)
@@ -16841,9 +16857,12 @@ return function(api, logger)
 	end
 	local function append(entry)
 		local w = api.window
+		local color = entry.level == "Warn" and Color3.fromRGB(255,209,111)
+			or entry.level == "Error" and Color3.fromRGB(255,144,148)
+			or entry.level == "Activity" and Color3.fromRGB(130,224,204) or nil
 		local row
 		if #rows == limit then
-			row = table.remove(rows,1)
+			row = rows[1]
 			if not following then
 				scroll.CanvasPosition = Vector2.new(0,math.max(0,scroll.CanvasPosition.Y-row.AbsoluteSize.Y-6))
 			end
@@ -16861,37 +16880,31 @@ return function(api, logger)
 		order += 1
 		row.LayoutOrder = order
 		row.Text = entry.text
-		row:SetAttribute("Ink", entry.color)
-		row.TextColor3 = entry.color or w.colors.Text
+		row:SetAttribute("Ink", color)
+		row.TextColor3 = color or w.colors.Text
+		if #rows == limit then table.remove(rows,1) end
 		table.insert(rows,row)
 	end
-	function api.PushLog(text, color, level)
-		if api.window and api.window.dead then return end
-		local entry = {text=text, color=level == "Warn" and Color3.fromRGB(255,209,111)
-			or level == "Error" and Color3.fromRGB(255,144,148)
-			or level == "Activity" and Color3.fromRGB(130,224,204) or nil}
+	-- Worker-facing calls only update data. Even reading Visible can require
+	-- capabilities that the worker does not have.
+	function api.PushLog(text, _, level)
+		if api.closed then return end
 		if #logs == limit then table.remove(logs,1) end
-		table.insert(logs,entry)
-		if panel and panel.Visible then
-			append(entry)
-			count()
-		end
+		table.insert(logs,{text=text, level=level})
+		unread = math.min(unread+1, limit)
+		dirty = true
 	end
 	function api.UpdateConsole(paused, enabled, alive)
+		if api.closed then return end
 		local message = describe(paused,enabled,alive,os.clock())
 		if message == lastStatus then return end
-		lastStatus = message
-		if activity then activity.Text = message end
+		lastStatus, dirty = message, true
 		if phase==2 and message:match("^Leaving hive in %d+s$") then return end
 		api.PushLog("["..os.date("%X").."] "..message,nil,"Activity")
 	end
 	local function clear()
-		for _, row in ipairs(rows) do row:Destroy() end
-		table.clear(rows)
 		table.clear(logs)
-		order = 0
-		follow(true)
-		count()
+		unread, resetRows, dirty = 0, true, true
 	end
 	local function build(w)
 		panel = w:glass(w.gui,x,y,width,height,17,"Glass","Panel",0.025)
@@ -16954,26 +16967,52 @@ return function(api, logger)
 		fit(x,y,width,height)
 	end
 	function logger.toggle(value)
-		logger.visible = value
-		local w = api.window
-		if not w or w.dead then return end
-		if value and not panel then build(w) end
-		if not panel then return end
-		if value and not panel.Visible then
-			for _, row in ipairs(rows) do row:Destroy() end
-			table.clear(rows)
-			follow(true)
-		end
-		panel.Visible = value
-		if value and #rows == 0 then
-			for _, entry in ipairs(logs) do append(entry) end
-			count()
-			reflow()
-		end
+		logger.visible, dirty = value, true
 	end
 	function logger.size()
-		if panel then return panel.AbsoluteSize, panel.AbsolutePosition end
-		return Vector2.zero, Vector2.zero
+		return size, origin
+	end
+	local function drawConsole(w)
+		if not logger.visible then
+			if panel and panel.Visible then panel.Visible = false end
+			return
+		end
+		if not panel then build(w) end
+		if resetRows then
+			for _, row in ipairs(rows) do row:Destroy() end
+			table.clear(rows)
+			order, resetRows = 0, false
+			follow(true)
+		end
+		if not panel.Visible then
+			panel.Visible = true
+			follow(true)
+		end
+		if lastStatus then activity.Text = lastStatus end
+		while unread > 0 do
+			append(logs[#logs-unread+1])
+			unread -= 1
+		end
+		count()
+		reflow()
+	end
+	-- Connect during mount on the UI owner. The window disconnects this listener
+	-- on destruction. Never spawn the renderer from a producer's coroutine.
+	function api.BindConsole(w)
+		local retryAt = 0
+		w:listen(RunService.Heartbeat, function()
+			if w.dead or api.closed then return end
+			if api.flushPending then api.flushPending() end
+			if not dirty or os.clock() < retryAt then return end
+			dirty = false
+			local ok, err = pcall(drawConsole,w)
+			if not ok then
+				if retryAt == 0 then warn("Karta console render",err) end
+				dirty, retryAt = true, os.clock()+1
+			else
+				retryAt = 0
+			end
+		end)
 	end
 	-- END LOCAL CONSOLE
 	function api.ShowScheduler(sections,title)
@@ -17035,6 +17074,7 @@ return function(api, logger)
 			for _,node in ipairs(screen:GetDescendants()) do watch(node) end
 			refresh()
 		end
+		api.BindConsole(w)
 		logger.toggle(logger.visible or false)
 		return w
 	end
@@ -18639,39 +18679,90 @@ end
 		end))
 	end
 	-- BEGIN TOKEN SOURCE
+	-- BEGIN TOKEN LIVENESS
 	do
-		local source, stamp
+		local function animatorMap()
+			if not state.tokenAnimatorMap then return end
+			local ok, map = pcall(state.tokenAnimatorMap)
+			if ok and type(map) == "table" then return map end
+		end
+		-- Share one Body index across a whole selection pass. False means there
+		-- was no map, which is not evidence that a collectible has disappeared.
+		function tracked.tokenAnimatorIndex()
+			local map = animatorMap()
+			if not map then return false end
+			local index = {}
+			for _, entry in pairs(map) do
+				if type(entry) == "table" and entry.Body then index[entry.Body] = entry end
+			end
+			return index
+		end
+		function tracked.isPhysicalTokenAlive(body, index)
+			if not body.Parent or tracked.tokenCollected[body] or not (body.Transparency < 0.5) then return false end
+			-- Hide Tokens only modifies LocalTransparencyModifier. The game's
+			-- already-claimed treasures have base Transparency around 0.7.
+			local decal = body:FindFirstChild("FrontDecal")
+			if decal and not (decal.Transparency < 0.5) then return false end
+			local entry = index and index[body]
+			if index == nil then
+				-- One active pickup between heartbeats, outside any selection pass.
+				local map = animatorMap()
+				if map then
+					for _, record in pairs(map) do
+						if type(record) == "table" and record.Body == body then entry = record break end
+					end
+				end
+			end
+			if entry and type(entry.Transparency) == "number" and not (entry.Transparency < 0.5) then return false end
+			return true, decal
+		end
+	end
+	-- END TOKEN LIVENESS
+	do
+		local source, stamp, pending
+		local function register(n, index)
+			local alive, decal = tracked.isPhysicalTokenAlive(n, index)
+			-- Some bodies are parented before their spawn animation finishes.
+			-- Retry these on the next sync without treating them as collected.
+			if not alive then pending[n] = true return end
+			pending[n] = nil
+			local set = if decal and decal.Texture == "rbxassetid://1629547638" then tracked.tokenlink else tracked.tokens
+			set[n] = true
+		end
 		function tracked.syncTokens()
 			local root = workspace:FindFirstChild("Collectibles")
-			if root == source then return end
-			source, stamp = root, {}
+			local index = tracked.tokenAnimatorIndex()
+			if root == source then
+				if root then
+					for n in pairs(pending) do
+						if n.Parent ~= root or tracked.tokenCollected[n] then pending[n] = nil
+						else register(n, index) end
+					end
+				end
+				return index
+			end
+			source, stamp, pending = root, {}, {}
 			tracked.tokenModels = {}
 			connections:Cancel("collectibles")
 			connections:Cancel("collectibles2")
 			for _, set in ipairs({tracked.tokens,tracked.tokenlink}) do
 				for item in pairs(set) do if item.Name ~= true then set[item] = nil end end
 			end
-			if not root then return end
+			if not root then return index end
 			local owner = stamp
-			local function add(n)
+			local function add(n, snapshot)
 				if not tracked or stamp ~= owner or n.Parent ~= root then return end
 				if not n:IsA("BasePart") then
 					if n:IsA("Model") then tracked.tokenModels[n] = true end
 					return
 				end
-				local decal = n:FindFirstChild("FrontDecal")
-				local icon = decal and decal.Texture
-				if icon == "rbxassetid://1629547638" then
-					tracked.tokenlink[n] = true
-				else
-					tracked.tokens[n] = true
-				end
+				register(n, snapshot)
 			end
 			connections:Add("collectibles",root.ChildAdded:Connect(add))
 			connections:Add("collectibles2",root.ChildRemoved:Connect(function(n)
 				if not tracked or stamp ~= owner or n.Parent == root then return end
 				if tracked.tokenModels[n] then tracked.tokenModels[n] = nil return end
-				tracked.tokenlink[n],tracked.tokens[n] = nil,nil
+				tracked.tokenlink[n],tracked.tokens[n],pending[n] = nil,nil,nil
 				local decal = n:FindFirstChild("FrontDecal")
 				local icon = decal and decal.Texture
 				if icon == "rbxassetid://1472135114" then
@@ -18680,11 +18771,11 @@ end
 					state.honeyTokenField = field and field.Name
 				end
 			end))
-			for _, n in ipairs(root:GetChildren()) do add(n) end
+			for _, n in ipairs(root:GetChildren()) do add(n, index) end
+			return index
 		end
 	end
 	-- END TOKEN SOURCE
-	tracked.syncTokens()
 	do
 		-- The game's CollectibleEvent handler calls CollectiblesAnimator.AnimateCollect
 		-- with the server-assigned collectible ID. Mark the exact body part that was
@@ -18733,6 +18824,7 @@ end
 			state.tokenAnimatorMap=currentMap
 		end
 	end
+	tracked.syncTokens()
 
 	local slotIcons = {
 		["rbxassetid://3690982763"] = "sprinkler",
@@ -19523,6 +19615,20 @@ end
 
 	watchFlowers = function(enable)
 		local wanted = enable or cfg.autofarm.farmleaves or cfg.autoquest.ants or cfg.ant.enabled
+		-- An already paid round still needs the live fire map even if the
+		-- switch is turned off. Retire only once Busy AND the buff have cleared.
+		if not wanted and state.antRoundActive and state.antRoundActive() then
+			if not connections:Get("antFireRetire") then
+				connections:Add("antFireRetire",RunService.Heartbeat:Connect(function()
+					if state and cfg and not state.unloading and not state.antRoundActive() then
+						watchFlowers(false)
+					end
+				end))
+			end
+			wanted = true
+		else
+			connections:Cancel("antFireRetire")
+		end
 		local folder = wanted and workspace:FindFirstChild("Flowers") or nil
 		if folder and tracked.flowerSource == folder and connections:Get("flowers") then return end
 		connections:Cancel("flowers")
@@ -58891,6 +58997,9 @@ do
 		farmState = {}
 
 		local function bindCharacter(character)
+			if state.antDeathAt and os.clock()-state.antDeathAt < 25 then
+				state.antRespawnAt = os.clock()
+			end
 			if state.retirePrecise then state.retirePrecise() end
 			state.preciseGroupLock, state.preciseStand = nil, nil
 			farmState.field, farmState.sprinklerLayout = nil, nil
@@ -58914,6 +59023,7 @@ do
 			end))
 			connections:Add("died", humanoid.Died:Connect(function()
 				if localPlayer.Character == character then
+					state.antDeathAt, state.antRespawnAt = os.clock(), nil
 					farmState.field, farmState.sprinklerLayout = nil, nil
 					if state.retirePrecise then state.retirePrecise() end
 					state.preciseGroupLock, state.preciseStand = nil, nil
@@ -60424,38 +60534,96 @@ do
 						if type(data)~="table" then return end
 						local id=data.Caught or data.Bounce or data.ID
 						if not finite(id) and type(id)~="string" then return end
-						if data.Caught then live[id]=nil return end
-						local start=data.StartTime or now
-						if not finite(start) or start>now+2 then return end
 						local previous=live[id]
-						if previous and start<=previous.start then return end
+						if data.Caught then
+							if previous then
+								previous.caught,previous.by=true,data.By
+								live[id]=nil
+							end
+							return
+						end
+						local start=data.StartTime or now
+						if not finite(start) or start>now+2 or previous and start<=previous.start then return end
+						for _,key in ipairs({"TopY","FloorY","GroundBounces"}) do
+							if data[key]~=nil and not finite(data[key]) then return end
+						end
 						local name,flight
 						if data.Bounce then
-							if not previous or not vector(data.Pos) or not vector(data.Velocity) or not finite(data.Gravity) or data.Gravity<=0 then return end
+							if not previous or now>=previous.expires or type(path.MakeFrom)~="function"
+								or not vector(data.Pos) or not vector(data.Velocity) or not finite(data.Gravity) or data.Gravity<=0 then return end
 							name=previous.name
-							flight=path.MakeFrom(data.Pos,data.Velocity,data.Gravity,previous.flight.FloorY,previous.flight.TopY)
+							flight=path.MakeFrom(data.Pos,data.Velocity,data.Gravity,
+								data.FloorY or previous.flight.FloorY,data.TopY or previous.flight.TopY)
 						else
 							name=identify(data)
 							if not name or not vector(data.Start) or not vector(data.Goal) then return end
-							for _,key in ipairs({"TopY","FloorY","PeakHeight","FlightTime"}) do
-								if data[key]~=nil and not finite(data[key]) then return end
-							end
-							if data.FlightTime and data.FlightTime<=0 then return end
+							if data.PeakHeight~=nil and not finite(data.PeakHeight) then return end
+							if data.FlightTime~=nil and (not finite(data.FlightTime) or data.FlightTime<=0) then return end
 							flight=path.Make(data.Start,data.Goal,data.FloorY or data.Start.Y-3,data.TopY,data.PeakHeight,data.FlightTime)
 						end
-						if not finite(flight.TimeFloor) or flight.TimeFloor<=flight.TimeUp or flight.TimeFloor>15 or start+flight.TimeFloor<=now then return end
-						local item={id=id,name=name,start=start,flight=flight,deadline=start+flight.TimeFloor}
+						if type(flight)~="table" or not finite(flight.TimeUp) or not finite(flight.TimeFloor)
+							or flight.TimeFloor<=flight.TimeUp or flight.TimeFloor>15 or start+flight.TimeFloor<=now then return end
+						-- A bounce revises the same live Lob. Its motion owner and completion
+						-- record outlive the arc, but old aim points and cleanup timers do not.
+						local item=data.Bounce and previous or {id=id,name=name,arc=0}
+						item.arc+=1
+						item.start,item.flight,item.deadline=start,flight,start+flight.TimeFloor
+						item.groundBounces=data.GroundBounces or math.max(0,(item.groundBounces or 0)-1)
+						item.expires=item.deadline+(item.groundBounces>0 and 0.45 or 0.25)
+						item.Position,item.targetT,item.catchAt,item.departAt=nil,nil,nil,nil
 						live[id]=item
 						return item
 					end
 					local function fast(name,detected)
 						return detected.fastlobtween and detected.fastloballowed and detected.fastloballowed[name]==true
 					end
+					-- Limit an Ant command to less than the fire radius even if the next
+					-- heartbeat is late. Budget its travel at 30 Hz when deciding to depart.
+					local antStep=6
+					local antSpeed=antStep*30
+					local function intercept(item,now,root,speed,useFast,allowed,pingLead,fastWindow,following)
+						local flight,elapsed=item.flight,now-item.start
+						local velocity=useFast and (fastWindow and antSpeed or 400) or speed
+						if velocity<=0 then return end
+						local lead=useFast and pingLead or 0.04
+						local last=flight.TimeFloor-(useFast and 0.001 or 0.045)
+						local first=math.max(flight.TimeUp,elapsed+(useFast and lead or 0.05))
+						if following then first=math.min(first,last) end
+						if first>last then return end
+						-- CatchSpotAt is the game's 3D catch center (TopY+3). The height
+						-- of the animated ball above that center is not a second miss distance.
+						local reach=path.Reach()
+						if useFast then
+							-- Predict a meeting time, then refine once for horizontal motion.
+							-- Re-evaluate this on every heartbeat while we own the approach.
+							for _=1,2 do
+								local p=path.CatchSpotAt(flight,first)
+								first=math.min(last,math.max(flight.TimeUp,elapsed+lead+(p-root).Magnitude/velocity))
+							end
+						end
+						for step=0,12 do
+							local t=useFast and first+(last-first)*step/12 or last-(last-first)*step/12
+							if not path.CanCatchAt(flight,t) then continue end
+							local point=path.CatchSpotAt(flight,t)
+							local distance=(root-point).Magnitude
+							local remaining=math.max(0,t-elapsed-lead)
+							if distance>velocity*remaining+reach then continue end
+							local at=item.start+t
+							local departAt=at-distance/velocity-lead
+							if fastWindow then departAt=at-math.max(0.05,distance/velocity+lead)-1/30 end
+							if not allowed(point) then continue end
+							if not following and now+(fastWindow and 0 or 0.12)<departAt then break end
+							if fastWindow and not fastWindow(point,departAt,at) then continue end
+							return point,t,departAt
+						end
+					end
 					local function selectLob(now,root,speed,af,detected,allowed,pingLead,fastWindow)
 						local best,bestTier,bestDeadline,bestBoost,bestOrder,bestTime
-						local reach=math.max(0,path.Reach()-1)
 						for id,item in pairs(live) do
-							if now>=item.deadline then live[id]=nil continue end
+							if now>=item.deadline then
+								if now>=(item.expires or item.deadline) then live[id]=nil end
+								continue
+							end
 							local name=item.name
 							if name=="Honey Gift" and af.ignorehoneytokens then continue end
 							local key=name=="Honey Gift" and "Honey" or name
@@ -60464,53 +60632,11 @@ do
 							local order=if loot then af.lootRanks else af.abilityRanks
 							local boost=stars and stars[key] and (order and order[key] or 256) or 512
 							local rank=(af.lobRanks and af.lobRanks[name]) or (256+(defaults[name] or 999))
-							local flight=item.flight
-							local elapsed=now-item.start
 							local useFast=fast(name,detected)
 							if fastWindow and not useFast then continue end
-							local velocity=useFast and 400 or speed
-							if velocity<=0 then continue end
-							-- Prefer the latest catchable point before the Lob lands.
-							-- A Lob that is caught while still high in its arc is not
-							-- actually inside the catch volume; standing at the
-							-- landing point (near TimeFloor) is what registers it.
-							local first=math.max(flight.TimeUp+0.001,elapsed+0.05)
-							local last=flight.TimeFloor-0.045
-							if first>last then continue end
-							local chosen,chosenT,departAt
-							for step=0,12 do
-								local t=last-(last-first)*step/12
-								if not path.CanCatchAt(flight,t) then continue end
-								local point=path.CatchSpotAt(flight,t)
-								if not allowed(point) then continue end
-								local ballY
-								if type(path.PositionAt)=="function" then
-									local ball=path.PositionAt(flight,t)
-									if typeof(ball)=="Vector3" then ballY=ball.Y end
-								end
-								local vertical=ballY and math.abs(ballY-point.Y) or 0
-								local remaining=t-elapsed-(useFast and pingLead or 0.04)
-								if remaining<0 then continue end
-								local shortfall=math.max(0,(root-point).Magnitude-velocity*remaining)
-								if shortfall*shortfall+vertical*vertical>reach*reach then continue end
-								if fastWindow then
-									-- Ant only. Leave at the latest safe instant, reserving at least
-									-- the selector's 50 ms lookahead plus one 30 Hz frame.
-									local at=item.start+t
-									departAt=at-math.max(0.05,(root-point).Magnitude/velocity+pingLead)-1/30
-									if now+0.12<departAt then break end
-									if not fastWindow(point,departAt,at) then continue end
-									if now<departAt then break end
-								end
-								chosen,chosenT=point,t
-								break
-							end
+							local chosen,chosenT,departAt=intercept(item,now,root,speed,useFast,allowed,pingLead,fastWindow)
 							if not chosen then continue end
 							local at=item.start+chosenT
-							-- Re-evaluate from the current root before ranking. A future
-							-- high-priority Lob must not mask another one due now.
-							departAt=departAt or at-(root-chosen).Magnitude/velocity-(useFast and pingLead or 0.04)
-							if now+0.12<departAt then continue end
 							-- Starred Lobs always jump ahead of ordinary ones. Within a
 							-- priority tier, select the one whose catch window closes
 							-- first so a cluster can be cleared in order without losing
@@ -60532,7 +60658,8 @@ do
 						end
 						return best
 					end
-					return {observe=observe,select=selectLob,fast=fast,live=live,clear=function() table.clear(live) end}
+					return {observe=observe,select=selectLob,fast=fast,live=live,intercept=intercept,antStep=antStep,antSpeed=antSpeed,
+						clear=function() table.clear(live) end}
 				end
 
 
@@ -60562,9 +60689,9 @@ do
 				local now=workspace:GetServerTimeNow()
 				local item=state.lobs.observe(data,now)
 				if item then
-					local live=state.lobs.live
-					task.delay(math.max(0,item.deadline-now)+0.25,function()
-						if live[item.id]==item then live[item.id]=nil end
+					local live,arc=state.lobs.live,item.arc
+					task.delay(math.max(0,item.expires-now),function()
+						if live[item.id]==item and item.arc==arc then live[item.id]=nil end
 					end)
 				end
 			end
@@ -60576,7 +60703,7 @@ do
 				if cfg.autofarm.farmlobs and not state.lobs then
 					local module=ReplicatedStorage:FindFirstChild("LobPath")
 					local ok,path=pcall(require,module)
-					if ok and type(path)=="table" and path.Make and path.CatchSpotAt and path.CanCatchAt and path.Reach then
+					if ok and type(path)=="table" and path.Make and path.MakeFrom and path.CatchSpotAt and path.CanCatchAt and path.Reach then
 						state.lobs=newLobs(path,state.lobNames)
 					elseif notify then ui.Notify("Lobs","LobPath unavailable. Collection paused.") end
 				elseif not cfg.autofarm.farmlobs then state.clearLobs() end
@@ -61082,8 +61209,11 @@ do
 				buckets[key] = buckets[key] or {}
 				buckets[key][item] = entry
 			end
-			local function reconcile(set)
+			local function reconcile(set, index)
 				for item in pairs(set) do
+					-- Recheck even when Position is unchanged. Unseen entries
+					-- are unlinked from the field buckets below.
+					if item.Name ~= true and not tracked.isPhysicalTokenAlive(item, index) then continue end
 					local entry = reverse[item]
 					local pos = item.Position
 					if not entry or entry.position ~= pos then
@@ -61095,7 +61225,7 @@ do
 				end
 			end
 			function tracked.fieldTokens(field, ignore)
-				tracked.syncTokens()
+				local index = tracked.syncTokens()
 				local now = os.clock()
 				local bounds = state.fieldSnapshot and state.fieldSnapshot()
 				local source = if bounds then bounds.source else workspace:FindFirstChild("FlowerZones")
@@ -61106,21 +61236,21 @@ do
 					epoch,zones,geometry,validated,expires = state.farmEpoch,source,bounds,bounds and bounds.usable,now+2
 				end
 				tickId += 1
-				reconcile(tracked.tokenlink)
-				reconcile(tracked.tokens)
+				reconcile(tracked.tokenlink, index)
+				reconcile(tracked.tokens, index)
 				if validated and not bounds.usable then
 					-- The first pass encountered a ray mismatch. Discard even entries
 					-- reconciled before the mismatch and rebuild once with physics only.
 					validated = false
 					table.clear(buckets)
 					table.clear(reverse)
-					reconcile(tracked.tokenlink)
-					reconcile(tracked.tokens)
+					reconcile(tracked.tokenlink, index)
+					reconcile(tracked.tokens, index)
 				end
 				for item, entry in pairs(reverse) do
 					if entry.seen ~= tickId then unlink(item,entry) end
 				end
-				return buckets[ignore and outside or field or outside] or empty
+				return buckets[ignore and outside or field or outside] or empty, index
 			end
 		end
 		-- END TOKEN INDEX
@@ -61654,13 +61784,12 @@ do
 			end
 			-- Only an exact animator Body can provide timing for a physical token.
 			-- Wall/server times never enter the monotonic expiry comparison directly.
-			local function tokenDeadlines(set, now)
-				if not state.tokenAnimatorMap or not next(set) then return end
-				local ok, map = pcall(state.tokenAnimatorMap)
-				if not ok or type(map) ~= "table" then return end
+			local function tokenDeadlines(set, now, index)
+				if not index or not next(set) then return end
 				local result, server
-				for _, record in pairs(map) do
-					if type(record) ~= "table" or not set[record.Body] then continue end
+				for body in pairs(set) do
+					local record = index[body]
+					if not record then continue end
 					local stop = tonumber(record.EndTime)
 					if not stop then
 						local start, duration = tonumber(record.SpawnTime), tonumber(record.Dur)
@@ -61682,7 +61811,7 @@ do
 			end
 			function state.gliderTokenDeadline(item)
 				if item.Name == true then return item.ExpiresAt end
-				local timers = tokenDeadlines({[item]=true},os.clock())
+				local timers = tokenDeadlines({[item]=true},os.clock(),tracked.tokenAnimatorIndex())
 				return timers and timers[item]
 			end
 			local function chooseTokens(opts)
@@ -61690,16 +61819,19 @@ do
 					if opts.ignoreprio then return 999 end
 					return tokenRank(id)
 				end
-				local set = tracked.fieldTokens(currentField,opts.ignorefield)
+				local set, index = tracked.fieldTokens(currentField,opts.ignorefield)
 				local rules = opts.loot and tokenPriority.sprout or tokenPriority.autofarm
 				local link, priority, fallback, timers
 				local now, speed = os.clock(), nil
-				local deadlines = tokenDeadlines(set,now)
+				local deadlines = tokenDeadlines(set,now,index)
 				for item, entry in pairs(set) do
 					local cached = item.Name == true
-					if tracked.cooling(item) or (not cached and not item.Parent) then continue end
-					if tracked.tokenCollected[item] then continue end
-					local decal = not cached and item:FindFirstChild("FrontDecal")
+					if tracked.cooling(item) or (cached and tracked.tokenCollected[item]) then continue end
+					local alive, decal
+					if not cached then
+						alive, decal = tracked.isPhysicalTokenAlive(item, index)
+						if not alive then continue end
+					end
 					local pos, icon = entry.position, cached and item.Icon or (decal and decal.Texture)
 					if not icon or icon == "" then continue end
 					if opts.snailPath and not opts.snailPath(item,pos) then continue end
@@ -62649,6 +62781,15 @@ do
 			end
 			function state.lobTarget(opts)
 				local ant=opts.ant
+				-- Both normal dispatch and a token's opportunistic handoff come
+				-- through here. A field cast never reserves movement in Ant.
+				if not ant and not (opts.rbc or opts.rbcPrep) then
+					local chase, lock = state.preciseChase, state.preciseGroupLock
+					if chase and not chase.finished and chase.epoch == state.farmEpoch
+						and chase.character == localPlayer.Character then return end
+					if lock and lock.Collect and cfg.autofarm.precisegroup and cfg.autofarm.trackprecise
+						and state.preciseGroupOpen(lock,opts) then return end
+				end
 				if not cfg.autofarm.farmlobs or not state.lobs or not next(state.lobs.live) or opts.rbc or opts.rbcPrep or opts.precisionPrep
 					or opts.ignorefield or opts.nowait or state.serverHopActive or state.convertRun then return end
 				if ant then
@@ -62662,7 +62803,7 @@ do
 				if ant then
 					local hazards=state.antScan(opts)
 					fastWindow=function(point,departAt,catchAt)
-						return state.antLobSafe(hazards,root.Position,point,math.max(0,departAt-now),catchAt-now,human.WalkSpeed)
+						return state.antLobSafe(hazards,root.Position,point,math.max(0,departAt-now),catchAt-now,human.WalkSpeed,state.lobs.antSpeed)
 					end
 				end
 				local item=state.lobs.select(now,root.Position,human.WalkSpeed,
@@ -62674,65 +62815,121 @@ do
 			end
 			function state.collectLob(item,opts)
 				local root,humanoid=flightParts()
-				if not root or not state.lobs then return end
+				if not root or not state.lobs then return false end
 				local lobs,epoch,field,ant=state.lobs,state.farmEpoch,currentField,opts.ant
 				local request
 				local function valid()
-					return state and cfg and (not request or request.current()) and state.lobs==lobs and lobs.live[item.id]==item and epoch==state.farmEpoch
-						and cfg.autofarm.enabled and cfg.autofarm.farmlobs and not state.stop and not state.serverHopActive
-						and not state.convertRun and currentField==field and root.Parent and humanoid.Health>0
-						and workspace:GetServerTimeNow()<item.deadline
+					return state and cfg and (not request or request.current()) and state.lobs==lobs and lobs.live[item.id]==item
+						and epoch==state.farmEpoch and cfg.autofarm.enabled and cfg.autofarm.farmlobs and not state.stop
+						and not state.unloading and not state.serverHopActive and not state.convertRun and currentField==field
+						and root.Parent and humanoid.Health>0 and (not ant or ant.challenge.Busy.Value and ant.session==state.rbcEpoch)
 				end
-				if not valid() or state.walkOwned() then return end
+				if not valid() or state.walkOwned() then return false end
+				-- An aborted intercept still consumed this Ant tick. Do not let a
+				-- random field walk overwrite the dodge just because the catch failed.
+				if ant then opts.lobAttempted=true end
 				if select(2,state.lobTarget(opts))~=item then
-					if ant and ant.challenge.Busy.Value and ant.session==state.rbcEpoch and currentField==field
-						and field and field.Name=="Ant Field" and getFieldAt(root.Position)==field then
-						return state.antDodge(root,humanoid,state.antScan(opts))
+					if ant and valid() and field and field.Name=="Ant Field" and getFieldAt(root.Position)==field then
+						state.antDodge(root,humanoid,state.antScan(opts))
 					end
-					return
+					return false
 				end
 				request=state.beginMotion(root.Parent,humanoid,root)
 				state.lobMove=request
+				local tween,goal
+				local function cancel()
+					if tween then tween:Cancel() end
+					tween,goal=nil,nil
+				end
 				assert(request.scope.add("lob",function()
 					if state and state.lobMove==request then state.lobMove=nil end
 				end))
-				local point=item.Position
-				local tween
+				assert(request.scope.add("tween",cancel))
+				local fast,arc=item.fast,item.arc
+				local underway=true
+				local function allowed(point)
+					if opts.origin and opts.range and (point-opts.origin).Magnitude>opts.range then return false end
+					return eligible(opts,point)
+				end
+				local function hold()
+					if ant and tween then humanoid:MoveTo(root.Position) end
+					cancel()
+				end
+				local function steer(point)
+					local distance=(point-root.Position).Magnitude
+					if distance<0.05 then hold() return end
+					if goal and (goal-point).Magnitude<0.05 and tween.PlaybackState==Enum.PlaybackState.Playing then return end
+					cancel()
+					goal=point
+					tween=TweenService:Create(root,TweenInfo.new(distance/400,Enum.EasingStyle.Linear),
+						{CFrame=CFrame.new(point)*root.CFrame.Rotation})
+					tween:Play()
+				end
 				local function move()
-					if not valid() then return end
-					if item.fast then
-						if ant then humanoid:MoveTo(root.Position) end
-						local duration=(point-root.Position).Magnitude/400
-						tween=TweenService:Create(root,TweenInfo.new(duration,Enum.EasingStyle.Linear),{CFrame=CFrame.new(point)*root.CFrame.Rotation})
-						assert(request.scope.add("tween",function() tween:Cancel() end))
-						tween:Play()
-					else
-						humanoid:MoveTo(point)
-					end
-					while RunService.Heartbeat:Wait() do
-						if ant then
-							if not request.current() or state.stop or state.unloading or state.serverHopActive or state.convertRun
-								or currentField~=field or not ant.challenge.Busy.Value or ant.session~=state.rbcEpoch then break end
-							local hazards=state.antScan(opts)
-							local remaining=item.catchAt-workspace:GetServerTimeNow()
-							if not state.antLobSafe(hazards,root.Position,point,0,remaining,humanoid.WalkSpeed)
-								or isPathClear(point,opts.avoid) then
-								return hazards
-							end
-							if remaining < -state.antStayMargin then break end
-						end
+					local limit=os.clock()+4
+					if ant then humanoid:MoveTo(root.Position) end
+					if not fast then humanoid:MoveTo(item.Position) end
+					repeat
 						if not valid() then break end
 						state.checkFarmPass()
-						if tween and not lobs.fast(item.name,cfg.detected) then break end
 						if opts.checkPuff then opts.checkPuff() end
-					end
+						if not valid() then break end
+						local now=workspace:GetServerTimeNow()
+						if not fast then
+							if arc~=item.arc or now>=item.deadline then break end
+							continue
+						end
+						if not lobs.fast(item.name,cfg.detected) or now>=(item.expires or item.deadline) then break end
+						if os.clock()>=limit then
+							-- Do not reacquire the same timed-out request on the next tick.
+							lobs.live[item.id]=nil
+							break
+						end
+						if arc~=item.arc then
+							hold()
+							arc=item.arc
+							underway=false
+						end
+						local hazards=ant and state.antScan(opts)
+						local origin=root.Position
+						if ant and getFieldAt(origin)~=field then break end
+						if now>=item.deadline then
+							-- No motion on an expired arc. Await the late Caught or
+							-- Bounce while the current position remains safe.
+							hold()
+							if ant and (not state.antLobSafe(hazards,origin,origin,0,0,humanoid.WalkSpeed)
+								or isPathClear(origin,opts.avoid)) then return hazards end
+							continue
+						end
+						local window
+						if ant then
+							window=function(point,departAt,catchAt)
+								return state.antLobSafe(hazards,origin,point,underway and 0 or math.max(0,departAt-now),catchAt-now,
+									humanoid.WalkSpeed,lobs.antSpeed)
+							end
+						end
+						local point,t,departAt=lobs.intercept(item,now,origin,humanoid.WalkSpeed,true,allowed,state.pingLead(),window,true)
+						if not point then return hazards end
+						item.Position,item.targetT,item.catchAt=point,t,item.start+t
+						if not item.departAt then item.departAt=departAt end
+						if ant then
+							-- Check the complete approach above and the immediate command
+							-- at its real speed. A paused frame can only finish this step.
+							local distance=(point-origin).Magnitude
+							underway=underway or now>=departAt
+							if not underway then point=origin
+							elseif distance>lobs.antStep then point=origin:Lerp(point,lobs.antStep/distance) end
+							if not state.antLobSafe(hazards,origin,point,0,1/30,humanoid.WalkSpeed)
+								or isPathClear(point,opts.avoid) then return hazards end
+						end
+						steer(point)
+					until not RunService.Heartbeat:Wait()
 				end
-				local ok,result=pcall(move)
-				-- Retire only our own tween before handing the same tick to Evade.
-				local released=request.close(ant~=nil or not tween)
-				if not ok then error(result,0) end
-				if released and result then state.antDodge(root,humanoid,result) end
-				return true
+				local ok,hazards=pcall(move)
+				local released=request.close(ant~=nil or not fast)
+				if not ok then error(hazards,0) end
+				if released and hazards then state.antDodge(root,humanoid,hazards) end
+				return item.caught==true and item.by~=nil and item.by==localPlayer.UserId
 			end
 			local function puppy(opts)
 				if not cfg.autofarm.farmpuppyball then return end
@@ -62905,7 +63102,7 @@ do
 			local autofarm, lock = cfg.autofarm, state.preciseGroupLock
 			-- A dispatched cast owns the next reachable mark before token ranking
 			-- or a new X-Flame lineup. Keep the current field and hazard constraints.
-			if lock and lock.Collect and autofarm.precisegroup and autofarm.farmprecise and autofarm.trackprecise
+			if lock and lock.Collect and autofarm.precisegroup and autofarm.trackprecise
 				and not (opts.loot or opts.showerPrep) then
 				local kind,item = state.precisionTarget(opts,lock)
 				if kind then return kind,item end
@@ -63610,11 +63807,10 @@ do
 			return type(icon) == "string" and icon:match("%d+") or nil, icon
 		end
 		local function tokenStillPresent(token)
-			if tracked.tokenCollected[token] then return false end
 			if token.Name == true then
-				return tracked.tokens[token] ~= nil or tracked.tokenlink[token] ~= nil
+				return not tracked.tokenCollected[token] and (tracked.tokens[token] ~= nil or tracked.tokenlink[token] ~= nil)
 			end
-			return token.Parent ~= nil
+			return (tracked.isPhysicalTokenAlive(token))
 		end
 		local function priorityToken(token)
 			local id, icon = tokenIconId(token)
@@ -63630,14 +63826,10 @@ do
 			local seconds = math.clamp(tonumber(cfg.autofarm.tokenhold) or 0, 0, 2)
 			if seconds <= 0 or not state.tokenCollectHook or token.Name == true then return end
 			if cfg.autofarm.smarttokenpriority and not priorityToken(token) then return end
-			if not tokenStillPresent(token) then return "gone" end
-			local map=state.tokenAnimatorMap and state.tokenAnimatorMap()
-			if type(map)~="table" then return end
-			local inMap=false
-			for _,entry in pairs(map) do
-				if entry.Body==token then inMap=true break end
-			end
-			if not inMap then
+			local index = tracked.tokenAnimatorIndex()
+			if not tracked.isPhysicalTokenAlive(token, index) then return "gone" end
+			if not index then return end
+			if not index[token] then
 				-- Toy collectibles may not have an animator entry.
 				if not options.toyLoot then return end
 				seconds = math.min(seconds,0.4)
@@ -65886,10 +66078,10 @@ do
 		end
 
 		state.antStayMargin = 0.18
-		function state.antLobSafe(hazards,origin,point,depart,catch,speed)
+		function state.antLobSafe(hazards,origin,point,depart,catch,speed,velocity)
 			-- All times here are seconds relative to the same observation.
 			-- Include arrival slack and a walkable first escape step after pickup.
-			local travel = (point-origin).Magnitude/400
+			local travel = (point-origin).Magnitude/(velocity or 400)
 			local leave = math.max(depart+travel,catch)+state.antStayMargin
 			if not antClear(hazards,origin,point,depart,travel)
 				or not antClear(hazards,point,point,depart,leave-depart) then return false end
@@ -65929,12 +66121,119 @@ do
 		end
 		-- END ANT LANES
 
-		doAntChallenge = function()
+		-- BEGIN ANT START
+		function state.antRoundActive()
+			if buffs and buffs.AntChallenge then return true end
+			local toys = workspace:FindFirstChild("Toys")
+			local toy = toys and toys:FindFirstChild("Ant Challenge")
+			local busy = toy and toy:FindFirstChild("Busy")
+			return busy and busy.Value
+		end
+
+		-- LocalBees has both hive bees and temporary summons. Sleep is an
+		-- animation, not an Energy value or an absent body. For records with
+		-- no explicit cell, a sleeping hive bee rests at its cell's BeeCFrame.
+		function state.antSleepingBees()
+			local animation = ReplicatedStorage:FindFirstChild("LocalAnimation")
+			local module = animation and animation:FindFirstChild("LocalBees")
+			if not module then return end
+			local bees = require(module).GetOwnerBeeArrays()[localPlayer.UserId]
+			if type(bees) ~= "table" or not next(bees) then return end
+			local cells = state.hive and state.hive:FindFirstChild("Cells")
+			local beds
+			local function atCell(bee)
+				local file = type(bee.File) == "table" and bee.File or {}
+				if bee.Temporary or file.Temporary then return false end
+				if bee.Cell or file.Cell or file.CellX and file.CellY then return true end
+				local p = bee.Body and bee.Body.Position or bee.FlyingEntity and bee.FlyingEntity.Pos
+				if typeof(p) ~= "Vector3" or not cells then return false end
+				if not beds then
+					beds = {}
+					for _, cell in ipairs(cells:GetChildren()) do
+						local pose = cell:FindFirstChild("BeeCFrame")
+						local cf = pose and pose:IsA("CFrameValue") and pose.Value or cell:GetAttribute("BeeCFrame")
+						if typeof(cf) == "CFrame" then table.insert(beds, cf.Position) end
+					end
+				end
+				for _, bed in ipairs(beds) do
+					if (p-bed).Magnitude <= 2 then return true end
+				end
+				return false
+			end
+			local sleeping = 0
+			for _, bee in pairs(bees) do
+				if type(bee) == "table" and type(bee.AnimState) == "table"
+					and bee.AnimState.Anim == "Sleep" and atCell(bee) then sleeping += 1 end
+			end
+			return sleeping
+		end
+
+		function state.waitForAntBees(current, wanted)
+			local deadline = os.clock()+60
+			local recent = state.antRespawnAt or state.antDeathAt
+			local sawSleep, announced = false, false
+			local pass = state.passOwner == coroutine.running() and state.farmPass
+			while cfg and cfg.ant.waitforbees do
+				if not wanted() then return false end
+				current()
+				local ok, sleeping = pcall(state.antSleepingBees)
+				local now = os.clock()
+				if now >= deadline then break end
+				if ok and sleeping and sleeping > 0 then
+					sawSleep = true
+				elseif not recent or now-recent >= 25 then
+					-- Give every returning bee time to land. An unavailable sample
+					-- may fall back to normal start, but cannot end observed sleep.
+					if not sawSleep or ok and sleeping == 0 then break end
+				end
+				if not announced then
+					reportStatus(3,"Ant Field","Waiting for bees")
+					announced = true
+				end
+				task.wait(0.25)
+				-- The optional pre-round wait must not consume the 330s farm
+				-- budget of a 300s challenge or credit a replacement pass.
+				if pass and pass.deadline and state and state.farmPass == pass and state.passOwner == coroutine.running() then
+					pass.deadline += math.min(os.clock(),deadline)-now
+				end
+			end
+			if not wanted() then return false end
+			if announced then reportStatus(3,"Ant Field","Ant Challenge") end
+			return true
+		end
+
+		doAntChallenge = function(quest)
 			local current = state.fightCheck()
 			local antChallenge = workspace.Toys["Ant Challenge"]
-			if antChallenge.Busy.Value then
-				return
+			local function wanted()
+				if not state or state.stop or state.unloading or not cfg or antChallenge.Busy.Value then return false end
+				if not quest then return cfg.ant.enabled end
+				return cfg.autoquest.enabled and cfg.autoquest.ants
 			end
+			local function canStart()
+				if not wanted() then return false end
+				if quest then
+					-- The selected quest may have completed while travelling or
+					-- waiting. Recheck the exact task against a fresh snapshot.
+					local cache = gameApi:Cache()
+					local active = false
+					for _, item in ipairs(cache and cache.Quests and cache.Quests.Active or {}) do
+						if item.Name == quest.questID then active = true break end
+					end
+					if not active then return false end
+					local def = secureCall(gameApi.Quests.Get,nil,quest.questID)
+					if not planterInfo.questEnabled(def,cfg.autoquest) then return false end
+					local objective = def.Tasks and def.Tasks[quest.taskIndex]
+					if not objective or not (objective.Type == "Defeat Monsters" and string.find(objective.MonsterType or "", "Ant")
+						or objective.Type == "Collect Pollen" and objective.Zone == "Ant Field" and cfg.autoquest.pollen) then return false end
+					local progress = secureCall(gameApi.Quests.Progress,nil,quest.Title,cache)
+					local row = progress and progress[quest.taskIndex]
+					if not row or type(row[1]) ~= "number" or row[1] >= 1 then return false end
+				end
+				current()
+				return wanted()
+			end
+			if not wanted() then return end
 
 			if not inventory:Has({ ["Ant Pass"] = 1 }) then
 				-- A failed bulk check or the previous run can leave a stale
@@ -65949,10 +66248,11 @@ do
 				if passes == 0 then
 					if not cfg.ant.antpass or state.bees < 20 or tickets < 10 then return end
 					local function needPass()
+						if not canStart() then return false end
 						local count, available = balance()
-						return cfg.ant.antpass and not antChallenge.Busy.Value and count == 0 and available >= 10
+						return wanted() and cfg.ant.antpass and count == 0 and available >= 10
 					end
-					current()
+					if not canStart() then return end
 					if not toyUse:Do("Ant Pass Dispenser", nil, needPass) then return end
 					local deadline = os.clock() + 4
 					while os.clock() < deadline and balance() == 0 do
@@ -65975,10 +66275,8 @@ do
 				goTo(antChallenge.Platform.Position, "Ant Challenge")
 				local velocity = state.tweenVelocity()
 				task.wait(velocity > 200 and 6 or velocity > 100 and 4 or 2)
-				current()
-				if antChallenge.Busy.Value then
-					return
-				end
+				if cfg.ant.waitforbees and not state.waitForAntBees(current,wanted) then return end
+				if not canStart() then return end
 				secureCall(gameApi.Toys, localPlayer, antChallenge)
 				local now = os.clock()
 
@@ -66006,6 +66304,8 @@ do
 					return
 				end
 
+				-- The source switch may have changed during the activation call.
+				if not tracked.flowerSource and watchFlowers then watchFlowers(false) end
 				setField("Ant Field", "Ant")
 				inventory.time["Ant Pass"] = os.clock()
 
@@ -66044,7 +66344,7 @@ do
 						local hazards = state.antScan(farmOptions)
 						if state.antDodge(getRootPart(),getHumanoid(),hazards) then continue end
 
-						if not collectTarget(farmOptions) and not state.walkOwned() and (not nextMoveTime or nextMoveTime < os.clock()) then
+						if not collectTarget(farmOptions) and not farmOptions.lobAttempted and not state.walkOwned() and (not nextMoveTime or nextMoveTime < os.clock()) then
 							local target = randomFieldPosition(farmOptions, true)
 
 							if not target then
@@ -72249,7 +72549,7 @@ end
 					for _, v134 in ipairs(data2) do
 						if not state.admitSideTask("Quest " .. v134.Type) then break end
 						if v134.Type == "Ant" then
-							doAntChallenge()
+							doAntChallenge(v134)
 							continue
 						end
 
@@ -74365,11 +74665,13 @@ end
 			if not preparing and not (options.rbc and cfg.detected.fastshowertween and cfg.autofarm.farmshowers) then return end
 			local nearest, distance
 			local lanes
+			local index = tracked.syncTokens()
 			for token in pairs(tracked.tokens) do
 				local icon
 				if token.Name == true then icon = token.Icon
 				else
-					local decal = token:FindFirstChild("FrontDecal")
+					local alive, decal = tracked.isPhysicalTokenAlive(token, index)
+					if not alive then continue end
 					icon = decal and decal.Texture
 				end
 				local id = icon and icon:match("%d+")
@@ -90431,6 +90733,9 @@ from each cast and checks colour when events are missing.]],
 				mondoFolder.AddSlider("Time Before Spawning (seconds)", nil, 1, 60, "combat", "mondopreptime", { Left = true })
 				antFolder.AddLabel("Fire cannot be dodged if hide flowers is enabled")
 				antFolder.AddSwitch("Auto Ant Challenge", function(on) watchFlowers(on) end, "ant", "enabled")
+				antFolder.AddSwitch("Wait For Bees", nil, "ant", "waitforbees", {
+					Tooltip = "Wait up to 60 seconds for hive bees to wake before starting. After a death, allow time for bees to fly home and fall asleep."
+				})
 				antFolder.AddSwitch("Auto Buy Ant Pass", nil, "ant", "antpass")
 				antFolder.AddSwitch("Auto Ant Amulet", nil, "amulet", "ant")
 				antFolder.AddSwitch("Auto Keep Old", nil, "amulet", "ant2")

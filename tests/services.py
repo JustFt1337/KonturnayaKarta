@@ -33,6 +33,10 @@ host = (root / "KartaUI/integration/Host.luau").read_text(encoding="utf-8")
 assert source.count(host) == 1, "Embedded KartaUI host is stale"
 console = host.split("-- BEGIN LOCAL CONSOLE\n", 1)[1].split("-- END LOCAL CONSOLE", 1)[0]
 assert ":Tooltip(" not in console
+bridge_ui = (root / "KartaUI/integration/Bridge.luau").read_text(encoding="utf-8")
+assert source.count(bridge_ui) == 1, "Embedded KartaUI bridge is stale"
+logger_ui = source[source.index("logger.print = function(level, textColor3, ...)"):]
+logger_ui = logger_ui[:logger_ui.index("\nend\n\tcontrols = {")]
 assert source.index('Debug.AddSwitch("Auto Rejoin"') < source.index('debug_.AddFolder("Diagnostics")')
 with tempfile.TemporaryDirectory() as tmp:
     if "--soak" not in sys.argv:
@@ -65,7 +69,8 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
         checks = (root / "tests/Console.luau").read_text(encoding="utf-8")
         path = Path(tmp) / "console.luau"
-        path.write_text(checks.replace("-- CONSOLE SOURCE",console), encoding="utf-8")
+        rendered = checks.replace("-- CONSOLE SOURCE", console).replace("-- BRIDGE SOURCE", bridge_ui)
+        path.write_text(rendered.replace("-- LOGGER SOURCE", logger_ui), encoding="utf-8")
         subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
     path = Path(tmp) / "services.luau"
     path.write_text(prefix + body + "\n" + spec, encoding="utf-8")

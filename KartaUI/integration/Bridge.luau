@@ -8,7 +8,7 @@ return function(UI, env, editors, views)
 		commands = {},
 		env = env,
 		assets = UI.AssetProvider.new(env.manifest or {}),
-		pending = {},
+		pending = {labels = {}},
 		UI = UI,
 		editors = editors,
 	}
@@ -71,18 +71,35 @@ return function(UI, env, editors, views)
 		return false, restored
 	end
 	-- END BRIDGE DIRTY
+	-- Producers include farm workers that cannot access the UI instances.
+	-- The app displays one toast at a time. Preserve every message in the log.
 	local function notify(title, detail)
+		if api.closed then return end
 		local message = tostring(title) .. " · " .. tostring(detail)
 		if env.log then
 			env.log(message)
 		end
-		if api.window then
-			api.window:Notify(title,detail)
-		else
-			api.pending[1] = {title,detail}
-		end
+		api.pending.notice = {title, detail}
 	end
 	api.Notify = notify
+	local function renderLabel(row)
+		for obj, render in row.targets do
+			if obj.Parent then render() end
+		end
+	end
+	function api.flushPending()
+		local w, pending = api.window, api.pending
+		if not w or w.dead or api.closed then return end
+		local notice = pending.notice
+		if notice then
+			pending.notice = nil
+			pcall(w.Notify, w, notice[1], notice[2])
+		end
+		for row in pairs(pending.labels) do
+			pending.labels[row] = nil
+			pcall(renderLabel, row)
+		end
+	end
 	function api.AddTab(name)
 		local tab = { name = name, icon = name, sections = {}, idx = #api.pages + 1 }
 		table.insert(api.pages, tab)
@@ -136,11 +153,7 @@ return function(UI, env, editors, views)
 						else
 							row[k] = v
 						end
-						for obj, render in row.targets do
-							if obj.Parent then
-								render()
-							end
-						end
+						if not api.closed then api.pending.labels[row] = true end
 					end,
 				})
 			end
@@ -658,6 +671,9 @@ return function(UI, env, editors, views)
 			Assets = api.assets,
 			Pages = api.pages,
 			Cleanup = function()
+				api.closed = true
+				api.pending.notice = nil
+				table.clear(api.pending.labels)
 				if api.services then api.services.destroy() end
 				if env.store then pcall(env.store.flush) end
 				for _, off in connections do
@@ -672,9 +688,6 @@ return function(UI, env, editors, views)
 		local started, reason = api.services.start()
 		if not started then w:Notify("Local services: " .. reason) end
 		views.attach(api)
-		if api.pending[1] then
-			w:Notify(table.unpack(api.pending[1]))
-		end
 		return w
 	end
 	return api

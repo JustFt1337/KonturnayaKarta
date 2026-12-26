@@ -31,6 +31,17 @@ assert(not Profiles.read(schema, error, error, "broken"))
 assert(not Profiles.decode(schema, function() return schema end, "[]"))
 assert(decode({misc = {anonymous = false}, toys = {route = {"a"}}}))
 assert(not schema.misc.anonymous and schema.toys.route == false)
+local antSchema = {ant={enabled=false,antpass=false,waitforbees=false}}
+for _,enabled in {true,false} do
+	local data={ant={waitforbees=enabled}}
+	assert(Profiles.decode(antSchema,function() return data end,"{}").ant.waitforbees==enabled)
+end
+for _,invalid in {1,"false",{}} do
+	assert(not Profiles.validate(antSchema,{ant={waitforbees=invalid}}))
+end
+local migrated = {ant=table.clone(antSchema.ant)}
+Profiles.merge(migrated, assert(Profiles.decode(antSchema,function() return {ant={enabled=true,antpass=true}} end,"{}")))
+assert(migrated.ant.enabled and migrated.ant.antpass and migrated.ant.waitforbees==false)
 local movement = {
     vars={walkspeedmethod="Flat", tweenmethod="Flat", walkspeedadaptivebonus=0, tweenadaptivebonus=0,
         glidertweencover=false, smartgliderdash=false},

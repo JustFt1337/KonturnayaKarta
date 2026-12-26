@@ -184,8 +184,10 @@ seek=rbc.RoundOptions(currentField.Name,true,body)
 local far={Name=true,Icon="rbxassetid://1629547638",Position=point(23)}
 local near={Name=true,Icon="rbxassetid://777",Position=point(6)}
 local blocked={Name=true,Icon="rbxassetid://1629547638",Position=point(-21)}
+-- INSERT LIVENESS
+tracked.syncTokens=tracked.tokenAnimatorIndex
 tracked.tokens={[far]={position=far.Position},[near]={position=near.Position},[blocked]={position=blocked.Position}}
-tracked.fieldTokens=function() return tracked.tokens end
+tracked.fieldTokens=function() return tracked.tokens,tracked.tokenAnimatorIndex() end
 tracked.tokenCollected,tracked.tokenlink={},{}
 tracked.cooling=function() return false end
 local deferred
@@ -193,6 +195,31 @@ tracked.deferTarget=function(item) deferred=item end
 assert(select(2,chooseTokens(seek))==near and deferred==blocked)
 far.Icon="rbxassetid://2000457501"
 assert(rbc.PriorityToken(seek)==nil)
+do
+	local ghost = 0.699999988079071
+	local item = model({Name="C",Position=point(2),Transparency=0,
+		FrontDecal={Texture="rbxassetid://2000457501",Transparency=0}})
+	local entry = {Body=item}
+	state.tokenAnimatorMap=function() return {[61]=entry} end
+	tracked.tokens[item]={position=item.Position}
+	for _,hidden in ipairs({0,1}) do
+		item.LocalTransparencyModifier=hidden
+		assert(rbc.PriorityToken(seek)==item and select(2,chooseTokens(seek))==item)
+		item.Transparency=ghost
+		assert(not rbc.PriorityToken(seek) and select(2,chooseTokens(seek))==near)
+		item.Transparency,item.FrontDecal.Transparency=0,ghost
+		assert(not rbc.PriorityToken(seek) and select(2,chooseTokens(seek))==near)
+		item.FrontDecal.Transparency,entry.Transparency=0,ghost
+		assert(not rbc.PriorityToken(seek) and select(2,chooseTokens(seek))==near)
+		entry.Transparency=nil
+		tracked.tokenCollected[item]=true
+		assert(not rbc.PriorityToken(seek) and select(2,chooseTokens(seek))==near)
+		tracked.tokenCollected[item]=nil
+	end
+	item.Parent=nil
+	assert(not rbc.PriorityToken(seek) and select(2,chooseTokens(seek))==near)
+	tracked.tokens[item],state.tokenAnimatorMap=nil,nil
+end
 print("Evade world/flight merge, Mechsquito sampling, trajectory limits, turret and pickup routing passed")
 
 -- Retain P4's analytic segment test, time-expanded wait and saw deadline.

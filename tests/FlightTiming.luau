@@ -9,7 +9,7 @@ local function point(x)
 end
 local signal={Connect=function() return {Disconnect=function() end} end}
 local char={FindFirstChild=function(self,k) return self[k] end}
-local localPlayer={Character=char,CharacterRemoving=signal,GetNetworkPing=function() return fallback end}
+local localPlayer={UserId=321,Character=char,CharacterRemoving=signal,GetNetworkPing=function() return fallback end}
 local root = {Parent=char,Position=point(0),CFrame={Rotation=1}}
 local goal, plays, cancels, waits = nil, {}, 0, 0
 local human = {Parent=char,Health=100,WalkSpeed=20,Died=signal,MoveTo=function(_,p) goal=p end}
@@ -19,7 +19,7 @@ local currentField = {}
 local function getFieldAt(p) return p.X>=0 and currentField or nil end
 local function isPathClear() return false end
 local task = {}
-local Enum = {EasingStyle={Linear=true}}
+local Enum = {EasingStyle={Linear=true},PlaybackState={Playing=true}}
 local TweenInfo = {new=function(t) return t end}
 local CFrame = {new=function(p) return setmetatable({Position=p},{__mul=function(a) return a end}) end}
 local TweenService={Create=function(_,_,duration,props)
@@ -74,20 +74,34 @@ for _=1,30 do now+=0.21 state.pingLead() end
 assert(state.pingLead()==0.02)
 
 local function lob(id,x,duration)
-	local it={id=id,name="Focus",start=now,deadline=now+duration,flight={TimeUp=0.1,TimeFloor=duration,p=point(x)}}
+	local it={id=id,name="Focus",start=now,deadline=now+duration,flight={TimeUp=duration*0.8,TimeFloor=duration,p=point(x)}}
 	state.lobs.live[id]=it
 	return it
+end
+-- A walking target can leave the field near the end of its arc. The
+-- out-of-field point's future departure must not hide an earlier valid one.
+do
+	local walk=tracker({
+		Reach=path.Reach, CanCatchAt=path.CanCatchAt,
+		CatchSpotAt=function(_,t) return point(9.1+t) end,
+	},{"Focus"})
+	local item={start=now,flight={TimeUp=0.1,TimeFloor=1}}
+	local aim,t,depart=walk.intercept(item,now,point(0),20,false,function(p) return p.X<=9.7 end,0)
+	assert(aim and aim.X<=9.7 and t>=0.1 and t<1 and depart<=now+0.12)
 end
 local l=lob(1,40,1)
 assert(not state.lobTarget({}) and not state.collectLob(l,{}) and waits==0 and not state.walkOwned())
 localPlayer.Character=nil
 assert(not state.lobTarget({}) and not state.collectLob(l,{}))
 localPlayer.Character=char
-local first={Position=point(6),Parent=true}
+local function tokenAt(x)
+	return {Position=point(x),Parent=true,Transparency=0,FindFirstChild=function(self,k) return self[k] end}
+end
+local first=tokenAt(6)
 tick=function() root.Position=point(root.Position.X+1) end
 assert(collectToken(first,{}) and first.done and not state.walkOwned() and #plays==0)
 -- The next token is still in flight when the departure window opens.
-local second={Position=point(80),Parent=true}
+local second=tokenAt(80)
 local caught=false
 tick=function()
 	if #plays==0 then
@@ -97,7 +111,7 @@ tick=function()
 		assert(plays[1]==l.Position and state.lobMove and not second.done)
 		assert(now>=l.departAt-0.12 and now<=l.departAt-0.09)
 		root.Position=l.Position
-		state.lobs.live[1]=nil
+		state.lobs.observe({Caught=1,By=localPlayer.UserId},now)
 		caught=true
 	end
 end
@@ -239,7 +253,7 @@ do
 		assert(not next(tracked.showers))
 	end
 	local falling=star(18,1)
-	local token={Position=point(40),Parent=true}
+	local token=tokenAt(40)
 	tick=function() tracked.clearDisk(falling) end
 	assert(collectToken(token,{rbc=true}) and #plays==3 and plays[3].X==18 and not state.walkOwned())
 	local marker=star(8,0.5)

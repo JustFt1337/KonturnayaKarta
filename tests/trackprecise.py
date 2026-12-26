@@ -103,6 +103,7 @@ for marker, body in {
     "PASS": fragment("function state.checkFarmPass()", "setField = function(fieldName, reason)"),
     "PLANNER": fragment("function state.preciseInField(", "function state.releasePreciseSpeed("),
     "SELECTOR": fragment("local function eligible(opts,pos)", "-- BEGIN FLIGHT TIMING"),
+    "LOB": fragment("function state.lobTarget(opts)", "function state.collectLob(item,opts)"),
     "SPECIAL": fragment("local function decide(name,fn,opts)", "\n\t\tend\n\t\t-- END FARM SPECIAL"),
     "PICK": fragment("pickTarget = function(opts)", "collectObject = function(object,"),
     "COLLECT": fragment("collectObject = function(object,", "local function waitUntilNear("),

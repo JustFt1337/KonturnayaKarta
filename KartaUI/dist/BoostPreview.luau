@@ -6033,6 +6033,8 @@ return function(api, logger)
 	local following, order = true, 0
 	local lastStatus, phase, field, detail, seen
 	local limit = 120
+	local dirty, unread, resetRows = false, 0, false
+	local size, origin = Vector2.zero, Vector2.zero
 
 	-- Keep the hot path independent of UI construction, Dashboard and network state.
 	function api.ObserveActivity(kind, location, action)
@@ -6060,6 +6062,7 @@ return function(api, logger)
 		x,y,width,height = bounds(viewport,left,top,a,h)
 		panel.Position = UDim2.fromOffset(x,y)
 		panel.Size = UDim2.fromOffset(width,height)
+		size, origin = Vector2.new(width,height), Vector2.new(x,y)
 	end
 	local function bottom()
 		return math.max(0, layout.AbsoluteContentSize.Y-scroll.AbsoluteSize.Y)
@@ -6079,9 +6082,12 @@ return function(api, logger)
 	end
 	local function append(entry)
 		local w = api.window
+		local color = entry.level == "Warn" and Color3.fromRGB(255,209,111)
+			or entry.level == "Error" and Color3.fromRGB(255,144,148)
+			or entry.level == "Activity" and Color3.fromRGB(130,224,204) or nil
 		local row
 		if #rows == limit then
-			row = table.remove(rows,1)
+			row = rows[1]
 			if not following then
 				scroll.CanvasPosition = Vector2.new(0,math.max(0,scroll.CanvasPosition.Y-row.AbsoluteSize.Y-6))
 			end
@@ -6099,37 +6105,31 @@ return function(api, logger)
 		order += 1
 		row.LayoutOrder = order
 		row.Text = entry.text
-		row:SetAttribute("Ink", entry.color)
-		row.TextColor3 = entry.color or w.colors.Text
+		row:SetAttribute("Ink", color)
+		row.TextColor3 = color or w.colors.Text
+		if #rows == limit then table.remove(rows,1) end
 		table.insert(rows,row)
 	end
-	function api.PushLog(text, color, level)
-		if api.window and api.window.dead then return end
-		local entry = {text=text, color=level == "Warn" and Color3.fromRGB(255,209,111)
-			or level == "Error" and Color3.fromRGB(255,144,148)
-			or level == "Activity" and Color3.fromRGB(130,224,204) or nil}
+	-- Worker-facing calls only update data. Even reading Visible can require
+	-- capabilities that the worker does not have.
+	function api.PushLog(text, _, level)
+		if api.closed then return end
 		if #logs == limit then table.remove(logs,1) end
-		table.insert(logs,entry)
-		if panel and panel.Visible then
-			append(entry)
-			count()
-		end
+		table.insert(logs,{text=text, level=level})
+		unread = math.min(unread+1, limit)
+		dirty = true
 	end
 	function api.UpdateConsole(paused, enabled, alive)
+		if api.closed then return end
 		local message = describe(paused,enabled,alive,os.clock())
 		if message == lastStatus then return end
-		lastStatus = message
-		if activity then activity.Text = message end
+		lastStatus, dirty = message, true
 		if phase==2 and message:match("^Leaving hive in %d+s$") then return end
 		api.PushLog("["..os.date("%X").."] "..message,nil,"Activity")
 	end
 	local function clear()
-		for _, row in ipairs(rows) do row:Destroy() end
-		table.clear(rows)
 		table.clear(logs)
-		order = 0
-		follow(true)
-		count()
+		unread, resetRows, dirty = 0, true, true
 	end
 	local function build(w)
 		panel = w:glass(w.gui,x,y,width,height,17,"Glass","Panel",0.025)
@@ -6192,26 +6192,52 @@ return function(api, logger)
 		fit(x,y,width,height)
 	end
 	function logger.toggle(value)
-		logger.visible = value
-		local w = api.window
-		if not w or w.dead then return end
-		if value and not panel then build(w) end
-		if not panel then return end
-		if value and not panel.Visible then
-			for _, row in ipairs(rows) do row:Destroy() end
-			table.clear(rows)
-			follow(true)
-		end
-		panel.Visible = value
-		if value and #rows == 0 then
-			for _, entry in ipairs(logs) do append(entry) end
-			count()
-			reflow()
-		end
+		logger.visible, dirty = value, true
 	end
 	function logger.size()
-		if panel then return panel.AbsoluteSize, panel.AbsolutePosition end
-		return Vector2.zero, Vector2.zero
+		return size, origin
+	end
+	local function drawConsole(w)
+		if not logger.visible then
+			if panel and panel.Visible then panel.Visible = false end
+			return
+		end
+		if not panel then build(w) end
+		if resetRows then
+			for _, row in ipairs(rows) do row:Destroy() end
+			table.clear(rows)
+			order, resetRows = 0, false
+			follow(true)
+		end
+		if not panel.Visible then
+			panel.Visible = true
+			follow(true)
+		end
+		if lastStatus then activity.Text = lastStatus end
+		while unread > 0 do
+			append(logs[#logs-unread+1])
+			unread -= 1
+		end
+		count()
+		reflow()
+	end
+	-- Connect during mount on the UI owner. The window disconnects this listener
+	-- on destruction. Never spawn the renderer from a producer's coroutine.
+	function api.BindConsole(w)
+		local retryAt = 0
+		w:listen(RunService.Heartbeat, function()
+			if w.dead or api.closed then return end
+			if api.flushPending then api.flushPending() end
+			if not dirty or os.clock() < retryAt then return end
+			dirty = false
+			local ok, err = pcall(drawConsole,w)
+			if not ok then
+				if retryAt == 0 then warn("Karta console render",err) end
+				dirty, retryAt = true, os.clock()+1
+			else
+				retryAt = 0
+			end
+		end)
 	end
 	-- END LOCAL CONSOLE
 	function api.ShowScheduler(sections,title)
@@ -6273,6 +6299,7 @@ return function(api, logger)
 			for _,node in ipairs(screen:GetDescendants()) do watch(node) end
 			refresh()
 		end
+		api.BindConsole(w)
 		logger.toggle(logger.visible or false)
 		return w
 	end
@@ -10122,6 +10149,7 @@ local ok, info = xpcall(function()
 	assert(api.pages[2].sections[1].name=="Boost Helper")
 	w = UI:CreateApp({Assets=UI.AssetProvider.new(assets),ScreenGui=gui, Registry=api.registry, Theme="Amethyst", Pages=api.pages,UseBlur=false})
 	api.window=w
+	api.BindConsole(w)
 	api.boost.start()
 	w:Show(2,1)
 

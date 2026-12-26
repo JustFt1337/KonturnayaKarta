@@ -15,8 +15,9 @@ def block(a, b):
 
 
 lob = (root / "KartaCore/studio/LobTracker.luau").read_text(encoding="utf8")
-assert dedent(block("\t\t\t\t\tlocal function selectLob(", "\n\t\t\t\t\treturn {observe=")) == dedent(
-    lob[lob.index("\tlocal function selectLob("):lob.index("\n\treturn {observe=")])
+tracker = src[src.index("local newLobs=(function()"):]
+assert dedent(tracker[tracker.index("\t\t\t\t\tlocal function finite(n)"):tracker.index("\n\n\n\t\t\tend)()")]) == dedent(
+    lob[lob.index("\tlocal function finite(n)"):].rstrip())
 timing = block("-- BEGIN FLIGHT TIMING", "-- END FLIGHT TIMING")
 selection = block("function state.lobTarget(opts)", "local function puppy(opts)")
 eligible = block("local function eligible(opts,pos)", "local function eligiblePrecise(")
@@ -27,7 +28,8 @@ if len(sys.argv) > 1:
         "REGISTRY": block("local Registry = (function()", "local Lifecycle = (function()"),
         "MOTION": block("-- BEGIN FARM WALK", "threads.retire = function") + "end",
         "TIMING": eligible + timing + selection,
-        "TOKENS": block("local function tokenIconId(", "-- BEGIN PRECISE HOLD"),
+        "TOKENS": block("-- BEGIN TOKEN LIVENESS", "-- END TOKEN LIVENESS")
+                  + block("local function tokenIconId(", "-- BEGIN PRECISE HOLD"),
         "PAIR": block("SameDrop = function(star,other,clock)", "ShowerBlocked = function("),
         "LOCALFX": block("LocalFX = function(owner, effectName, effectData)", "ClientCall = function(callName, callArg)"),
         "FEED": block("local function emit(name,data)", "\n\t\tend\n\t\t-- BEGIN FARM ABILITY WINDOWS"),

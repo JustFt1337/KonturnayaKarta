@@ -28,10 +28,12 @@ presets = json.loads((root / "tests/fixtures/legacy-presets.json").read_text(enc
 assert len(presets) >= 12
 defaults += """
 assert(cfg.vars.glidertweencover == false and cfg.vars.smartgliderdash == false)
+assert(cfg.ant.waitforbees==false)
 local function checkLegacy(input)
     local loaded=assert(Profiles.decode(cfg,function() return input end,"{}"))
-    local settings={vars=table.clone(cfg.vars)}
+    local settings={vars=table.clone(cfg.vars),ant=table.clone(cfg.ant)}
     Profiles.merge(settings,loaded)
+    assert(settings.ant.waitforbees==false and (not input.ant or input.ant.waitforbees==nil))
     assert(settings.vars.glidertweencover==false and settings.vars.smartgliderdash==false)
     assert(not input.vars or input.vars.glidertweencover==nil and input.vars.smartgliderdash==nil)
 end

@@ -66,6 +66,7 @@ local ok,err=xpcall(function()
     w=UI:CreateApp({ScreenGui=gui,Pages={tab},Registry=ui.registry,Assets=ui.assets,Theme="Amethyst",UseBlur=false})
     ui.window=w
     ui.Notify("Flow State","Select rollable slots in Hive first.")
+    ui.flushPending() -- This isolated Bridge fixture has no Host heartbeat.
     local first=w.toast
     assert(first and first.Name=="Notification")
     local nextToast=w:Notify(string.rep("Long error message with details. ",24))

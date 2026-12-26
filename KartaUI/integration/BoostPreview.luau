@@ -115,6 +115,7 @@ local ok, info = xpcall(function()
 	assert(api.pages[2].sections[1].name=="Boost Helper")
 	w = UI:CreateApp({Assets=UI.AssetProvider.new(assets),ScreenGui=gui, Registry=api.registry, Theme="Amethyst", Pages=api.pages,UseBlur=false})
 	api.window=w
+	api.BindConsole(w)
 	api.boost.start()
 	w:Show(2,1)
 

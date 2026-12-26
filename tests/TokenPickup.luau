@@ -30,6 +30,7 @@ local state = {farmEpoch=1,tokenCollectHook=true,checkFarmPass=function() end,
 -- INSERT REGISTRY
 state.farmCore = {Registry=Registry}
 -- INSERT FARM WALK
+-- INSERT LIVENESS
 -- INSERT PICKUP
 
 local farmStep
@@ -53,17 +54,21 @@ local function run(opts, steer, x, height, outcome)
 	cfg.autofarm.steerto = steer
 	root.Position = Vector3.new(0,0,0)
 	root.AssemblyLinearVelocity = Vector3.new(20,3,0)
-	local token = {Parent=true,Position=Vector3.new(x,height,0)}
+	local token = {Parent=true,Position=Vector3.new(x,height,0),Transparency=0,LocalTransparencyModifier=1,
+		FrontDecal={Transparency=0},FindFirstChild=function(self,name) return self[name] end}
+	local entry = {Body=token}
 	local waitStarted
+	local smartWait = waitForToken
+	waitForToken = function(...)
+		assert(distanceTo(token.Position)<=1.5, "Smart Wait started too early")
+		waitStarted = now
+		return smartWait(...)
+	end
 	state.rbc.RoundActive = function(strict)
 		assert(strict, "a lingering challenge panel cannot keep a pickup alive")
 		return not (outcome=="endRound" and now>=0.1 or outcome=="endHold" and waitStarted)
 	end
-	state.tokenAnimatorMap = function()
-		assert(distanceTo(token.Position)<=1.5, "Smart Wait started too early")
-		waitStarted = now
-		return opts.toyLoot and {} or {{Body=token}}
-	end
+	state.tokenAnimatorMap = function() return opts.toyLoot and {} or {entry} end
 	function RunService.Heartbeat:Wait()
 		now += 0.05
 		assert(now<6 and state.walkOwned(), "stuck or unowned token movement")
@@ -76,6 +81,9 @@ local function run(opts, steer, x, height, outcome)
 		local dx = direction or math.clamp(goal-root.Position.X,-1,1)
 		if outcome~="stuck" then root.Position = Vector3.new(root.Position.X+dx,0,0) end
 		if outcome=="early" and now>=0.1 then token.Parent=nil end
+		if outcome=="fade" and now>=0.1 then token.Transparency=0.699999988079071 end
+		if outcome=="decal" and waitStarted then token.FrontDecal.Transparency=0.5 end
+		if outcome=="animator" and waitStarted then entry.Transparency=0.7 end
 		if outcome=="event" and waitStarted and now-waitStarted>=0.14 then
 			assert(distanceTo(token.Position)==0, "left the token off center")
 			tracked.tokenCollected[token]=true
@@ -84,15 +92,16 @@ local function run(opts, steer, x, height, outcome)
 		return true
 	end
 	assert(collectToken(token,opts) and not state.walkOwned())
+	waitForToken = smartWait
 	assert((moves>0)==steer, "wrong movement path")
 	if outcome=="jump" then
 		assert(waitStarted and attempts==1 and jumps>0 and human.Jump and not token.deferred)
 	else
 		assert(attempts==0 and jumps==0 and not human.Jump, "non-toy jump")
 	end
-	if outcome=="event" then
+	if outcome=="event" or outcome=="decal" or outcome=="animator" then
 		assert(waitStarted and now-waitStarted<0.2 and not token.deferred, "missed confirmation")
-	elseif outcome=="early" or outcome=="stuck" then
+	elseif outcome=="early" or outcome=="fade" or outcome=="stuck" then
 		assert(not waitStarted and (not not token.deferred)==(outcome=="stuck"))
 	elseif outcome=="endRound" or outcome=="endHold" then
 		assert((not not waitStarted)==(outcome=="endHold") and not token.deferred)
@@ -103,6 +112,9 @@ local function run(opts, steer, x, height, outcome)
 end
 
 for _,steer in ipairs({false,true}) do
+	run({},steer,8,0,"fade")
+	run({},steer,8,0,"decal")
+	run({},steer,8,0,"animator")
 	run({},steer,8,0,"event")
 	assert(#pending>0, "missing deferred AntiGlide")
 	farmStep({})
