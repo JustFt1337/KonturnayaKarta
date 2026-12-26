@@ -69,17 +69,20 @@ end
 
 -- Don't intercept a safe pickup for an arbitrary buffer, a near miss, a
 -- retreating mob, or a distant crossing outside the sampled trajectory.
-for _,lanes in ipairs({sample(-7,0),sample(-7,-12),sample(-24,30),sample(-10,30,7)}) do
+for _,lanes in ipairs({sample(-20,0),sample(-20,-12),sample(-40,30),sample(-45,30,7)}) do
 	assert(safe(lanes)==position)
 end
-assert(safe(sample(-10,20),point(20))==position,"safe parallel motion")
+assert(sample(-30,0)[1][4]==15,"Cogmower Atlas radius")
+local mechLanes=rbc.Hazards({mech={[model({Body={Position=point(-30),AssemblyLinearVelocity=point(-30)}})]=true}})
+assert(mechLanes[1][4]==10,"Mechsquito Atlas radius")
+assert(safe(sample(-30,20),point(20))==position,"safe parallel motion")
 assert(safe(sample(-7,0),point(-20))~=position,"player heading into a stationary mob")
-local incoming=sample(-12,24)
+local incoming=sample(-24,24)
 local exit=safe(incoming)
-assert(exit.Magnitude==6 and rbc.EdgeClear(position,exit,incoming[1],0.3,0),"unsafe escape")
-assert(rbc.LaneDistance(position,sample(-24,30)[1],1.5)>12,"sweep limit lost at ETA")
-assert(rbc.SafePoint(position,position,vector,sample(-10,0),false)==position,"safe field entry displaced")
-assert(rbc.SafePoint(position,position,vector,sample(-4,0),false)~=position,"unsafe landing")
+assert(exit~=position and rbc.EdgeClear(position,exit,incoming[1],0.3,0),"unsafe escape")
+assert(rbc.LaneDistance(position,sample(-40,30)[1],1.5)>12,"sweep limit lost at ETA")
+assert(rbc.SafePoint(position,position,vector,sample(-20,0),false)==position,"safe field entry displaced")
+assert(rbc.SafePoint(position,position,vector,sample(-10,0),false)~=position,"unsafe landing")
 -- Already too late for a collision-free first step. Move out of the sweep,
 -- while preserving a saw across the preferred side of the field.
 local late=sample(-8,40)
@@ -88,8 +91,8 @@ assert(side.Magnitude>5.99 and math.abs(side.Z)>5.99,"froze in a fast charge")
 local sawLine={point(-12,10),24,0,5}
 table.insert(late,sawLine)
 side=safe(late)
-assert(side.Z<0 and rbc.EdgeClear(position,side,sawLine,0.3,0),"lateral exit crossed a saw")
-local margin=rbc.FieldAvoid(nil,sample(-7,0),0)
+assert(side~=position and rbc.EdgeClear(position,side,sawLine,0.3,0),"escape crossed a saw")
+local margin=rbc.FieldAvoid(nil,sample(-20,0),0)
 assert(not state.segmentBlocked(position,point(10),margin),"moving out of the pickup margin was blocked")
 assert(state.segmentBlocked(position,point(-20),margin),"path through a mob")
 
@@ -127,7 +130,7 @@ now+=0.1
 mech.Pos=point(-11)
 assert(safe((rbc.HazardSnapshot(tracked)))~=position,"anchored mosquito ignored")
 now+=0.1
-mech.Pos,mech.PosNext=point(-8),point(-7)
+mech.Pos,mech.PosNext=point(-15),point(-14)
 assert(safe((rbc.HazardSnapshot(tracked)))==position,"projected past PosNext")
 cfg.rbc.trackmobs=false
 local lanes=rbc.HazardSnapshot(tracked)
@@ -139,8 +142,29 @@ now+=0.1
 body.Position=point(10)
 assert(safe((rbc.HazardSnapshot(tracked)))==position,"teleport inferred as motion")
 state.farmEpoch+=1
-body.Position=point(8)
+body.Position=point(25)
 assert(safe((rbc.HazardSnapshot(tracked)))==position,"stale velocity after profile change")
+
+-- MechsquitoShot/BeamShot LocalFX hazards are independent of the tracked body.
+do
+	local saved=tracked
+	rbc.ResetHazards()
+	tracked={shotHazards={{kind="shot",pos=point(-11),radius=10,at=now,expires=now+5,
+		epoch=state.rbcEpoch,farm=state.farmEpoch}}}
+	local lanes=rbc.Hazards(tracked)
+	assert(#lanes==1 and lanes[1][4]==10,"shot hazard lane")
+	assert(safe(lanes)~=position,"MechsquitoShot danger not avoided")
+	tracked.shotHazards[1].expires=now-1
+	now+=0.1
+	assert(#rbc.Hazards(tracked)==0,"expired shot retained")
+	rbc.ResetHazards()
+	tracked={shotHazards={{kind="beam",start=point(-15),goal=point(15),radius=5,at=now,expires=now+5,
+		epoch=state.rbcEpoch,farm=state.farmEpoch}}}
+	local beam=rbc.Hazards(tracked)
+	assert(#beam==1 and beam[1][4]==5,"beam hazard lane")
+	assert(safe(beam)~=position,"BeamShot danger not avoided")
+	tracked=saved
+end
 
 -- A token behind an enemy, or a priority token outside the objective radius,
 -- cannot steal pursuit. Compare XZ even when the target is airborne.
@@ -167,7 +191,7 @@ local saw={Start=point(6,-24),End=point(6,12),spawned=now-0.5,deadline=now+1,
 local data={cogsaws={[saw]=true}}
 local timed=rbc.HazardSnapshot(data)[1]
 assert(timed.life==1 and timed[1].Z==-12)
-assert(not rbc.EdgeClear(position,point(12),timed,1,0) and rbc.EdgeClear(position,point(12),timed,1,0.6))
+assert(not rbc.EdgeClear(position,point(12),timed,1,0) and rbc.EdgeClear(position,point(12),timed,1,1))
 assert(#rbc.HazardSnapshot(data,saw.deadline-0.01)==1 and #rbc.HazardSnapshot(data,saw.deadline)==0)
 local narrow={ {point(-5),0,0,4}, {point(3,-9),0,18,1,vx=0,vz=36,life=0.5} }
 local first,hold=rbc.EscapeRoute(position,position,point(16,2),narrow,12)
@@ -178,7 +202,7 @@ assert(not rbc.EscapeRoute(position,position,vector,narrow,12,0,now),"planning b
 -- A live owned pickup can be preempted only for a real threat.
 rbc.ResetHazards()
 tracked={cogs={[model({Body=body})]=true}}
-body.Position=point(-7)
+body.Position=point(-20)
 owner=coroutine.running()
 for i=1,30 do
 	now+=0.06

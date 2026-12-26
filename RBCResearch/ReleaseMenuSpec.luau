@@ -2338,6 +2338,7 @@ end
 
 -- Exercise the actual watcher, dispatcher and combat loop without a live client.
 local function combatScenario(round, mode, species)
+	rbc.cogFocus=nil
 	local monster = species or "Cogmower"
 	local group = if monster=="Mechsquito" then "mech" elseif monster=="Mega Mechsquito" then "mega" else "cogs"
 	local key = if group=="mega" then "megamech" else group
@@ -2478,6 +2479,37 @@ for _,round in ipairs({7,10,20}) do
 	end
 end
 do
+	local oldFields,oldGet=availableFields,getFieldAt
+	local field,other={Name="Spider Field"},{Name="Rose Field"}
+	availableFields={["Spider Field"]=true,["Rose Field"]=true}
+	getFieldAt=function() return field end
+	local body={Position={X=10,Y=0,Z=0},Parent=true}
+	local focus={round=20,kind="cogs",field=field,body=body}
+	local locked,lockedField,lockedKind=rbc:CogLockValid(focus,20,0)
+	eq(locked,body)
+	eq(lockedField,field)
+	eq(lockedKind,"cogs")
+	eq(focus.deadAt,nil)
+	body.Parent=false
+	eq(rbc:CogLockValid(focus,20,1),nil)
+	eq(rbc:CogHold(focus,20,1.4),true)
+	eq(rbc:CogHold(focus,20,2.1),false)
+	body.Parent=true
+	eq(rbc:CogLockValid(focus,20,1.5),body)
+	local goldFocus={round=20,kind="goldcogs",field=field,body=body}
+	body.Parent=false
+	eq(rbc:CogLockValid(goldFocus,20,10),nil)
+	eq(rbc:CogHold(goldFocus,20,14.9),true)
+	eq(rbc:CogHold(goldFocus,20,15.1),false)
+	body.Parent=true
+	getFieldAt=function() return other end
+	local moved,movedField=rbc:CogLockValid(focus,20,20)
+	eq(moved,body)
+	eq(movedField,other)
+	eq(focus.field,other)
+	availableFields,getFieldAt=oldFields,oldGet
+end
+do
 	local tasks={pollen={{Pollen="Blue"},{Field="Rose Field"},{Field="Spider Field"}},goo={{Pollen="Blue"}}}
 	local target=rbc.TaskTarget(tasks,"Blue")
 	eq(target.Field,"Spider Field")
@@ -2549,17 +2581,17 @@ do
 	local entities={cogsaws={[saw]=true}}
 	local function blocked(pos) return rbc.ShowerBlocked(pos,rbc.Hazards(entities),0,0.02) end
 	eq(blocked(point(20,1)),true)
-	eq(blocked(point(50,0)),false)
+	eq(blocked(point(60,0)),false)
 	local approaching={{point(0,0),20,0,2,vx=40,vz=0}}
 	eq(rbc.ShowerBlocked(point(12,0),approaching,0.05,0.02),false)
 	eq(rbc.ShowerBlocked(point(12,0),approaching,0.05,0.25),true)
-	eq(blocked(point(30,10)),false)
-	entities.cogturrets={[{FindFirstChild=function() return {Position=point(30,10)} end}]=true}
-	eq(blocked(point(30,10)),true)
+	eq(blocked(point(30,20)),false)
+	entities.cogturrets={[{FindFirstChild=function() return {Position=point(30,20)} end}]=true}
+	eq(blocked(point(30,20)),true)
 	do
 		local body={Position=point(-14,0),AssemblyLinearVelocity=point(32,0)}
 		local lanes=rbc.Hazards({cogs={[{FindFirstChild=function() return body end}]=true}})
-		local center,size=point(0,0),point(60,40)
+		local center,size=point(0,0),point(120,80)
 		eq(rbc.Clearance(center,lanes)<0,true)
 		local original=Vector3
 		Vector3={new=function(x,y,z) return point(x,z) end}
@@ -2602,7 +2634,7 @@ do
 		local arrival=math.sqrt(landing.X^2+landing.Z^2)/400
 		eq(rbc.Clearance(landing,lanes,arrival)>=8,true)
 		eq(rbc.Refuge(landing,lanes,arrival),true)
-		eq(math.abs(landing.X)<=30 and math.abs(landing.Z)<=20,true)
+		eq(math.abs(landing.X)<=60 and math.abs(landing.Z)<=40,true)
 		local escape=rbc.SafePoint(center,center,size,lanes,true)
 		eq(rbc.Clearance(escape,lanes)>0,true)
 		local crowd={}

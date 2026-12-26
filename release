@@ -55413,6 +55413,42 @@ do
 				end
 				return true
 			end
+			-- MechsquitoShot and BeamShot are real attack telegraphs. Their
+			-- impact is not represented by the mech/turret body lane, so keep
+			-- the photographed danger area until the server time it fires.
+			if effectName == "MechsquitoShot" or effectName == "BeamShot" then
+				if cfg and cfg.rbc and cfg.rbc.enabled then
+					local now = os.clock()
+					local list = tracked.shotHazards
+					if type(list) ~= "table" then list = {} tracked.shotHazards = list end
+					local entry
+					if effectName == "MechsquitoShot" then
+						local pos, hit = effectData.Pos, tonumber(effectData.HitTime)
+						if typeof(pos) == "Vector3" and hit then
+							local serverNow = (workspace.GetServerTimeNow and workspace:GetServerTimeNow())
+								or (workspace.ServerTime and workspace.ServerTime.Value) or os.time()
+							local delay = math.max(0, hit - serverNow)
+							entry = {kind="shot", pos=pos, radius=10, at=now+delay, expires=now+delay+0.35,
+								id="mech|"..tostring(effectData.MechsquitoID).."|"..string.format("%.2f",hit).."|"..string.format("%.1f,%.1f",pos.X,pos.Z),
+								epoch=state and state.rbcEpoch, farm=state and state.farmEpoch}
+						end
+					elseif typeof(effectData.Start) == "Vector3" and typeof(effectData.Goal) == "Vector3" then
+						local delay = math.max(0, tonumber(effectData.Delay) or 0)
+						local duration = math.max(0.05, tonumber(effectData.Dur) or 0.5)
+						entry = {kind="beam", start=effectData.Start, goal=effectData.Goal,
+							radius=math.max(1, tonumber(effectData.Radius) or 10), at=now+delay,
+							expires=now+delay+duration+0.35,
+							id="beam|"..string.format("%.1f,%.1f;%.1f,%.1f",effectData.Start.X,effectData.Start.Z,effectData.Goal.X,effectData.Goal.Z).."|"..tostring(effectData.Delay),
+							epoch=state and state.rbcEpoch, farm=state and state.farmEpoch}
+					end
+					if entry then
+						local duplicate = false
+						for _, shot in ipairs(list) do if shot.id == entry.id then duplicate = true break end end
+						if not duplicate then list[#list+1] = entry end
+					end
+				end
+				return true
+			end
 			tracked.precise2 = tracked.precise2 or {}
 			tracked.precisegroup = tracked.precisegroup or {}
 			if effectName == "LocalTargetPracticeBeam" and effectData.Player and effectData.Player ~= localPlayer then
@@ -73151,6 +73187,7 @@ end
 			rbc.driveState, rbc.quitRound, rbc.quitTime = nil, nil, nil
 			rbc.rerollbeesround, rbc.rerollbees = nil, nil
 			rbc.rerollupground, rbc.rerollupg = nil, nil
+			rbc.cogFocus = nil
 		end,
 		RunningSnapshot = function(expected)
 			local live, data, round = rbc.ChallengeSnapshot()
@@ -74098,14 +74135,22 @@ end
 			local vx,vy,vz=rbc.Velocity(body,p,v,now,ordinary)
 			local jump=ordinary and math.abs(vy)>6
 			local speed=math.max(1,math.sqrt(vx*vx+vz*vz))
-			local horizon=math.min(jump and 0.55 or 0.38,(jump and 24 or ordinary and 16 or 12)/speed)
+			-- Flying RBC mobs need a longer prediction window with real network
+			-- latency and humanoid inertia. Atlas 1.2 R6 keeps 15 studs around
+			-- Cogmower/Mega/Cogturret and 10 around Mechsquito.
+			local horizon=math.min(jump and 0.55 or ordinary and 0.38 or 0.55,
+				(jump and 24 or ordinary and 16 or 24)/speed)
 			local dest=flying and body.Moving and body.PosNext
 			if dest and kind~="cogturrets" then
 				-- PosNext is a destination, not a velocity or a permanent wall.
 				local reach=(dest.X-p.X)*vx+(dest.Z-p.Z)*vz
 				horizon=math.clamp(reach/(speed*speed),0,horizon)
 			end
-			local radius=jump and 9 or ordinary and 7 or kind=="mech" and 4 or 6
+			local radius=if jump then 9
+				elseif ordinary then 7
+				elseif kind=="mech" then 10
+				elseif kind=="megamech" or kind=="cogs" or kind=="goldcogs" or kind=="cogturrets" then 15
+				else 6
 			local lane={p,vx*horizon,vz*horizon,radius,vx=vx,vz=vz,time=now}
 			if kind~="cogturrets" then
 				lane.horizon=horizon
@@ -74189,11 +74234,17 @@ end
 				for _,lane in ipairs(regular) do table.insert(lanes,lane) end
 			end
 			local seen={}
+			local mechThreat=false
 			local function add(kind,body,flying)
 				local p=flying and body.Pos or body.Position
 				if not rbc.NearField(p) then return end
 				local lane=rbc.Sweep(body,now,kind,flying)
 				table.insert(lanes,lane)
+				if (kind=="mech" or kind=="megamech") and cfg and cfg.rbc and cfg.rbc.enabled
+					and type(state.rbc) == "table" and type(state.rbc.RoundActive) == "function"
+					and state.rbc.RoundActive() and getFieldAt(p) == currentField then
+					mechThreat = true
+				end
 				if frame then
 					local dest=flying and kind=="cogturrets" and body.Moving and body.PosNext
 					table.insert(frame.zones,{kind=kind,pos=p,dest=dest,field=getFieldAt(p),lane=lane})
@@ -74226,7 +74277,7 @@ end
 			for saw in pairs(entities.cogsaws or {}) do
 				local a,b=saw.Start,saw.End
 				if a and b then
-					local lane={a,b.X-a.X,b.Z-a.Z,5,time=now}
+					local lane={a,b.X-a.X,b.Z-a.Z,10,time=now}
 					if saw.deadline then
 						if now>=saw.deadline or saw.epoch~=state.rbcEpoch or saw.farm~=state.farmEpoch then continue end
 						-- Only the end time is known. Estimate constant motion from
@@ -74239,6 +74290,37 @@ end
 					end
 					table.insert(lanes,lane)
 					if frame then table.insert(frame.zones,{kind="saw",pos=lane[1],dest=b,lane=lane}) end
+				end
+			end
+			-- Attack telegraphs from LocalFX are independent of the tracked
+			-- body. Keep only live hazards for this round/profile.
+			local shots = entities.shotHazards
+			if type(shots) == "table" then
+				for i = #shots, 1, -1 do
+					local shot = shots[i]
+					if type(shot) ~= "table" or (shot.expires and now >= shot.expires)
+						or (shot.epoch ~= nil and (not state or shot.epoch ~= state.rbcEpoch))
+						or (shot.farm ~= nil and (not state or shot.farm ~= state.farmEpoch)) then
+						table.remove(shots, i)
+					elseif shot.kind == "beam" and shot.start and shot.goal then
+						local lane={shot.start,shot.goal.X-shot.start.X,shot.goal.Z-shot.start.Z,shot.radius or 10,time=now}
+						table.insert(lanes,lane)
+						if frame then table.insert(frame.zones,{kind="shot",pos=shot.start,dest=shot.goal,lane=lane,field=getFieldAt(shot.start)}) end
+					elseif shot.pos then
+						local lane={shot.pos,0,0,shot.radius or 10,time=now}
+						table.insert(lanes,lane)
+						if frame then table.insert(frame.zones,{kind="shot",pos=shot.pos,lane=lane,field=getFieldAt(shot.pos)}) end
+					end
+				end
+			end
+			if mechThreat then
+				-- Atlas 1.2 R6 keeps a 10-stud avoid disk at the player while
+				-- a live Mechsquito exists. Its shots arrive with almost no
+				-- reaction window, so standing still after a body dodge is fatal.
+				local character = localPlayer and localPlayer.Character
+				local root = character and character:FindFirstChild("HumanoidRootPart")
+				if root then
+					table.insert(lanes,{root.Position,0,0,10,time=now,horizon=0.55})
 				end
 			end
 			return lanes
@@ -74527,12 +74609,43 @@ end
 				end
 				if moving then
 					local first,hold=search()
+					if first then
+						local dx,dz=first.X-origin.X,first.Z-origin.Z
+						local arrival=age+math.sqrt(dx*dx+dz*dz)/speed
+						if rbc.Clearance(first,lanes,arrival)>0 then return first,hold end
+					end
+					-- A* may stop on an intermediate point that is still inside
+					-- a moving mob's enlarged sweep. Prefer any immediately safe
+					-- radial exit before falling back to a partial route.
+					for _,radius in ipairs({24,31,18,12,6}) do
+						for i=0,11 do
+							local angle=i*math.pi/6
+							local x,z=origin.X+radius*math.cos(angle),origin.Z+radius*math.sin(angle)
+							if math.abs(x-center.X)>size.X/2 or math.abs(z-center.Z)>size.Z/2 then continue end
+							local candidate=Vector3.new(x,origin.Y,z)
+							local arrival=age+radius/speed
+							local pathClear=true
+							for _,lane in ipairs(lanes) do
+								if rbc.LaneDistance(origin,lane,age)>lane[4]
+									and not rbc.EdgeClear(origin,candidate,lane,radius/speed,age) then
+									pathClear=false
+									break
+								end
+							end
+							if pathClear and rbc.Refuge(candidate,lanes,arrival) and rbc.Clearance(candidate,lanes,arrival)>0 then
+								return candidate
+							end
+						end
+					end
 					if first then return first,hold end
 				end
 			end
 			local best,score=origin,initial>=(walking and 0 or 8) and -math.huge or initial
 			local exit,improvement=origin,0
-			for _,radius in ipairs(walking and {6,12,24} or {12,24}) do
+			-- For a moving RBC mob, prefer a conservative radial exit over
+			-- stopping on the first small ring when the A* budget expires.
+			local rings = walking and (moving and {24,12,6} or {6,12,24}) or {12,24}
+			for _,radius in ipairs(rings) do
 				for i=0,11 do
 					if os.clock()>=deadline then return best==origin and exit or best end
 					local angle=i*math.pi/6
@@ -75547,7 +75660,56 @@ end
 				end
 			end
 		end,
+		CogLockValid = function(self, focus, round, now)
+			if type(focus) ~= "table" or focus.round ~= round then return end
+			local body, kind, field = focus.body, focus.kind, focus.field
+			if not body or not kind or not field then return end
+			now = now or os.clock()
+			local parent = body.Parent
+			local alive = false
+			local position
+			if parent then
+				local okH, humanoid = pcall(function() return parent:FindFirstChildOfClass("Humanoid") end)
+				alive = not okH or not humanoid or (humanoid.Health or 0) > 0
+				local ok, value = pcall(function() return body.Position end)
+				position = ok and value or nil
+			end
+			if alive then
+				focus.deadAt = nil
+				local fieldNow = position and getFieldAt(position)
+				if fieldNow and availableFields[fieldNow.Name] then
+					focus.field = fieldNow
+					field = fieldNow
+				end
+			else
+				-- Atlas 1.2 R6 keeps a selected target through a short
+				-- lost-alive window (5 s for gold, 1 s for a normal mower).
+				focus.deadAt = focus.deadAt or now
+				if now - focus.deadAt > (kind == "goldcogs" and 5 or 1) then return end
+				return
+			end
+			if not availableFields[field.Name] then return end
+			return body, field, kind
+		end,
+		CogHold = function(self, focus, round, now)
+			if type(focus) ~= "table" or focus.round ~= round
+				or not focus.kind or not focus.field or not availableFields[focus.field.Name] then return false end
+			if not focus.deadAt then return false end
+			now = now or os.clock()
+			return now - focus.deadAt <= (focus.kind == "goldcogs" and 5 or 1)
+		end,
 		HandleCogmowers = function(self, groups, round, focus)
+			local now = os.clock()
+			local lockedBody, lockedField, lockedKind = self:CogLockValid(focus, round, now)
+			if lockedBody then
+				if lockedKind == "goldcogs" then
+					return self.WithGoldPriority(tokenPriority.autofarm, self.FarmCogmowers, self, lockedField, lockedKind, round, focus)
+				end
+				return self:FarmCogmowers(lockedField, lockedKind, round, focus)
+			end
+			if self:CogHold(focus, round, now) then return true end
+			focus.body, focus.kind, focus.field = nil, nil, nil
+			focus.deadAt, focus.lostAt, focus.offFieldAt = nil, nil, nil
 			local kind, body, field = "goldcogs"
 			if self.GoldAllowed(cfg.rbc, round) then body, field = self.Mob(kind, nil, nil, focus.body) end
 			if not body then
@@ -75560,7 +75722,8 @@ end
 					end
 				end
 			end
-			focus.body = body
+			focus.body, focus.kind, focus.field = body, kind, field
+			focus.deadAt = nil
 			if not body then return end
 			logger.log("RBC: Hunting", kind, "in", field.Name)
 			if kind == "goldcogs" then
@@ -75583,6 +75746,11 @@ end
 				if not active then return end
 				local groups = self.ReadTaskGroups(active, data)
 				if not groups or groups.remaining == 0 or not current() then return end
+				local locked, lockedField, lockedKind = self:CogLockValid(focus, round, os.clock())
+				if locked and lockedField == field and lockedKind == kind then
+					return locked
+				end
+				if focus.kind and focus.field then return end
 				local seekGold = self.GoldAllowed(cfg.rbc, round)
 				if gold then
 					if not seekGold then return end
@@ -76040,7 +76208,12 @@ end
 
 			-- Restored settings can enter a round without a switch callback.
 			watchRbcMobs(true)
-			local focus, warnedMissingMob = {}, false
+			local focus = rbc.cogFocus
+			if type(focus) ~= "table" or focus.round ~= currentRound or focus.epoch ~= state.rbcEpoch then
+				focus = {round=currentRound, epoch=state.rbcEpoch}
+				rbc.cogFocus = focus
+			end
+			local warnedMissingMob = false
 			local now = os.clock()
 
 			while true do
