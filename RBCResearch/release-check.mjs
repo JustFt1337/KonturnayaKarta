@@ -46,6 +46,14 @@ const bound = new Set([...uiBlock.matchAll(/"rbc", "(\w+)"/g)].map(m => m[1]));
 for (const key of bound) if (!keys.has(key)) throw new Error("Unknown RBC control: " + key);
 if (!defaults.includes("whirligig = false,") || uiBlock.split('"rbc", "whirligig"').length !== 2)
     throw new Error("RBC Whirligig must be opt-in with a single control");
+for (const [key, value] of Object.entries({
+    combobeemode: '"Off"', combobeeprotect: "3", combobeeminround: "1", combobeeupgradesonly: "false",
+})) {
+    if (!defaults.includes(key + " = " + value + ",") || uiBlock.split('"rbc", "' + key + '"').length !== 2)
+        throw new Error("Missing combo bee default or unique control for " + key);
+}
+if (!controller.includes("rbc.BeeChoice(challenge, data)") || !helpers.includes("rbc.ScoreBee(progress,candidate,id)"))
+    throw new Error("Combo scoring is disconnected from the release bee selector");
 const special = new Set(["beepriorities", "beepriorityrounds", "usedrives", "buydrives", "driverules", "dicerules", "scorchfirst", "usedice", "useglitter", "dicetype", "customdice", "materials", "upgrades"]);
 for (const key of keys) {
     if (!bound.has(key) && !special.has(key)) throw new Error("Unbound RBC setting: " + key);
@@ -116,7 +124,7 @@ try {
     const fixtures = readFileSync(new URL("./ReleaseMenuSpec.luau", import.meta.url), "utf8")
         .replace("-- INSERT WORKSPACE LAUNCHER", () => launchSpec);
     const run = vm.loadstring(
-        "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal position,vector,getHumanoid,TweenService,TweenInfo,Enum,CFrame\nlocal getRootPart, Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\nlocal connections, watchRbcMobs, currentField, setField, goToField, farmStep, convertHoney\n" + watcher + "\n" + toys + "\nrbc = {\n" +
+        "local rbc, KartaUnlockerEngine\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal position,vector,getHumanoid,TweenService,TweenInfo,Enum,CFrame\nlocal getRootPart, Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\nlocal connections, watchRbcMobs, currentField, setField, goToField, farmStep, convertHoney\n" + watcher + "\n" + toys + "\nrbc = {\n" +
         helpers + "\n" + handlers + "\n}\n" +
         timing + "\n" + controller + "\n" + cog + "\n" + stubs + overlay + picker + groupPage + itemEditor + "\nreturn (function()\n" + fixtures + "\nend)()",
         "ReleaseMenuSynthetic", true);

@@ -87,9 +87,9 @@ local function boot(id)
 	K.validateRoute=function(t) return type(t[1])=="table" end
 	K.start(function() end)
 	K.ready=true
-	return K,cfg,state,saveConfig
+	return K,cfg,state,saveConfig,Profiles
 end
-local k,c,s,save = boot(42)
+local k,c,s,save,Profiles = boot(42)
 local file="KK/configs/Preset 1.json"
 assert(s.config=="Preset 1" and files[file], k.status)
 for _,n in ipairs({"configs","accounts","cache","timers","backups"}) do assert(dirs["KK/"..n]) end
@@ -102,6 +102,21 @@ local function count(t)
 end
 print("Profile fields",count(k.default()))
 local r=c.rbc
+local function checkCombo(settings,mode,protect,minimum,upgrades)
+	assert(settings.combobeemode==mode and settings.combobeeprotect==protect)
+	assert(settings.combobeeminround==minimum and settings.combobeeupgradesonly==upgrades)
+end
+checkCombo(r,"Off",3,1,false)
+local beforeCombos=k.parse(json({version=1,settings={rbc={cogconvert=true}}}))
+checkCombo(k.snapshot(beforeCombos).rbc,"Off",3,1,false)
+assert(beforeCombos.rbc.cogconvert and beforeCombos.rbc.combobeemode==nil)
+for _,bad in {{combobeemode="Unknown"},{combobeeprotect=false},{combobeeprotect=11},
+	{combobeeminround=0},{combobeeminround=4.5},{combobeeupgradesonly=1}} do
+	assert(not pcall(k.parse,json({version=1,settings={rbc=bad}})))
+	assert(not pcall(k.parse,json({rbc=bad})))
+end
+checkCombo(k.snapshot({rbc={combobeemode="Unknown",combobeeprotect=-1,combobeeminround=30}}).rbc,"Off",0,25,false)
+r.combobeemode,r.combobeeprotect,r.combobeeminround,r.combobeeupgradesonly="Max Combos",0,25,true
 assert(r.whirligig==false and k.snapshot({rbc={cogconvert=true}}).rbc.whirligig==false)
 assert(not pcall(k.parse,json({rbc={whirligig="true"}})))
 r.whirligig=true
@@ -227,6 +242,8 @@ k.flush(true)
 assert(not files[file]:find("secret%-42") and not files[file]:find('"left"'))
 local k2,c2=boot(42)
 assert(c2.rbc.whirligig==true)
+checkCombo(c2.rbc,"Max Combos",0,25,true)
+checkCombo(k.parse(k.export("Preset 1")).rbc,"Max Combos",0,25,true)
 assert(json(k2.snapshot(c2))==full and c2.webhook.key=="secret-42")
 local snap=k.snapshot(c)
 r.beepriorityrounds.Basic=3
@@ -254,8 +271,10 @@ k.rename("Preset 1","One")
 assert(s.config=="One" and not files[file])
 k.switch("Two")
 assert(c.rbc==r and r.whirligig==false and r.maxround==15 and c.toys.wealthclock==false and r.upgrades==false)
+checkCombo(r,"Off",3,1,false)
 k.switch("One")
 assert(r.whirligig==true and c.rbc.goldwindows and next(c.rbc.goldwindows)==nil and c.rbc.beepriorityrounds.Basic==3)
+checkCombo(r,"Max Combos",0,25,true)
 local other,otherCfg=boot(77)
 other.bindAccount("Two")
 local _,_,a=boot(42)
@@ -321,10 +340,32 @@ assert(c.serverhop.enabled)
 mainHop.Set(false)
 assert(not c.serverhop.enabled)
 k.sync=function() for _,h in pairs(ui.bindings) do h.Sync() end end
-k.switch("Two")
-assert(toggle.Get()==false and slider.Get()==15 and multi.Get().Early)
-k.switch("One")
-assert(toggle.Get() and slider.Get()==18 and multi.Get().Late and not multi.Get().Early)
+do
+	local cfg=c
+	local rbcBeePriorityFolder=ui.AddTab("RBC").AddFolder("Bee Priorities")
+	${section("-- BEGIN RBC COMBO BEES UI","-- END RBC COMBO BEES UI")}
+	local rows=rbcBeePriorityFolder.rows
+	local mode=rows[1].handle
+	local function checkControls(value,protect,minimum,upgrades)
+		assert(mode.Get()==value and mode.IsVisible())
+		for i=2,4 do assert(rows[i].handle.IsVisible()==(value~="Off")) end
+		assert(rows[2].handle.Get()==protect and rows[3].handle.Get()==minimum and rows[4].handle.Get()==upgrades)
+		checkCombo(r,value,protect,minimum,upgrades)
+	end
+	checkControls("Max Combos",0,25,true)
+	for _,value in {"Off","Tie-Breaker","Complete First","Max Combos"} do
+		mode.Set(value)
+		checkControls(value,0,25,true)
+	end
+	rows[2].handle.Set(10)
+	rows[3].handle.Set(8)
+	k.switch("Two")
+	assert(toggle.Get()==false and slider.Get()==15 and multi.Get().Early)
+	checkControls("Off",3,1,false)
+	k.switch("One")
+	assert(toggle.Get() and slider.Get()==18 and multi.Get().Late and not multi.Get().Early)
+	checkControls("Max Combos",10,8,true)
+end
 local frame={GetPropertyChangedSignal=function(_,prop) return prop end}
 local window={themes={Palettes={Night=true}},root={Parent=frame},gui=frame,
 	SetTheme=function(w,v) w.theme=v end,listen=function(w,key,cb) w[key]=cb end}

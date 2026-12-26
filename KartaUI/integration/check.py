@@ -88,6 +88,18 @@ new_controls = [c for c in after if '"rbc", "whirligig"' in c]
 assert len(new_controls) == 1 and new_controls[0].startswith(whirligig)
 assert sum(c.startswith(reset) for c in after) == 1
 
+combo_controls = [c for c in after if '"rbc", "combobee' in c]
+combo_bindings = (
+    'Dropdown("Combo Bee Mode", Profiles.rbcComboBeeModes, nil, syncComboBees, "rbc", "combobeemode"',
+    'Slider("Protect Top Priority", nil, 0, 10, "rbc", "combobeeprotect"',
+    'Slider("Combo Min Round", nil, 1, 25, "rbc", "combobeeminround"',
+    'Switch("Only With Combo Upgrades", nil, "rbc", "combobeeupgradesonly"',
+)
+assert len(combo_controls) == len(combo_bindings)
+for call, binding in zip(combo_controls, combo_bindings):
+    assert call.startswith("rbcBeePriorityFolder.Add" + binding), binding
+    assert "Tooltip" in call and "Decimal" not in call, binding
+
 showers = 'pass.AddSwitch("Farm Showers", function(on) state.syncFlightFeed(on) end, "autofarm", "farmshowers")'
 ants = 'antFolder.AddSwitch("Auto Ant Challenge", function(on) watchFlowers(on) end, "ant", "enabled")'
 assert after.count(showers) == 1 and after.count(ants) == 1
@@ -97,6 +109,8 @@ def unchanged(calls):
     # Pin the flight and fire subscriptions and the retirement of the Windy worker.
     result = []
     for c in calls:
+        if c in combo_controls:
+            continue
         if c.startswith(("Movement.", "detectedFolder.", "rbcUpgradeFolder.AddModal(", whirligig)):
             continue
         if c.startswith((reset, 'farmFolder.AddSwitch("Track Precise"', 'rbcFolder.AddSwitch("Track Mobs"')):

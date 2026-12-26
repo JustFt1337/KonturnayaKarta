@@ -8049,7 +8049,7 @@ end
 end)
 
     return UI.Account({
-        build = "846a7266", style = launchStyle(),
+        build = "48b1f3b7", style = launchStyle(),
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })
@@ -8725,6 +8725,10 @@ local cfg = {
 		beeprioritiesenabled = false,
 		beepriorities = {},
 		beepriorityrounds = {},
+		combobeemode = "Off",
+		combobeeprotect = 3,
+		combobeeminround = 1,
+		combobeeupgradesonly = false,
 		bestbluefield = false,
 		bestredfield = false,
 		bestwhitefield = false,
@@ -9355,6 +9359,7 @@ local limits = {
 	["rbc.precisemin"] = {1, 15}, ["rbc.highestcogmax"] = {1, 15},
 	["rbc.rerollmin"] = {4, 25}, ["rbc.rerollupgmax"] = {0, 5},
 	["rbc.rerollbeesmax"] = {0, 5},
+	["rbc.combobeeprotect"] = {0, 10}, ["rbc.combobeeminround"] = {1, 25},
 	["serverhop.mindelay"] = {0, 120}, ["serverhop.maxfailures"] = {1, 20},
 	["serverhop.resethistory"] = {0, 500},
 	["misc.waxSlot"] = {1,200}, ["misc.waxSample"] = {1,100},
@@ -9364,6 +9369,7 @@ local limits = {
 Profiles.speedMethods = {"Flat", "Recommended: Adaptive"}
 Profiles.rbcMasks = {"Diamond Mask", "Demon Mask", "Gummy Mask", "Honey Mask", "Bubble Mask", "Fire Mask"}
 Profiles.rbcTools = {"Tide Popper", "Dark Scythe", "Gummyballer", "Petal Wand"}
+Profiles.rbcComboBeeModes = {"Off", "Tie-Breaker", "Complete First", "Max Combos"}
 local function inspect(schema, values, path, depth)
 	if depth > 32 then return "Profile nesting exceeds 32 levels" end
 	for key, value in pairs(values) do
@@ -9386,6 +9392,9 @@ local function inspect(schema, values, path, depth)
 			return "Unknown wax: "..id
 		end
 		if path == "rbc" then
+			if key == "combobeemode" and not table.find(Profiles.rbcComboBeeModes, value) then
+				return "Unknown preset: " .. id
+			end
 			local mask = key == "bluemask" or key == "redmask" or key == "whitemask"
 			local tool = key == "bluetool" or key == "redtool" or key == "whitetool"
 			if (mask or tool) and not table.find(mask and Profiles.rbcMasks or Profiles.rbcTools, value) then
@@ -9397,7 +9406,9 @@ local function inspect(schema, values, path, depth)
 		end
 		if default ~= nil and type(default) ~= kind then
 			-- false is also the "unset/empty" value for many optional profile fields.
-			local legacy = value == false and type(default) ~= "boolean" and id ~= "vars.walkspeedadaptivebonus" and id ~= "vars.tweenadaptivebonus"
+			local legacy = value == false and type(default) ~= "boolean"
+				and id ~= "vars.walkspeedadaptivebonus" and id ~= "vars.tweenadaptivebonus"
+				and id ~= "rbc.combobeeprotect" and id ~= "rbc.combobeeminround"
 				or default == false and (kind == (optional[id] or optional[key])
 					or kind == "table" and (selections[key] or path == "amulet"))
 			if not legacy then return "Invalid type: " .. id end
@@ -10745,6 +10756,7 @@ local K = (function()
 	local viewKeys = {
 		["cfg.planters.method"]=true, ["cfg.hive.feedtype"]=true, ["cfg.toys.interrupt"]=true,
 		["cfg.vars.walkspeedmethod"]=true, ["cfg.vars.tweenmethod"]=true,
+		["cfg.rbc.combobeemode"]=true,
 		["cfg.autofarm.lootTokens"]=true, ["cfg.autofarm.prioritytokens"]=true, ["cfg.autofarm.dupedtokens"]=true, ["cfg.memorymatch.blacklist"]=true,
 	}
 	function K.viewOnly(source,key)
@@ -10797,6 +10809,9 @@ local K = (function()
 		visual.precise = visual.particles and visual.hiddenparticles["Precise Targets"] == true
 		local ranks = result.rbc.beepriorities
 		local round = result.rbc
+		if not table.find(Profiles.rbcComboBeeModes, round.combobeemode) then round.combobeemode = defaults.rbc.combobeemode end
+		round.combobeeprotect = math.clamp(math.floor(round.combobeeprotect), 0, 10)
+		round.combobeeminround = math.clamp(math.floor(round.combobeeminround), 1, 25)
 		round.homepagemin = math.clamp(math.floor(round.homepagemin), 1, 10)
 		for _, kind in ipairs({"mask","tool"}) do
 			local key = kind .. "min"
@@ -73201,8 +73216,12 @@ end
 							tostring(entry.Color), tostring(entry.Amount), tostring(entry.MonsterType)))
 					end
 				elseif stage == "Bee" then
-					if not rbc.ValidNumber(offer[1]) or not rbc.ValidNumber(offer[2]) then return end
-					table.insert(parts, offer[1] .. ":" .. offer[2])
+					if rbc.ValidNumber(offer[1]) and rbc.ValidNumber(offer[2]) then
+						table.insert(parts, offer[1] .. ":" .. offer[2])
+					elseif offer[1] == nil and offer[2] == nil and type(offer.Type) == "string"
+						and rbc.ComboBeeMode(challenge,rbc.RoundKey(challenge.Round)) then
+						table.insert(parts, string.format("%q:%s",offer.Type,tostring(offer.Lvl)))
+					else return end
 				else
 					if type(offer[1]) ~= "string" or not rbc.ValidNumber(offer[2]) then return end
 					-- An animated lock can change without replacing a single card.
@@ -73309,6 +73328,142 @@ end
 			end
 			return best, amount
 		end,
+		-- BEGIN RBC COMBO BEES
+		ComboBeeMode = function(challenge, round)
+			local settings = cfg.rbc
+			local mode = settings.combobeemode
+			if mode ~= "Tie-Breaker" and mode ~= "Complete First" and mode ~= "Max Combos" then return end
+			if not round or round < (settings.combobeeminround or 1) then return end
+			if not settings.combobeeupgradesonly then return mode end
+			if type(challenge.ActiveUpgrades) ~= "table" then return end
+			for _, entry in ipairs(challenge.ActiveUpgrades) do
+				if type(entry) ~= "table" then continue end
+				local name, level = entry[1], entry[2]
+				if (name == "Multi-Core" or name == "Monetize" or name == "Autocomplete")
+					and rbc.ValidNumber(level) and level > 0 and level % 1 == 0 then return mode end
+			end
+		end,
+		-- Honeycomb uses x1/y1 keys. ActiveBees also arrives as a numeric grid
+		-- or with decimal string keys. Never infer a slot from the option index.
+		BeeSlot = function(x, y)
+			if rbc.ValidNumber(x) and x >= 1 and x <= 5 and x % 1 == 0
+				and rbc.ValidNumber(y) and y >= 1 and y <= 10 and y % 1 == 0 then
+				return (y-1)*5+x
+			end
+		end,
+		BeeAt = function(hive, x, y)
+			local col = hive["x"..x] or hive[x] or hive[tostring(x)]
+			if type(col) == "table" then return col["y"..y] or col[y] or col[tostring(y)] end
+		end,
+		ComboLayout = function(hc, record, name)
+			if record.Slots ~= nil then return record.Slots, true end
+			if not name then return end
+			local x, y = tonumber(record.X or record.x), tonumber(record.Y or record.y)
+			local anchor = rbc.BeeSlot(x,y)
+			-- GetSlots accounts for the staggered columns of the hive.
+			if anchor and hc and hc.GetSlots then
+				local ok, placed = pcall(hc.GetSlots, name, x, y)
+				if ok and placed then return placed, true end
+			end
+			-- Some clients expose only the catalogue used by the combo editor.
+			local core = KartaUnlockerEngine and KartaUnlockerEngine.Core
+			local combo = core and core.comboByName and core.comboByName[name]
+			local def = combo and combo.def
+			if not def and hc and hc.Get then
+				local ok, entry = pcall(hc.Get, name)
+				if ok then def = entry end
+			end
+			if type(def) ~= "table" then return end
+			if anchor and type(def.Placements) == "table" then
+				for _, layout in ipairs(def.Placements) do
+					if layout.X == x and layout.Y == y then return layout.Slots, true end
+				end
+				return -- inconsistent anchor, do not credit another copy
+			end
+			return def.Slots, false
+		end,
+		ComboBees = function(challenge, data)
+			local hive, picked = data.Honeycomb, challenge.ActiveBees
+			if type(picked) ~= "table" then return end
+			local selected, counts = {}, {}
+			for col, row in pairs(picked) do
+				if type(row) ~= "table" then return end
+				local x = tonumber(tostring(col):match("^x?(%d+)$") or "")
+				for key, active in pairs(row) do
+					if not active then continue end
+					local y = tonumber(tostring(key):match("^y?(%d+)$") or "")
+					local id = rbc.BeeSlot(x,y)
+					local bee = id and rbc.BeeAt(hive,x,y)
+					if type(bee) ~= "table" or type(bee.Type) ~= "string" then return end
+					if not selected[id] then
+						selected[id] = true
+						counts[bee.Type] = (counts[bee.Type] or 0)+1
+					end
+				end
+			end
+
+			local hc = KartaUnlockerEngine and KartaUnlockerEngine.HiveCombos
+			local records = type(data.HiveCombos) == "table" and data.HiveCombos.Active
+			if type(records) ~= "table" and hc and hc.DecodeShown and localPlayer then
+				local object = localPlayer:FindFirstChild("Honeycomb")
+				local shown = object and object.Value and object.Value:GetAttribute("HiveCombos")
+				if type(shown) == "string" then
+					local ok, _, active = pcall(hc.DecodeShown, shown)
+					if ok then records = active end
+				end
+			end
+			local groups, seen = {}, {}
+			for _, record in ipairs(type(records) == "table" and records or {}) do
+				if type(record) == "string" then record = {Name=record} end
+				if type(record) ~= "table" then continue end
+				local name = record.Name or record.name
+				if name and (type(name) ~= "string" or seen[name]) then continue end
+				local slots, exact = rbc.ComboLayout(hc,record,name)
+				if not rbc.ValidList(slots) or #slots < 2 then continue end
+				local ids, missing, need, left = {}, {}, {}, 0
+				for _, slot in ipairs(slots) do
+					if type(slot) ~= "table" then left = -1 break end
+					local kind = slot[3]
+					if exact then
+						local id = rbc.BeeSlot(slot[1],slot[2])
+						if not id or ids[id] then left = -1 break end
+						ids[id] = true
+						if selected[id] then continue end
+						missing[id] = true
+						local bee = rbc.BeeAt(hive,slot[1],slot[2])
+						kind = type(bee) == "table" and bee.Type
+					end
+					if type(kind) ~= "string" or kind == "Empty" then left = -1 break end
+					need[kind] = (need[kind] or 0)+1
+					left += 1
+				end
+				if left < 0 then continue end
+				if name then seen[name] = true end
+				if not exact then
+					for kind, n in pairs(need) do
+						local used = math.min(counts[kind] or 0,n)
+						need[kind], left = n-used, left-used
+					end
+				end
+				if left > 0 then
+					local metric = if left == 1 then "completes"
+						elseif left == 2 and left < #slots then "advances" else "participates"
+					table.insert(groups,{slots=exact and missing, types=need, metric=metric})
+				end
+			end
+			return {selected=selected, counts=counts, groups=groups}
+		end,
+		ScoreBee = function(progress, card, id)
+			card.completes,card.advances,card.participates = 0,0,0
+			for _, group in ipairs(progress.groups) do
+				-- A second copy of the same type in another cell earns no credit.
+				local matches
+				if id and group.slots then matches = group.slots[id]
+				else matches = (group.types[card.name] or 0)>0 end
+				if matches then card[group.metric] += 1 end
+			end
+		end,
+		-- END RBC COMBO BEES
 		BeeChoice = function(challenge, data)
 			local options, hive = challenge.ActiveBeeOptions, data.Honeycomb
 			if not rbc.ValidList(options) or type(hive) ~= "table" then return end
@@ -73318,8 +73473,22 @@ end
 			local thresholds = custom and cfg.rbc.beepriorityrounds
 			local round = rbc.RoundKey(challenge.Round)
 			if type(ranks) ~= "table" then return end
-			local best
+			local mode = rbc.ComboBeeMode(challenge,round)
+			local progress = mode and rbc.ComboBees(challenge,data)
+			local protect = custom and (cfg.rbc.combobeeprotect or 3) or 0
+			local best, keepOffer
 			local function better(a, b)
+				if progress then
+					local ap,bp = a.priority,b.priority
+					if custom and (ap <= protect or bp <= protect) and ap ~= bp then return ap < bp end
+					-- A rank deferred by minRound is not yet a live priority.
+					local ranked = ap ~= bp and math.min(ap,bp) < 100
+					if mode == "Tie-Breaker" and ranked then return ap < bp end
+					if a.completes ~= b.completes then return a.completes > b.completes end
+					if mode == "Complete First" and ranked then return ap < bp end
+					if a.advances ~= b.advances then return a.advances > b.advances end
+					if a.participates ~= b.participates then return a.participates > b.participates end
+				end
 				if a.priority ~= b.priority then return a.priority < b.priority end
 				if custom and a.name ~= b.name then return a.name < b.name end
 				if a.gifted ~= b.gifted then return a.gifted end
@@ -73330,10 +73499,26 @@ end
 				return a.index < b.index
 			end
 			for i, option in ipairs(options) do
-				if type(option) ~= "table" or not rbc.ValidNumber(option[1]) or not rbc.ValidNumber(option[2]) then return end
-				local column = hive["x" .. option[1]]
-				local bee = type(column) == "table" and column["y" .. option[2]]
-				if type(bee) ~= "table" or type(bee.Type) ~= "string" or not rbc.ValidNumber(bee.Lvl) then return end
+				if type(option) ~= "table" then return end
+				local bee, id
+				if progress then
+					id = rbc.BeeSlot(option[1],option[2])
+					if id then
+						if progress.selected[id] then return end -- stale offer, wait for the next snapshot
+						bee = rbc.BeeAt(hive,option[1],option[2])
+					elseif option[1] == nil and option[2] == nil and type(option.Type) == "string" then
+						bee = option
+						keepOffer = true -- never charge on an incomplete card
+					else return end
+				else
+					if not rbc.ValidNumber(option[1]) or not rbc.ValidNumber(option[2]) then return end
+					local column = hive["x" .. option[1]]
+					bee = type(column) == "table" and column["y" .. option[2]]
+				end
+				if type(bee) ~= "table" or type(bee.Type) ~= "string" then return end
+				local level = bee.Lvl
+				if progress and not id and level == nil then level = 0 end
+				if not rbc.ValidNumber(level) then return end
 				local mutation, strength = rbc.MutationScore(bee.Mutas)
 				local rank = tonumber(ranks[bee.Type])
 				local minimum = type(thresholds) == "table" and thresholds[bee.Type] or 1
@@ -73350,17 +73535,26 @@ end
 					gifted = type(bee.Traits) == "table" and table.find(bee.Traits, "Gifted") ~= nil,
 					beequip = type(bee.Equips) == "table" and bee.Equips[1] ~= nil,
 					mutation = mutation, strength = strength,
-					lvl = bee.Lvl,
+					lvl = level,
 				}
+				if progress then
+					rbc.ScoreBee(progress,candidate,id)
+					if bee.Type == "Digital" or mode ~= "Tie-Breaker" and (candidate.completes > 0
+						or mode == "Max Combos" and candidate.advances > 0) then keepOffer = true end
+				end
 				if not best or better(candidate, best) then best = candidate end
 			end
+			if keepOffer then return best, false end
 			-- R6 only checked already active bees, so it could reroll Digital itself.
 			if custom then
 				local minimum = type(thresholds) == "table" and thresholds.Digital or 1
 				local digital = tonumber(ranks.Digital)
 				if not digital or digital >= best.priority or not round or not rbc.ValidNumber(minimum) or round < minimum then return best, false end
 			end
-			if best.priority == 0 or rbc.HasDigital(challenge, hive) ~= false then return best, false end
+			if best.priority == 0 then return best, false end
+			if progress then
+				if progress.counts.Digital then return best, false end
+			elseif rbc.HasDigital(challenge, hive) ~= false then return best, false end
 			for _, column in pairs(hive) do
 				if type(column) == "table" then
 					for _, cell in pairs(column) do
@@ -79566,6 +79760,7 @@ do
 	table.sort(combos, function(a, b) return a.index < b.index end)
 end
 Core.combos = combos
+Core.comboByName = comboByName
 -- A non-empty selection is a user constraint: only these combos need plans
 -- or a queue. Auto Select explicitly passes forceAll=true to scan the catalog.
 function Core.combosForSelection(selected, forceAll)
@@ -91797,6 +91992,34 @@ from each cast and checks colour when events are missing.]],
 				local rbcAmuletFolder = controls.rbc.AddFolder("Amulet Settings", true)
 				local beePriorityNames = K.bees
 
+				-- BEGIN RBC COMBO BEES UI
+				do
+					local protect, minimum, upgrades
+					local function syncComboBees(mode)
+						if not upgrades then return end
+						local show = mode ~= "Off"
+						protect.SetVisible(show)
+						minimum.SetVisible(show)
+						upgrades.SetVisible(show)
+					end
+					rbcBeePriorityFolder.AddDropdown("Combo Bee Mode", Profiles.rbcComboBeeModes, nil, syncComboBees, "rbc", "combobeemode", {
+						Tooltip = "Tie-Breaker uses combos for ties and unranked bees. Complete First favors finishing a combo. Max Combos weighs completions, progress and participation before bee priority.",
+					})
+					protect = rbcBeePriorityFolder.AddSlider("Protect Top Priority", nil, 0, 10, "rbc", "combobeeprotect", {
+						Left = true, LocalLayout = true,
+						Tooltip = "With Bee Priorities on, keep the top ranks ahead of combos from each bee's first priority round. Set to 0 to protect none.",
+					})
+					minimum = rbcBeePriorityFolder.AddSlider("Combo Min Round", nil, 1, 25, "rbc", "combobeeminround", {
+						Left = true, LocalLayout = true,
+						Tooltip = "Start using combos to choose bees in this round.",
+					})
+					upgrades = rbcBeePriorityFolder.AddSwitch("Only With Combo Upgrades", nil, "rbc", "combobeeupgradesonly", {
+						LocalLayout = true,
+						Tooltip = "Use combos only after buying Multi-Core, Monetize or Autocomplete.",
+					})
+					syncComboBees(cfg.rbc.combobeemode)
+				end
+				-- END RBC COMBO BEES UI
 				rbcBeePriorityFolder.AddSwitch("Bee Priorities", nil, "rbc", "beeprioritiesenabled", {
 					Tooltip = "Use your hive order, including Digital. Tap a bee to set its first priority round.",
 				})
