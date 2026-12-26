@@ -90,6 +90,9 @@ assert sum(c.startswith(reset) for c in after) == 1
 
 showers = 'pass.AddSwitch("Farm Showers", function(on) state.syncFlightFeed(on) end, "autofarm", "farmshowers")'
 assert after.count(showers) == 1
+finish_groups = 'farmFolder.AddSwitch("Finish Precise Groups", nil, "autofarm", "precisegroup"'
+finish_hint = 'Tooltip = "After choosing a Precise target, finish the reachable targets of that group before collecting tokens."'
+assert sum(c.startswith(finish_groups) and finish_hint in c for c in after) == 1
 assert 'threads:Cancel("windyfield")' not in updated.decode("utf8")
 
 def unchanged(calls):
@@ -98,7 +101,7 @@ def unchanged(calls):
     for c in calls:
         if c.startswith(("Movement.", "detectedFolder.", "rbcUpgradeFolder.AddModal(", whirligig)):
             continue
-        if c.startswith((reset, 'farmFolder.AddSwitch("Track Precise"', 'rbcFolder.AddSwitch("Track Mobs"')):
+        if c.startswith((reset, finish_groups, 'farmFolder.AddSwitch("Track Precise"', 'rbcFolder.AddSwitch("Track Mobs"')):
             c = re.sub(r',\s*\{\s*Tooltip\s*=\s*(?:\[\[.*?\]\]|"[^"]*"),?\s*\}(?=\)$)', "", c, flags=re.S)
         if c == showers:
             c = c.replace("function(on) state.syncFlightFeed(on) end", "nil")

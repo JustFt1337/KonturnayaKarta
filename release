@@ -8049,7 +8049,7 @@ end
 end)
 
     return UI.Account({
-        build = "45fd57d5", style = launchStyle(),
+        build = "f7602cf6", style = launchStyle(),
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })
@@ -17706,8 +17706,10 @@ end
 		state.checkFarmPass()
 		if not fieldName or fieldName == "None" then error("return", 0) end
 		state.fieldReason = reason or "Other"
-		if currentFieldName ~= fieldName then
-			currentField = workspace.FlowerZones[fieldName]
+		local zone = workspace.FlowerZones:FindFirstChild(fieldName)
+		if not zone then error("return",0) end
+		if currentFieldName ~= fieldName or currentField ~= zone then
+			currentField = zone
 			position = currentField.Position
 			currentFieldName = fieldName
 			local x = currentField.Size.X
@@ -17930,112 +17932,26 @@ end
 		return state.segmentBlocked(getRootPart().Position, target, avoid, allowExit, ignoreTime, margin)
 	end
 
-	randomFieldPosition = function(constraints, widen, v71)
-		local x = vector.X
-		local z = vector.Z
-
-		if not constraints.avoid and not constraints.range then
-			local y = position.Y
-			local z2 = position.Z
-			return Vector3.new(position.X + math.random(-x / 2, x / 2), y, z2 + math.random(-z / 2, z / 2))
-		end
-
-		if widen then
-			x += 20
-			z += 20
-		end
-
-		local attempts = 0
-		local vector3, vector4, vector5
-
-		while true do
-			if not (attempts < 100) then
-				if not constraints.avoid or not constraints.range then
-					if v71 then
-						local attempts2 = 0
-
-						while true do
-							if not (attempts2 < 100) then
-								task.wait(0.1)
-								return
-							else
-								local y = position.Y
-								local z2 = position.Z
-								vector3 = Vector3.new(position.X + math.random(-x / 2, x / 2), y, z2 + math.random(-z / 2, z / 2))
-								attempts2 += 1
-								if not isPathClear(vector3, constraints.avoid, true, true) then
-									break
-								end
-							end
-						end
-
-						return vector3
-					end
-				else
-					local attempts2 = 0
-
-					while true do
-						if not (attempts2 < 100) then
-							task.wait(0.1)
-							return
-						else
-							local y = position.Y
-							local z2 = position.Z
-							vector4 = Vector3.new(position.X + math.random(-x / 2, x / 2), y, z2 + math.random(-z / 2, z / 2))
-							attempts2 += 1
-							if not isPathClear(vector4, constraints.avoid, true, constraints.rbc) then
-								break
-							end
-						end
-					end
-
-					return vector4
-				end
-
-				task.wait(0.1)
-				return
-			else
-				local y = position.Y
-				local z2 = position.Z
-				vector5 = Vector3.new(position.X + math.random(-x / 2, x / 2), y, z2 + math.random(-z / 2, z / 2))
-				attempts += 1
-
-				if not constraints.avoid then
-					if not constraints.avoid and (constraints.origin - vector5).magnitude < constraints.range then
-						return vector5
-					end
-					continue
-				end
-
-				if not constraints.range then
-					if not isPathClear(vector5, constraints.avoid, true, constraints.rbc) then
-						return vector5
-					end
-
-					if not constraints.avoid and (constraints.origin - vector5).magnitude < constraints.range then
-						return vector5
-					end
-					continue
-				end
-
-				if not ((constraints.origin - vector5).magnitude < constraints.range) then
-					if not constraints.avoid and (constraints.origin - vector5).magnitude < constraints.range then
-						return vector5
-					end
-					continue
-				end
-
-				if not isPathClear(vector5, constraints.avoid, true, constraints.rbc) then
-					return vector5
-				end
-
-				if not constraints.avoid and (constraints.origin - vector5).magnitude < constraints.range then
-					break
-				end
+	randomFieldPosition = function(constraints, widen, allowLate, accept)
+		local x, z = vector.X, vector.Z
+		local avoid, origin, range = constraints.avoid, constraints.origin, constraints.range
+		if widen and (avoid or range) then x += 20 z += 20 end
+		local function sample(limit, ignoreTime)
+			for _ = 1, 100 do
+				local p = Vector3.new(position.X + math.random(-x/2,x/2), position.Y, position.Z + math.random(-z/2,z/2))
+				if limit and (not origin or (origin.X-p.X)^2 + (origin.Z-p.Z)^2 >= limit^2) then continue end
+				if avoid and isPathClear(p,avoid,true,ignoreTime) then continue end
+				if not accept or accept(p) then return p end
 			end
 		end
-
-		return vector5
+		local target = sample(range, constraints.rbc)
+		if target or accept then return target end
+		-- Keep the event-specific fallback for Ant Challenge and meteor runs.
+		if avoid and range or allowLate then
+			target = sample(nil, constraints.rbc or not range)
+			if target then return target end
+		end
+		task.wait(0.1)
 	end
 
 	updateAvailableFields = function(forceUpdate)
@@ -18661,7 +18577,9 @@ end
 			if state.preciseStand or state.preciseStandReady and cfg.autofarm.enabled and cfg.convert.standInPrecise
 				and (cfg.convert.standInPreciseDelay or 0) > 0 then state.preciseStandReady() end
 			local lock = state.preciseGroupLock
-			if lock and (now - lock.At >= 5 or lock.Epoch ~= state.farmEpoch) then state.preciseGroupLock = nil end
+			if lock and (lock.Epoch ~= state.farmEpoch or now - lock.At >= 5 and not state.preciseGroupOpen(lock)) then
+				state.preciseGroupLock = nil
+			end
 			if state.stopdig and now >= state.stopdig then state.stopdig = nil end
 			if tracked.preciseCasts then
 				for key, cast in pairs(tracked.preciseCasts) do
@@ -19645,11 +19563,15 @@ end
 		local monsters = enable and workspace:FindFirstChild("Monsters")
 		if not enable then
 			if not cfg.rbc.enabled then
+				if state.idleMove then state.stopIdleMove(true) end
 				state.rbcEpoch = (state.rbcEpoch or 0) + 1
 				if state.rbc and state.rbc.maskLease then state.rbc.DefaultMask(true) end
 				if state.rbc and state.rbc.collectorLease then state.rbc.ReleaseCollector(true) end
 				if state.rbc and state.rbc.RejoinSession then table.clear(state.rbc.RejoinSession) end
-				if state.rbc and state.rbc.ResetHazards then state.rbc.ResetHazards() end
+				if state.rbc then
+					state.rbc.cogFocus = nil
+					if state.rbc.ResetHazards then state.rbc.ResetHazards() end
+				end
 			end
 			if cfg.rbc.enabled or cfg.beesmas.roboparty then return end
 		elseif connections:Get("rbcmobs") and connections:Get("rbcmobs2")
@@ -19969,23 +19891,20 @@ inventory.Get = function(owner, itemName, v63)
 	return itemCount
 end
 
-inventory.Use = function(owner, itemName)
-	if owner.time[itemName] then
+inventory.Use = function(owner, itemName, snapshot)
+	if itemName == "Gumdrops" and type(snapshot) == "table" then
+		-- The round snapshot has the raw egg count. A failed bulk inventory
+		-- check can otherwise suppress a single Gumdrop for another 30s.
+		local count = type(snapshot.Eggs) == "table" and snapshot.Eggs.Gumdrops
+		if type(count) ~= "number" or not (count >= 1 and count < math.huge) then return end
+	else
 		local lastChecked = owner.time[itemName]
-		if os.clock() - lastChecked < 30 then
+		if lastChecked and os.clock() - lastChecked < 30 then return end
+		local ownedItems = owner:Fetch(true, true)
+		if not ownedItems or not ownedItems[itemName] then
+			owner.time[itemName] = os.clock()
 			return
 		end
-	end
-
-	local ownedItems, v64 = owner:Fetch(true, true)
-	if not ownedItems then
-		owner.time[itemName] = os.clock()
-		return
-	end
-
-	if not ownedItems[itemName] then
-		owner.time[itemName] = os.clock()
-		return
 	end
 	gameApi:Event("PlayerActivesCommand", { Name = itemName })
 	return true
@@ -20464,7 +20383,18 @@ do
 	end
 	-- END TWEEN RETIRE
 	function state.walkOwned() return active ~= nil end
+	function state.stopIdleMove(roundOnly)
+		local leg = state.idleMove
+		if not leg or roundOnly and not leg.rbc then return end
+		state.idleMove = nil
+		if not leg.target or leg.generation ~= state.motionGeneration or leg.epoch ~= state.farmEpoch
+			or state.walkOwned() then return end
+		local character = localPlayer.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if root and leg.human.Parent == character and leg.human.Health > 0 then leg.human:MoveTo(root.Position) end
+	end
 	function state.cancelWalk()
+		state.idleMove = nil
 		state.walkVersion = (state.walkVersion or 0) + 1
 		return retire(active, true)
 	end
@@ -20474,6 +20404,7 @@ do
 	end
 	function state.beginMotion(character, humanoid, root)
 		if active then error("return", 0) end
+		state.idleMove = nil
 		state.motionGeneration = (state.motionGeneration or 0) + 1
 		local request = {scope=state.farmCore.Registry.new(), owner=coroutine.running(), epoch=state.farmEpoch,
 			generation=state.motionGeneration, character=character, humanoid=humanoid, root=root}
@@ -61151,8 +61082,11 @@ do
 
 			-- Plan from the player, not from an already chosen mark. Each cast has at
 			-- most three members. Unknown deadlines never imply a zero lifetime.
-			function state.preciseOrder(candidates,options,speed,budget)
+			function state.preciseOrder(candidates,options,speed,budget,finishReach)
 				if #candidates==0 or #candidates>3 then return end
+				-- Keep the planning margin for new routes. On the final locked leg
+				-- the pickup radius, not the centre plus 150 ms, is the deadline.
+				local reach = #candidates == 1 and finishReach
 				local now, best, cost = os.clock()
 				local function less(a,b)
 					local p,q=a.Position,b.Position
@@ -61172,9 +61106,10 @@ do
 						if used[i] then continue end
 						local p=mark.Position
 						local d=from and math.sqrt((p.X-from.X)^2+(p.Z-from.Z)^2) or distanceTo(p,true)
-						if not (speed>0) and d>6 then continue end
+						if not (speed>0) and d>(reach or 6) then continue end
 						local eta=elapsed+d/math.max(speed,1)
-						if budget and eta-6/math.max(speed,1)>budget or mark.ExpiresAt and now+eta+0.15>=mark.ExpiresAt then continue end
+						local arrival=reach and math.max(0,d-reach)/math.max(speed,1) or eta+0.15
+						if budget and eta-6/math.max(speed,1)>budget or mark.ExpiresAt and now+arrival>=mark.ExpiresAt then continue end
 						if options.avoid and state.segmentBlocked(from or current,p,options.avoid,true,true,nil,0,elapsed*speed) then continue end
 						used[i],order[#order+1]=true,mark
 						visit(p,eta)
@@ -61187,11 +61122,12 @@ do
 
 			function state.preciseGroupOpen(lock,opts)
 				local now = os.clock()
-				if now - lock.At >= 5 or lock.Field and lock.Field ~= currentField
+				if lock.Field and lock.Field ~= currentField
 					or lock.Epoch ~= state.farmEpoch then return false end
 				for id, item in pairs(tracked.precise2) do
 					if tracked.precisegroup[id] ~= lock.Group or item.GroupRef ~= lock.Ref
 						or not state.preciseInField(item,opts) then continue end
+					if now - lock.At >= 5 and not (lock.Collect and (item.ExpiresAt or item.Part)) then continue end
 					if not item.Touched and not touchedMarks[item] then return true end
 					-- The next Make can be a few frames behind this touch. Keep only
 					-- the winning cast while it can still accept another member.
@@ -61199,6 +61135,12 @@ do
 					if cast and cast.Count < 3 and now <= cast.JoinUntil then return true end
 				end
 				return false
+			end
+
+			function state.preciseRoundEnded()
+				if cfg.rbc.enabled and state.rbc.RoundActive(true) then return false end
+				state.preciseGroupLock = nil
+				return true
 			end
 
 			function state.releasePreciseSpeed(chase)
@@ -61861,7 +61803,7 @@ do
 				if best then return "Combo Coconut",best end
 			end
 
-			local function precise(opts)
+			local function precise(opts,continuation)
 				local autofarm = cfg.autofarm
 				local standInPrecise = not opts.precisionPrep and state.preciseStandReady()
 				local refreshSkip = state.preciseRefreshSkip(opts, standInPrecise)
@@ -61871,7 +61813,7 @@ do
 				local precision, preciseMarkActive, preciseMarkCount
 				local precise2Kind, precise2Distance
 				local routes, purple = {}, false
-				local lockable, lockKey = false, nil
+				local lockable, lock = false, nil
 				if opts.precisionPrep or not (not standInPrecise and not autofarm.farmprecise and not autofarm.farmprecisemark) then
 					precision = buffs.Precision
 					preciseMarkActive = state.canUsePreciseMark(opts, autofarm, precision)
@@ -61898,6 +61840,7 @@ do
 						and (state.preciseColor or state.flightFeed or state.localFXTarget or next(tracked.precise2) ~= nil)
 					if useRecords and state.updatePreciseWorld then state.updatePreciseWorld() end
 					if not useRecords then
+						if continuation then return end
 						local marks = tracked.particles("precise")
 						if purple then
 							for item in pairs(marks) do
@@ -61925,18 +61868,13 @@ do
 						end
 					else
 						lockable = cfg.autofarm.precisegroup
-						if lockable then
-							local lock = state.preciseGroupLock
-							if lock then
-								if not state.preciseGroupOpen(lock,opts) then
-									state.preciseGroupLock = nil
-								else
-									lockKey = lock.Group
-									-- Reaching x10 mid-route must not abandon the other beams.
-									if lock.Collect then purple, refreshSkip = false, false end
-								end
-							end
+						lock = lockable and state.preciseGroupLock
+						if lock and not state.preciseGroupOpen(lock,opts) then
+							state.preciseGroupLock, lock = nil, nil
 						end
+						if continuation and lock ~= continuation then return end
+						-- Reaching x10 mid-route must not abandon the other beams.
+						if lock and lock.Collect then purple, refreshSkip = false, false end
 						local groups = {}
 						if purple then
 							for id, item in pairs(tracked.precise2) do
@@ -61963,7 +61901,7 @@ do
 							if not state.preciseInField(item,opts) then continue end
 							preciseCount += 1
 							local groupId = tracked.precisegroup[id]
-							if lockKey ~= nil and groupId ~= lockKey then continue end
+							if lock and (groupId ~= lock.Group or item.GroupRef ~= lock.Ref) then continue end
 							local group = groups[groupId]
 							if not purple or group and group.collect then
 								if refreshSkip and not (standInPrecise or purple) then continue end
@@ -61992,8 +61930,9 @@ do
 					local kind = standInPrecise and "Precise2Convert" or purple and "Precise2All" or "Precise2"
 					for _, route in pairs(routes) do
 						if route.blocked then continue end
-						if route.members < 3 and (standInPrecise or lockable and route.ref and not route.started and not lockKey) then continue end
-						local order,cost = state.preciseOrder(route,opts,speed,standInPrecise and 4 or nil)
+						if route.members < 3 and not lock and (standInPrecise or lockable and route.ref and not route.started) then continue end
+						local reach = lock and lock.Collect and (standInPrecise and 6 or 3)
+						local order,cost = state.preciseOrder(route,opts,speed,standInPrecise and 4 or nil,reach)
 						if not order then continue end
 						local priority = lockable and route.started and 4 or #order
 						if not bestPrecise or priority > (bestPrecise.n or 0) or priority == bestPrecise.n and cost < bestPrecise.d then
@@ -62002,13 +61941,13 @@ do
 					end
 				end
 				if bestPrecise and (bestPrecise.name == "Precise" or bestPrecise.name == "Precise2"
-					or bestPrecise.name == "Precise2All" or preciseCount > 2) then
+					or bestPrecise.name == "Precise2All" or lock and bestPrecise.name == "Precise2Convert" or preciseCount > 2) then
 					return bestPrecise.name,bestPrecise.v
 				end
 			end
-			function state.precisionTarget(opts)
+			function state.precisionTarget(opts,continuation)
 				state.checkFarmPass()
-				local ok, kind, item = pcall(precise, opts)
+				local ok, kind, item = pcall(precise, opts, continuation)
 				state.checkFarmPass()
 				if not ok then
 					if kind == "return" then error(kind, 0) end
@@ -62584,12 +62523,19 @@ do
 			end
 			opts.dupeViews,opts.rankedPickup=nil,nil
 			opts.rankPickups=not (opts.rbc or opts.rbcPrep or opts.ignoreprio or opts.dupedtokensquest)
+			local autofarm, lock = cfg.autofarm, state.preciseGroupLock
+			-- A dispatched cast owns the next reachable mark before token ranking
+			-- or a new X-Flame lineup. Keep the current field and hazard constraints.
+			if lock and lock.Collect and autofarm.precisegroup and autofarm.farmprecise and autofarm.trackprecise
+				and not (opts.loot or opts.showerPrep) then
+				local kind,item = state.precisionTarget(opts,lock)
+				if kind then return kind,item end
+			end
 			if opts.rbc or opts.showerPrep then
 				local token = state.rbc.PriorityToken(opts)
 				if token then return "Token",token end
 				if opts.showerPrep then return end
 			end
-			local autofarm = cfg.autofarm
 			-- A user field position is a movement bound, not a separate job.
 			-- Keep explicit quest/loot ranges isolated and never recenter a side.
 			local free = not (opts.rbc or opts.rbcPrep or opts.precisionPrep or opts.showerPrep or opts.nowait
@@ -62644,6 +62590,9 @@ do
 					if cloudMode and (buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0) >= 0.8 then return end
 					if not RunService.Heartbeat:Wait() or not request.current() then return end
 					state.checkFarmPass()
+					if hasId and not trackedKey and interruptForStar == true and state.preciseRoundEnded() then
+						return "interrupted"
+					end
 					if interruptForStar and ((interruptForStar~="prep" and state.rbc.TakeShower()) or state.rbc.Escape()) then
 						return "interrupted"
 					end
@@ -62664,7 +62613,7 @@ do
 						if state.farmTrace then state.farmCount("Collection timeout") end
 						break
 					end
-					if not longTimeout and distanceTo(object.Position, true) < (reachDistance or 5) then break end
+					if not longTimeout and distanceTo(object.Position, true) <= (reachDistance or 5) then break end
 					if not useTween and keepMoving and (not cloudMode or distanceTo(object.Position, true) > 6) then
 						if not request.current() then return end
 						humanoid:MoveTo(object.Position)
@@ -62983,6 +62932,7 @@ do
 			local epoch, character, field = state.farmEpoch, localPlayer.Character, currentField
 			while os.clock() < deadline do
 				if cfg.convert.standInPrecise == false or distanceTo(last.Position,true) > 6 then return end
+				if records and options.rbc and state.preciseRoundEnded() then return end
 				if records then
 					if tracked.precise2[last.Key or last.ID] ~= last or not state.preciseInField(last,options) then return end
 				elseif not last.Parent or not tracked.particles("precise")[last] then
@@ -63064,6 +63014,7 @@ do
 				local current = mark
 				local function stale()
 					return field~=currentField or epoch~=state.farmEpoch or character~=localPlayer.Character
+						or options.rbc and state.preciseRoundEnded()
 						or tracked.precise2[current.Key or current.ID] ~= current or current.Gone or not state.preciseInField(current,options)
 						or tracked.precisegroup[current.Key or current.ID]~=group
 						or options.avoid and state.segmentBlocked(getRootPart().Position,current.Position,options.avoid,true,true,nil,0)
@@ -63095,6 +63046,7 @@ do
 			local function live()
 				return field == currentField and epoch == state.farmEpoch and character == localPlayer.Character
 					and cfg.autofarm.farmtriangulate and not state.stop and os.clock() < deadline
+					and (not options.rbc or cfg.rbc.enabled and state.rbc.RoundActive(true))
 					and effect and effect.Parent and tracked.particles("triangulate")[effect]
 			end
 			if not live() then return end
@@ -63122,8 +63074,6 @@ do
 					local world = field.CFrame:PointToWorldSpace(localCorner)
 					local point = Vector3.new(world.X,origin.Y,world.Z)
 					local d = distanceTo(point,true)
-					-- Keep Triangulate local in a round, without dragging the player across the whole field.
-					if options.rbc and d > 16 then continue end
 					if (not target or d > distance) and not state.outsideLineup(options,point)
 						and (not options.range or not options.origin or (options.origin-point).Magnitude < options.range)
 						and not state.segmentBlocked(origin,point,avoid,true,true,nil,0) then
@@ -63240,25 +63190,14 @@ do
 				if entry.Body==token then inMap=true break end
 			end
 			if not inMap then
-				-- Toy collectibles are not in the ability-token animator map.
-				-- Still give the game's pickup event a short, bounded chance
-				-- before falling back to a jump/defer.
-				if options and options.toyLoot then
-					check()
-					request.humanoid:MoveTo(request.root.Position)
-					local untilClock=os.clock()+math.min(seconds,0.4)
-					while os.clock()<untilClock do
-						local alive=RunService.Heartbeat:Wait()
-						if not alive or not tokenStillPresent(token) then return "gone" end
-						check()
-					end
-					return "timeout"
-				end
-				return
+				-- Toy collectibles may not have an animator entry.
+				if not options.toyLoot then return end
+				seconds = math.min(seconds,0.4)
 			end
 			check()
-			local humanoid, root = request.humanoid, request.root
-			humanoid:MoveTo(root.Position)
+			-- Keep centering on the token while its pickup is pending. Reissuing
+			-- MoveTo(root.Position) would brake at the edge and pin any drift.
+			request.humanoid:MoveTo(token.Position)
 			local untilClock = os.clock() + seconds
 			while os.clock() < untilClock do
 				if interrupt() or options.rbc and state.rbc.TakeShower() then return "abort" end
@@ -63268,15 +63207,16 @@ do
 				if not alive or not tokenStillPresent(token) then return "gone" end
 				check()
 				if options.checkPuff then options.checkPuff() check() end
-				humanoid:MoveTo(root.Position)
+				request.humanoid:MoveTo(token.Position)
 			end
 			return "timeout"
 		end
 		-- BEGIN TOKEN JUMP
 		local function tryHighTokenJump(token, options, request, check, interrupt)
+			if not options or not options.toyLoot or options.rbc or options.rbcPrep then return false end
 			if not token or not request or not request.root or not request.humanoid then return false end
 			if token.Position.Y - request.root.Position.Y < 2 then return false end
-			local deadline = os.clock() + (options and options.loot and 4 or 1.5)
+			local deadline = os.clock() + 4
 			local nextJump = 0
 			while tokenStillPresent(token) and os.clock() < deadline do
 				if interrupt and interrupt() then return not tokenStillPresent(token) end
@@ -63310,16 +63250,18 @@ do
 				return false
 			end
 			if options.snailPath and not options.snailPath(token,token.Position) then return true end
+			-- Match the precise MoveTo finish tolerance, not the broad selection
+			-- radius. Steering can finish at a clamped point on the field edge.
+			local pickupRadius = 1.5
 			local reached = false
 			if state.canSteer and not (options.rbc or options.rbcPrep or options.showerPrep) and state.canSteer(token.Position) then
-				local done = state.shortWalk(token.Position,true,3.8,function()
+				local done = state.shortWalk(token.Position,true,pickupRadius,function()
 					if options.checkPuff then options.checkPuff() end
 					return interrupt() or not tokenStillPresent(token) or options.snailPath and not options.snailPath(token,token.Position)
 				end)
 				if lob then return state.collectLob(lob,options) end
 				if done == false or not tokenStillPresent(token) then return true end
-				reached = distanceTo(token.Position,true) < 4
-				if not reached then tracked.deferTarget(token) return true end
+				reached = distanceTo(token.Position,true) <= pickupRadius
 			end
 			local done = state.withFieldMotion(function(request, check)
 				if not reached then
@@ -63335,14 +63277,17 @@ do
 						check()
 						if options.checkPuff then options.checkPuff() check() end
 						if interrupt() then return true end
-						if not alive or not tokenStillPresent(token) or distanceTo(token.Position) > 200 then
-							return
+						if not alive then return end
+						if not tokenStillPresent(token) then
+							request.completed = true
+							return true
 						end
+						if distanceTo(token.Position) > 200 then return end
 						if options.snailPath and not options.snailPath(token,token.Position) then
 							check()
 							return true
 						end
-						if distanceTo(token.Position, true) < 4 then
+						if distanceTo(token.Position, true) <= pickupRadius then
 							reached = true
 							break
 						end
@@ -63352,13 +63297,15 @@ do
 
 				if reached then
 					local hold = waitForToken(token, options, request, check, interrupt)
-					if hold == "gone" or hold == "abort" then return true end
+					if hold == "gone" then request.completed = true return true end
+					if hold == "abort" then return true end
 					if not tokenStillPresent(token) then return true end
 				end
 				-- Stockings and toy loot spawn a few studs above the standing
 				-- root. The flat reach test succeeds below them, so jump while
 				-- the token is still present instead of deferring it forever.
-				if tokenStillPresent(token) and distanceTo(token.Position, true) <= 6
+				if options.toyLoot and not options.rbc and not options.rbcPrep
+					and tokenStillPresent(token) and distanceTo(token.Position, true) <= 6
 					and token.Position.Y - request.root.Position.Y >= 2 then
 					if tryHighTokenJump(token, options, request, check, interrupt) then return true end
 				end
@@ -63435,6 +63382,7 @@ do
 					state.pacePreciseTarget(targetObject)
 					state.checkFarmPass()
 					if chase and state.preciseChase ~= chase then error("return",0) end
+					if record and options.rbc and state.preciseRoundEnded() then return end
 					if not state.preciseInField(targetObject,options) then return end
 					if record then
 						if tracked.precise2[targetObject.Key or targetObject.ID] ~= targetObject or targetObject.Touched then return end
@@ -63560,40 +63508,61 @@ do
 			options = table.clone(options)
 			options.stepOwned = true
 			if options.avoid then options.avoid = table.clone(options.avoid) end
-		state.checkFarmPass()
-		if options.rbc or options.rbcPrep then
-			local regular=state.rbc.FieldLanes(tracked)
-			if regular and regular[1] then
-				local map=state.rbc.FieldAvoid(nil,regular,getRootPart().Position.Y)
-				options.mobAvoid=map
-				if options.avoid then
-					for point,radius in pairs(map) do options.avoid[point]=math.max(options.avoid[point] or 0,radius) end
-				else
-					options.avoid=map
-				end
-			end
-		end
-			if options.mob and (state.rbc.TakeShower() or state.rbc.Pursue(options)) then return end
-			-- A round without a pickup can hold its safe position. Keep ordinary field roaming unchanged.
-			if not collectTarget(options) and not options.rbc and not options.ignoreflower and not state.walkOwned() and (not nextMoveTime or nextMoveTime < os.clock()) then
-				local target = randomFieldPosition(options)
-
-				if not target or options.snailPath and not options.snailPath(nil,target) or not options.loot and not options.skipoverlap and not (not cfg.autofarm.farmballoons2 and not cfg.autofarm.farmmarks or questTasks:check(target)) then
-					nextMoveTime = os.clock() + 0.2
-				else
-					local distance = distanceTo(target, true)
-
-					if distance > 5 then
-						local human = getHumanoid()
-						state.checkFarmPass()
-						if state.walkOwned() or not human or human.WalkSpeed <= 0 then return end
-						nextMoveTime = os.clock() + math.min(1,distance/human.WalkSpeed)
-						human:MoveTo(target)
+			state.checkFarmPass()
+			if options.rbc or options.rbcPrep then
+				local regular=state.rbc.FieldLanes(tracked)
+				if regular and regular[1] then
+					local map=state.rbc.FieldAvoid(nil,regular,getRootPart().Position.Y)
+					options.mobAvoid=map
+					if options.avoid then
+						for point,radius in pairs(map) do options.avoid[point]=math.max(options.avoid[point] or 0,radius) end
 					else
-						nextMoveTime = os.clock() + 0.2
+						options.avoid=map
 					end
 				end
 			end
+			if options.mob then
+				-- The mob may already be in the hold band when combat starts.
+				-- Cancel the old roaming destination before the pursuit can hold.
+				state.stopIdleMove()
+				if state.rbc.TakeShower() or state.rbc.Pursue(options) then return end
+			end
+			if collectTarget(options) or options.mob or options.ignoreflower or state.walkOwned() then return end
+			-- A free field leg must yield to pickups every tick. Only choose a new
+			-- destination on arrival, interruption, a blocked route or a stalled walk.
+			local human, now, leg = getHumanoid(), os.clock(), state.idleMove
+			if not human or human.Health <= 0 or human.WalkSpeed <= 0 or state.stop or state.convertRun then return end
+			if options.rbc and (not cfg.rbc.enabled or not state.rbc.RoundActive(true)) then return end
+			local overlap = not options.loot and not options.skipoverlap and (cfg.autofarm.farmballoons2 or cfg.autofarm.farmmarks)
+			local function allowed(p)
+				return (not overlap or questTasks:check(p)) and (not options.snailPath or options.snailPath(nil,p))
+			end
+			local sameWalk = leg and leg.generation == state.motionGeneration and leg.human == human
+				and leg.field == currentField and leg.epoch == state.farmEpoch and leg.rbc == options.rbc
+			if sameWalk and now < leg.untilAt then
+				local p = leg.target
+				if not p then return end
+				local origin = options.origin
+				local inRange = not options.range or origin and (origin.X-p.X)^2 + (origin.Z-p.Z)^2 < options.range^2
+				if inRange and distanceTo(p,true) > 3 and allowed(p)
+					and (not options.avoid or not isPathClear(p,options.avoid,true,options.rbc)) then return end
+			end
+			local target = randomFieldPosition(options,nil,nil,function(p) return distanceTo(p,true)>6 and allowed(p) end)
+			state.checkFarmPass()
+			if state.walkOwned() or state.stop or state.convertRun then return end
+			local duration = 0.2
+			if target then
+				-- Retire the preceding pickup's deferred AntiGlide stop without
+				-- acquiring a blocking walk lease for this interruptible MoveTo.
+				state.motionGeneration = (state.motionGeneration or 0) + 1
+				duration = math.min(3,distanceTo(target,true)/human.WalkSpeed + 0.15)
+				human:MoveTo(target)
+			elseif sameWalk and leg.target then
+				-- The path became unsafe and no replacement was available.
+				human:MoveTo(getRootPart().Position)
+			end
+			state.idleMove = {target=target, human=human, untilAt=now+duration, field=currentField, epoch=state.farmEpoch,
+				generation=state.motionGeneration, rbc=options.rbc}
 		end
 
 		walkPattern = function()
@@ -72972,6 +72941,7 @@ end
 			return result
 		end,
 		ResetChallenge = function()
+			rbc.cogFocus = nil
 			rbc.menuPending, rbc.menuCharge, rbc.sprinklers = nil, nil, nil
 			rbc.driveState, rbc.quitRound, rbc.quitTime = nil, nil, nil
 			rbc.rerollbeesround, rbc.rerollbees = nil, nil
@@ -72985,10 +72955,13 @@ end
 		-- The game can keep a visible RBChallengeInfo off-screen while the server
 		-- round is already Running (PopupStack conflict). A hidden UI still means the
 		-- round is not active; when visible, the cache overrides the bad position.
-		RoundActive = function()
-			if not rbc.challenge.Visible then return false end
+		RoundActive = function(requireRunning)
+			local panel = rbc.challenge
+			if not panel or not panel.Visible then return false end
 			if rbc.RunningSnapshot() then return true end
-			return rbc.challenge.Position.X.Scale < 0.9
+			-- A lingering panel is useful for menu detection, but must not
+			-- prolong an in-flight field action after the server ended the round.
+			return not requireRunning and panel.Position ~= nil and panel.Position.X.Scale < 0.9
 		end,
 		QuitRound = function(expected)
 			if rbc.starttime then
@@ -73764,8 +73737,10 @@ end
 			local humanoid = model:FindFirstChild("Humanoid")
 			if humanoid and humanoid.Health and humanoid.Health <= 0 then return end
 			local body = model:FindFirstChild("Body")
-			if body and (not body.IsA or body:IsA("BasePart")) then return body end
-			return model:FindFirstChild("HumanoidRootPart") or (model.IsA and model:IsA("Model") and model.PrimaryPart or nil)
+			if body and (not body.IsA or body:IsA("BasePart")) and body.Position then return body end
+			local root = model:FindFirstChild("HumanoidRootPart")
+			if root and (not root.IsA or root:IsA("BasePart")) and root.Position then return root end
+			if model.IsA and model:IsA("Model") then return model.PrimaryPart end
 		end,
 		NearField = function(p)
 			return not position or not vector or math.abs(p.X-position.X)<=vector.X/2+40
@@ -74147,8 +74122,13 @@ end
 					if not rbc.EdgeClear(p,ahead,lane,dt,age,radius) then return true end
 					local remaining=lane.horizon-age-dt
 					if remaining>0 and not rbc.EdgeClear(ahead,ahead,lane,remaining,age+dt,radius) then return true end
-				elseif distance<radius+(landing and 8 or 3) or not rbc.EdgeClear(p,ahead,lane,dt,age,radius+2)
-					or not rbc.EdgeClear(p,p,lane,0.9,age,radius+3) then return true end
+				else
+					-- Clearance for choosing a landing is not a collision while walking.
+					-- Still test both the player's path and a timed saw crossing it.
+					local danger = radius + (landing and 8 or 0)
+					if distance<danger or not rbc.EdgeClear(p,ahead,lane,dt,age,danger)
+						or not rbc.EdgeClear(p,p,lane,0.9,age,danger) then return true end
+				end
 			end
 			return false
 		end,
@@ -74673,7 +74653,10 @@ end
 			for _, list in ipairs({groups.pollen, groups.goo}) do
 				for _, task in ipairs(list) do
 					if task.Field and task.Field ~= target.Field then continue end
-					if task.Pollen and task.Pollen ~= target.Pollen and not table.find(rbc[string.lower(task.Pollen)], target.Field) then continue end
+					-- An explicit Goo zone still matches when a simultaneous
+					-- pollen task supplied a different color on that field.
+					if not (list == groups.goo and task.Field) and task.Pollen and task.Pollen ~= target.Pollen
+						and not table.find(rbc[string.lower(task.Pollen)], target.Field) then continue end
 					if list == groups.goo then flags.Goo = true continue end
 					local color = task.Pollen
 					if not color and task.Field then color = rbc.FieldColor(target, preset) end
@@ -74686,6 +74669,8 @@ end
 			if type(context.round) ~= "number" or not rbc.RoundKey(context.round) or not rbc.ValidNumber(now) then return false end
 			if lastUsed ~= nil and not rbc.ValidNumber(lastUsed) then return false end
 			local elapsed = lastUsed and now - lastUsed or math.huge
+			-- The selected Goo method is independent of scheduled material rounds.
+			if name == "Gumdrops" and context.gooQuest then return elapsed >= 2 end
 			if name == "Gumdrops" and context.gumdrops and not (type(rule)=="table" and rule[1]) then return elapsed >= 2 end
 			if type(rule) ~= "table" or rule[1] ~= true then return false end
 			local rounds, blocked = rule[3], rule[4]
@@ -75137,9 +75122,15 @@ end
 				end
 			end
 		end,
-		UseMaterials = function(round, target, cogType)
+		-- Dodge first. Repeated evasions must not starve a live Goo task.
+		EscapeOnField = function(round, target, active)
+			if not rbc.Escape() then return false end
+			if active() and cfg.rbc.goomethod == "Gumdrops" then rbc.UseMaterials(round, target, nil, true) end
+			return true
+		end,
+		UseMaterials = function(round, target, cogType, gooOnly)
 			local settings = cfg.rbc
-			local rules = settings.materialsenabled and settings.materials
+			local rules = not gooOnly and settings.materialsenabled and settings.materials
 			if type(rules) ~= "table" then rules = nil end
 			if not rules and (not target or settings.goomethod ~= "Gumdrops") then return end
 			-- Travelling to the field can outlast the quest or the round.
@@ -75148,16 +75139,22 @@ end
 			local groups = rbc.ReadTaskGroups(live, data)
 			if not groups or groups.remaining == 0 then return end
 			local quests, mobs = {}, {}
+			local gooQuest
 			if target then
-				quests, mobs = rbc.MaterialFlags(groups, target, settings.preset)
-			elseif cogType == "goldcogs" then
+				local flags, enemies = rbc.MaterialFlags(groups, target, settings.preset)
+				gooQuest = flags.Goo and settings.goomethod == "Gumdrops"
+				-- Keep the combat rules limited to the hunted enemy.
+				if not cogType then quests, mobs = flags, enemies end
+			end
+			if not rules and not gooQuest then return end
+			if cogType == "goldcogs" then
 				mobs["Golden Cogmowers"] = true
 			elseif cogType then
 				local label = if cogType == "megamech" then "Mega Mechsquitoes" elseif cogType == "mech" then "Mechsquitoes" else "Cogmowers"
 				mobs["Quest "..label], mobs["Field "..label] = true, true
 			end
 			local stinger = rules and rules.Stinger
-			if target and type(stinger) == "table" and stinger[1] then
+			if target and not cogType and type(stinger) == "table" and stinger[1] then
 				for kind, label in pairs({
 					cogs = "Field Cogmowers", mech = "Field Mechsquitoes", megamech = "Field Mega Mechsquitoes",
 					cogturrets = "Cogturrets", goldcogs = "Golden Cogmowers",
@@ -75171,21 +75168,28 @@ end
 			end
 			local context = {
 				round = round, quests = quests, mobs = mobs, buffs = buffs,
-				gumdrops = (quests.Goo and settings.goomethod == "Gumdrops") or (rules and next(quests) and buffs.UnlimitedGumdrops),
+				gooQuest = gooQuest,
+				gumdrops = rules and next(quests) and buffs.UnlimitedGumdrops,
 				starSaw = type(data.Abilities) == "table" and data.Abilities["Star Saw"]
 					and (buffs["Pop Star Aura"] or buffs["Scorching Star Aura"] or buffs["Gummy Star Aura"]),
 			}
 			local times = type(data.PlayerActiveTimes) == "table" and data.PlayerActiveTimes or {}
+			cache.Materials = cache.Materials or {}
 			for _, name in ipairs({"Super Smoothie", "Gumdrops", "Stinger", "Enzymes", "Glue", "Oil", "Snowflake", "Blue Extract",
 				"Red Extract", "Jelly Beans", "Cloud Vial", "Tropical Drink", "Purple Potion"}) do
+				if not rules and name ~= "Gumdrops" then continue end
 				local last = cache.Materials[name]
+				if name == "Gumdrops" and type(last) == "table" then last = last.time end
 				if rbc.ValidNumber(times[name]) and (not last or rbc.ValidNumber(last) and times[name] > last) then last = times[name] end
 				-- Preserve fractional seconds across attempts even when the game reports whole seconds.
 				local function timestamp()
-					if name == "Gumdrops" and DateTime then return DateTime.now().UnixTimestampMillis / 1000 end
+					if name == "Gumdrops" then
+						if workspace and workspace.GetServerTimeNow then return workspace:GetServerTimeNow() end
+						if DateTime then return DateTime.now().UnixTimestampMillis / 1000 end
+					end
 					return os.time()
 				end
-				if rbc.MaterialDue(name, rules and rules[name], context, last, timestamp()) and inventory:Use(name, true) then
+				if rbc.MaterialDue(name, rules and rules[name], context, last, timestamp()) and inventory:Use(name, data) then
 					cache.Materials[name] = timestamp()
 					if name == "Super Smoothie" then context.smoothie=true end
 					logger.log("Using material:", name)
@@ -75194,21 +75198,23 @@ end
 			end
 		end,
 		HandleCogmowers = function(self, groups, round, focus)
-			local kind, body, field = "goldcogs"
-			if self.GoldAllowed(cfg.rbc, round) then body, field = self.Mob(kind, nil, nil, focus.body) end
+			local kind, body, field, model = "goldcogs"
+			if self.GoldAllowed(cfg.rbc, round) then
+				local _
+				body, field, _, model = self.Mob(kind, nil, nil, focus.model)
+			end
 			if not body then
 				local nearest = math.huge
 				for _, candidate in ipairs({"cogs", "megamech", "mech"}) do
-					local part, zone, distance = self.Mob(candidate, nil, groups, focus.body)
-					if part and (part == focus.body or distance < nearest) then
-						kind, body, field, nearest = candidate, part, zone, distance
-						if part == focus.body then break end
+					local part, zone, distance, entity = self.Mob(candidate, nil, groups, focus.model)
+					if part and (entity == focus.model or distance < nearest) then
+						kind, body, field, nearest, model = candidate, part, zone, distance, entity
+						if entity == focus.model then break end
 					end
 				end
 			end
-			focus.body = body
+			focus.model = model
 			if not body then return end
-			logger.log("RBC: Hunting", kind, "in", field.Name)
 			if kind == "goldcogs" then
 				return self.WithGoldPriority(tokenPriority.autofarm, self.FarmCogmowers, self, field, kind, round, focus)
 			end
@@ -75218,10 +75224,12 @@ end
 			local epoch, farm, profile = state.rbcEpoch, state.farmEpoch, state.config
 			local gold = kind == "goldcogs"
 			local deadline = os.clock() + (gold and 6 or 1)
+			local combatField = {Field=field.Name}
 			local function current()
-				return state and not state.stop and state.rbcEpoch == epoch and state.farmEpoch == farm
-					and state.config == profile and cfg and cfg.rbc.enabled and self.RoundActive()
-					and currentField == field and availableFields[field.Name]
+				return state and not state.stop and not state.unloading and not state.serverHopActive and not state.convertRun
+					and state.rbcEpoch == epoch and state.farmEpoch == farm and state.config == profile
+					and cfg and cfg.rbc and cfg.rbc.enabled and self.RoundActive()
+					and currentField and currentField.Name == field.Name and availableFields[field.Name]
 			end
 			local function target()
 				if not current() then return end
@@ -75235,8 +75243,13 @@ end
 				elseif seekGold and self.Mob("goldcogs") then
 					return
 				end
-				local body = self.Mob(kind, field, groups, focus.body)
-				if body == focus.body then return body end
+				-- Body can be replaced while its model lives. A new valid mob
+				-- on the same field can also take over after a kill.
+				local body, zone, _, model = self.Mob(kind, field, groups, focus.model)
+				if not body then return end
+				if currentField ~= zone then setField(zone.Name, "RBC") end
+				focus.model = model
+				return body
 			end
 			setField(field.Name, "RBC")
 			reportStatus(3, nil, "RBC · " .. (kind == "mech" and "Mechsquito" or kind == "megamech" and "Mega Mechsquito" or "Cogmower"))
@@ -75250,10 +75263,15 @@ end
 				end
 				goToField(self)
 				if not target() then break end
-				if self.Escape() then continue end
+				if focus.logged ~= focus.model or focus.field ~= field.Name or focus.kind ~= kind then
+					focus.logged, focus.field, focus.kind = focus.model, field.Name, kind
+					logger.log("RBC: Hunting", kind, "in", field.Name)
+				end
+				if self.EscapeOnField(round, combatField, current) then continue end
 				-- A short combat detour must not replace the field's sprinkler layout.
-				self.UseMaterials(round, nil, kind)
-				if cfg.face.shiftlock then input:handleShiftLock(true) end
+				self.UseMaterials(round, combatField, kind)
+				if not current() then break end
+				if cfg.face and cfg.face.shiftlock then input:handleShiftLock(true) end
 				local body = target()
 				if not body then break end
 				farmStep(self.RoundOptions(field.Name, true, body))
@@ -75263,12 +75281,12 @@ end
 		Mob = function(kind, targetField, groups, preferred)
 			local tasks = groups and kind ~= "goldcogs" and groups[kind == "megamech" and "mega" or kind]
 			if tasks and #tasks == 0 then return end
-			local best, zone, nearest = nil, nil, math.huge
-			for model in pairs(tracked[kind]) do
+			local best, zone, nearest, entity = nil, nil, math.huge
+			for model in pairs(tracked[kind] or {}) do
 				local body = model.Parent and rbc.MobBody(model)
 				if not body or not body.Parent then continue end
 				local field = getFieldAt(body.Position)
-				if not field or not availableFields[field.Name] or targetField and field ~= targetField then continue end
+				if not field or not availableFields[field.Name] or targetField and field.Name ~= targetField.Name then continue end
 				if tasks then
 					local needed = false
 					for _, objective in ipairs(tasks) do
@@ -75277,10 +75295,10 @@ end
 					if not needed then continue end
 				end
 				local distance = distanceTo(body.Position, true)
-				if body == preferred then return body, field, distance end
-				if distance < nearest then best, zone, nearest = body, field, distance end
+				if body == preferred or model == preferred then return body, field, distance, model end
+				if distance < nearest then best, zone, nearest, entity = body, field, distance, model end
 			end
-			return best, zone, nearest
+			return best, zone, nearest, entity
 		end,
 		DefaultMask = function(deferred)
 			local run = rbc.maskLease
@@ -75415,6 +75433,7 @@ end
 		local rewardsPopUp = screen and screen:FindFirstChild("RewardsPopUp")
 		if not rewardsPopUp then return end
 		rbc.frame = screen:FindFirstChild("RoboBearPrompt") or rbc.frame
+		if not rbc.frame then return end
 		local info = screen:FindFirstChild("ChallengeInfo")
 		rbc.challenge = info and info:FindFirstChild("RBChallengeInfo") or rbc.challenge
 		expireMenu()
@@ -75686,7 +75705,12 @@ end
 
 			-- Restored settings can enter a round without a switch callback.
 			watchRbcMobs(true)
-			local focus, warnedMissingMob = {}, false
+			-- The controller can be re-entered while the same round is running.
+			local focus, warnedMissingMob = rbc.cogFocus, false
+			if not focus or focus.round ~= currentRound or focus.epoch ~= epoch or focus.farm ~= farm or focus.profile ~= profile then
+				focus = {round=currentRound, epoch=epoch, farm=farm, profile=profile}
+				rbc.cogFocus = focus
+			end
 			local now = os.clock()
 
 			while true do
@@ -75703,6 +75727,7 @@ end
 						if rbc.TakeShower() then continue end
 						local groups = rbc.ReadTaskGroups(live, data)
 						if not groups or groups.remaining == 0 then
+							if state.idleMove then state.stopIdleMove(true) end
 							task.wait(0.15)
 							continue
 						end
@@ -75721,6 +75746,7 @@ end
 						end
 
 						if not groups or groups.remaining == 0 then
+							if state.idleMove then state.stopIdleMove(true) end
 							task.wait(0.15)
 							continue
 						end
@@ -75734,6 +75760,7 @@ end
 						if rbc:HandleCogmowers(groups, currentRound, focus) then
 							continue
 						elseif mobTasks > 0 and groups.remaining == mobTasks then
+							if state.idleMove then state.stopIdleMove(true) end
 							if not warnedMissingMob then
 								logger.warn("RBC: waiting for an accessible quest mob in round", currentRound)
 								warnedMissingMob = true
@@ -75754,7 +75781,7 @@ end
 								setField(target.Field, "RBC")
 								goToField(rbc)
 								if not activeSession() or not rbc.RoundActive() then error("return", 0) end
-								if rbc.Escape() then continue end
+								if rbc.EscapeOnField(currentRound, target, activeSession) then continue end
 
 								if not (target.Field ~= "Mountain Top Field" or not tracked.mondo) then
 									killMondo(true, true)
@@ -75765,7 +75792,7 @@ end
 									and farmState:sprinklerBusy(os.clock(), currentRound) ~= target.Field then
 									farmState:Handle(nil, currentRound)
 									if not activeSession() or not rbc.RoundActive() then error("return", 0) end
-									if rbc.Escape() then continue end
+									if rbc.EscapeOnField(currentRound, target, activeSession) then continue end
 								end
 
 								rbc.BoostInventory(currentRound, target.Field)
@@ -75939,8 +75966,12 @@ end
 	-- Re-read each phase without growing the call stack over long sessions.
 	local function rbcAmuletCheck()
 		local epoch = state.rbcEpoch
-		while state and state.rbcEpoch == epoch and cfg and cfg.rbc.enabled and rbcStep() do
-			if not state or state.rbcEpoch ~= epoch then return end
+		while state and state.rbcEpoch == epoch and cfg and cfg.rbc.enabled do
+			local ok, again = pcall(rbcStep)
+			-- A menu, a missing snapshot or a cancellation can bypass farmStep.
+			if state and state.rbcEpoch == epoch and state.idleMove then state.stopIdleMove(true) end
+			if not ok then error(again, 0) end
+			if not again or not state or state.rbcEpoch ~= epoch then return end
 			RunService.Heartbeat:Wait()
 		end
 	end
@@ -88786,7 +88817,7 @@ do
 				end, "autofarm", "farmprecisemark")
 				farmFolder.AddSwitch("Stand In Mark To Build Scorching Boost Tokens", nil, "autofarm", "precisemarkstand")
 				farmFolder.AddSwitch("Finish Precise Groups", nil, "autofarm", "precisegroup", {
-					Tooltip = "Once a Precise target is chosen, finish the other targets of the same group (up to 5 s) before choosing another group.",
+					Tooltip = "After choosing a Precise target, finish the reachable targets of that group before collecting tokens.",
 				})
 				K.preciseSpeedControls = {}
 				K.preciseSpeedControls.sync = function()

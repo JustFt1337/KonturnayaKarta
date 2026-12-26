@@ -19,6 +19,17 @@ const watchStart = source.indexOf("\twatchRbcMobs = function(enable)");
 const watchEnd = source.indexOf("\n\tfindMeteor = function", watchStart);
 if (mobEnd <= handlerEnd || watchStart < 0 || watchEnd <= watchStart) throw new Error("Missing RBC mob handlers");
 const handlers = source.slice(handlerStart, mobEnd);
+const inventoryStart = source.indexOf("inventory.Use = function(");
+const inventoryEnd = source.indexOf("\nlocal function getTimer(", inventoryStart);
+if (inventoryStart < 0 || inventoryEnd <= inventoryStart) throw new Error("Missing inventory use handler");
+const inventoryUse = source.slice(inventoryStart, inventoryEnd);
+const fieldStart = source.indexOf("setField = function(fieldName, reason)");
+const fieldEnd = source.indexOf("-- END FARM FIELD", fieldStart);
+const travelStart = source.indexOf("goToField = function(roundTools)");
+const travelEnd = source.indexOf("-- BEGIN ROUTE ACTIONS", travelStart);
+if (fieldStart < 0 || fieldEnd <= fieldStart || travelStart < 0 || travelEnd <= travelStart)
+    throw new Error("Missing field selection or travel");
+const fieldTravel = source.slice(fieldStart, fieldEnd) + "\n" + source.slice(travelStart, travelEnd);
 const watcher = source.slice(watchStart, watchEnd);
 const stepStart = source.indexOf("\tlocal function disableRBC()", handlerEnd);
 const stepEnd = source.indexOf("\n\tlocal function findPartyMob(", stepStart);
@@ -114,9 +125,11 @@ try {
     vm.loadstring(source, "ReleaseCompileOnly", true);
     console.log("Release compiled (not executed)");
     const fixtures = readFileSync(new URL("./ReleaseMenuSpec.luau", import.meta.url), "utf8")
+        .replace("-- INSERT FIELD TRAVEL", () => fieldTravel)
+        .replace("-- INSERT INVENTORY USE", () => inventoryUse)
         .replace("-- INSERT WORKSPACE LAUNCHER", () => launchSpec);
     const run = vm.loadstring(
-        "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal position,vector,getHumanoid,TweenService,TweenInfo,Enum,CFrame\nlocal getRootPart, Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\nlocal connections, watchRbcMobs, currentField, setField, goToField, farmStep, convertHoney\n" + watcher + "\n" + toys + "\nrbc = {\n" +
+        "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal position,vector,getHumanoid,TweenService,TweenInfo,Enum,CFrame\nlocal getRootPart, Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\nlocal connections, watchRbcMobs, currentField, setField, goToField, farmStep, convertHoney\nlocal tokenPriority={autofarm={}}\n" + watcher + "\n" + toys + "\nrbc = {\n" +
         helpers + "\n" + handlers + "\n}\n" +
         timing + "\n" + controller + "\n" + cog + "\n" + stubs + overlay + picker + groupPage + itemEditor + "\nreturn (function()\n" + fixtures + "\nend)()",
         "ReleaseMenuSynthetic", true);

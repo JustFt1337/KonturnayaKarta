@@ -104,8 +104,15 @@ with tempfile.TemporaryDirectory() as tmp:
         ("MOB", "Mob = function(kind, targetField, groups, preferred)", "DefaultMask = function("),
         ("PURSUE", "Pursue = function(options)", "FieldOptions = function("),
         ("STEP", "\n\t\tfarmStep = function(options)", "\n\t\twalkPattern = function("),
+        ("PATTERN", "\n\t\twalkPattern = function()", "\n\t\tfarmFor = function("),
     ):
         rounds = rounds.replace("-- INSERT " + marker, between(start, end))
+    rounds = rounds.replace("-- INSERT STOP IDLE", "function state.stopIdleMove(" + between(
+        "function state.stopIdleMove(", "function state.cancelWalk("))
+    rounds = rounds.replace("-- INSERT ROUND LOOP", "local function rbcAmuletCheck()" + between(
+        "local function rbcAmuletCheck()", "local function findPartyMob("))
+    rounds = rounds.replace("-- INSERT RANDOM", "randomFieldPosition = function(" + between(
+        "randomFieldPosition = function(", "updateAvailableFields = function("))
     path.write_text(rounds, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=10)
 

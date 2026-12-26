@@ -74,6 +74,9 @@ for _,lanes in ipairs({sample(-7,0),sample(-7,-12),sample(-24,30),sample(-10,30,
 end
 assert(safe(sample(-10,20),point(20))==position,"safe parallel motion")
 assert(safe(sample(-7,0),point(-20))~=position,"player heading into a stationary mob")
+local marginOnly = {{point(7),0,0,5}}
+assert(safe(marginOnly)==position, "refuge margin alone must not trigger Evade")
+assert(safe(marginOnly,point(20))~=position, "real collision must interrupt")
 local incoming=sample(-12,24)
 local exit=safe(incoming)
 assert(exit.Magnitude==6 and rbc.EdgeClear(position,exit,incoming[1],0.3,0),"unsafe escape")
@@ -194,3 +197,22 @@ assert(rbc.Escape() and not owner and human.target.X>0)
 state.convertRun=true
 assert(not rbc.Escape())
 print("Evade timed saw, bounded A*, sustained safe pickup and motion ownership passed")
+
+-- An ordinary round may start in the centre, more than 16 studs from every corner.
+state.convertRun=nil
+cfg.autofarm.farmtriangulate=true
+currentField.CFrame={PointToWorldSpace=function(_,p) return p end}
+local touchedMarks, effect = {}, {Parent=true}
+tracked={precise2={},particles=function(kind) return kind=="triangulate" and {[effect]=true} or {} end}
+rbc.RoundActive=function() return true end
+local walked
+function state.walk(target,_,_,cancel)
+	assert(not cancel())
+	walked=target
+	effect.Parent=nil
+	return true
+end
+-- INSERT CORNERS
+fieldCorners(effect,{rbc=true})
+assert(walked and math.abs(walked.X)==50 and math.abs(walked.Z)==50, "Triangulate was confined to a 16 stud corner")
+print("Triangulate from field centre passed")

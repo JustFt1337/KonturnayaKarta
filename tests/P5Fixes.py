@@ -47,6 +47,18 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text(spec, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "luau", str(path)], check=True, timeout=30)
 
+    pickup = (root / "tests/TokenPickup.luau").read_text(encoding="utf-8")
+    pickup = pickup.replace("-- INSERT FARM WALK", section("FARM WALK"))
+    for name, first, last in (
+        ("REGISTRY", "local Registry = (function()", "local Lifecycle = (function()"),
+        ("PICKUP", "local function tokenIconId(", "-- BEGIN PRECISE HOLD"),
+        ("FARM STEP", "\t\tfarmStep = function(options)", "\t\twalkPattern = function("),
+    ):
+        start = src.index(first)
+        pickup = pickup.replace("-- INSERT " + name, src[start:src.index(last, start)])
+    path.write_text(pickup, encoding="utf-8")
+    subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "luau", str(path)], check=True, timeout=15)
+
     hive = (root / "tests/HiveTrips.luau").read_text(encoding="utf-8")
     hive = hive.replace("-- INSERT CONVERT", section("CONVERT"))
     for name, first, last in (

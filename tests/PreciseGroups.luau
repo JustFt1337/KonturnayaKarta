@@ -3,19 +3,31 @@ local now, x = 0, 0
 local os = {clock=function() return now end}
 local function point(n) return {X=n,Y=0,Z=0} end
 local function distanceTo(p) return math.abs(p.X-x) end
-local function getHumanoid() return {WalkSpeed=30} end
+local human = {WalkSpeed=30,Health=100}
+function human:MoveTo(p) x=p.X end
+local function getHumanoid() return human end
 local function getRootPart() return {Position=point(x)} end
 local currentField, other = {Name="A"}, {Name="B"}
 local function getFieldAt(p) return p.X < 100 and currentField or other end
 local localPlayer = {UserId=7,Name="Me",Character={}}
+function localPlayer.Character:FindFirstChild(name)
+	return name=="Humanoid" and human or getRootPart()
+end
 local function skip() end
+local RunService = {Heartbeat={Wait=function() now += 1/60 return true end}}
+local task = {delay=skip}
 local state = {
-	precise=true, flightFeed=true, farmEpoch=1, checkFarmPass=skip, pacePreciseTarget=skip,
+	precise=true, flightFeed=true, farmEpoch=1, pacePreciseTarget=skip,
 	startPreciseChase=skip, finishPreciseChase=skip, outsideLineup=skip, preciseStandReady=skip,
 	segmentBlocked=skip, canUsePreciseMark=skip, preciseRefreshSkip=skip,
-	rbc={Escape=skip,TakeShower=skip},
+	rbc={Escape=skip,TakeShower=skip,PriorityToken=skip,RoundActive=function() return true end},
+	cancelWalk=skip,beginMotion=function() return {current=function() return true end,close=skip} end,
+	walk=function(p) human:MoveTo(p) return true end,
 }
-local cfg = {autofarm={trackprecise=true,precisegroup=true,farmprecise=true}}
+local event = skip
+-- INSERT CONVERT
+-- INSERT PASS
+local cfg = {rbc={enabled=true},autofarm={trackprecise=true,precisegroup=true,farmprecise=true}}
 local buffs, touchedMarks, parts, slot = {}, {}, {}, {order={}}
 local tracked = {precise2={},precisegroup={},preciseCasts={},preciseTouches={},cooling=skip,
 	particles=function() return parts,slot end}
@@ -29,16 +41,33 @@ tokenFilter = {
 -- INSERT PLANNER
 -- INSERT ROUTE
 -- INSERT SELECTOR
-local pickTarget = precise
+local showers, petals, puppy, coconuts, bloom = skip, skip, skip, skip, skip
+-- INSERT SPECIAL
+local pickTarget
+-- INSERT PICK
 local holdPrecise = skip
 local visits = {}
-local function collectObject(record, _, reach)
-	assert(reach <= 3)
-	table.insert(visits,record.ID)
-	touchedMarks[record] = true
-	x = record.Position.X
+local token = {Position=point(21)}
+function state.commonTarget() return "Token",token end
+local function collectToken(item)
+	assert(item==token)
+	table.insert(visits,"token")
 	return true
 end
+local collectObject
+-- INSERT COLLECT
+local collect = collectObject
+collectObject = function(record, key, reach, ...)
+	assert(reach==3)
+	local done,reason=collect(record,key,reach,...)
+	if done and not reason then table.insert(visits,record.ID) end
+	return done,reason
+end
+local function waitConvertMark(record)
+	if record then table.insert(visits,record.ID) end
+	return true
+end
+-- INSERT FOLLOW
 -- INSERT DISPATCH
 
 local function beam(action,id,feid,n,who)
@@ -103,6 +132,83 @@ for _, opts in ipairs({{}, {rbc=true}}) do
 	dispatchTarget(opts)
 	assert(#visits==6 and visits[4]>=21 and visits[5]>=21 and visits[6]>=21)
 	assert(not precise(opts) and not state.preciseGroupLock)
+end
+
+-- Reach the last crosshair before it expires. The first two particles may
+-- already have disappeared. A token one stud away must wait for that pickup.
+for _, mode in ipairs({"tight", "boundary", "lineup", "rbc", "stand", "long", "death", "convert", "expired", "blocked", "unreachable"}) do
+	reset()
+	local opts = {rbc=mode=="rbc"}
+	for i=1,3 do beam("Make",i,100,i*10) end
+	dispatchTarget(opts)
+	dispatchTarget(opts)
+	assert(visits[1]==1 and visits[2]==2)
+	assert(pickTarget({loot=true})=="Token", "a field lock escaped into loot collection")
+	for i=1,2 do tracked.precise2[i].Gone = true end
+	if mode=="tight" or mode=="unreachable" then
+		-- 7 studs to the edge of the pickup at 30/s. The centre is 10 studs away.
+		tracked.precise2[3].ExpiresAt = now + (mode=="tight" and 0.26 or 0.2)
+	elseif mode=="boundary" then
+		x = 27
+	elseif mode=="death" then
+		human.Health = 0
+		local ok,reason = pcall(dispatchTarget,opts)
+		assert(not ok and reason=="return" and #visits==2, "death failed to cancel Precise")
+		human.Health = 100
+	elseif mode=="convert" then
+		state.convertRun = {owner={},denied={}}
+		local ok,reason = pcall(dispatchTarget,opts)
+		assert(not ok and reason=="return" and #visits==2 and state.convertRun.denied["state.checkFarmPass"])
+		state.convertRun = nil
+	elseif mode=="lineup" then
+		cfg.autofarm.autoxflame, state.passivesgrid = true, {}
+		state.lineupRange = function() return 5 end
+		state.precisionMaintainTarget = skip
+		state.outsideLineup = function(options) return options.xflame end
+	elseif mode=="rbc" then
+		state.rbc.PriorityToken = function() return token end
+	elseif mode=="stand" then
+		state.preciseStandReady = function() return true end
+	elseif mode=="long" then
+		advance(5.1)
+	elseif mode=="expired" then
+		advance(6.1)
+	elseif mode=="blocked" then
+		opts.avoid = {hazard=10}
+		state.segmentBlocked = function() return true end
+	end
+	local start = now
+	dispatchTarget(opts)
+	if mode=="boundary" then assert(now-start<0.1, "waited at the exact pickup radius") end
+	local skipLast = mode=="blocked" or mode=="expired" or mode=="unreachable"
+	assert(visits[3]==(skipLast and "token" or 3), "wrong final Precise priority: "..mode)
+	if not skipLast then
+		dispatchTarget(opts)
+		assert(visits[4]=="token", "completed triple blocked a normal pickup")
+	end
+	assert(not state.targetFailure,state.targetFailure)
+	cfg.autofarm.autoxflame, state.passivesgrid = nil, nil
+	state.outsideLineup, state.segmentBlocked, state.rbc.PriorityToken, state.preciseStandReady = skip, skip, skip, skip
+end
+
+-- Stop both before moving and when the round ends on a collection heartbeat.
+for _, checks in ipairs({0,1}) do
+	reset()
+	local opts = {rbc=true}
+	for i=1,3 do beam("Make",i,100,i*10) end
+	dispatchTarget(opts)
+	dispatchTarget(opts)
+	local active = state.rbc.RoundActive
+	local remaining = checks
+	state.rbc.RoundActive = function(requireRunning)
+		assert(requireRunning, "the challenge panel can linger after a round")
+		remaining-=1
+		return remaining>=0
+	end
+	dispatchTarget(opts)
+	assert(#visits==2 and not state.preciseGroupLock and not touchedMarks[tracked.precise2[3]])
+	if checks==0 then assert(x==20) end
+	state.rbc.RoundActive = active
 end
 
 reset()

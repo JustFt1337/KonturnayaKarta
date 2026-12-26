@@ -300,6 +300,99 @@ cfg.rbc.materials={Stinger={true,15,{},{}}}
 rbc.UseMaterials(5,nil,"goldcogs")
 eq(used.Stinger,2)
 eq(saves,5)
+local function installInventoryUse()
+	-- INSERT INVENTORY USE
+end
+-- Exercise real pending-task parsing and item dispatch. A cached negative
+-- quantity from a bulk purchase check cannot veto fresh Eggs.Gumdrops.
+do
+	local oldCfg, oldCache, oldInventory, oldSave = cfg.rbc, cache, inventory, saveConfig
+	local oldRead, oldTypes, oldSecure, oldWorld = rbc.ReadTaskGroups, rbc.taskTypes, secureCall, workspace
+	local oldStats, oldEvent, oldEscape = gameApi.Cache, gameApi.Event, rbc.Escape
+	local now, sent, writes = 100.25, 0, 0
+	workspace={GetServerTimeNow=function() return now end}
+	inventory={time={Gumdrops=os.clock()}}
+	installInventoryUse()
+	cfg.rbc={enabled=true,preset="Blue",goomethod="Gumdrops",materialsenabled=false}
+	cache={Materials={Gumdrops={time=98.25}}}
+	saveConfig=function() writes+=1 end
+	local goo=questTask("Collect Goo",20,5)
+	local live={Round=6,RoundState="Running",ActiveQuest={Tasks={goo}}}
+	local data={RoboChallenges={ActiveChallenge=live},Eggs={Gumdrops=0},PlayerActiveTimes={},
+		["Collect Goo"]=5,["Collect Pollen"]=0,["Defeat Monsters"]=0}
+	gameApi.Cache=function() return data end
+	gameApi.Event=function(_,event,payload)
+		eq(event,"PlayerActivesCommand")
+		eq(payload.Name,"Gumdrops")
+		sent+=1
+	end
+	rbc.ReadTaskGroups=readGroups
+	rbc.taskTypes={["Collect Goo"]={GetStat=stat},["Collect Pollen"]={GetStat=stat},["Defeat Monsters"]={GetStat=stat}}
+	secureCall=function(fn,...) return fn(...) end
+	local target=rbc.TaskTarget(rbc.ReadTaskGroups(live,data),"Blue")
+	target.Field=pine.Field
+	rbc.UseMaterials(6,target)
+	eq(sent,0)
+	eq(writes,0)
+	data.Eggs.Gumdrops=3
+	rbc.UseMaterials(6,target)
+	rbc.UseMaterials(6,target)
+	eq(sent,1)
+	eq(cache.Materials.Gumdrops,100.25)
+	now=102.249
+	rbc.UseMaterials(6,target)
+	eq(sent,1)
+	now=102.25
+	data.PlayerActiveTimes.Gumdrops=101
+	rbc.UseMaterials(6,target)
+	eq(sent,1)
+	now=103
+	-- A mixed combat and Goo quest still needs the actual combat field.
+	table.insert(live.ActiveQuest.Tasks,questTask("Defeat Monsters",3,0,nil,nil,"Cogmower"))
+	goo.Zone="Sunflower Field"
+	rbc.UseMaterials(6,{Field=pine.Field},"cogs")
+	eq(sent,1)
+	rbc.UseMaterials(6,{Field=sunflower.Field},"cogs")
+	eq(sent,2)
+	now=105
+	goo.Zone,goo.Color=nil,"BLUE"
+	rbc.UseMaterials(6,{Field=sunflower.Field},"goldcogs")
+	eq(sent,2)
+	rbc.UseMaterials(6,{Field=pine.Field},"goldcogs")
+	eq(sent,3)
+	now=107
+	table.insert(live.ActiveQuest.Tasks,questTask("Collect Pollen",200,0,"Red","Cactus Field"))
+	goo.Zone="Cactus Field"
+	cfg.rbc.materialsenabled=true
+	cfg.rbc.materials={Gumdrops={true,30,20},Oil={true,1}}
+	local cactus={Field=goo.Zone,Pollen="Red"}
+	rbc.Escape=function() return true end
+	eq(rbc.EscapeOnField(6,cactus,function() return false end),true)
+	eq(sent,3)
+	eq(rbc.EscapeOnField(6,cactus,function() return true end),true)
+	eq(sent,4)
+	now=109
+	cfg.rbc.materials.Oil=nil
+	rbc.UseMaterials(6,cactus)
+	eq(sent,5)
+	now=111
+	data["Collect Goo"]=25
+	rbc.UseMaterials(6,cactus)
+	data["Collect Goo"]=5
+	cfg.rbc.goomethod="Passive"
+	rbc.UseMaterials(6,cactus)
+	cfg.rbc.goomethod="Gumdrops"
+	cfg.rbc.enabled=false
+	rbc.UseMaterials(6,cactus)
+	cfg.rbc.enabled=true
+	live.RoundState="Complete"
+	rbc.UseMaterials(6,cactus)
+	eq(sent,5)
+	eq(writes,5)
+	cfg.rbc,cache,inventory,saveConfig=oldCfg,oldCache,oldInventory,oldSave
+	rbc.ReadTaskGroups,rbc.taskTypes,secureCall,workspace=oldRead,oldTypes,oldSecure,oldWorld
+	gameApi.Cache,gameApi.Event,rbc.Escape=oldStats,oldEvent,oldEscape
+end
 do
 	local auraRule={true,2,{}, {},false,true,false,true}
 	local active={Materials={}}
@@ -2266,6 +2359,134 @@ for _,round in ipairs({7,10,20}) do
 		for _,mode in ipairs({"active","mixed","stale","late"}) do combatScenario(round,mode,species) end
 	end
 end
+-- Drive the actual round controller, zone binding, landing and goToField.
+-- Re-enter the same round as if the controller yielded to another worker.
+do
+	local savedState,savedV,savedRoot,savedPosition,savedSize=state,Vector3,getRootPart,position,vector
+	local oldSet,oldGo,oldStep,oldTracked=setField,goToField,farmStep,tracked
+	local oldCache,oldInventory,oldSave,oldEvent=cache,inventory,saveConfig,gameApi.Event
+	local oldFields,oldWorld,oldPlayer,oldConnections=availableFields,workspace,localPlayer,connections
+	local oldCfg,oldLogger,oldGetField,oldDistance=cfg,logger,getFieldAt,distanceTo
+	local oldUI,oldInfo,oldGet,oldTypes=rbc.frame,rbc.challenge,gameApi.Cache,rbc.taskTypes
+	local oldRun,oldStatus,oldField=RunService,reportStatus,currentField
+	local currentFieldName, flights, root
+	local UserInputService={}
+	local mt={__add=function(a,b) return Vector3.new(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end}
+	Vector3={new=function(x,y,z) return setmetatable({X=x,Y=y or 0,Z=z},mt) end}
+	local function tweenTo(destination,_,_,approach)
+		eq(approach,rbc.Landing)
+		eq(destination.X,100)
+		eq(destination.Y,9)
+		root.Position=destination
+		flights+=1
+	end
+	-- INSERT FIELD TRAVEL
+	for _,gold in ipairs({false,true}) do
+		for _,change in ipairs({"zone","part"}) do
+			local round=gold and 3 or 10
+			local name=gold and "Golden Cogmower" or "Cogmower"
+			local kind=gold and "goldcogs" or "cogs"
+			local objective=gold and questTask("Collect Pollen",100,0,"Blue")
+				or questTask("Defeat Monsters",10,0,nil,nil,"Cogmower")
+			local live={Round=round,RoundState="Running",ActiveQuest={Tasks={objective}}}
+			local data={RoboChallenges={ActiveChallenge=live},[objective.Type]=0}
+			local gumdrops,seconds=0,100
+			-- Keep the zone case a pure mob objective on R10. For the Body
+			-- replacement case the field must reach the live materials handler.
+			if change=="part" then
+				table.insert(live.ActiveQuest.Tasks,questTask("Collect Goo",20,0,nil,"Sunflower Field"))
+				data["Collect Goo"]=0
+				data.Eggs={Gumdrops=5}
+			end
+			inventory,cache,saveConfig={time={Gumdrops=os.clock()}},{Materials={}},function() end
+			installInventoryUse()
+			gameApi.Event=function(_,event,payload)
+				eq(event,"PlayerActivesCommand")
+				eq(payload.Name,"Gumdrops")
+				eq(root.Position.X,100)
+				gumdrops+=1
+			end
+			local field={Name="Sunflower Field",Size=Vector3.new(90,1,80),Position=Vector3.new(100,0,0)}
+			local body={Parent=true,Position=Vector3.new(115,0,0)}
+			local mob={Name=name,Parent=true,FindFirstChild=childOf,Body=body}
+			local function connect(_,fn) return fn end
+			workspace={ChildAdded={Connect=connect},ChildRemoved={Connect=connect},FindFirstChild=childOf,
+				GetChildren=function() return {mob} end, FlowerZones={FindFirstChild=childOf,[field.Name]=field}}
+			workspace.GetServerTimeNow=function() return seconds end
+			connections={Get=childOf,Add=function(self,k,c) self[k]=c end,Cancel=function(self,k) self[k]=nil end}
+			local screen={FindFirstChild=childOf}
+			screen.RewardsPopUp={Visible=false,Parent=screen}
+			localPlayer={PlayerGui={ScreenGui=screen,FindFirstChild=childOf}}
+			cfg={rbc={enabled=true,preset="Blue",goldcogmowers=gold,goldwindows={Early=true},goomethod="Gumdrops"},
+				vars={movement="Tween"},beesmas={},toys={},convert={},combat={},autofarm={},face={}}
+			state={rbc=rbc,rbcEpoch=3,farmEpoch=2,checkFarmPass=function() end,takeFastShowers=savedState.takeFastShowers} -- no hive or Honeycomb yet
+			rbc.ResetChallenge()
+			rbc.frame,rbc.challenge={Visible=false},{Visible=true,Position={X={Scale=1.2}}}
+			rbc.ReadTaskGroups=readGroups
+			rbc.taskTypes={[objective.Type]={GetStat=stat},["Collect Goo"]={GetStat=stat}}
+			gameApi.Cache=function() return data end
+			tracked={cogs={},goldcogs={},cogsaws={},cogturrets={},mech={},megamech={},
+				partycog={},partymech={},partycogturret={},partymegamech={}}
+			availableFields={[field.Name]=true}
+			root={Position=Vector3.new(-200,0,0)}
+			getRootPart=function() return root end
+			getFieldAt=function(p) return p.X>50 and field or nil end
+			distanceTo=function(p) return math.abs(p.X-root.Position.X) end
+			flights=0
+			local logs,steps,tick=0,0,0
+			logger={log=function(label,k,_,zone)
+				if label=="RBC: Hunting" then
+					eq(k,kind)
+					eq(zone,field.Name)
+					logs+=1
+				end
+			end,warn=error}
+			reportStatus=function() end
+			currentFieldName,currentField=field.Name,change=="zone" and {Name=field.Name} or field
+			position,vector=field.Position,field.Size
+			farmStep=function(options)
+				eq(getFieldAt(root.Position),field)
+				eq(options.mob,body)
+				eq(tokenPriority.autofarm["11804999942"],gold or nil)
+				steps+=1
+			end
+			RunService={Heartbeat={Wait=function()
+				tick+=1
+				if tick==2 and change=="part" then
+					body.Parent=nil
+					body={Parent=true,Position=body.Position}
+					mob.Body=body
+				end
+				return tick<=2
+			end}}
+			for i=1,20 do
+				tick=0
+				seconds=100+(i-1)/4
+				eq(rbcStep(),true)
+				eq(tokenPriority.autofarm["11804999942"],nil)
+			end
+			assert(flights==1 and steps==20 and logs==1, name.." "..change..": flights="..flights.." steps="..steps.." logs="..logs)
+			eq(gumdrops,change=="part" and 3 or 0)
+			-- A different live model in the same field is a real target change.
+			tracked[kind][mob]=nil
+			mob=table.clone(mob)
+			tracked[kind][mob]=true
+			tick=0
+			eq(rbcStep(),true)
+			eq(logs,2)
+			eq(flights,1)
+		end
+	end
+	state,Vector3,getRootPart,position,vector=savedState,savedV,savedRoot,savedPosition,savedSize
+	setField,goToField,farmStep,tracked=oldSet,oldGo,oldStep,oldTracked
+	cache,inventory,saveConfig,gameApi.Event=oldCache,oldInventory,oldSave,oldEvent
+	availableFields,workspace,localPlayer,connections=oldFields,oldWorld,oldPlayer,oldConnections
+	cfg,logger,getFieldAt,distanceTo=oldCfg,oldLogger,oldGetField,oldDistance
+	rbc.frame,rbc.challenge,gameApi.Cache,rbc.taskTypes=oldUI,oldInfo,oldGet,oldTypes
+	RunService,reportStatus,currentField=oldRun,oldStatus,oldField
+	rbc.ResetChallenge()
+end
+
 do
 	local tasks={pollen={{Pollen="Blue"},{Field="Rose Field"},{Field="Spider Field"}},goo={{Pollen="Blue"}}}
 	local target=rbc.TaskTarget(tasks,"Blue")
@@ -2614,6 +2835,7 @@ do
 			cfg.autofarm.enabled=autofarm
 			cfg.autoquest.enabled=autoquest
 			eq(rbc.RoundActive(),true)
+			eq(rbc.RoundActive(true),true)
 			eq(rbc.CanPrepare(),false)
 		end
 	end
@@ -2630,6 +2852,9 @@ do
 	rbc.challenge={Visible=true,Position={X={Scale=0.5},Y={Scale=-0.75}}}
 	eq(rbc.RoundActive(),true)
 	eq(rbc.CanPrepare(),false)
+	eq(rbc.RoundActive(true),false)
+	rbc.challenge=nil
+	eq(rbc.RoundActive(),false)
 	rbc.RunningSnapshot,rbc.challenge,rbc.frame=oldRunning,oldChallenge,oldFrame
 	cfg.rbc.enabled=oldEnabled
 	cfg.autofarm=oldAutofarm

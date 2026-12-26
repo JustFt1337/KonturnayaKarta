@@ -191,6 +191,7 @@ farmFor = function(opts, maxCount)
 end
 rewards("Stockings", target, nil, current)
 assert(farmCalls >= 2, "Stockings retries")
+assert(farmOptions.toyLoot, "Stockings must opt into toy token jumps")
 assert(now >= 20 and now <= 22, "Stockings hard timeout "..tostring(now))
 -- No remaining token: wait briefly for a late wave, then leave bounded.
 now = 0
@@ -222,13 +223,18 @@ do
 	local Enum = {HumanoidStateType={Jumping={}}}
 	local Vector3 = {new=function(x,y,z) return {X=x,Y=y,Z=z} end}
 	-- INSERT TOKEN JUMP
-	local ok = tryHighTokenJump(token,{loot=true},request,function() end,function() return false end)
+	for _,opts in ipairs({{}, {loot=true}, {rbc=true}, {rbcPrep=true,toyLoot=true}}) do
+		assert(not tryHighTokenJump(token,opts,request), "ordinary token entered toy jump")
+		assert(humanoid.jumps == 0 and not humanoid.Jump and clock == 0)
+	end
+	local toy = {loot=true,toyLoot=true}
+	local ok = tryHighTokenJump(token,toy,request,function() end,function() return false end)
 	eq(ok,true,"high token jump collect")
 	assert(humanoid.jumps >= 1, "high token jump issued")
 	clock = 0
 	local stuck = {Parent=true, Position={X=0,Y=7,Z=0}}
 	RunService.Heartbeat.Wait = function() clock += 0.1 return true end
-	local ok2 = tryHighTokenJump(stuck,{loot=true},request,function() end,function() return false end)
+	local ok2 = tryHighTokenJump(stuck,toy,request,function() end,function() return false end)
 	eq(ok2,false,"high token timeout")
 	assert(clock <= 5, "high token timeout bounded "..tostring(clock))
 end

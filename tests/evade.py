@@ -9,6 +9,7 @@ src = (root / "release").read_text(encoding="utf-8")
 spec = (root / "tests/Evade.luau").read_text(encoding="utf-8")
 for section, start, end in (
     ("PATH", "function state.avoidZone(", "randomFieldPosition = function("),
+    ("CORNERS", "-- BEGIN TRIANGULATE ROUTE", "-- END TRIANGULATE ROUTE"),
     ("TOKENS", "function state.outsideLineup(", "local function nearest(opts, group)"),
     ("PRIORITY", "PriorityToken = function(options)", "PrepareShower = function("),
     ("PLANNER", 'Motion = setmetatable({},{__mode="k"})', "TakeShower = function()"),

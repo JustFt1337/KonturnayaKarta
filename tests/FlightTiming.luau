@@ -214,6 +214,7 @@ do
 	local function collectObject(target,kind)
 		assert(kind=="showers" and not cfg.detected.fastshowertween)
 		walked=target
+		return true -- A completed pickup consumes the step, including in RBC.
 	end
 	local pickTarget,collectTarget,farmStep
 	-- INSERT PICK
