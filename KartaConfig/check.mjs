@@ -189,6 +189,14 @@ do
 	local defaults = k.default()
 	assert(defaults.vars.walkspeedmethod=="Flat" and defaults.vars.tweenmethod=="Flat")
 	assert(defaults.vars.walkspeedadaptivebonus==0 and defaults.vars.tweenadaptivebonus==0)
+	for _,key in {"glidertweencover","smartgliderdash"} do
+		assert(defaults.vars[key]==false and k.snapshot({vars={movement="Tween"}}).vars[key]==false)
+		for _,bad in {1,"true",{}} do
+			local settings={vars={[key]=bad}}
+			assert(not pcall(k.parse,json({version=1,settings=settings})))
+			assert(k.snapshot(settings).vars[key]==false)
+		end
+	end
 	assert(defaults.detected.fastcombococonuttween==false and defaults.detected.fastcoconuttween==false)
 	assert(defaults.vars.walkdynamic==nil and defaults.vars.walkspeed2==nil)
 	for _,key in {"background","fastraretween","rares"} do assert(defaults.detected[key]==nil) end
@@ -236,11 +244,15 @@ end
 c.autofarm.comboamount,c.misc.sprinkleronly=99,true
 c.vars.tweenmethod,c.vars.walkspeedmethod="Recommended: Adaptive","Recommended: Adaptive"
 c.vars.tweenadaptivebonus,c.vars.walkspeedadaptivebonus=50,1
+c.vars.glidertweencover,c.vars.smartgliderdash=true,true
 c.detected.fastcoconuttween,c.detected.fastcombococonuttween=false,true
 local full=json(k.snapshot(c))
 k.flush(true)
 assert(not files[file]:find("secret%-42") and not files[file]:find('"left"'))
 local k2,c2=boot(42)
+local exportedVars=k.parse(k.export("Preset 1")).vars
+assert(c2.vars.glidertweencover and c2.vars.smartgliderdash)
+assert(exportedVars.glidertweencover and exportedVars.smartgliderdash)
 assert(c2.rbc.whirligig==true)
 checkCombo(c2.rbc,"Max Combos",0,25,true)
 checkCombo(k.parse(k.export("Preset 1")).rbc,"Max Combos",0,25,true)
@@ -270,9 +282,11 @@ k.bindAccount("Preset 1")
 k.rename("Preset 1","One")
 assert(s.config=="One" and not files[file])
 k.switch("Two")
+assert(c.vars.glidertweencover==false and c.vars.smartgliderdash==false)
 assert(c.rbc==r and r.whirligig==false and r.maxround==15 and c.toys.wealthclock==false and r.upgrades==false)
 checkCombo(r,"Off",3,1,false)
 k.switch("One")
+assert(c.vars.glidertweencover and c.vars.smartgliderdash)
 assert(r.whirligig==true and c.rbc.goldwindows and next(c.rbc.goldwindows)==nil and c.rbc.beepriorityrounds.Basic==3)
 checkCombo(r,"Max Combos",0,25,true)
 local other,otherCfg=boot(77)

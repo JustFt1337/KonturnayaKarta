@@ -32,7 +32,8 @@ assert(not Profiles.decode(schema, function() return schema end, "[]"))
 assert(decode({misc = {anonymous = false}, toys = {route = {"a"}}}))
 assert(not schema.misc.anonymous and schema.toys.route == false)
 local movement = {
-    vars={walkspeedmethod="Flat", tweenmethod="Flat", walkspeedadaptivebonus=0, tweenadaptivebonus=0},
+    vars={walkspeedmethod="Flat", tweenmethod="Flat", walkspeedadaptivebonus=0, tweenadaptivebonus=0,
+        glidertweencover=false, smartgliderdash=false},
     detected={fastcoconuttween=false, fastcombococonuttween=false},
 }
 local old = {vars={walkdynamic=true, walkspeed2=1.49},detected={rares={Ticket=true},fastraretween=true,background=true}}
@@ -40,6 +41,16 @@ local converted = assert(Profiles.decode(movement, function() return old end, "{
 assert(converted.vars.walkspeedmethod=="Recommended: Adaptive" and converted.vars.walkspeedadaptivebonus==49)
 assert(converted.vars.walkdynamic==nil and converted.vars.walkspeed2==nil and next(converted.detected)==nil)
 assert(old.vars.walkdynamic and old.detected.rares.Ticket)
+for _,key in {"glidertweencover","smartgliderdash"} do
+    for _,enabled in {true,false} do
+        local source = {vars={walkdynamic=true,[key]=enabled}}
+        local profile = assert(Profiles.decode(movement, function() return source end, "{}"))
+        assert(profile.vars[key]==enabled and profile.vars.walkspeedmethod=="Recommended: Adaptive")
+    end
+    for _,bad in {0,1,"true","false",{}} do
+        assert(not Profiles.validate(movement,{vars={[key]=bad}}), key.." must be boolean")
+    end
+end
 for _,prefix in {"walkspeed","tween"} do
     local method,bonus=prefix.."method",prefix.."adaptivebonus"
     assert(Profiles.validate(movement,{vars={[method]="Recommended: Adaptive",[bonus]=50}}))

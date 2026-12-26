@@ -229,6 +229,109 @@ state.convertRun=true
 assert(not rbc.Escape())
 print("Evade timed saw, bounded A*, sustained safe pickup and motion ownership passed")
 
+-- Use the real clocked saw, sweep and A* planner. Mock only the glider
+-- boundary; the 6-stud first action itself isn't a valid dash target.
+do
+	state.convertRun=nil
+	cfg.vars={smartgliderdash=true}
+	human.WalkSpeed=25
+	local air,active,dashes=false,true,0
+	local last,goal,attempt
+	function rbc.RoundActive(running)
+		assert(running==true)
+		return active
+	end
+	state.glider={}
+	function state.glider:ReadyInAir(h)
+		assert(h==human)
+		return air
+	end
+	function state.glider:DashTo(p,opts)
+		assert(not owner and opts.kind=="evade" and opts.field==currentField and opts.rbc)
+		assert(opts.live() and (p-root.Position).Magnitude>=20)
+		assert(air or opts.impact>=0.55 and 0.28+p.Magnitude/70<p.Magnitude/human.WalkSpeed)
+		dashes+=1
+		last,goal=opts,p
+		if attempt then return attempt(opts,p) end
+		return true
+	end
+	local function setup(x)
+		now+=0.1
+		rbc.ResetHazards()
+		root.Position,human.target=position,nil
+		local record={Start=point(-x),End=point(48-x),spawned=now,deadline=now+2,
+			epoch=state.rbcEpoch,farm=state.farmEpoch}
+		tracked={cogsaws={[record]=true}}
+	end
+	setup(20)
+	local firstStep=safe((rbc.HazardSnapshot(tracked)))
+	assert(firstStep.Magnitude==6)
+	owner=coroutine.running()
+	assert(rbc.Escape() and not owner and dashes==1 and not human.target)
+	assert(math.abs(last.impact-0.625)<0.001 and goal.Magnitude==24,"ground dash never reached a timed saw")
+	assert((goal-firstStep*4).Magnitude<0.001,"changed direction from the safe first action")
+	local lanes=rbc.HazardSnapshot(tracked)
+	assert(math.abs(rbc.EscapeImpact(position,lanes,0.1,nil)-0.525)<0.001,"ignored sample age")
+	assert(rbc.EscapeImpact(position,lanes,2,nil)==0,"extrapolated an expired saw")
+	assert(rbc.EscapeImpact(position,sample(-24,30),0,nil)==0,"invented a long mob horizon")
+	assert(rbc.EscapeImpact(position,{{point(6),0,0,5}},0,point(20))<0.051,"ignored player velocity")
+	local barrier={goal*0.6,0,0,2}
+	assert(not rbc.GlideClear(position,goal,{barrier},0,0.28,25),"assumed immunity in the air")
+	assert(not rbc.GlideClear(position,goal,{{goal,0,0,3}},0,0,25),"unsafe landing")
+	setup(17)
+	assert(rbc.Escape() and dashes==1 and human.target,"urgent ground dodge tried to launch")
+	setup(20)
+	tracked.cogs={[model({Body={Position=point(-12),AssemblyLinearVelocity=point(24)}})]=true}
+	assert(rbc.Escape() and dashes==1 and human.target,"nearer mob lost priority")
+	air=true
+	setup(17)
+	assert(rbc.Escape() and dashes==2 and not human.target and math.abs(last.impact-0.5)<0.001,"ready Freefall skipped")
+	air=false
+	setup(20)
+	active=false
+	assert(rbc.Escape() and dashes==2 and human.target,"dash in preparation")
+	active=true
+	setup(20)
+	cfg.vars.smartgliderdash=false
+	assert(rbc.Escape() and dashes==2 and (human.target-firstStep).Magnitude==0,"disabled glider changed Evade")
+	cfg.vars.smartgliderdash=true
+	setup(20)
+	local oldSize=vector
+	vector=point(32,32)
+	assert(rbc.Escape() and dashes==2 and human.target,"extended outside the field")
+	vector=oldSize
+	setup(20)
+	attempt=function() return false end
+	assert(rbc.Escape() and dashes==3 and (human.target-firstStep).Magnitude==0,"lost walking fallback")
+	setup(20)
+	attempt=function(opts,p)
+		now+=0.08
+		tracked={cogsaws={[{Start=p,End=p}]=true}}
+		assert(not opts.live(),"ignored new hazard at landing")
+		return false,"interrupted"
+	end
+	assert(rbc.Escape() and dashes==4 and not human.target,"walked stale route after interruption")
+	setup(20)
+	attempt=function()
+		now+=0.3
+		root.Position=point(8)
+		tracked={cogs={[model({Body={Position=point(13)}})]=true}}
+		return false,"open failed"
+	end
+	assert(rbc.Escape() and dashes==5 and human.target and human.target.X<8,"failed launch did not replan on foot")
+	setup(20)
+	attempt=function(opts)
+		active=false
+		assert(not opts.live())
+		return false,"interrupted"
+	end
+	assert(rbc.Escape() and dashes==6 and not human.target,"resumed movement after round end")
+	state.glider,cfg.vars,rbc.RoundActive=nil,nil,nil
+	human.WalkSpeed=20
+	rbc.ResetHazards()
+	print("Evade real saw ETA, ground / Freefall dashes, close walking, field limits and interruption passed")
+end
+
 -- An ordinary round may start in the centre, more than 16 studs from every corner.
 state.convertRun=nil
 cfg.autofarm.farmtriangulate=true

@@ -191,6 +191,71 @@ for _, mode in ipairs({"tight", "boundary", "lineup", "rbc", "stand", "long", "d
 	state.outsideLineup, state.segmentBlocked, state.rbc.PriorityToken, state.preciseStandReady = skip, skip, skip, skip
 end
 
+-- A token at X=21 is closer than the last mark. After two real pickups, the
+-- last leg needs 52/30 s even at the wider Stand radius, but only 0.28+58/70 s
+-- by glider. The planner and both dispatch paths must agree on reachability.
+for _,stand in ipairs({false,true}) do
+	for _,outcome in ipairs({"available","unavailable","interrupted"}) do
+		reset()
+		local available=outcome~="unavailable"
+		local opts={stepOwned=true}
+		for i,p in ipairs({10,20,78}) do beam("Make",i,100,p) end
+		dispatchTarget(opts)
+		dispatchTarget(opts)
+		assert(visits[1]==1 and visits[2]==2 and x==20)
+		local last=tracked.precise2[3]
+		assert(state.preciseGroupLock and state.preciseGroupLock.Ref==last.GroupRef)
+		tracked.precise2[1].Gone,tracked.precise2[2].Gone=true,true
+		last.ExpiresAt=now+1.35
+		state.preciseStandReady=function() return stand end
+		cfg.vars={smartgliderdash=true}
+		local estimated,approaches,arrived,held=false,0,false,false
+		local function flightTime(d) return 0.28+d/70 end
+		state.glider={}
+		function state.glider:Estimate(kind,distance,speed)
+			assert(kind=="precise" and speed==human.WalkSpeed)
+			estimated=true
+			if available then return flightTime(distance) end
+		end
+		function state.glider:Approach(kind,item,options,live,deadline)
+			assert(available and estimated and kind=="precise" and item==last)
+			assert(type(live)=="function" and live(), "third mark must still be live")
+			local duration=flightTime(distanceTo(item.Position))
+			assert(deadline and deadline<=last.ExpiresAt and now+duration<deadline)
+			approaches+=1
+			if outcome=="interrupted" and approaches==1 then return false,"interrupted" end
+			now+=duration
+			x,arrived=item.Position.X,true
+			return true
+		end
+		local hold=waitConvertMark
+		waitConvertMark=function(record,...)
+			assert(stand and record==last and arrived and x==78, "Stand began before arrival")
+			held=true
+			return hold(record,...)
+		end
+		dispatchTarget(opts)
+		assert(not state.targetFailure,state.targetFailure)
+		assert(estimated, "locked final mark was filtered by walking time alone")
+		if outcome=="interrupted" then
+			assert(approaches==1 and x==20 and #visits==2 and not held and not touchedMarks[last],
+				"an interrupted dash must not fall through to a walk, hold or pickup")
+			assert(state.preciseGroupLock and state.preciseGroupLock.Ref==last.GroupRef)
+			RunService.Heartbeat:Wait()
+			dispatchTarget(opts)
+		end
+		if available then
+			local expected=outcome=="interrupted" and 2 or 1
+			assert(approaches==expected and arrived and visits[3]==3 and touchedMarks[last] and held==stand)
+			dispatchTarget(opts)
+			assert(visits[4]=="token" and approaches==expected, "completed group blocked the nearby token")
+		else
+			assert(approaches==0 and visits[3]=="token" and not held and not touchedMarks[last])
+		end
+		waitConvertMark,state.preciseStandReady,state.glider,cfg.vars=hold,skip,nil,nil
+	end
+end
+
 -- Stop both before moving and when the round ends on a collection heartbeat.
 for _, checks in ipairs({0,1}) do
 	reset()

@@ -8049,7 +8049,7 @@ end
 end)
 
     return UI.Account({
-        build = "a013b8f2", style = launchStyle(),
+        build = "934ff5c5", style = launchStyle(),
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })
@@ -8116,6 +8116,8 @@ local cfg = {
 		tweenspeed = 6,
 		tweenmethod = "Flat",
 		tweenadaptivebonus = 0,
+		glidertweencover = false,
+		smartgliderdash = false,
 		jumpshortcuts = false,
 		cannon = false,
 	},
@@ -18373,11 +18375,14 @@ end
 			local remaining = deadline - os.clock()
 			if remaining > 0 then return remaining end
 		end
-		function tracked.coconutSlack(item,key,speed,radius)
+		function tracked.coconutSlack(item,key,speed,radius,opts)
 			local remaining = tracked.coconutRemaining(item,key)
 			if not remaining or not speed or speed <= 0 then return end
-			local slack = remaining - math.max(0,distanceTo(item.Position,true) - radius) / speed
+			local d = distanceTo(item.Position,true)
+			local slack = remaining - math.max(0,d-radius) / speed
 			if slack >= 0 then return slack end
+			local glide = opts and state.glider and state.glider:Estimate(key,d,speed,opts,remaining)
+			if glide and remaining >= glide then return remaining-glide end
 		end
 		function tracked.comboSnapshot()
 			if not gameApi or type(gameApi.BuffInfo) ~= "function" then return end
@@ -20590,6 +20595,266 @@ end
 local walkTo = state.walk
 -- END FARM WALK
 
+-- BEGIN GLIDER CONTROLLER
+do
+	-- Controls owns the BodyVelocity. The remote alone changes the accessory.
+	local GliderController = {}
+	state.glider = GliderController
+	local SPEED, STARTUP, THROTTLE = 70, 0.28, 0.15
+	local freefall, jumping = Enum.HumanoidStateType.Freefall, Enum.HumanoidStateType.Jumping
+	local lastToggle = -math.huge
+	local function flat(a,b)
+		return math.sqrt((b.X-a.X)^2+(b.Z-a.Z)^2)
+	end
+	local function equipped()
+		local cache = gameApi and gameApi.ClientStatCache
+		if not cache then return false end
+		local ok, name = pcall(cache.Get, nil, "EquippedParachute")
+		return ok and name == "Glider"
+	end
+	local function occupied(character,root)
+		return character:FindFirstChild("Glider") or character:FindFirstChild("Parachute")
+			or root:FindFirstChild("SteeringVelocity")
+	end
+	function GliderController:Bind(human)
+		self.human = human
+		local function changed(_, mode)
+			if self.human == human then self.falling = mode == freefall and os.clock() or nil end
+		end
+		changed(nil,human:GetState())
+		connections:Add("gliderFall",human.StateChanged:Connect(changed))
+	end
+	function GliderController:ReadyInAir(human)
+		return human:GetState() == freefall and self.human == human and self.falling ~= nil
+			and os.clock()-self.falling >= 0.2
+	end
+
+	-- Unlike disableJumpRequests, this must reach the native Controls listener.
+	local function toggle(useSpace)
+		if os.clock()-lastToggle < THROTTLE then return false end
+		lastToggle = os.clock()
+		if type(firesignal) == "function" and not (useSpace and VirtualInputManager) then
+			local ok, fired = pcall(firesignal,UserInputService.JumpRequest)
+			if ok and fired ~= false then return true end
+		end
+		if not VirtualInputManager then return false end
+		local function space(down)
+			VirtualInputManager:SendKeyEvent(down,Enum.KeyCode.Space,false,game)
+		end
+		local ok = pcall(space,true)
+		pcall(space,false)
+		return ok
+	end
+
+	-- Registry cleanup must not yield. A delayed close may act only on the
+	-- exact velocity it saw, never on a new flight or a replacement character.
+	local closing = setmetatable({},{__mode="k"})
+	local function closeVelocity(request,velocity,openedAt)
+		if not velocity or closing[velocity] then return end
+		closing[velocity] = true
+		local function attempt(retry)
+			local root,human = request.root, request.humanoid
+			if localPlayer.Character ~= request.character or root.Parent ~= request.character
+				or human.Parent ~= request.character or human.Health <= 0
+				or root:FindFirstChild("SteeringVelocity") ~= velocity then return end
+			local mode = human:GetState()
+			if mode ~= freefall and mode ~= jumping then return end
+			local waitTime = math.max(lastToggle,openedAt)+THROTTLE-os.clock()
+			if waitTime > 0 then task.delay(waitTime+0.001,attempt,retry) return end
+			toggle(retry)
+			if not retry and root:FindFirstChild("SteeringVelocity") == velocity then
+				task.delay(THROTTLE+0.01,attempt,true)
+			end
+		end
+		attempt(false)
+	end
+
+	function GliderController:Cover(request,distance)
+		if not cfg.vars.glidertweencover or state.stop or state.unloading or distance < 20
+			or not equipped() or not request.current()
+			or occupied(request.character,request.root) then return end
+		local remote = gameApi.Events:FindFirstChild("ParachuteCommand")
+		if not remote then return end
+		local opened, observedAt
+		assert(request.scope.add("gliderCover", function()
+			if not opened then return end
+			pcall(remote.FireServer,remote,"Close")
+			closeVelocity(request,request.root:FindFirstChild("SteeringVelocity"),observedAt or os.clock())
+		end))
+		request.watch("coverVelocity",request.root.ChildAdded,function(child)
+			if child.Name == "SteeringVelocity" then observedAt = os.clock() end
+		end)
+		opened = pcall(remote.FireServer,remote,"Open")
+		request.gliderCover = opened
+	end
+
+	function GliderController:GuardToyJump(request)
+		if request.root:FindFirstChild("SteeringVelocity") then return end
+		assert(request.scope.add("toyLanding",function()
+			closeVelocity(request,request.root:FindFirstChild("SteeringVelocity"),os.clock())
+		end))
+		request.watch("toyVelocity",request.root.ChildAdded,function(child)
+			if child.Name == "SteeringVelocity" then closeVelocity(request,child,os.clock()) end
+		end)
+	end
+
+	local fast = {showers="fastshowertween",coconuts="fastcoconuttween",combococonuts="fastcombococonuttween"}
+	function GliderController:Estimate(kind,d,speed,opts,remaining,from)
+		if not cfg.vars.smartgliderdash or opts.ant or opts.toyLoot or currentFieldName == HUB_FIELD_NAME
+			or state.convertRun or state.stop or state.unloading or state.serverHopActive or state.walkOwned()
+			or not (speed > 0) then return end
+		local evade = kind == "evade"
+		if kind == "precise" then
+			if d < 22 then return end
+		elseif evade then
+			if d <= 5.5 then return end
+		elseif d < 28 or not remaining or not (remaining >= 0.75)
+			or kind ~= "token" and (not fast[kind] or cfg.detected[fast[kind]]) then return end
+		local character = localPlayer.Character
+		local human = character and character:FindFirstChild("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not human or not root or human.Health <= 0 or root.Anchored or human.Sit or human.PlatformStand then return end
+		local air = not from and self:ReadyInAir(human)
+		if not air and (speed >= 65 or not from and (human:GetState() == freefall or human:GetState() == jumping)
+			or evade and (d < 20 or not opts.impact or opts.impact < 0.55)) then return end
+		-- MoveTo already runs during takeoff. Skip a jump that would reach
+		-- the closing radius before deployment. Budget startup in full for deadlines.
+		if not air and d-speed*STARTUP <= 5.5 then return end
+		local eta = (air and 0 or STARTUP) + d/SPEED
+		if eta > 2.5 or evade and eta >= d/speed or not equipped() or occupied(character,root) then return end
+		return eta
+	end
+
+	local function blocked(origin,target,opts,deploy)
+		if opts.kind == "evade" then return false end
+		-- Do not overfly an unsafe lane on the assumption that height prevents damage.
+		local p = Vector3.new(origin.X,target.Y,origin.Z)
+		if opts.avoid and state.segmentBlocked(p,target,opts.avoid) then return true end
+		local lanes = opts.hazardLanes
+		if opts.rbc or opts.rbcPrep then lanes = state.rbc.HazardSnapshot(tracked) end
+		if lanes then
+			local now, travel = os.clock(), flat(p,target)/SPEED
+			for _,lane in ipairs(lanes) do
+				local age = lane.time and math.max(0,now-lane.time) or 0
+				if state.rbc.LaneDistance(p,lane,age) <= lane[4]
+					or deploy > 0 and not state.rbc.EdgeClear(p,p,lane,deploy,age)
+					or not state.rbc.EdgeClear(p,target,lane,travel,age+deploy)
+					or state.rbc.LaneDistance(target,lane,age+deploy+travel) <= lane[4] then return true end
+			end
+		end
+		return false
+	end
+	function GliderController:CanDash(target,opts)
+		local character = localPlayer.Character
+		local human = character and character:FindFirstChild("Humanoid")
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not human or not root or not target or self.active then return false end
+		-- A fresh ground jump has a full Freefall delay before its next toggle.
+		if self:ReadyInAir(human) and os.clock()-lastToggle < THROTTLE then return false end
+		local remaining = opts.deadline and opts.deadline-os.clock()
+		local eta = self:Estimate(opts.kind,flat(root.Position,target),human.WalkSpeed,opts,remaining)
+		if not eta or remaining and eta-3/SPEED >= remaining
+			or opts.rbc and (not cfg.rbc.enabled or not state.rbc.RoundActive(true)) or opts.live and not opts.live()
+			or blocked(root.Position,target,opts,self:ReadyInAir(human) and 0 or STARTUP) then return false end
+		return true,character,human,root
+	end
+
+	function GliderController:DashTo(target,opts)
+		local ready,character,human,root = self:CanDash(target,opts)
+		if not ready then return false end
+		state.checkFarmPass()
+		local field,epoch = currentField,state.rbcEpoch
+		local request = state.beginMotion(character,human,root)
+		local start = os.clock()
+		local sent, velocity, openedAt
+		local function cleanup()
+			if self.active == request then self.active = nil end
+			if velocity then
+				closeVelocity(request,velocity,openedAt)
+			elseif sent then
+				-- Cancellation can race the asynchronous Space input.
+				local function pending()
+					local child = root:FindFirstChild("SteeringVelocity")
+					if child then closeVelocity(request,child,os.clock())
+					elseif os.clock()-sent < 0.35 and localPlayer.Character == character
+						and human:GetState() == freefall then task.delay(0.03,pending) end
+				end
+				pending()
+			end
+		end
+		local function run()
+			assert(request.scope.add("gliderDash",cleanup))
+			self.active = request
+			if state.releaseFace then state.releaseFace() end
+			local instant = self:ReadyInAir(human)
+			local falling, launched, landing
+			while true do
+				if not request.current() or state.stop or state.unloading or state.convertRun
+					or state.motionGeneration ~= request.generation or state.serverHopActive
+					or field ~= currentField then error("return",0) end
+				state.checkFarmPass()
+				if opts.checkPuff then opts.checkPuff() end
+				local now = os.clock()
+				if opts.rbc and (epoch ~= state.rbcEpoch or not cfg.rbc.enabled or not state.rbc.RoundActive(true))
+					or not cfg.vars.smartgliderdash or opts.deadline and now >= opts.deadline
+					or opts.live and not opts.live() then return false,"interrupted" end
+				if not request.current() then error("return",0) end
+				local p,mode = root.Position,human:GetState()
+				local flight = root:FindFirstChild("SteeringVelocity")
+				if not velocity and flight then
+					velocity,openedAt = flight,now
+				end
+				if now-start >= 2.5 then return false end
+				if blocked(p,target,opts,velocity and 0 or math.max(0,STARTUP-(now-start))) then return false,"interrupted" end
+				if character:FindFirstChild("Parachute") then return false end
+				local d = flat(p,target)
+				local near = d <= math.max(5.5, math.max(0,p.Y-target.Y)*0.45)
+				if near or velocity and not flight then landing = true end
+				if landing and velocity then closeVelocity(request,velocity,openedAt) end
+				if (falling or instant or velocity) and mode ~= freefall and mode ~= jumping then
+					return velocity ~= nil
+				end
+				if d > 0.01 and not landing then
+					root.CFrame = CFrame.lookAt(p,Vector3.new(target.X,p.Y,target.Z))
+				end
+				if not launched then
+					launched = true
+					human:MoveTo(target)
+					-- The first jump counts in Controls. Do not send an extra Space.
+					if not instant then human.Jump = true end
+				end
+				falling = mode == freefall and (falling or now) or nil
+				if not velocity then
+					if sent then
+						if now-sent >= 0.35 then return false end
+					elseif now-start > 0.8 then
+						return false
+					elseif not landing and mode == freefall and (instant or now-falling >= 0.21) then
+						if character:FindFirstChild("Glider") or not equipped() then return false end
+						sent = now
+						if not toggle() then return false end
+					end
+				end
+				if not RunService.Heartbeat:Wait() then return false end
+			end
+		end
+		local ok, flew, reason = pcall(run)
+		request.close(true)
+		if not ok then error(flew,0) end
+		return flew, reason, true
+	end
+
+	function GliderController:Approach(kind,item,options,live,deadline,avoid)
+		if not cfg.vars.smartgliderdash then return false end
+		local opts = table.clone(options)
+		opts.kind,opts.live,opts.deadline,opts.avoid = kind,live,deadline,avoid or options.avoid
+		-- Even a failed deployment may leave the root above the pickup until landing.
+		local _,reason,attempted = self:DashTo(item.Position,opts)
+		return attempted,reason
+	end
+end
+-- END GLIDER CONTROLLER
+
 local useToyAt
 
 useToyAt = function(toyName, expectedPrompt, retried, flight)
@@ -20772,6 +21037,7 @@ do
 		end
 		if session and session.owner == request.owner then session.cancelTween = releaseTween end
 		local ok, err = pcall(function()
+			if state.glider then state.glider:Cover(request,(rootPart.Position-position2).Magnitude) end
 			local maxVelocity, adaptive = state.tweenVelocity()
 			local AlignPosition = state.alignMotion(request, position2, gentle and 10 or 20, maxVelocity, true)
 			local start = os.clock()
@@ -20783,6 +21049,7 @@ do
 			local deadline = deadlineFor(start, initial)
 			local nextCheck, nextSpeed = 0, start + 0.25
 			while request.current() do
+				if request.gliderCover and (state.stop or state.unloading) then break end
 				local distance = (rootPart.Position - position2).Magnitude
 				if distance <= 4 then return end
 				local now = os.clock()
@@ -58603,6 +58870,7 @@ do
 			connections:Cancel("died")
 			local humanoid = character:WaitForChild("Humanoid", 5)
 			if not humanoid or localPlayer.Character ~= character or not state then return end
+			if state.glider then state.glider:Bind(humanoid) end
 			state.speedActor = humanoid
 			state.legitWalkSpeed = humanoid.WalkSpeed
 			state.speedApplied = nil
@@ -61132,9 +61400,14 @@ do
 						local p=mark.Position
 						local d=from and math.sqrt((p.X-from.X)^2+(p.Z-from.Z)^2) or distanceTo(p,true)
 						if not (speed>0) and d>(reach or 6) then continue end
-						local eta=elapsed+d/math.max(speed,1)
+						local walk=d/math.max(speed,1)
+						local glide=state.glider and state.glider:Estimate("precise",d,speed,options,nil,from)
+						local eta=elapsed+math.min(walk,glide or walk)
 						local arrival=reach and math.max(0,d-reach)/math.max(speed,1) or eta+0.15
-						if budget and eta-6/math.max(speed,1)>budget or mark.ExpiresAt and now+arrival>=mark.ExpiresAt then continue end
+						if reach and glide then arrival=math.min(arrival,glide-math.min(3,reach)/70) end
+						local finish=elapsed+math.max(0,d-6)/math.max(speed,1)
+						if glide then finish=math.min(finish,elapsed+glide-3/70) end
+						if budget and finish>budget or mark.ExpiresAt and now+arrival>=mark.ExpiresAt then continue end
 						if options.avoid and state.segmentBlocked(from or current,p,options.avoid,true,true,nil,0,elapsed*speed) then continue end
 						used[i],order[#order+1]=true,mark
 						visit(p,eta)
@@ -61377,6 +61650,11 @@ do
 				end
 				return result
 			end
+			function state.gliderTokenDeadline(item)
+				if item.Name == true then return item.ExpiresAt end
+				local timers = tokenDeadlines({[item]=true},os.clock())
+				return timers and timers[item]
+			end
 			local function chooseTokens(opts)
 				local function score(id)
 					if opts.ignoreprio then return 999 end
@@ -61409,7 +61687,11 @@ do
 							local human = getHumanoid and getHumanoid()
 							speed = math.max(human and human.WalkSpeed or 16,8)
 						end
-						if expires - now <= math.max(0,d-4)/speed + 0.2 then continue end
+						if expires - now <= math.max(0,d-4)/speed + 0.2 then
+							local glide = state.glider and not opts.ignoreprio and rules[icon:match("%d+")]
+								and state.glider:Estimate("token",d,speed,opts,expires-now)
+							if not glide or glide+0.2 >= expires-now then continue end
+						end
 					end
 					local id=icon:match("%d+")
 					local rank=score(id)
@@ -61820,7 +62102,7 @@ do
 				local best, distance
 				local speed = cfg.detected and cfg.detected.fastcombococonuttween and 400 or getHumanoid().WalkSpeed
 				for item in pairs(tracked.combococonuts) do
-					if not tracked.coconutSlack(item,"combococonuts",speed,10) or not eligible(opts,item.Position) then continue end
+					if not tracked.coconutSlack(item,"combococonuts",speed,10,opts) or not eligible(opts,item.Position) then continue end
 					if limit ~= 0 and not tracked.comboScore(item) then continue end
 					local d = distanceTo(item.Position,true)
 					if not best or d < distance then best,distance = item,d end
@@ -62131,7 +62413,10 @@ do
 					local age = state.showerAge(item,now)
 					if not age or age>=1.9 then continue end
 					local d = distanceTo(item.Position,true)
-					if d>0 and (speed<=0 or d/speed+age>=1.9) then continue end
+					if d>0 and (speed<=0 or d/speed+age>=1.9) then
+						local glide=state.glider and state.glider:Estimate("showers",d,speed,opts,2-age)
+						if not glide or glide+age>=1.9 then continue end
+					end
 					if (not best or age>oldest) and eligible(opts,item.Position) then best,oldest=item,age end
 				end
 				if best then return "Shower",best end
@@ -62435,7 +62720,7 @@ do
 				local speed = cfg.detected and cfg.detected.fastcoconuttween and 400 or getHumanoid().WalkSpeed
 				local best, least
 				for item in pairs(tracked.coconuts) do
-					local slack = tracked.coconutSlack(item,"coconuts",speed,2)
+					local slack = tracked.coconutSlack(item,"coconuts",speed,2,opts)
 					if slack and slack <= 0.20 and (not least or slack < least) and eligible(opts,item.Position) then
 						best,least = item,slack
 					end
@@ -62632,8 +62917,43 @@ do
 			return selected,item
 		end
 
-		collectObject = function(object, trackedKey, reachDistance, longTimeout, keepMoving, useTween, cloudMode, hasId, interruptForStar)
+		collectObject = function(object, trackedKey, reachDistance, longTimeout, keepMoving, useTween, cloudMode, hasId, interruptForStar, options)
 			state.checkFarmPass()
+			local precise = trackedKey == "precise" or not trackedKey and hasId
+			local fromDash
+			if state.glider and options and cfg.vars.smartgliderdash and not useTween then
+				local function live()
+					if precise then
+						if hasId then
+							return tracked.precise2[object.Key or object.ID] == object and not object.Touched
+								and state.preciseInField(object,options)
+						end
+						return object.Parent and state.preciseInField(object,options)
+					end
+					if trackedKey == "showers" then return tracked.showers[object] and state.showerAge(object,os.clock()) end
+					return tracked.coconutRemaining(object,trackedKey)
+				end
+				local deadline
+				if precise then
+					if hasId then deadline = object.ExpiresAt end
+				elseif trackedKey == "showers" then
+					local stamp = tracked.showerClock[object]
+					if not stamp then return end
+					deadline = stamp+2
+				else
+					local remaining = tracked.coconutRemaining(object,trackedKey)
+					if not remaining then return end
+					deadline = os.clock()+remaining
+				end
+				local reason
+				fromDash,reason = state.glider:Approach(precise and "precise" or trackedKey,object,options,live,deadline)
+				if reason or not live() then return true,"interrupted" end
+				if fromDash and precise then reachDistance = 3 end
+			end
+			local function arrived()
+				return distanceTo(object.Position,true) <= (reachDistance or 5)
+					and (not fromDash or not precise or distanceTo(object.Position) < 5)
+			end
 			local character = localPlayer.Character
 			local humanoid = character and character:FindFirstChild("Humanoid")
 			local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -62647,7 +62967,7 @@ do
 					local tween = TweenService:Create(root, info, {CFrame=CFrame.new(object.Position)})
 					assert(request.scope.add("tween", function() tween:Cancel() end))
 					tween:Play()
-				elseif (reachDistance or 5) < distanceTo(object.Position, true) then
+				elseif not arrived() then
 					humanoid:MoveTo(object.Position)
 				end
 				while request.current() do
@@ -62678,7 +62998,7 @@ do
 						if state.farmTrace then state.farmCount("Collection timeout") end
 						break
 					end
-					if not longTimeout and distanceTo(object.Position, true) <= (reachDistance or 5) then break end
+					if not longTimeout and arrived() then break end
 					if not useTween and keepMoving and (not cloudMode or distanceTo(object.Position, true) > 6) then
 						if not request.current() then return end
 						humanoid:MoveTo(object.Position)
@@ -62694,7 +63014,7 @@ do
 			if not done then return end
 
 			if not trackedKey then
-				if hasId and (distanceTo(object.Position,true) > (reachDistance or 5) or object.Gone
+				if hasId and (not arrived() or object.Gone
 					or tracked.precise2[object.Key or object.ID] ~= object) then
 					tracked.deferTarget(object)
 					return
@@ -62945,6 +63265,18 @@ do
 			local deadline, nextScan = os.clock() + 4, 0
 			local field, epoch, character = currentField, state.farmEpoch, localPlayer.Character
 			local destination = mark.Position
+			local fromDash
+			if state.glider and #path == 1 then
+				local function live()
+					if not records then return mark.Parent end
+					return tracked.precise2[mark.Key or mark.ID] == mark and not mark.Touched
+						and state.preciseInField(mark,options)
+				end
+				local reason
+				fromDash,reason = state.glider:Approach("precise",mark,options,live,
+					records and math.min(deadline,mark.ExpiresAt or deadline) or deadline,avoid)
+				if reason then return true end
+			end
 			local lanes
 			for _, waypoint in ipairs(path) do
 				local function interrupted()
@@ -62973,7 +63305,7 @@ do
 			end
 			-- A short-walk clamp near the inset field boundary may finish at a
 			-- different point. Only the original mark can confirm this route.
-			if distanceTo(mark.Position,true)>2 then
+			if distanceTo(mark.Position,true)>2 or fromDash and distanceTo(mark.Position)>=5 then
 				tracked.deferTarget(mark,0.5)
 				return true
 			end
@@ -63022,10 +63354,19 @@ do
 						or (options.rbc or options.rbcPrep) and state.rbc.Escape()
 				end
 				if stale() then return end
-				if distanceTo(current.Position,true) > 6 then
-					if state.walk(current.Position,math.max(0.01,now+4-os.clock()),6,stale) == false then return end
+				local fromDash,reason
+				if state.glider then
+					local function live()
+						return current.Parent and state.preciseInField(current,options)
+					end
+					fromDash,reason = state.glider:Approach("precise",current,options,live,now+4)
+					if reason then return true end
 				end
-				if stale() or distanceTo(current.Position,true) > 6 then
+				local radius = fromDash and 3 or 6
+				if distanceTo(current.Position,true) > radius then
+					if state.walk(current.Position,math.max(0.01,now+4-os.clock()),radius,stale) == false then return end
+				end
+				if stale() or distanceTo(current.Position,true) > radius or fromDash and distanceTo(current.Position)>=5 then
 					tracked.deferTarget(current)
 					return
 				end
@@ -63069,7 +63410,8 @@ do
 						table.insert(candidates,candidate)
 					end
 				end
-				local order=state.preciseOrder(candidates,options,getHumanoid().WalkSpeed,now+4-os.clock())
+				local finish=last and state.glider and cfg.vars.smartgliderdash and 3 or nil
+				local order=state.preciseOrder(candidates,options,getHumanoid().WalkSpeed,now+4-os.clock(),finish)
 				return order and order[1]
 			end
 
@@ -63086,10 +63428,21 @@ do
 						or (options.rbc or options.rbcPrep) and state.rbc.Escape()
 				end
 				if stale() then return end
-				if distanceTo(current.Position,true) > 6 then
-					if state.walk(current.Position,math.max(0.01,now+4-os.clock()),6,stale) == false then return end
+				local fromDash,reason
+				if state.glider then
+					local function live()
+						return tracked.precise2[current.Key or current.ID] == current
+							and (not current.Touched or distanceTo(current.Position)<5)
+							and tracked.precisegroup[current.Key or current.ID] == group and state.preciseInField(current,options)
+					end
+					fromDash,reason = state.glider:Approach("precise",current,options,live,math.min(now+4,current.ExpiresAt or math.huge))
+					if reason then return true end
 				end
-				if stale() or distanceTo(current.Position,true) > 6 then
+				local radius = fromDash and 3 or 6
+				if distanceTo(current.Position,true) > radius then
+					if state.walk(current.Position,math.max(0.01,now+4-os.clock()),radius,stale) == false then return end
+				end
+				if stale() or distanceTo(current.Position,true) > radius or fromDash and distanceTo(current.Position)>=5 then
 					tracked.deferTarget(current)
 					return
 				end
@@ -63281,6 +63634,7 @@ do
 			if not options or not options.toyLoot or options.rbc or options.rbcPrep then return false end
 			if not token or not request or not request.root or not request.humanoid then return false end
 			if token.Position.Y - request.root.Position.Y < 2 then return false end
+			if state and state.glider then state.glider:GuardToyJump(request) end
 			local deadline = os.clock() + 4
 			local nextJump = 0
 			while tokenStillPresent(token) and os.clock() < deadline do
@@ -63319,9 +63673,26 @@ do
 				return false
 			end
 			if options.snailPath and not options.snailPath(token,token.Position) then return true end
+			local fromDash
+			if state.glider and cfg.vars.smartgliderdash and not options.ignoreprio and not options.toyLoot and not options.ant then
+				local rules = options.loot and tokenPriority.sprout or tokenPriority.autofarm
+				if rules and rules[tokenIconId(token)] then
+					local function live()
+						return tokenStillPresent(token) and not interrupt()
+							and (not options.snailPath or options.snailPath(token,token.Position))
+					end
+					local reason
+					fromDash,reason = state.glider:Approach("token",token,options,live,state.gliderTokenDeadline(token))
+					if lob then return state.collectLob(lob,options) end
+					if reason or not tokenStillPresent(token) then return true end
+				end
+			end
 			-- Match the precise MoveTo finish tolerance, not the broad selection
 			-- radius. Steering can finish at a clamped point on the field edge.
 			local pickupRadius = 1.5
+			local function inRange()
+				return distanceTo(token.Position,true) <= pickupRadius and (not fromDash or distanceTo(token.Position) < 5)
+			end
 			local reached = false
 			if state.canSteer and not (options.rbc or options.rbcPrep or options.showerPrep) and state.canSteer(token.Position) then
 				local done = state.shortWalk(token.Position,true,pickupRadius,function()
@@ -63330,7 +63701,7 @@ do
 				end, options.ant ~= nil)
 				if lob then return state.collectLob(lob,options) end
 				if done == false or not tokenStillPresent(token) then return true end
-				reached = distanceTo(token.Position,true) <= pickupRadius
+				reached = inRange()
 			end
 			local done = state.withFieldMotion(function(request, check)
 				if not reached then
@@ -63356,7 +63727,7 @@ do
 							check()
 							return true
 						end
-						if distanceTo(token.Position, true) <= pickupRadius then
+						if inRange() then
 							reached = true
 							break
 						end
@@ -63461,9 +63832,9 @@ do
 					if targetKind == "Precise2Convert" then return followMarks(targetObject,options) end
 					if targetKind == "Precise2Purple" then return dodgeMarks(targetObject,options) end
 					if targetKind == "Precise2" or targetKind == "Precise2All" then
-						return collectObject(targetObject,nil,3,nil,nil,nil,nil,true,interrupt)
+						return collectObject(targetObject,nil,3,nil,nil,nil,nil,true,interrupt,options)
 					end
-					return collectObject(targetObject,"precise",6,nil,nil,nil,nil,nil,interrupt)
+					return collectObject(targetObject,"precise",6,nil,nil,nil,nil,nil,interrupt,options)
 				end)
 				state.finishPreciseChase(chase)
 				if not ok then error(done,0) end
@@ -63477,18 +63848,18 @@ do
 
 			if targetKind == "Shower" then
 				if cfg.detected.fastshowertween then return state.takeFastShowers(options) end
-				return collectObject(targetObject, "showers", 5, true, nil, nil,nil,nil,interrupt)
+				return collectObject(targetObject, "showers", 5, true, nil, nil,nil,nil,interrupt,options)
 			end
 
 			if targetKind == "Combo Coconut" then
 				local before = cfg.autofarm.comboamount ~= 0 and tracked.comboSnapshot()
-				local done, reason = collectObject(targetObject, "combococonuts", 10, true, nil, cfg.detected.fastcombococonuttween, nil, nil, interrupt)
+				local done, reason = collectObject(targetObject, "combococonuts", 10, true, nil, cfg.detected.fastcombococonuttween, nil, nil, interrupt,options)
 				if done and not reason and distanceTo(targetObject.Position,true) <= 10 then tracked.confirmCombo(before) end
 				return done
 			end
 
 			if targetKind == "Coconut" then
-				return collectObject(targetObject, "coconuts", 2, true, nil, cfg.detected.fastcoconuttween, nil, nil, interrupt)
+				return collectObject(targetObject, "coconuts", 2, true, nil, cfg.detected.fastcoconuttween, nil, nil, interrupt,options)
 			end
 
 			if targetKind == "X-Flame" then
@@ -63878,7 +64249,7 @@ do
 			end
 			local function update()
 				local root,hum = parts()
-				if state.stop or state.stopface or state.convertRun or not cfg.autofarm.enabled
+				if state.stop or state.stopface or state.glider and state.glider.active or state.convertRun or not cfg.autofarm.enabled
 					or not root or not threads:Get("Autofarm") then releaseFace() return end
 				if active and active.quest then
 					if root ~= active.root or active.epoch ~= state.farmEpoch then releaseFace() end
@@ -74563,6 +74934,77 @@ end
 			local lanes,frame=rbc.HazardSnapshot(tracked)
 			return rbc.SafePoint(origin,position,vector,lanes,false,nil,os.clock()-frame.time)
 		end,
+		-- Earliest contact with the actual collision radius, not the refuge
+		-- margin. Check both braking for takeoff and the short current drift
+		-- seen by Threatened. Never project a mob past its measured sweep.
+		EscapeImpact = function(p,lanes,age,velocity)
+			local speed=velocity and math.sqrt(velocity.X^2+velocity.Z^2) or 0
+			local dt=math.min(0.25,8/math.max(1,speed))
+			local ahead=speed>0 and p+velocity*dt or p
+			local first=math.huge
+			local function check(lane,a,b,offset,duration)
+				if duration<=0 or offset>=first or rbc.EdgeClear(a,b,lane,duration,age+offset) then return end
+				-- Prefixes of a blocked edge are monotone, even across a
+				-- saw's expiry. Keep the lower (safe) bound within 0.25 ms.
+				local lo,hi=0,duration
+				for _=1,13 do
+					local mid=lo<0.55 and hi>0.55 and 0.55 or (lo+hi)/2
+					if rbc.EdgeClear(a,a:Lerp(b,mid/duration),lane,mid,age+offset) then lo=mid else hi=mid end
+				end
+				first=math.min(first,offset+lo)
+			end
+			for _,lane in ipairs(lanes) do
+				if rbc.LaneDistance(p,lane,age)<=lane[4] then return 0 end
+				local horizon=lane.horizon and lane.horizon-age or 0.9
+				check(lane,p,p,0,horizon)
+				if speed>0 then
+					check(lane,p,ahead,0,dt)
+					if lane.horizon then check(lane,ahead,ahead,dt,horizon-dt) end
+				end
+			end
+			return first<math.huge and first or 0
+		end,
+		-- A* normally commits only six studs. Extend that direction for a
+		-- dash only when the whole XZ path and landing are safe. Account
+		-- for walking during launch as well as a delayed start from rest.
+		GlideClear = function(p,target,lanes,age,lead,speed)
+			local distance=math.sqrt((target.X-p.X)^2+(target.Z-p.Z)^2)
+			local step=math.min(distance,lead*speed)
+			local launch=step>0 and p:Lerp(target,step/distance) or p
+			local eta=age+lead+(distance-step)/70
+			for _,lane in ipairs(lanes) do
+				if rbc.LaneDistance(p,lane,age)<=lane[4]
+					or not rbc.EdgeClear(p,launch,lane,lead,age)
+					or not rbc.EdgeClear(launch,target,lane,(distance-step)/70,age+lead)
+					or lead>0 and (not rbc.EdgeClear(p,p,lane,lead,age)
+						or not rbc.EdgeClear(p,target,lane,distance/70,age+lead)) then return false end
+			end
+			return rbc.Clearance(target,lanes,eta)>=3 and rbc.Refuge(target,lanes,eta)
+		end,
+		GlideEscape = function(p,target,velocity,human,lanes,frame)
+			local air=state.glider:ReadyInAir(human)
+			local now=os.clock()
+			local impact=rbc.EscapeImpact(p,lanes,now-frame.time,velocity)
+			if impact<=0 or not air and impact<0.55 then return false end
+			local d=math.sqrt((target.X-p.X)^2+(target.Z-p.Z)^2)
+			if d<=0 then return false end
+			local goal=d>=20 and target or p+(target-p)*(24/d)
+			if math.abs(goal.X-position.X)>vector.X/2 or math.abs(goal.Z-position.Z)>vector.Z/2
+				or getFieldAt(goal)~=frame.field then return false end
+			local function live()
+				if not state or state.stop or state.unloading or state.convertRun or state.serverHopActive
+					or not cfg or not cfg.rbc.enabled or not rbc.RoundActive(true) or currentField~=frame.field
+					or state.rbcEpoch~=frame.epoch or state.farmEpoch~=frame.farm then return false end
+				local root=human.Parent and human.Parent:FindFirstChild("HumanoidRootPart")
+				if not root or getFieldAt(root.Position)~=frame.field then return false end
+				local stamp=os.clock()
+				local current,sample=rbc.HazardSnapshot(tracked,stamp)
+				local lead=air and 0 or math.max(0,0.28-(stamp-now))
+				return rbc.GlideClear(root.Position,goal,current,stamp-sample.time,lead,human.WalkSpeed)
+			end
+			if not live() then return false end
+			return state.glider:DashTo(goal,{kind="evade",field=frame.field,rbc=true,impact=impact,live=live})
+		end,
 		Escape = function()
 			if not position or not vector or not cfg or not cfg.rbc.enabled or state.stop
 				or state.convertRun or state.serverHopActive or state.unloading then return false end
@@ -74575,7 +75017,8 @@ end
 			if frame.checked then return false end
 			frame.checked=true
 			local p=root.Position
-			local target,hold=rbc.SafePoint(p,position,vector,lanes,true,root.AssemblyLinearVelocity,now-frame.time)
+			local velocity=root.AssemblyLinearVelocity
+			local target,hold=rbc.SafePoint(p,position,vector,lanes,true,velocity,now-frame.time)
 			if state.farmTrace and state.farmTiming then state.farmTiming(state.farmTrace,"RBC escape",now) end
 			if target==p and not hold then return false end
 			-- Interrupt only our own pickup. A foreign worker's tween/lease wins.
@@ -74585,6 +75028,27 @@ end
 				or localPlayer.Character~=character or human.Parent~=character or root.Parent~=character
 				or human.Health<=0 or currentField~=frame.field or os.clock()>=frame.validUntil then return false end
 			if state.walkOwned() and not state.cancelOwnedMotion(coroutine.running()) then return false end
+			if not hold and state.glider and cfg.vars and cfg.vars.smartgliderdash
+				and (human.WalkSpeed<65 or state.glider:ReadyInAir(human)) and rbc.RoundActive(true) then
+				local done,reason=rbc.GlideEscape(p,target,velocity,human,lanes,frame)
+				if done then return true end
+				-- A failed launch can yield. Don't walk an old first step or
+				-- take over a new request after a cancellation or round change.
+				if reason=="interrupted" or os.clock()>=frame.validUntil or root.Position~=p then
+					state.checkFarmPass()
+					if not state or state.stop or state.unloading or state.convertRun or state.serverHopActive
+						or not cfg or not cfg.rbc.enabled or not rbc.RoundActive(true) or state.walkOwned()
+						or state.rbcEpoch~=frame.epoch or state.farmEpoch~=frame.farm or currentField~=frame.field
+						or localPlayer.Character~=character or human.Parent~=character or root.Parent~=character
+						or human.Health<=0 or getFieldAt(root.Position)~=frame.field then return true end
+					now,p=os.clock(),root.Position
+					rbc.hazardFrame=nil
+					lanes,frame=rbc.HazardSnapshot(tracked,now)
+					frame.checked=true
+					target,hold=rbc.SafePoint(p,position,vector,lanes,true,root.AssemblyLinearVelocity,now-frame.time)
+					if target==p and not hold then return true end
+				end
+			end
 			local request=state.beginMotion(character,human,root)
 			local ok,err=pcall(function()
 				if not request.current() then return end
@@ -92324,9 +92788,9 @@ from each cast and checks colour when events are missing.]],
 				local cannonSwitch = nil
 				local jumpSwitch = nil
 				local walkSpeedSlider, walkBonusSlider
-				local tweenMethod, tweenSpeedSlider, tweenBonusSlider
+				local tweenMethod, tweenSpeedSlider, tweenBonusSlider, gliderCoverSwitch
 				local function syncMovement()
-					if not tweenBonusSlider then return end
+					if not gliderCoverSwitch then return end
 					local walk = cfg.vars.movement == "Walk"
 					local adaptiveWalk = cfg.vars.walkspeedmethod == "Recommended: Adaptive"
 					local adaptiveTween = cfg.vars.tweenmethod == "Recommended: Adaptive"
@@ -92337,6 +92801,7 @@ from each cast and checks colour when events are missing.]],
 					tweenMethod.SetVisible(not walk)
 					tweenSpeedSlider.SetVisible(not walk and not adaptiveTween)
 					tweenBonusSlider.SetVisible(not walk and adaptiveTween)
+					gliderCoverSwitch.SetVisible(not walk)
 					Movement.Refresh()
 				end
 
@@ -92441,6 +92906,12 @@ from each cast and checks colour when events are missing.]],
 				})
 				tweenSpeedSlider = Movement.AddSlider("Tween Speed", nil, 1, 90, "vars", "tweenspeed", { Left = true })
 				tweenBonusSlider = Movement.AddSlider("Tween Speed Bonus (%)", nil, 0, 50, "vars", "tweenadaptivebonus", { Left = true })
+				gliderCoverSwitch = Movement.AddSwitch("Glider Tween Cover", nil, "vars", "glidertweencover", {
+					Tooltip = "Opens the equipped Glider accessory on tweens of 20 studs or more. Tween speed stays the same.",
+				})
+				local gliderDashSwitch = Movement.AddSwitch("Smart Glider Dash", nil, "vars", "smartgliderdash", {
+					Tooltip = "Uses your equipped Glider at its native 70 studs/s when running is slower. Targets Precise marks, priority tokens, falling objects and safe Evade positions.",
+				})
 
 				Movement.AddLabel("If your character is sliding or stuck on ledges change it")
 				Movement.Toggle(true, true)

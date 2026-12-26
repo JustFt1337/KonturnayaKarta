@@ -133,6 +133,15 @@ upgrade_modal = next((c for c in after if c.startswith('rbcUpgradeFolder.AddModa
 for name in ("Autocomplete", "DDoS", "Monetize", "Multi-Core"):
     assert f'"{name}"' in upgrade_modal, name
 movement = [c for c in after if c.startswith("Movement.")]
+for title, key, hint in (
+    ("Glider Tween Cover", "glidertweencover",
+     "Opens the equipped Glider accessory on tweens of 20 studs or more. Tween speed stays the same."),
+    ("Smart Glider Dash", "smartgliderdash",
+     "Uses your equipped Glider at its native 70 studs/s when running is slower. Targets Precise marks, priority tokens, falling objects and safe Evade positions."),
+):
+    matches = [c for c in after if f'"vars", "{key}"' in c]
+    assert len(matches) == 1 and matches[0].startswith(f'Movement.AddSwitch("{title}", nil, "vars", "{key}",'), key
+    assert f'Tooltip = "{hint}"' in matches[0], title
 for key in ("walkspeed", "tween"):
     for kind, suffix in (("Dropdown", "method"), ("Slider", "adaptivebonus"), ("Slider", "")):
         name = "tweenspeed" if key == "tween" and not suffix else key + suffix
