@@ -66,6 +66,7 @@ cases.oldKeys.amulet.antold = false;
 cases.mixed = clone(defaults);
 Object.assign(cases.mixed.detected, {fastcombococonut:true, fastcombococonuttween:false, fastcoconut:true});
 Object.assign(cases.mixed.vars, {smartws:true, walkspeed2:1.45, walkspeedmethod:"Flat", walkspeedadaptivebonus:4});
+Object.assign(cases.mixed.vars, {glidertweencover:true, smartgliderdash:true});
 cases.mixed.rbc.minround = 9;
 cases.mixed.rbc.quitround = true;
 cases.mixed.rbc.rerollupgradesmax = 4;
@@ -75,6 +76,9 @@ cases.mixed.rbc.rerollupgmax = 0;
 cases.mixed.rbc.beeprioritiesenabled = false;
 cases.mixed.rbc.beepriorities = {Basic: 2};
 cases.mixed.rbc.beepriorityrounds = {Basic: 7};
+Object.assign(cases.mixed.rbc, {
+    combobeemode: "Complete First", combobeeprotect: 0, combobeeminround: 25, combobeeupgradesonly: true,
+});
 cases.mixed.autofarm.autopopstar = false;
 cases.mixed.toys.stackmethod = "Stickers";
 cases.mixed.misc.bqdel2 = false;
@@ -84,7 +88,11 @@ cases.mixed.amulet.ant3 = "Gold";
 cases.mixed.amulet.ant4 = {P1: {["+ Bee Attack"]: [true, false, 3]}};
 cases.invalid = clone(defaults);
 Object.assign(cases.invalid.vars, {smartws:true, tweenmethod:"Unknown", tweenadaptivebonus:51});
+Object.assign(cases.invalid.vars, {glidertweencover:"true", smartgliderdash:1});
 cases.invalid.rbc.passcooldown = 30;
+Object.assign(cases.invalid.rbc, {
+    combobeemode: "Unknown", combobeeprotect: 3.5, combobeeminround: 26, combobeeupgradesonly: "false",
+});
 cases.invalid.autofarm.enabled = "yes";
 cases.invalid.amulet.cogtiers = false;
 cases.invalid.amulet.cogpools = false;
@@ -210,8 +218,14 @@ assert(raw.antilag.stations==false and raw.antilag.marks==nil)
 assert(raw.planters.nectar.comfortingmin2==16 and raw.planters.rewards.smoothie==false)
 assert(raw.sprouts.rarity3==false and raw.puffshrooms.blacklistedfields==false)
 assert(snap.vars.walkspeedmethod=="Flat" and snap.vars.walkspeedadaptivebonus==0)
+assert(snap.vars.glidertweencover==false and snap.vars.smartgliderdash==false)
 assert(snap.vars.walkdynamic==nil and snap.vars.walkspeed2==nil and snap.vars.smartws==nil)
 assert(not snap.detected.fastcoconuttween and not snap.detected.fastcombococonuttween)
+assert(snap.rbc.whirligig==false)
+local function comboDefaults(r)
+    assert(r.combobeemode=="Off" and r.combobeeprotect==3 and r.combobeeminround==1 and r.combobeeupgradesonly==false)
+end
+comboDefaults(snap.rbc)
 assert(snap.rbc.buydrives and next(snap.rbc.buydrives)==nil)
 assertAllFalse(snap.amulet,"default")
 
@@ -262,10 +276,13 @@ assert(osnap.rbc.buydrives and next(osnap.rbc.buydrives)==nil)
 -- Mixed Atlas/Karta data keeps the current Karta fields authoritative.
 local mraw,mreport,msnap=parseCase("mixed")
 assert(msnap.vars.walkspeedmethod=="Flat" and msnap.vars.walkspeedadaptivebonus==4)
+assert(msnap.vars.glidertweencover and msnap.vars.smartgliderdash)
 assert(msnap.detected.fastcoconuttween and not msnap.detected.fastcombococonuttween)
 assert(msnap.rbc.maxround==17 and not msnap.rbc.stoproundend)
 assert(msnap.rbc.rerollupgmax==0 and msnap.rbc.beeprioritiesenabled==false)
 assert(msnap.rbc.beepriorityrounds.Basic==7)
+assert(msnap.rbc.combobeemode=="Complete First" and msnap.rbc.combobeeprotect==0)
+assert(msnap.rbc.combobeeminround==25 and msnap.rbc.combobeeupgradesonly==true)
 assert(msnap.autofarm.autopopstar==false and msnap.toys.stackmethod=="Stickers")
 assert(msnap.misc.bqdel2==false)
 assert(msnap.amulet.ant3=="Gold")
@@ -276,8 +293,15 @@ local iraw,ireport,isnap=parseCase("invalid")
 assert(isnap.vars.walkspeedmethod=="Recommended: Adaptive" and isnap.vars.walkspeedadaptivebonus==0, "R6 maximum is not a multiplier")
 assert(isnap.vars.tweenmethod=="Flat" and isnap.vars.tweenadaptivebonus==0)
 assert(has(ireport.defaults,"vars.tweenmethod") and has(ireport.defaults,"vars.tweenadaptivebonus"))
+for _,key in {"glidertweencover","smartgliderdash"} do
+	assert(isnap.vars[key]==false and has(ireport.defaults,"vars."..key))
+end
 assert(isnap.rbc.passcooldown==0)
 assert(has(ireport.defaults,"rbc.passcooldown"))
+comboDefaults(isnap.rbc)
+for _,key in {"combobeemode","combobeeprotect","combobeeminround","combobeeupgradesonly"} do
+    assert(has(ireport.defaults,"rbc."..key) and not table.find(ireport.imported,"rbc."..key))
+end
 assert(isnap.autofarm.enabled==false)
 assert(has(ireport.defaults,"autofarm.enabled"))
 assert(next(isnap.amulet.cogtiers)==nil and next(isnap.amulet.cogpools)==nil)
@@ -339,10 +363,12 @@ assert(files["KK/configs/R6Legacy.json"] and files["KK/configs/R6Legacy.json"]:f
 assert(migration.lastImport and #migration.lastImport.errors==0)
 assert(files["KK/configs/Preset 1.json"]==kartaBefore)
 local r6=migration.parse(migration.export("R6Legacy")).rbc
+comboDefaults(r6)
 assert(r6.maxround==8 and r6.stoproundend and r6.upgradesenabled and r6.beepriorities.Bomber==1)
 migration.switch("R6Legacy")
 assert(mc.detected.fastcombococonuttween and not mc.detected.fastcoconuttween)
 assert(mc.vars.walkspeedmethod=="Recommended: Adaptive" and mc.vars.walkspeedadaptivebonus==32)
+assert(mc.vars.glidertweencover==false and mc.vars.smartgliderdash==false)
 local af=mc.autofarm
 assert(af.autoxflame and af.xflametokens==23,"lost Scorching threshold")
 assert(af.farmdupedtokens and af.dupedtokens.Focus,"lost allowed tokens")

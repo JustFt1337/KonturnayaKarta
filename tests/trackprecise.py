@@ -91,6 +91,30 @@ for _, dodge in ipairs({dodgePrecise, dodgeMarks}) do
 end
 """
 
+def fragment(start, end):
+    return source[source.index(start):source.index(end, source.index(start))]
+
+
+groups = (root / "tests/PreciseGroups.luau").read_text(encoding="utf-8")
+for marker, body in {
+    "LOCALFX": handler,
+    "COLOR": color,
+    "CONVERT": fragment("function state.convertConflict(source)", "local function claim(run)"),
+    "PASS": fragment("function state.checkFarmPass()", "setField = function(fieldName, reason)"),
+    "PLANNER": fragment("function state.preciseInField(", "function state.releasePreciseSpeed("),
+    "SELECTOR": fragment("local function eligible(opts,pos)", "-- BEGIN FLIGHT TIMING"),
+    "SPECIAL": fragment("local function decide(name,fn,opts)", "\n\t\tend\n\t\t-- END FARM SPECIAL"),
+    "PICK": fragment("pickTarget = function(opts)", "collectObject = function(object,"),
+    "COLLECT": fragment("collectObject = function(object,", "local function waitUntilNear("),
+    "FOLLOW": fragment("local function followMarks(", "-- BEGIN TRIANGULATE ROUTE"),
+    "ROUTE": fragment("function state.preciseRoute(", "local function followPreciseRoute("),
+    "DISPATCH": fragment("local function dispatchTarget(", 'if targetKind == "Shower" then') + "end",
+}.items():
+    anchor = f"-- INSERT {marker}\n"
+    assert groups.count(anchor) == 1
+    groups = groups.replace(anchor, body + "\n")
+
+
 with tempfile.TemporaryDirectory() as tmp:
     directory = Path(tmp)
     for name, text in (
@@ -98,6 +122,7 @@ with tempfile.TemporaryDirectory() as tmp:
         ("TrackPreciseObserver.luau", observer),
         ("PreciseColor.luau", color_spec),
         ("PreciseRoutes.luau", route_spec),
+        ("PreciseGroups.luau", groups),
     ):
         path = directory / name
         path.write_text(text, encoding="utf-8")

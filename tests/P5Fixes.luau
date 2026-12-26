@@ -100,6 +100,127 @@ eq(questHasActiveTasks(aq, {data={}, data2={}}), false, "quest idle")
 eq(questHasActiveTasks({enabled=false}, {data={{}}, data2={{}}}), false, "quest disabled")
 eq(questHasActiveTasks(aq, nil), false, "quest no data")
 
+-- A toy's reward window must survive the conversion recheck too.
+do
+	local now, due, onProbe = 1, false, nil
+	local os = {clock=function() return now end}
+	local cfg = {autofarm={autopopstar=true},rbc={},combat={},convert={convertHoney=true}}
+	local state = {farmEpoch=1,passEpoch=1,passOwner=coroutine.running(),config={},checkFarmPass=function() end}
+	local pass = {profile=state.config,nextProbe=0,toyLoot=true}
+	state.farmPass = pass
+	local buffs = {["Pop Star Aura"]=true}
+	local function shouldConvert()
+		if onProbe then onProbe() end
+		return due
+	end
+	-- INSERT SIDE TASK ADMISSION
+	assert(state.admitSideTask("Toys"),"conversion probe cancelled active toy loot on Pop Star")
+	now,due=2,true
+	eq(select(2,state.admitSideTask("Toys")), "Convert due", "conversion preempts toy loot")
+	now,due=3,false
+	onProbe=function() state.rewardOpen=true end
+	eq(select(2,state.admitSideTask("Toys")), "Reward", "reward appeared during conversion probe")
+	state.rewardOpen,pass.toyLoot=nil,nil
+	eq(select(2,state.admitSideTask("Toys")), "Pop Star", "new toy visits wait for star")
+end
+
+-- Feed a real AutoQuest parse and its ordinary (non-RBC) material handler.
+do
+	local now, sent = 100, 0
+	local os = {clock=function() return now end,time=function() return now end}
+	local cfg = {
+		autoquest={enabled=true,goo=true,blackbear=true,goomethod="Gumdrops",bestbluefield="Bamboo Field"},
+		autofarm={},toys={},misc={},planters={},beesmas={gummybeacon=true},
+	}
+	local quest = {Name="Goo",NPC="Black Bear",Tasks={}}
+	local stats = {Quests={Active={{Name=quest.Name}}},Eggs={Gumdrops=4},PlayerActiveTimes={}}
+	local workspace = {GetServerTimeNow=function() return now end}
+	local progress = 0
+	local gameApi = {Quests={Get=function() return quest end,Progress=function() return {{progress,0,10}} end}}
+	function gameApi:Cache(key) return key and stats[key] or stats end
+	function gameApi:Event(event,payload)
+		eq(event,"PlayerActivesCommand")
+		eq(payload.Name,"Gumdrops")
+		sent+=1
+	end
+	local function secureCall(fn,...) return fn(...) end
+	local availableFields = {["Rose Field"]=true,["Bamboo Field"]=true}
+	local state, tracked, buffs = {}, {}, {}
+	local planterInfo, questData = {}, {Status=function() end}
+	local inventory = {time={},Fetch=function() return stats.Eggs end}
+	local cache, logger = {Materials={}}, {log=function() end}
+	local function saveConfig() end
+	local currentFieldName, farmState = nil, {}
+	function state.baseField() return "Bamboo Field" end
+	function state.checkFarmPass() end
+	local function setField(name) currentFieldName=name end
+	local v129, useItems
+	-- INSERT QUEST FILTER
+	-- INSERT AUTOQUEST
+	-- INSERT CHOOSE FIELD
+	-- INSERT INVENTORY
+	-- INSERT MATERIALS
+	local function run(zone,color)
+		quest.Tasks[1]={Type="Collect Goo",Description="Collect 10 Goo",Zone=zone,Color=color}
+		questData.data,questData.Current=nil,nil
+		local opts=state.chooseFarmField()
+		if opts.gooquest then useItems({Gumdrops=opts.gooquest}) end
+		return currentFieldName,opts.gooquest
+	end
+	eq(run("Rose Field"),"Rose Field")
+	eq(sent,1)
+	eq(run(nil,"Blue"),"Bamboo Field")
+	eq(sent,1,"ordinary cooldown")
+	now+=3
+	assert(select(2,run()),"any-field Goo was absent from AutoQuest")
+	eq(sent,2,"any-field Goo")
+	now+=3
+	run("Locked Field")
+	eq(sent,2,"locked field")
+	cfg.autoquest.goomethod="Passive"
+	run("Rose Field")
+	eq(sent,2,"passive")
+	cfg.autoquest.goomethod="Gumdrops"
+	cache.Materials.Gumdrops={time=now-2}
+	run("Rose Field")
+	eq(sent,2,"table-shaped local timer")
+	now+=1
+	stats.PlayerActiveTimes.Gumdrops=now-2.5
+	run("Rose Field")
+	eq(sent,2,"server cooldown is still active at 2.5 seconds")
+	now+=2
+	stats.Eggs.Gumdrops=0
+	run("Rose Field")
+	eq(sent,2,"empty inventory")
+	inventory.time.Gumdrops,stats.Eggs.Gumdrops=now,1
+	run("Rose Field")
+	eq(sent,3,"fresh Gumdrops stock preempts a cached negative bulk check")
+	now+=3
+	progress=1
+	run("Rose Field")
+	eq(sent,3,"completed Goo task")
+	progress=0
+	cfg.autoquest.goo=false
+	run("Rose Field")
+	eq(sent,3,"Farm Goo disabled")
+	cfg.autoquest.goo=true
+	tracked.gummybeacon="Bamboo Field"
+	eq(run("Rose Field"),"Bamboo Field")
+	eq(sent,3,"Beacon overrides a field-specific Goo quest")
+	tracked.gummybeacon="Rose Field"
+	eq(run(nil,"Blue"),"Rose Field")
+	eq(sent,3,"Beacon overrides the selected color field")
+	run("Rose Field")
+	eq(sent,4,"matching Beacon field still permits Goo")
+	now+=3
+	run()
+	eq(sent,5,"any-field Goo remains valid at Beacon")
+	stats.Eggs.Enzymes=1
+	cache.Materials.Enzymes={time=now-10}
+	useItems({Enzymes=true})
+	eq(sent,5,"legacy timers protect other materials too")
+end
+
 -- ===== live TimeString forms, including H:MM:SS Playtime =====
 -- INSERT TOY COOLDOWN
 eq(parseToyCooldown("1:54:28 Playtime"), 6868, "playtime duration")
@@ -191,6 +312,7 @@ farmFor = function(opts, maxCount)
 end
 rewards("Stockings", target, nil, current)
 assert(farmCalls >= 2, "Stockings retries")
+assert(farmOptions.toyLoot, "Stockings must opt into toy token jumps")
 assert(now >= 20 and now <= 22, "Stockings hard timeout "..tostring(now))
 -- No remaining token: wait briefly for a late wave, then leave bounded.
 now = 0
@@ -222,15 +344,20 @@ do
 	local Enum = {HumanoidStateType={Jumping={}}}
 	local Vector3 = {new=function(x,y,z) return {X=x,Y=y,Z=z} end}
 	-- INSERT TOKEN JUMP
-	local ok = tryHighTokenJump(token,{loot=true},request,function() end,function() return false end)
+	for _,opts in ipairs({{}, {loot=true}, {rbc=true}, {rbcPrep=true,toyLoot=true}}) do
+		assert(not tryHighTokenJump(token,opts,request), "ordinary token entered toy jump")
+		assert(humanoid.jumps == 0 and not humanoid.Jump and clock == 0)
+	end
+	local toy = {loot=true,toyLoot=true}
+	local ok = tryHighTokenJump(token,toy,request,function() end,function() return false end)
 	eq(ok,true,"high token jump collect")
 	assert(humanoid.jumps >= 1, "high token jump issued")
 	clock = 0
 	local stuck = {Parent=true, Position={X=0,Y=7,Z=0}}
 	RunService.Heartbeat.Wait = function() clock += 0.1 return true end
-	local ok2 = tryHighTokenJump(stuck,{loot=true},request,function() end,function() return false end)
+	local ok2 = tryHighTokenJump(stuck,toy,request,function() end,function() return false end)
 	eq(ok2,false,"high token timeout")
 	assert(clock <= 5, "high token timeout bounded "..tostring(clock))
 end
 
-print("P5 fixes: tween cleanup, quest/snail priority, toy cooldown/token waits, Stockings jump and RBC active state passed")
+print("P5 fixes: tween cleanup, AutoQuest Goo, quest/snail priority, toy cooldowns, protected loot and Stockings jump passed")

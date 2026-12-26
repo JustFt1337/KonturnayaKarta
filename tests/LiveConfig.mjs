@@ -239,6 +239,8 @@ local hAutoDig = farm.AddSwitch("Auto Dig", applyAutoDig, "autofarm", "autodig")
 local Movement, controls = move, {}
 local setCannonPaths, setJumpPaths = function() end, function() end
 ${section("local cannonSwitch = nil","Movement.Toggle(true)")}
+assert(not gliderCoverSwitch.IsVisible() and gliderDashSwitch.IsVisible(), "initial Walk visibility")
+assert(not gliderCoverSwitch.Get() and not gliderDashSwitch.Get(), "gliders start disabled")
 K.sync = function()
 	for _, h in pairs(ui.bindings) do h.Sync() end
 end
@@ -259,6 +261,7 @@ K.create("Live A", profile(function(p)
 	p.vars.walkspeedenabled = true
 	p.vars.walkspeed = 60
 	p.vars.movement = "Tween"
+	p.vars.glidertweencover = true
 end))
 K.create("Live B", profile(function(p)
 	p.autofarm.enabled = true
@@ -267,6 +270,7 @@ K.create("Live B", profile(function(p)
 	p.vars.walkspeedenabled = true
 	p.vars.walkspeed = 90
 	p.vars.movement = "Walk"
+	p.vars.smartgliderdash = true
 end))
 K.create("Live C", profile(function(p)
 	p.autofarm.enabled = false
@@ -286,6 +290,9 @@ local function check(name, target)
 	assert(hSprinkler.Get() == cfg.autofarm.autosprinkler, name.." sprinkler UI")
 	assert(walkSpeedSwitch.Get() == cfg.vars.walkspeedenabled, name.." walkspeed UI")
 	assert(Movement2.Get() == cfg.vars.movement, name.." movement UI")
+	assert(gliderCoverSwitch.IsVisible() == (target.movement=="Tween"), name.." cover visibility")
+	assert(gliderDashSwitch.IsVisible(), name.." dash visibility")
+	assert(gliderCoverSwitch.Get()==cfg.vars.glidertweencover and gliderDashSwitch.Get()==cfg.vars.smartgliderdash)
 	assert((threads:Get("Autofarm") ~= nil) == target.autofarm, name.." autofarm thread")
 	assert((threads:Get("autodig") ~= nil) == target.autodig, name.." autodig thread")
 	assert((threads:Get("walkspeed") ~= nil) == target.walk, name.." walkspeed thread")
@@ -300,6 +307,14 @@ local C = {autofarm=false,autodig=false,sprinkler=false,walk=false,speed=30,move
 stopMovementCalls, collectCalls, autofarmTicks = 0,0,0
 assert(pcall(K.switch,"Live A"))
 check("A", A)
+assert(gliderCoverSwitch.Get() and not gliderDashSwitch.Get())
+gliderCoverSwitch.Set(false)
+assert(not cfg.vars.glidertweencover and not cfg.vars.smartgliderdash)
+gliderCoverSwitch.Set(true)
+gliderDashSwitch.Set(true)
+assert(cfg.vars.glidertweencover and cfg.vars.smartgliderdash)
+gliderDashSwitch.Set(false)
+assert(cfg.vars.glidertweencover and not cfg.vars.smartgliderdash)
 assert(not cannonSwitch.IsVisible() and not jumpSwitch.IsVisible() and tweenMethod.IsVisible())
 assert(walkSpeedSlider.IsVisible() and not walkBonusSlider.IsVisible())
 assert(tweenSpeedSlider.IsVisible() and not tweenBonusSlider.IsVisible())
@@ -311,6 +326,7 @@ assert(collectCalls > 0 and autofarmTicks > 0, "started background work")
 local autofarmThread, walkspeedThread = threads:Get("Autofarm"), threads:Get("walkspeed")
 assert(pcall(K.switch,"Live B"))
 check("B", B)
+assert(not gliderCoverSwitch.Get() and gliderDashSwitch.Get())
 assert(threads:Get("Autofarm") ~= autofarmThread, "movement change restarts autofarm")
 assert(threads:Get("walkspeed") == walkspeedThread, "unchanged walk speed thread is kept")
 humanoid.WalkSpeed = 16
@@ -365,6 +381,7 @@ local currentWalk = threads:Get("walkspeed")
 assert(pcall(K.switch,"Live F"))
 assert(threads:Get("walkspeed") == currentWalk, "method changes preserve the active thread")
 assert(tweenMethod.Get()=="Recommended: Adaptive" and tweenBonusSlider.IsVisible() and not tweenSpeedSlider.IsVisible())
+assert(gliderCoverSwitch.IsVisible() and gliderDashSwitch.IsVisible())
 assert(walkBonusSlider.IsVisible() and not walkSpeedSlider.IsVisible())
 assert(walkBonusSlider.Get()==23 and tweenBonusSlider.Get()==50)
 walkBonusSlider.Set(54)
@@ -380,6 +397,7 @@ files["KK/configs/Legacy speed.json"] = json({version=1,settings={
 	vars={walkdynamic=true,walkspeed2=1.27}, detected={background=true,fastraretween=true,rares={Ticket=true}},
 }})
 K.switch("Legacy speed")
+assert(not gliderCoverSwitch.Get() and not gliderDashSwitch.Get())
 assert(cfg.vars.walkspeedmethod=="Recommended: Adaptive" and walkBonusSlider.IsVisible() and walkBonusSlider.Get()==27)
 assert(cfg.vars.walkdynamic==nil and cfg.vars.walkspeed2==nil)
 assert(cfg.detected.fastraretween==nil and cfg.detected.rares==nil and cfg.detected.background==nil)
@@ -678,7 +696,7 @@ do
 	assert(ranks.A==2 and sc.ScrollingEnabled)
 	print("Drag priority and failed save rollback OK")
 end
-print("Live configuration: Movement, Walk Speed, Auto Dig, Autofarm, rollback and 50 profile switches OK")
+print("Live configuration: Movement, Glider switches, Walk Speed, Auto Dig, Autofarm, rollback and 50 profile switches OK")
 `,"LiveConfig",true);
     await test();
 } finally {vm.destroy()}

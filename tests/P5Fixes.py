@@ -1,4 +1,4 @@
-"""Exercise P5 tween, side-task, Beesmas toy and RBC upgrade regressions."""
+"""Exercise P5 movement, hive trips, side tasks, Beesmas and RBC regressions."""
 from pathlib import Path
 import subprocess
 import sys
@@ -17,10 +17,21 @@ def section(name):
     return src.split(begin, 1)[1].split(end, 1)[0]
 
 
-for name in ("TWEEN RETIRE", "SIDE TASK PRIORITY", "TOY COOLDOWN", "TOY UNAVAILABLE", "TOY LOOT", "TOKEN JUMP"):
+for name in ("TWEEN RETIRE", "SIDE TASK PRIORITY", "SIDE TASK ADMISSION", "TOY COOLDOWN", "TOY UNAVAILABLE", "TOY LOOT", "TOKEN JUMP"):
     marker = "-- INSERT " + name
     assert spec.count(marker) == 1, marker
     spec = spec.replace(marker, section(name))
+
+for name, first, last in (
+    ("QUEST FILTER", "function planterInfo.questEnabled(", "function planterInfo.questEntries()"),
+    ("AUTOQUEST", "v129 = function(options)", "\n\tend\n\n\tlocal rbc"),
+    ("CHOOSE FIELD", "function state.chooseFarmField()", "-- END FARM OVERRIDES"),
+    ("MATERIALS", "useItems = function(useOptions)", "-- BEGIN ANT LANES"),
+    ("INVENTORY", "inventory.Use = function(owner, itemName", "local function getTimer(name)"),
+):
+    start = src.index(first)
+    assert spec.count("-- INSERT " + name) == 1
+    spec = spec.replace("-- INSERT " + name, src[start:src.index(last, start)])
 
 # Static integration contracts for the fixes.
 assert "request.tween = true" in src
@@ -46,3 +57,40 @@ with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "P5Fixes.luau"
     path.write_text(spec, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "luau", str(path)], check=True, timeout=30)
+
+    pickup = (root / "tests/TokenPickup.luau").read_text(encoding="utf-8")
+    pickup = pickup.replace("-- INSERT FARM WALK", section("FARM WALK"))
+    for name, first, last in (
+        ("REGISTRY", "local Registry = (function()", "local Lifecycle = (function()"),
+        ("PICKUP", "local function tokenIconId(", "-- BEGIN PRECISE HOLD"),
+        ("FARM STEP", "\t\tfarmStep = function(options)", "\t\twalkPattern = function("),
+    ):
+        start = src.index(first)
+        pickup = pickup.replace("-- INSERT " + name, src[start:src.index(last, start)])
+    path.write_text(pickup, encoding="utf-8")
+    subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "luau", str(path)], check=True, timeout=15)
+
+    hive = (root / "tests/HiveTrips.luau").read_text(encoding="utf-8")
+    hive = hive.replace("-- INSERT CONVERT", section("CONVERT"))
+    for name, first, last in (
+        ("TRAVEL", "goTo = function(target, label, gentleTween)", "goToField = function(roundTools)"),
+        ("ROUND", "RunningSnapshot = function(expected)", "QuitRound = function(expected)"),
+        ("RECOVERY", 'threads:Add("antistuck",', 'threads:Add("Auto Glitter",'),
+    ):
+        start = src.index(first)
+        hive = hive.replace("-- INSERT " + name, src[start:src.index(last, start)])
+    path.write_text(hive, encoding="utf-8")
+    subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "luau", str(path)], check=True, timeout=30)
+
+    priorities = (root / "tests/Priorities.luau").read_text(encoding="utf-8")
+    for marker, start, end in (
+        ("PASS", "function state.checkFarmPass()", "setField = function(fieldName"),
+        ("OUTCOME", "function state.recordCombatOutcome(", "getAggroMobs = function()"),
+        ("MONDO", "function state.mondoReady(", "local function killMondo("),
+        ("DISPATCH", "local function killStumpSnail(", "questData = {"),
+        ("FIELD", "local function v134()", 'if currentFieldName ~= "Mountain Top Field" or not tracked.mondo then'),
+    ):
+        begin = src.index(start)
+        priorities = priorities.replace("-- INSERT " + marker, src[begin:src.index(end, begin)])
+    path.write_text(priorities, encoding="utf-8")
+    subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)

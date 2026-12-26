@@ -24,6 +24,7 @@ local function connect(_,fn)
     return {fn=fn, Disconnect=function() active-=1 end}
 end
 local workspace={ChildAdded={Connect=connect},ChildRemoved={Connect=connect},GetChildren=function() return {mob} end}
+function workspace:FindFirstChild(name) return self[name] end
 local watchRbcMobs
 ${section("watchRbcMobs = function(enable)","\n\tfindMeteor = function")}
 local steps=0
@@ -46,6 +47,22 @@ workspace.ChildRemoved.Connect=connect
 start()
 start()
 check(active==2 and tracked.cogs[mob],"retry and repeated start")
+local function folder(child)
+    return {Name="Monsters",ChildAdded={Connect=connect},ChildRemoved={Connect=connect},GetChildren=function() return {child} end}
+end
+local mech,mega={Name="Mechsquito (Lvl 8)"},{Name="Mega Mechsquito (Lvl 15)"}
+workspace.Monsters=folder(mech)
+connections:Get("rbcmobs").fn(workspace.Monsters)
+check(active==4 and tracked.mech[mech] and tracked.cogs[mob],"late monsters")
+local obsolete=connections:Get("rbcmonsters").fn
+workspace.Monsters=folder(mega)
+connections:Get("rbcmobs").fn(workspace.Monsters)
+obsolete(mech)
+check(active==4 and not tracked.mech[mech] and tracked.megamech[mega],"replaced monsters")
+local removed=workspace.Monsters
+workspace.Monsters=nil
+connections:Get("rbcmobs2").fn(removed)
+check(active==2 and not tracked.megamech[mega] and tracked.cogs[mob],"removed monsters")
 watchRbcMobs(false)
 check(state.rbc.RejoinSession.round==7,"party off")
 local stale=connections:Get("rbcmobs").fn

@@ -19,7 +19,7 @@ confirm()
 assert(not confirm("B",4) and not confirm("B",9))
 print("Profile selection OK")
 
-local schema = {misc = {anonymous = false, dapperslots = 5}, toys = {route = false}, rbc = {beepriorities = {}}}
+local schema = {misc = {anonymous = false, dapperslots = 5}, toys = {route = false}, rbc = {beepriorities = {}, whirligig = false}}
 local function decode(t) return Profiles.decode(schema, function() return t end, "{}") end
 for _, bad in {false, {}, {{misc = {}}}, {unknown = {}}, {misc = 1},
 	{misc = {anonymous = true}, toys = "bad"}, {misc = {dapperslots = 6}},
@@ -32,7 +32,8 @@ assert(not Profiles.decode(schema, function() return schema end, "[]"))
 assert(decode({misc = {anonymous = false}, toys = {route = {"a"}}}))
 assert(not schema.misc.anonymous and schema.toys.route == false)
 local movement = {
-    vars={walkspeedmethod="Flat", tweenmethod="Flat", walkspeedadaptivebonus=0, tweenadaptivebonus=0},
+    vars={walkspeedmethod="Flat", tweenmethod="Flat", walkspeedadaptivebonus=0, tweenadaptivebonus=0,
+        glidertweencover=false, smartgliderdash=false},
     detected={fastcoconuttween=false, fastcombococonuttween=false},
 }
 local old = {vars={walkdynamic=true, walkspeed2=1.49},detected={rares={Ticket=true},fastraretween=true,background=true}}
@@ -40,6 +41,16 @@ local converted = assert(Profiles.decode(movement, function() return old end, "{
 assert(converted.vars.walkspeedmethod=="Recommended: Adaptive" and converted.vars.walkspeedadaptivebonus==49)
 assert(converted.vars.walkdynamic==nil and converted.vars.walkspeed2==nil and next(converted.detected)==nil)
 assert(old.vars.walkdynamic and old.detected.rares.Ticket)
+for _,key in {"glidertweencover","smartgliderdash"} do
+    for _,enabled in {true,false} do
+        local source = {vars={walkdynamic=true,[key]=enabled}}
+        local profile = assert(Profiles.decode(movement, function() return source end, "{}"))
+        assert(profile.vars[key]==enabled and profile.vars.walkspeedmethod=="Recommended: Adaptive")
+    end
+    for _,bad in {0,1,"true","false",{}} do
+        assert(not Profiles.validate(movement,{vars={[key]=bad}}), key.." must be boolean")
+    end
+end
 for _,prefix in {"walkspeed","tween"} do
     local method,bonus=prefix.."method",prefix.."adaptivebonus"
     assert(Profiles.validate(movement,{vars={[method]="Recommended: Adaptive",[bonus]=50}}))
@@ -73,10 +84,11 @@ assert(not Profiles.trySave(function() return false end))
 assert(not Profiles.trySave(error))
 print("Editor save contract OK")
 
-local current = {misc = {anonymous = true, dapperslots = 5}, toys = {route = false}, rbc = {beepriorities = {a = 1}}}
+local current = {misc = {anonymous = true, dapperslots = 5}, toys = {route = false}, rbc = {beepriorities = {a = 1}, whirligig = true}}
 local stored = {rbc = {beepriorities = {a = 2}}, toys = {route = {"private"}}, extra = {key = "hidden"}}
-local paths = Profiles.diff(Settings.Registry, current, stored, Settings.copy)
-assert(table.concat(paths, ",") == "misc.anonymous,rbc.beepriorities,toys.route")
+local paths, details = Profiles.diff(Settings.Registry, current, stored, Settings.copy)
+assert(table.concat(paths, ",") == "misc.anonymous,rbc.beepriorities,rbc.whirligig,toys.route")
+assert(details["rbc.whirligig"]=="On → Off" and stored.rbc.whirligig==nil)
 assert(#Profiles.diff(Settings.Registry, current, current, Settings.copy) == 0)
 assert(current.rbc.beepriorities.a == 1 and not next(schema.rbc.beepriorities))
 assert(stored.rbc.beepriorities.a == 2 and not stored.misc)
@@ -84,7 +96,20 @@ print("Read-only profile comparison OK")
 
 -- Match the existing single-select controls and integer sliders.
 local controls = {misc={follow=false, dapperslots=5}, hive={amount=5},
-    rbc={preset="Blue",maxround=15,rerollupgmax=2}, autofarm={fieldinterval=10}}
+    rbc={preset="Blue",maxround=15,rerollupgmax=2,combobeemode="Off",combobeeprotect=3,
+        combobeeminround=1,combobeeupgradesonly=false}, autofarm={fieldinterval=10}}
+for _,mode in {"Off","Tie-Breaker","Complete First","Max Combos"} do
+    assert(Profiles.validate(controls,{rbc={combobeemode=mode,combobeeprotect=0,combobeeminround=25,combobeeupgradesonly=true}}))
+    assert(Profiles.validate(controls,{rbc={combobeemode=mode,combobeeprotect=10,combobeeminround=1,combobeeupgradesonly=false}}))
+end
+for key,values in {
+    combobeemode={"", "Max", false, 1}, combobeeupgradesonly={"true", 1, {}},
+    combobeeprotect={-1, 11, 0.5, false, "3"}, combobeeminround={0, 26, 1.5, false, "1"},
+} do
+    for _,value in values do
+        assert(not Profiles.validate(controls,{rbc={[key]=value}}), key.." accepted "..tostring(value))
+    end
+end
 assert(Profiles.validate(controls, {misc={follow="None"}}))
 assert(Profiles.validate(controls, {misc={follow=false},rbc={preset="White",maxround=25}}))
 for _, invalid in {

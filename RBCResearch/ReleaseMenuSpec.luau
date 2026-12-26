@@ -300,6 +300,99 @@ cfg.rbc.materials={Stinger={true,15,{},{}}}
 rbc.UseMaterials(5,nil,"goldcogs")
 eq(used.Stinger,2)
 eq(saves,5)
+local function installInventoryUse()
+	-- INSERT INVENTORY USE
+end
+-- Exercise real pending-task parsing and item dispatch. A cached negative
+-- quantity from a bulk purchase check cannot veto fresh Eggs.Gumdrops.
+do
+	local oldCfg, oldCache, oldInventory, oldSave = cfg.rbc, cache, inventory, saveConfig
+	local oldRead, oldTypes, oldSecure, oldWorld = rbc.ReadTaskGroups, rbc.taskTypes, secureCall, workspace
+	local oldStats, oldEvent, oldEscape = gameApi.Cache, gameApi.Event, rbc.Escape
+	local now, sent, writes = 100.25, 0, 0
+	workspace={GetServerTimeNow=function() return now end}
+	inventory={time={Gumdrops=os.clock()}}
+	installInventoryUse()
+	cfg.rbc={enabled=true,preset="Blue",goomethod="Gumdrops",materialsenabled=false}
+	cache={Materials={Gumdrops={time=98.25}}}
+	saveConfig=function() writes+=1 end
+	local goo=questTask("Collect Goo",20,5)
+	local live={Round=6,RoundState="Running",ActiveQuest={Tasks={goo}}}
+	local data={RoboChallenges={ActiveChallenge=live},Eggs={Gumdrops=0},PlayerActiveTimes={},
+		["Collect Goo"]=5,["Collect Pollen"]=0,["Defeat Monsters"]=0}
+	gameApi.Cache=function() return data end
+	gameApi.Event=function(_,event,payload)
+		eq(event,"PlayerActivesCommand")
+		eq(payload.Name,"Gumdrops")
+		sent+=1
+	end
+	rbc.ReadTaskGroups=readGroups
+	rbc.taskTypes={["Collect Goo"]={GetStat=stat},["Collect Pollen"]={GetStat=stat},["Defeat Monsters"]={GetStat=stat}}
+	secureCall=function(fn,...) return fn(...) end
+	local target=rbc.TaskTarget(rbc.ReadTaskGroups(live,data),"Blue")
+	target.Field=pine.Field
+	rbc.UseMaterials(6,target)
+	eq(sent,0)
+	eq(writes,0)
+	data.Eggs.Gumdrops=3
+	rbc.UseMaterials(6,target)
+	rbc.UseMaterials(6,target)
+	eq(sent,1)
+	eq(cache.Materials.Gumdrops,100.25)
+	now=102.249
+	rbc.UseMaterials(6,target)
+	eq(sent,1)
+	now=102.25
+	data.PlayerActiveTimes.Gumdrops=101
+	rbc.UseMaterials(6,target)
+	eq(sent,1)
+	now=103
+	-- A mixed combat and Goo quest still needs the actual combat field.
+	table.insert(live.ActiveQuest.Tasks,questTask("Defeat Monsters",3,0,nil,nil,"Cogmower"))
+	goo.Zone="Sunflower Field"
+	rbc.UseMaterials(6,{Field=pine.Field},"cogs")
+	eq(sent,1)
+	rbc.UseMaterials(6,{Field=sunflower.Field},"cogs")
+	eq(sent,2)
+	now=105
+	goo.Zone,goo.Color=nil,"BLUE"
+	rbc.UseMaterials(6,{Field=sunflower.Field},"goldcogs")
+	eq(sent,2)
+	rbc.UseMaterials(6,{Field=pine.Field},"goldcogs")
+	eq(sent,3)
+	now=107
+	table.insert(live.ActiveQuest.Tasks,questTask("Collect Pollen",200,0,"Red","Cactus Field"))
+	goo.Zone="Cactus Field"
+	cfg.rbc.materialsenabled=true
+	cfg.rbc.materials={Gumdrops={true,30,20},Oil={true,1}}
+	local cactus={Field=goo.Zone,Pollen="Red"}
+	rbc.Escape=function() return true end
+	eq(rbc.EscapeOnField(6,cactus,function() return false end),true)
+	eq(sent,3)
+	eq(rbc.EscapeOnField(6,cactus,function() return true end),true)
+	eq(sent,4)
+	now=109
+	cfg.rbc.materials.Oil=nil
+	rbc.UseMaterials(6,cactus)
+	eq(sent,5)
+	now=111
+	data["Collect Goo"]=25
+	rbc.UseMaterials(6,cactus)
+	data["Collect Goo"]=5
+	cfg.rbc.goomethod="Passive"
+	rbc.UseMaterials(6,cactus)
+	cfg.rbc.goomethod="Gumdrops"
+	cfg.rbc.enabled=false
+	rbc.UseMaterials(6,cactus)
+	cfg.rbc.enabled=true
+	live.RoundState="Complete"
+	rbc.UseMaterials(6,cactus)
+	eq(sent,5)
+	eq(writes,5)
+	cfg.rbc,cache,inventory,saveConfig=oldCfg,oldCache,oldInventory,oldSave
+	rbc.ReadTaskGroups,rbc.taskTypes,secureCall,workspace=oldRead,oldTypes,oldSecure,oldWorld
+	gameApi.Cache,gameApi.Event,rbc.Escape=oldStats,oldEvent,oldEscape
+end
 do
 	local auraRule={true,2,{}, {},false,true,false,true}
 	local active={Materials={}}
@@ -499,7 +592,7 @@ rbc.BuyDrives()
 eq(#orders,5)
 
 local hp={Health=100}
-localPlayer={Character={FindFirstChildOfClass=function() return hp end}}
+localPlayer={CoreStats={Pollen={Value=0}},Character={FindFirstChildOfClass=function() return hp end}}
 local running={Round=5,RoundState="Running",ActiveBees={x1={y3=true}},ActiveQuest=active.ActiveQuest}
 gameApi.Event=function(_,event,item)
 	assert(event=="PlayerActivesCommand")
@@ -532,6 +625,24 @@ gameApi.Cache=function() return {RoboChallenges={ActiveChallenge={Round=6}}} end
 step()
 eq(hp.Health,100)
 gameApi.Cache=function() return liveData end
+-- Repeating a Digital drive may be deferred, but cannot discard a quest bag.
+localPlayer.CoreStats.Pollen.Value=20
+do
+	local gear = rbc.GearRequest
+	local calls = 0
+	rbc.GearRequest = function(_,kind)
+		calls += 1
+		if kind == "mask" then return "Gummy Mask" end
+	end
+	eq(rbc.EquipmentStep(5,groups,function() return true end),false)
+	eq(calls,1)
+	rbc.GearRequest = function(_,kind) if kind=="tool" then return "Gummyballer" end end
+	eq(rbc.EquipmentStep(5,groups,function() return true end),false)
+	rbc.GearRequest = gear
+end
+step()
+eq(hp.Health,100)
+localPlayer.CoreStats.Pollen.Value=0
 eq(step(),true)
 eq(hp.Health,0)
 hp.Health=100
@@ -617,7 +728,10 @@ RunService={Heartbeat={Wait=function()
 	return true
 end}}
 local popup={Visible=false}
-localPlayer.PlayerGui={ScreenGui={RewardsPopUp=popup}}
+state.isRbcReward=function(item) return not item.foreign end
+local function childOf(gui, name) return gui[name] end
+localPlayer.PlayerGui={FindFirstChild=childOf,ScreenGui={RewardsPopUp=popup,FindFirstChild=childOf}}
+popup.Parent=localPlayer.PlayerGui.ScreenGui
 controls={["Auto RBC"]={Set=function(on) limits.enabled=on end}}
 local menu={TitleBar={Title={Text="Round 16"}},EndScreen={Visible=false,InfoLbl={Text="localized"}},
 	StartRoundButton={Visible=true},QuestSelectScreen={Visible=false},BeeSelectScreen={Visible=false},
@@ -661,19 +775,141 @@ liveRound.FinishedRound=nil
 eq(rbc.CompletedRounds("localized"),nil)
 eq(rbc.CompletedRounds("Rounds Completed: 9"),9)
 eq(rbc.CompletedRounds("Rounds Completed: 99"),nil)
+eq(rbc.CompletedRounds("localized",{PendingSummary={RoundsCompleted=12}}),12)
 liveRound.FinishedRound=15
 rbc.frame.Visible=true
 rbc.challenge.Visible=false
 menu.EndScreen.Visible=true
-popup.Visible=true
-local handled=0
-handleAmuletPopup=function() handled+=1 end
-secureCall=function() end
+menu.StartRoundButton.Visible=false
+local handled, closed=0,0
+handleAmuletPopup=function() handled+=1 popup.Visible=false end
+secureCall=function(f) f() end
+gameApi.RoboBearGuiClose=function() closed+=1 rbc.frame.Visible=false end
+gameApi.Event=function(_,name,...)
+	eq(select("#",...),0)
+	table.insert(sentEvents,name)
+	popup.Visible=true
+end
+-- Lost, no StartRoundButton. A FireServer-style nil reply still closes the prompt.
 rbcAmuletCheck()
 eq(sentEvents[3],"RoboBearClaimRewards")
 eq(#sentEvents,3)
 eq(handled,1)
+eq(closed,1)
 eq(limits.enabled,false)
+do
+	limits.enabled=true
+	limits.disableroundend=false
+	local oldCache,oldEvent=gameApi.Cache,gameApi.Event
+	local data={RoboChallenges={}, Eggs={RoboPass=2}}
+	gameApi.Cache=function() return data end
+	rbc.rewardReceipt=nil
+	-- Reconnect with the end screen and an already delivered amulet.
+	rbc.frame.Visible,popup.Visible=true,true
+	rbcAmuletCheck()
+	eq(#sentEvents,3)
+	eq(closed,2)
+	eq(handled,2)
+	eq(popup.Visible,false)
+	-- A popup can outlive the controller and even the challenge itself.
+	popup.Visible=true
+	rbcAmuletCheck()
+	eq(handled,3)
+	eq(#sentEvents,3)
+	-- Cache-only recovery, no RoboBearPrompt. Do not travel or buy a new pass.
+	data.RoboChallenges.ActiveChallenge={RoundState="Lost",FinishedRound=6,PendingRewards={}}
+	eq(rbc.EntryStatus(),"rewards")
+	-- An unrelated offer must never stand in for the pending challenge receipt.
+	popup.foreign,popup.Visible=true,true
+	rbcAmuletCheck()
+	eq(rbc.rewardReceipt,nil)
+	eq(#sentEvents,3)
+	eq(handled,4)
+	popup.foreign=false
+	gameApi.Event=function(_,name)
+		table.insert(sentEvents,name)
+	end
+	rbcAmuletCheck()
+	eq(sentEvents[4],"RoboBearClaimRewards")
+	rbcAmuletCheck()
+	eq(#sentEvents,4)
+	popup.Visible=true
+	rbcAmuletCheck()
+	eq(handled,5)
+	rbcAmuletCheck()
+	eq(#sentEvents,4)
+	data.RoboChallenges.ActiveChallenge={RoundState="Claiming"}
+	eq(rbc.EntryStatus(),"wait")
+	eq(rbc.RewardsDue({RoundState="Running"}),false)
+	eq(rbc.RewardsDue({RoundState="Complete"}),false)
+	eq(rbc.RewardsDue({PendingSummary={RoundsCompleted=8}}),true)
+	-- No amulet after an early defeat. Cache removal confirms the claim.
+	rbc.rewardReceipt=nil
+	rbc.frame.Visible=true
+	data.RoboChallenges.ActiveChallenge={RoundState="Lost",FinishedRound=2}
+	gameApi.Event=function(_,name)
+		table.insert(sentEvents,name)
+		data.RoboChallenges.ActiveChallenge=nil
+	end
+	rbcAmuletCheck()
+	eq(sentEvents[5],"RoboBearClaimRewards")
+	eq(closed,3)
+	rbc.rewardReceipt.sent-=3
+	rbcAmuletCheck()
+	eq(rbc.rewardReceipt,nil)
+	eq(#sentEvents,5)
+	-- Stop or a changed profile during the cache read cancels dispatch.
+	rbc.frame.Visible=true
+	gameApi.Cache=function() state.stop=true return data end
+	rbcStep()
+	eq(#sentEvents,5)
+	state.stop=nil
+	rbc.frame.Visible=false
+	-- A restored running round with off-screen HUD and no quest yet must
+	-- dispatch the shower before waiting for the first task group.
+	local previousChallenge,previousWatch,previousTake = rbc.challenge,watchRbcMobs,rbc.TakeShower
+	local count = 0
+	rbc.challenge={Visible=true,Position={X={Scale=1.25}}}
+	watchRbcMobs=function() end
+	gameApi.Cache=function() return data end
+	data.RoboChallenges.ActiveChallenge={RoundState="Running",Round=6}
+	rbc.TakeShower=function()
+		count+=1
+		rbc.challenge.Visible=false
+		return true
+	end
+	eq(rbcStep(),true)
+	eq(count,1)
+	eq(#sentEvents,5)
+	rbc.challenge,watchRbcMobs,rbc.TakeShower=previousChallenge,previousWatch,previousTake
+	-- No acknowledgement. Bound retries, then accept the late reward without
+	-- another claim or a repeated warning.
+	local oldUI, attempts, warnings = ui, 0, 0
+	ui={Notify=function() warnings+=1 end}
+	data.RoboChallenges.ActiveChallenge={RoundState="Lost",FinishedRound=8}
+	gameApi.Event=function(_,name)
+		eq(name,"RoboBearClaimRewards")
+		attempts+=1
+	end
+	for i=1,5 do
+		rbcStep()
+		rbcStep()
+		eq(attempts,math.min(i,3))
+		rbc.rewardReceipt.sent-=10
+	end
+	eq(warnings,1)
+	eq(rbc.rewardReceipt.stalled,true)
+	popup.Visible=true
+	rbcStep()
+	eq(handled,6)
+	eq(rbc.rewardReceipt.delivered,true)
+	data.RoboChallenges.ActiveChallenge=nil
+	rbcStep()
+	eq(rbc.rewardReceipt,nil)
+	eq(attempts,3)
+	ui=oldUI
+	gameApi.Cache,gameApi.Event=oldCache,oldEvent
+end
 -- RBC toy settings and the real stacker handler, with fake travel and payments.
 do
 	local round={RoundState="Running",Round=20}
@@ -1002,6 +1238,226 @@ do
 	buffs.Precision.Percent.Size.Y.Scale=0.4
 	eq(rbc.NeedsPrecision(5),true)
 end
+-- The real game sends option indices, with {x,y} records in the same order.
+-- These shapes include HC301 (Battle Momentum) and HC302 (Jugglers).
+do
+	local oldSettings, oldEngine, oldPlayer = cfg.rbc, KartaUnlockerEngine, localPlayer
+	local profile={preset="Blue",combobeemode="Off",combobeeprotect=0,combobeeminround=1}
+	cfg.rbc=profile
+	local function bee(name,lvl) return {Type=name,Lvl=lvl or 8} end
+	local hive={
+		x1={y1=bee("Hasty"), y2=bee("Ninja"), y3=bee("Lion")},
+		x2={y1=bee("Bomber"), y2=bee("Puppy"), y3=bee("Bomber")},
+		x3={y1=bee("Basic"), y2=bee("Digital"), y3=bee("Lion",20)},
+		x4={y1=bee("Commander"), y2=bee("Demo"), y3=bee("Riley")},
+	}
+	local battle={{1,1},{1,2},{1,3}}
+	local jugglers={{2,1},{2,2},{2,3}}
+	local active={{Name="HC301",X=1,Y=1},{Name="HC302",X=2,Y=1}}
+	local data={Honeycomb=hive,HiveCombos={Active=active}}
+	local run={Round=5,ActiveBeeOptions={{3,1},{2,3},{1,3}},ActiveBees={x1={y1=true,y2=true},x2={y1=true}}}
+	local function pick() return rbc.BeeChoice(run,data) end
+	local function expect(index,seek,c,a,p)
+		local card,roll=pick()
+		eq(card.index,index)
+		eq(roll,seek)
+		eq(card.completes,c)
+		eq(card.advances,a)
+		eq(card.participates,p)
+	end
+	local reads=0
+	local names={HC301=battle,HC302=jugglers}
+	KartaUnlockerEngine={HiveCombos={
+		GetSlots=function(name,x,y)
+			reads+=1
+			local cells=names[name]
+			if cells and cells[1][1]==x and cells[1][2]==y then return cells end
+		end,
+		Get=function(name)
+			if name=="HC302" then return {Slots={{1,1,"Bomber"},{1,2,"Puppy"},{1,3,"Bomber"}}} end
+		end,
+	}}
+	expect(1,true)
+	eq(reads,0)
+	profile.combobeemode="Tie-Breaker"
+	expect(1,true,0,0,0)
+	profile.combobeemode="Complete First"
+	expect(3,false,1,0,0)
+	profile.combobeemode="Max Combos"
+	expect(3,false,1,0,0)
+	-- A higher-level duplicate is not interchangeable with the missing slot.
+	run.ActiveBeeOptions={{3,3},{1,3},{3,1}}
+	profile.combobeemode="Tie-Breaker"
+	expect(3,true,0,0,0)
+	run.ActiveBeeOptions={{3,3},{1,3}}
+	expect(2,true,1,0,0)
+	run.ActiveBees.x1.y3=true
+	run.ActiveBeeOptions={{3,3},{3,1}}
+	profile.combobeemode="Max Combos"
+	expect(2,true,0,0,0)
+	run.ActiveBees.x1.y3=false
+	-- An optimistic client-side update may briefly leave an already chosen card.
+	run.ActiveBeeOptions={{1,1},{1,3}}
+	eq(pick(),nil)
+	-- A second active slot can arrive before its hive cell. The partial grid
+	-- must not route a stale card through the disabled-mode selector.
+	run.ActiveBees.x2.y8=true
+	eq(pick(),nil)
+	run.ActiveBees.x2.y8=nil
+	hive.x2.y8=bee("Empty")
+	run.ActiveBeeOptions={{2,8},{1,3}}
+	eq(pick(),nil)
+	run.ActiveBees.x2.y8=true
+	run.ActiveBeeOptions={{3,1},{3,3}}
+	eq(pick(),nil)
+	run.ActiveBees.x2.y8,hive.x2.y8=nil,nil
+	run.ActiveBeeOptions={{3,1},{2,3},{1,3}}
+	run.ActiveBees={[1]={[1]=true,[2]=true},["2"]={["1"]=true}}
+	expect(3,false,1,0,0)
+	run.ActiveBees={x1={y1=true},x2={}}
+	expect(3,false,0,1,0)
+	profile.combobeemode="Complete First"
+	expect(1,true,0,0,0)
+	profile.combobeemode="Max Combos"
+	run.ActiveBees={}
+	expect(2,true,0,0,1)
+	run.ActiveBeeOptions={{3,2},{2,3},{1,3}}
+	expect(2,false,0,0,1) -- Digital itself is on screen
+	run.ActiveBeeOptions={{3,1},{2,3},{1,3}}
+	run.ActiveBees={x1={y1=true,y2=true},x2={y1=true,y2=true},x4={y1=true,y2=true}}
+	-- Synthetic overlap stresses multiple completions. A repeated record
+	-- for the same active placement must not be counted twice.
+	table.insert(active,{Name="HC301",Slots=battle})
+	table.insert(active,{Name="Extra",Slots={{4,1},{4,2},{1,3}}})
+	expect(3,false,2,0,0)
+	profile.combobeemode="Complete First"
+	expect(3,false,2,0,0)
+	table.remove(active)
+	expect(2,false,1,0,0)
+	table.remove(active)
+	run.ActiveBees.x2.y2=nil
+
+	profile.beeprioritiesenabled=true
+	profile.beepriorities={Basic=3,Bomber=6,Lion=7,Digital=1}
+	profile.beepriorityrounds={Basic=5}
+	for _,mode in ipairs({"Complete First","Max Combos"}) do
+		profile.combobeemode=mode
+		profile.combobeeprotect=3
+		expect(1,false,0,0,0) -- do not spend a reroll even with a protected winner
+		profile.combobeeprotect=2
+		expect(3,false,1,0,0)
+		profile.combobeeprotect=3
+		run.Round=4
+		expect(3,false,1,0,0)
+		run.Round=5
+	end
+	profile.beeprioritiesenabled=false
+	profile.combobeeprotect=10
+	expect(3,false,1,0,0)
+	profile.beeprioritiesenabled=true
+	profile.combobeeprotect=0
+	profile.combobeemode="Tie-Breaker"
+	profile.beepriorityrounds={Basic=6,Bomber=6,Lion=6}
+	expect(3,true,1,0,0)
+	profile.beepriorityrounds={}
+	profile.beepriorities.Lion=3
+	expect(3,true,1,0,0)
+	profile.beepriorities.Lion=7
+	expect(1,true,0,0,0)
+	profile.combobeemode="Complete First"
+	profile.combobeeminround=6
+	expect(1,true)
+	run.Round="Round 6"
+	expect(3,false,1,0,0)
+	profile.combobeeupgradesonly=true
+	run.ActiveUpgradeOptions={{"Multi-Core",0,true}}
+	run.ActiveUpgrades={{"DDoS",2},{"Monetize",0},{"Autocomplete",false}}
+	expect(1,true)
+	for _,name in ipairs({"Multi-Core","Monetize","Autocomplete"}) do
+		run.ActiveUpgrades={{name,1}}
+		expect(3,false,1,0,0)
+	end
+	run.ActiveUpgrades={}
+	expect(1,true)
+	profile.combobeeupgradesonly=false
+
+	-- The optional fourth card uses the same slot lookup and original index.
+	run.ActiveBeeOptions={{3,1},{2,3},{3,3},{1,3}}
+	expect(4,false,1,0,0)
+	run.ActiveBeeOptions={{3,1},{2,3},{1,3}}
+	data.HiveCombos={Active={},Locked=active}
+	expect(1,true,0,0,0)
+	data.HiveCombos=nil
+	localPlayer={FindFirstChild=function(_,key)
+		eq(key,"Honeycomb")
+		return {Value={GetAttribute=function(_,attr) eq(attr,"HiveCombos") return "shown" end}}
+	end}
+	KartaUnlockerEngine.HiveCombos.DecodeShown=function(text)
+		eq(text,"shown")
+		return 7,{{Slots=battle}},{{Slots=jugglers}}
+	end
+	expect(3,false,1,0,0)
+	KartaUnlockerEngine.HiveCombos.DecodeShown=function() error("unknown format") end
+	expect(1,true,0,0,0)
+	-- If GetSlots is missing, use the same anchored placement as the editor.
+	KartaUnlockerEngine.HiveCombos.GetSlots=nil
+	KartaUnlockerEngine.Core={comboByName={HC301={def={Placements={{X=1,Y=1,Slots=battle}}}}}}
+	data.HiveCombos={Active={{Name="HC301",X=1,Y=1}}}
+	expect(3,false,1,0,0)
+	data.HiveCombos.Active[1].Y=2
+	expect(1,true,0,0,0)
+	-- Invalid coordinates cannot fall back to a different copy by bee type.
+	local def=KartaUnlockerEngine.Core.comboByName.HC301.def
+	def.Slots={{1,1,"Hasty"},{1,2,"Ninja"},{1,3,"Lion"}}
+	data.HiveCombos.Active={{Name="HC301",X=0,Y=1}}
+	expect(1,true,0,0,0)
+	data.HiveCombos.Active={{Name="HC301",X=1,Y=1}}
+	table.insert(def.Placements,1,false)
+	expect(3,false,1,0,0)
+	-- A known anchor without a usable placement must not credit a matching
+	-- bee type elsewhere. Name-only records still support type counting.
+	def.Placements=nil
+	expect(1,true,0,0,0)
+	-- Anonymous copies can refer to the same placement in a different order.
+	data.HiveCombos.Active={{Slots=battle},{Slots={{1,3},{1,1},{1,2}}}}
+	expect(3,false,1,0,0)
+	-- Two distinct placements of one combination can both need the same card.
+	data.HiveCombos.Active={{Name="A",Slots=battle},{Name="A",Slots={{2,1},{1,2},{1,3}}}}
+	expect(3,false,2,0,0)
+	data.HiveCombos.Active={{Slots={{1,1},{1,1},{1,3}}},{Slots={{4,10},{1,2},{1,3}}}}
+	expect(1,true,0,0,0)
+	-- A four-bee combo has a weaker early step and a strong penultimate step.
+	data.HiveCombos.Active={{Slots={{1,1},{1,2},{2,2},{1,3}}}}
+	run.ActiveBees={x1={y1=true}}
+	profile.combobeemode="Max Combos"
+	expect(3,true,0,0,1)
+	run.ActiveBees.x1.y2=true
+	expect(3,false,0,1,0)
+	run.ActiveBees.x2={y2=true}
+	expect(3,false,1,0,0)
+
+	-- No valid slot layout. Type counts consume just one of the two Bombers.
+	data.HiveCombos={Active={"HC302"}}
+	run.ActiveBeeOptions={{3,1},{Type="Bomber"},{Type="Lion",Lvl=8}}
+	run.ActiveBees={x2={y1=true}}
+	profile.combobeemode="Max Combos"
+	expect(2,false,0,1,0)
+	run.ActiveBees.x2.y2=true
+	expect(2,false,1,0,0)
+	run.ActiveBees.x2.y3=true
+	expect(1,false,0,0,0)
+	run.ActiveBees.x2.y3=false
+	data.HiveCombos={Active={{Name="HC302",Slots=jugglers}}}
+	expect(2,false,1,0,0)
+	local fingerprint=rbc.MenuOffer(run,"Bee")
+	eq(type(fingerprint),"string")
+	run.ActiveBeeOptions[2].Type="Hasty"
+	eq(rbc.MenuOffer(run,"Bee")==fingerprint,false)
+	profile.combobeemode="Off"
+	eq(rbc.MenuOffer(run,"Bee"),nil)
+	eq(pick(),nil)
+	cfg.rbc,KartaUnlockerEngine,localPlayer=oldSettings,oldEngine,oldPlayer
+end
 -- Verify the actual preset tables, editor and menu controller together.
 do
 	local profile={enabled=true,preset="Blue",beepriorities={Basic=1,Cool=2},rerollbees=true,rerollbeesmax=2}
@@ -1115,6 +1571,27 @@ do
 	eq(rbcStep(),true)
 	eq(table.concat(events,","),"RoboBearReroll,RoboBearBeeSelect")
 	eq(rbc.rerollbees,1)
+
+	-- Real controller with an affordable reroll and an unselected Digital.
+	-- The winner is index 2 even though Basic has a higher preset rank.
+	cells.x2={y1={Type="Bear",Lvl=6},y2={Type="Music",Lvl=6}}
+	data.HiveCombos={Active={{Name="Active",Slots={{2,1},{2,2},{1,2}}}}}
+	for _,mode in ipairs({"Complete First","Max Combos"}) do
+		profile.combobeemode=mode
+		offer.ActiveBees={x2={y1=true,y2=mode=="Complete First"}}
+		offer.ActiveBeeOptions={{1,1},{1,2}}
+		data.Eggs.Cog=100
+		rbc.ResetChallenge()
+		rbc.RoboBearReroll,rbc.RoboBearBeeSelect=nil,nil
+		rbc.frame.Visible,rbc.challenge.Visible,menu.BeeSelectScreen.Visible=true,false,true
+		events,ticks={},0
+		eq(rbcStep(),true)
+		eq(table.concat(events,","),"RoboBearBeeSelect")
+		eq(rbc.rerollbees,nil)
+		eq(rbc.menuCharge,nil)
+		eq(data.Eggs.Cog,100)
+	end
+	profile.combobeemode="Off"
 end
 do
 	eq(E.firstRound({["Round 1"]=true,["Round 2"]=true}),3)
@@ -1983,19 +2460,24 @@ do
 end
 
 -- Exercise the actual watcher, dispatcher and combat loop without a live client.
-local function combatScenario(round, mode)
+local function combatScenario(round, mode, species)
+	local monster = species or "Cogmower"
+	local group = if monster=="Mechsquito" then "mech" elseif monster=="Mega Mechsquito" then "mega" else "cogs"
+	local key = if group=="mega" then "megamech" else group
 	local pollen = questTask("Collect Pollen",100,20,"Blue")
-	local cog = questTask("Defeat Monsters",3,5,nil,nil,"Cogmower")
+	local cog = questTask("Defeat Monsters",3,5,nil,species and "Spider Field",monster)
 	local live = {Round=round,RoundState="Running",ActiveQuest={Tasks={pollen,cog}}}
 	local data = {RoboChallenges={ActiveChallenge=live},["Collect Pollen"]=119,["Defeat Monsters"]=6}
 	local before = rbc.TaskGroups(live,data,stat)
 	eq(before.remaining,2)
 	eq(before.pollen[1].remaining,1)
-	eq(before.cogs[1].remaining,2)
+	eq(before[group][1].remaining,2)
 	cfg = {rbc={enabled=true,preset="Blue"},beesmas={roboparty=false},toys={},convert={},combat={},autofarm={},face={}}
 	rbc.frame={Visible=false}
 	rbc.challenge={Visible=true,Position={X={Scale=0}}}
-	localPlayer={PlayerGui={ScreenGui={RewardsPopUp={Visible=false}}}}
+	local screen={FindFirstChild=childOf}
+	screen.RewardsPopUp={Visible=false,Parent=screen}
+	localPlayer={PlayerGui={ScreenGui=screen,FindFirstChild=childOf}}
 	gameApi.Cache=function() return data end
 	secureCall=function(fn,...) return fn(...) end
 	rbc.taskTypes={["Collect Pollen"]={GetStat=stat},["Defeat Monsters"]={GetStat=stat}}
@@ -2007,7 +2489,11 @@ local function combatScenario(round, mode)
 		table.insert(live.ActiveQuest.Tasks,questTask("Convert Pollen",100,0))
 		data["Convert Pollen"]=0
 		rbc.taskTypes["Convert Pollen"]={GetStat=stat}
-		convertHoney=function()
+		rbc.challenge.Position.X.Scale=1.25
+		cfg.rbc.cogconvert=false
+		convertHoney=function(force,expected)
+			eq(force,true)
+			eq(expected,round)
 			conversions+=1
 			data=table.clone(data)
 			data["Convert Pollen"]=100
@@ -2017,8 +2503,10 @@ local function combatScenario(round, mode)
 	pollen.Zone="Spider Field"
 	tracked={cogs={},goldcogs={},cogsaws={},cogturrets={},mech={},megamech={},partycog={},partymech={},partycogturret={},partymegamech={}}
 	local field={Name="Spider Field"}
-	local body={Position={},Parent=true}
-	local mob={Name="Cogmower",Parent=true,FindFirstChild=function(_,key) if key=="Body" then return body end end}
+	local body={Position={X=12,Y=0,Z=0},Parent=true}
+	local part=species and "HumanoidRootPart" or "Body"
+	local mob={Name=monster..(species and " (Lvl 12)" or ""),Parent=true,
+		FindFirstChild=function(_,name) if name==part then return body end end}
 	availableFields={[field.Name]=true}
 	getFieldAt=function() return field end
 	distanceTo=function() return 1 end
@@ -2026,8 +2514,17 @@ local function combatScenario(round, mode)
 	local function connect(_,fn) return fn end
 	workspace={ChildAdded={Connect=connect},ChildRemoved={Connect=connect},
 		GetChildren=function() return if mode=="late" or mode=="mixed" then {} else {mob} end}
+	function workspace:FindFirstChild(name) return self[name] end
+	local listener="rbcmobs"
+	if species then
+		listener="rbcmonsters"
+		cfg.rbc.trackmobs=mode=="active"
+		cfg.autofarm.autosprinkler=mode=="active" -- no center detours while fighting
+		workspace.Monsters={ChildAdded=workspace.ChildAdded,ChildRemoved=workspace.ChildRemoved,GetChildren=workspace.GetChildren}
+		workspace.GetChildren=function() return {{Name="Party "..monster}} end
+	end
 	local steps,targets,tick=0,0,0
-	setField=function(name) eq(name,field.Name) currentField=field end
+	setField=function(name,reason) eq(name,field.Name) eq(reason,"RBC") currentField=field end
 	reportStatus=function() end
 	goToField=function()
 		if mode=="travel" then cfg.rbc.enabled=false end
@@ -2039,6 +2536,8 @@ local function combatScenario(round, mode)
 			return
 		end
 		eq(options.origin,body.Position)
+		eq(options.mob,body)
+		eq(options.range,22)
 		steps+=1
 		data["Defeat Monsters"]=8
 	end
@@ -2056,7 +2555,7 @@ local function combatScenario(round, mode)
 			if mode=="missing" then data["Defeat Monsters"]=nil end
 			if mode=="invalid" then data["Defeat Monsters"]=0/0 end
 		elseif tick==2 then
-			if mode=="mixed" then connections.rbcmobs(mob) end
+			if mode=="mixed" then connections[listener](mob) end
 			if mode=="missing" or mode=="invalid" then data["Defeat Monsters"]=6 end
 			if mode=="change" then live.Round+=1 end
 			if mode=="disable" then cfg.rbc.enabled=false end
@@ -2068,8 +2567,9 @@ local function combatScenario(round, mode)
 				watchRbcMobs(true)
 			end
 			if mode=="stale" then data["Defeat Monsters"]=8 end
+			if mode=="menu" then rbc.frame.Visible=true end
 		end
-		if tick==3 and mode=="late" then connections.rbcmobs(mob) end
+		if tick==3 and mode=="late" then connections[listener](mob) end
 		if tick==6 then return false end
 		return true
 	end}}
@@ -2088,15 +2588,172 @@ local function combatScenario(round, mode)
 	end
 	local fight=mode=="mixed" or mode=="active" or mode=="late" or mode=="missing" or mode=="invalid"
 	eq(steps,if fight then 1 else 0)
-	eq(tracked.cogs[mob],true)
-	connections.rbcmobs2(mob)
-	eq(tracked.cogs[mob],nil)
+	eq(tracked[key][mob],true)
+	mob.Name="retired"
+	connections[listener.."2"](mob)
+	eq(tracked[key][mob],nil)
 end
 for _,round in ipairs({7,10,20}) do
-	for _,mode in ipairs({"active","done","missing","invalid","stale","change","disable","restart","late","mixed","convert","travel"}) do
+	for _,mode in ipairs({"active","done","missing","invalid","stale","change","disable","restart","late","mixed","convert","travel","menu"}) do
 		combatScenario(round,mode)
 	end
+	for _,species in ipairs({"Cogmower","Mechsquito","Mega Mechsquito"}) do
+		for _,mode in ipairs({"active","mixed","stale","late"}) do combatScenario(round,mode,species) end
+	end
 end
+-- Drive the actual round controller, zone binding, landing and goToField.
+-- Re-enter the same round as if the controller yielded to another worker.
+do
+	local savedState,savedV,savedRoot,savedPosition,savedSize=state,Vector3,getRootPart,position,vector
+	local oldSet,oldGo,oldStep,oldTracked=setField,goToField,farmStep,tracked
+	local oldCache,oldInventory,oldSave,oldEvent=cache,inventory,saveConfig,gameApi.Event
+	local oldFields,oldWorld,oldPlayer,oldConnections=availableFields,workspace,localPlayer,connections
+	local oldCfg,oldLogger,oldGetField,oldDistance=cfg,logger,getFieldAt,distanceTo
+	local oldUI,oldInfo,oldGet,oldTypes=rbc.frame,rbc.challenge,gameApi.Cache,rbc.taskTypes
+	local oldRun,oldStatus,oldField=RunService,reportStatus,currentField
+	local currentFieldName, flights, root, landingX
+	local UserInputService={}
+	local mt={__add=function(a,b) return Vector3.new(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end}
+	Vector3={new=function(x,y,z) return setmetatable({X=x,Y=y or 0,Z=z},mt) end}
+	local function tweenTo(destination,_,_,approach)
+		eq(approach,rbc.Landing)
+		eq(destination.X,landingX)
+		eq(destination.Y,9)
+		root.Position=destination
+		flights+=1
+	end
+	-- INSERT FIELD TRAVEL
+	for _,round in ipairs({10,20,3}) do
+		local gold=round==3
+		for _,change in ipairs({"zone","part"}) do
+			local name=gold and "Golden Cogmower" or "Cogmower"
+			local kind=gold and "goldcogs" or "cogs"
+			local objective=gold and questTask("Collect Pollen",100,0,"Blue")
+				or questTask("Defeat Monsters",10,0,nil,nil,"Cogmower")
+			local live={Round=round,RoundState="Running",ActiveQuest={Tasks={objective}}}
+			local data={RoboChallenges={ActiveChallenge=live},[objective.Type]=0}
+			local gumdrops,seconds=0,100
+			-- Keep the zone case a pure mob objective on R10. For the Body
+			-- replacement case the field must reach the live materials handler.
+			if change=="part" then
+				table.insert(live.ActiveQuest.Tasks,questTask("Collect Goo",20,0,nil,"Sunflower Field"))
+				data["Collect Goo"]=0
+				data.Eggs={Gumdrops=5}
+			end
+			inventory,cache,saveConfig={time={Gumdrops=os.clock()}},{Materials={}},function() end
+			installInventoryUse()
+			gameApi.Event=function(_,event,payload)
+				eq(event,"PlayerActivesCommand")
+				eq(payload.Name,"Gumdrops")
+				eq(root.Position.X,100)
+				gumdrops+=1
+			end
+			local field={Name="Sunflower Field",Size=Vector3.new(90,1,80),Position=Vector3.new(100,0,0)}
+			local body={Parent=true,Position=Vector3.new(115,0,0)}
+			local mob={Name=name,Parent=true,FindFirstChild=childOf,Body=body}
+			local function connect(_,fn) return fn end
+			workspace={ChildAdded={Connect=connect},ChildRemoved={Connect=connect},FindFirstChild=childOf,
+				GetChildren=function() return {mob} end, FlowerZones={FindFirstChild=childOf,[field.Name]=field}}
+			workspace.GetServerTimeNow=function() return seconds end
+			connections={Get=childOf,Add=function(self,k,c) self[k]=c end,Cancel=function(self,k) self[k]=nil end}
+			local screen={FindFirstChild=childOf}
+			screen.RewardsPopUp={Visible=false,Parent=screen}
+			localPlayer={PlayerGui={ScreenGui=screen,FindFirstChild=childOf}}
+			cfg={rbc={enabled=true,preset="Blue",goldcogmowers=gold,goldwindows={Early=true},goomethod="Gumdrops"},
+				vars={movement="Tween"},beesmas={},toys={},convert={},combat={},autofarm={},face={}}
+			state={rbc=rbc,rbcEpoch=3,farmEpoch=2,checkFarmPass=function() end,takeFastShowers=savedState.takeFastShowers} -- no hive or Honeycomb yet
+			rbc.ResetChallenge()
+			rbc.frame,rbc.challenge={Visible=false},{Visible=true,Position={X={Scale=1.2}}}
+			rbc.ReadTaskGroups=readGroups
+			rbc.taskTypes={[objective.Type]={GetStat=stat},["Collect Goo"]={GetStat=stat}}
+			gameApi.Cache=function() return data end
+			tracked={cogs={},goldcogs={},cogsaws={},cogturrets={},mech={},megamech={},
+				partycog={},partymech={},partycogturret={},partymegamech={}}
+			availableFields={[field.Name]=true}
+			root={Position=Vector3.new(-200,0,0)}
+			getRootPart=function() return root end
+			getFieldAt=function(p) return p.X>50 and field or nil end
+			distanceTo=function(p) return math.abs(p.X-root.Position.X) end
+			flights,landingX=0,100
+			local logs,steps,tick=0,0,0
+			logger={log=function(label,k,_,zone)
+				if label=="RBC: Hunting" then
+					eq(k,kind)
+					eq(zone,field.Name)
+					logs+=1
+				end
+			end,warn=error}
+			reportStatus=function() end
+			currentFieldName,currentField=field.Name,change=="zone" and {Name=field.Name} or field
+			position,vector=field.Position,field.Size
+			farmStep=function(options)
+				eq(getFieldAt(root.Position),field)
+				eq(options.mob,body)
+				eq(tokenPriority.autofarm["11804999942"],gold or nil)
+				steps+=1
+			end
+			RunService={Heartbeat={Wait=function()
+				tick+=1
+				if tick==2 and change=="part" then
+					body.Parent=nil
+					body={Parent=true,Position=body.Position}
+					mob.Body=body
+				end
+				return tick<=2
+			end}}
+			for i=1,20 do
+				tick=0
+				seconds=100+(i-1)/4
+				eq(rbcStep(),true)
+				eq(tokenPriority.autofarm["11804999942"],nil)
+			end
+			assert(flights==1 and steps==20 and logs==1, name.." "..change..": flights="..flights.." steps="..steps.." logs="..logs)
+			eq(gumdrops,change=="part" and 3 or 0)
+			-- At a border a closer mob in a different field cannot steal a live
+			-- target, or force travel while another quest mob is still here.
+			local adjacent,rival
+			if not gold and change=="zone" then
+				adjacent={Name="Dandelion Field",Size=field.Size,Position=Vector3.new(190,0,0)}
+				availableFields[adjacent.Name]=true
+				workspace.FlowerZones[adjacent.Name]=adjacent
+				local original=field
+				getFieldAt=function(p) return p.X>=145 and adjacent or p.X>50 and original or nil end
+				root.Position=Vector3.new(142,0,0)
+				rival={Name=name,Parent=true,FindFirstChild=childOf,Body={Parent=true,Position=Vector3.new(147,0,0)}}
+				tracked[kind][rival]=true
+				tick=0
+				eq(rbcStep(),true)
+				eq(logs,1)
+				eq(flights,1)
+			end
+			-- A different live model in the same field is a real target change.
+			tracked[kind][mob]=nil
+			mob=table.clone(mob)
+			tracked[kind][mob]=true
+			tick=0
+			eq(rbcStep(),true)
+			eq(logs,2)
+			eq(flights,1)
+			if adjacent then
+				-- Once the field really is empty, the lock must allow travel.
+				tracked[kind][mob]=nil
+				field,body,landingX,tick=adjacent,rival.Body,adjacent.Position.X,0
+				eq(rbcStep(),true)
+				eq(logs,3)
+				eq(flights,2)
+			end
+		end
+	end
+	state,Vector3,getRootPart,position,vector=savedState,savedV,savedRoot,savedPosition,savedSize
+	setField,goToField,farmStep,tracked=oldSet,oldGo,oldStep,oldTracked
+	cache,inventory,saveConfig,gameApi.Event=oldCache,oldInventory,oldSave,oldEvent
+	availableFields,workspace,localPlayer,connections=oldFields,oldWorld,oldPlayer,oldConnections
+	cfg,logger,getFieldAt,distanceTo=oldCfg,oldLogger,oldGetField,oldDistance
+	rbc.frame,rbc.challenge,gameApi.Cache,rbc.taskTypes=oldUI,oldInfo,oldGet,oldTypes
+	RunService,reportStatus,currentField=oldRun,oldStatus,oldField
+	rbc.ResetChallenge()
+end
+
 do
 	local tasks={pollen={{Pollen="Blue"},{Field="Rose Field"},{Field="Spider Field"}},goo={{Pollen="Blue"}}}
 	local target=rbc.TaskTarget(tasks,"Blue")
@@ -2445,9 +3102,16 @@ do
 			cfg.autofarm.enabled=autofarm
 			cfg.autoquest.enabled=autoquest
 			eq(rbc.RoundActive(),true)
+			eq(rbc.RoundActive(true),true)
 			eq(rbc.CanPrepare(),false)
 		end
 	end
+	rbc.frame.Visible=true
+	eq(rbc.RoundActive(true),false)
+	rbc.frame.Visible=false
+	state.rewardOpen=true
+	eq(rbc.RoundActive(true),false)
+	state.rewardOpen=nil
 	cfg.rbc.enabled=false
 	eq(rbc.RoundActive(),true)
 	eq(rbc.CanPrepare(),false)
@@ -2461,6 +3125,9 @@ do
 	rbc.challenge={Visible=true,Position={X={Scale=0.5},Y={Scale=-0.75}}}
 	eq(rbc.RoundActive(),true)
 	eq(rbc.CanPrepare(),false)
+	eq(rbc.RoundActive(true),false)
+	rbc.challenge=nil
+	eq(rbc.RoundActive(),false)
 	rbc.RunningSnapshot,rbc.challenge,rbc.frame=oldRunning,oldChallenge,oldFrame
 	cfg.rbc.enabled=oldEnabled
 	cfg.autofarm=oldAutofarm

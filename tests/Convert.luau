@@ -42,6 +42,7 @@ local logger={log=noop,warn=noop}
 local closePopups,reportStatus=noop,noop
 local input={pressActivateButton=function() return "To Make Honey, Collect Pollen From Flower Fields" end}
 local gameGui={RBChallenge={Visible=false,Position={X={Scale=0}}}}
+state.rbc={RoundActive=function() return gameGui.RBChallenge.Visible end}
 local signal={Value="Idle"}
 local comb={Platform={Value=true},FindFirstChild=function() return signal end}
 localPlayer.Honeycomb={Value=comb}
@@ -51,7 +52,7 @@ gameGui.ActivateButton=button
 localPlayer.PlayerGui={FindFirstChild=function() return {FindFirstChild=function() return button end} end}
 local amount,start,healthy=0,nil,true
 local gameApi={
-	Cache=function(_,key) if key=="Eggs" then return {} end return amount end,
+	Cache=function(_,key) if key=="Eggs" or key=="PlayerActiveTimes" then return {} end return amount end,
 	BuffInfo=function(name)
 		if name~="Balloon Blessing" then return healthy and now-1 or nil end
 		if start=="error" then error("unavailable") end
@@ -253,17 +254,34 @@ beat=function() gameGui.RBChallenge.Visible=false end
 convertHoney(true)
 assert(state.lastConvert.finish=="cancelled")
 pollen.Value=100 now+=20 beat=nil button.TextBox.Text=input:pressActivateButton()
-c.resetWhenConverting=true away=50
+c.resetWhenConverting=true
+-- Loaded trips always deliver before draining, including a bag plus a balloon.
+for _,withBalloon in {false,true} do
+	c.convertHiveBalloon=withBalloon
+	away,trips,pollen.Value,amount=50,0,100,200
+	timeline(function(i,run)
+		assert(hum.Health==10 and run.character==character and run.phase~="Respawn")
+		if i==2 then
+			assert(away==0 and trips==1 and pollen.Value==100)
+			pollen.Value,amount=0,0
+		end
+	end)
+	convertHoney()
+	drained()
+end
+-- Explicit opt-in still works on a balloon-only trip outside RBC.
+away,amount,start=50,200,now-1000
 timeline(function(i,run)
 	if i==1 then
-		assert(run.phase=="Respawn" and hum.Health==0)
+		assert(run.phase=="Respawn" and hum.Health==0 and pollen.Value==0)
+		amount=0
 		localPlayer.Character=table.clone(character)
 		hum.Health=10 away=0 pollen.Value=0
 	end
 end)
 convertHoney()
 drained()
-c.resetWhenConverting=false
+c.resetWhenConverting=false c.convertHiveBalloon=false
 pollen.Value=100
 beat=function()
 	state.retireConvert(coroutine.running())

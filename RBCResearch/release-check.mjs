@@ -19,6 +19,17 @@ const watchStart = source.indexOf("\twatchRbcMobs = function(enable)");
 const watchEnd = source.indexOf("\n\tfindMeteor = function", watchStart);
 if (mobEnd <= handlerEnd || watchStart < 0 || watchEnd <= watchStart) throw new Error("Missing RBC mob handlers");
 const handlers = source.slice(handlerStart, mobEnd);
+const inventoryStart = source.indexOf("inventory.Use = function(");
+const inventoryEnd = source.indexOf("\nlocal function getTimer(", inventoryStart);
+if (inventoryStart < 0 || inventoryEnd <= inventoryStart) throw new Error("Missing inventory use handler");
+const inventoryUse = source.slice(inventoryStart, inventoryEnd);
+const fieldStart = source.indexOf("setField = function(fieldName, reason)");
+const fieldEnd = source.indexOf("-- END FARM FIELD", fieldStart);
+const travelStart = source.indexOf("goToField = function(roundTools)");
+const travelEnd = source.indexOf("-- BEGIN ROUTE ACTIONS", travelStart);
+if (fieldStart < 0 || fieldEnd <= fieldStart || travelStart < 0 || travelEnd <= travelStart)
+    throw new Error("Missing field selection or travel");
+const fieldTravel = source.slice(fieldStart, fieldEnd) + "\n" + source.slice(travelStart, travelEnd);
 const watcher = source.slice(watchStart, watchEnd);
 const stepStart = source.indexOf("\tlocal function disableRBC()", handlerEnd);
 const stepEnd = source.indexOf("\n\tlocal function findPartyMob(", stepStart);
@@ -44,6 +55,16 @@ if (!prep.includes("ui.editors.starOrder") || source.includes("skipfieldmobs") |
 const keys = new Set([...defaults.matchAll(/^\t\t(\w+) = /gm)].map(m => m[1]));
 const bound = new Set([...uiBlock.matchAll(/"rbc", "(\w+)"/g)].map(m => m[1]));
 for (const key of bound) if (!keys.has(key)) throw new Error("Unknown RBC control: " + key);
+if (!defaults.includes("whirligig = false,") || uiBlock.split('"rbc", "whirligig"').length !== 2)
+    throw new Error("RBC Whirligig must be opt-in with a single control");
+for (const [key, value] of Object.entries({
+    combobeemode: '"Off"', combobeeprotect: "3", combobeeminround: "1", combobeeupgradesonly: "false",
+})) {
+    if (!defaults.includes(key + " = " + value + ",") || uiBlock.split('"rbc", "' + key + '"').length !== 2)
+        throw new Error("Missing combo bee default or unique control for " + key);
+}
+if (!controller.includes("rbc.BeeChoice(challenge, data)") || !helpers.includes("rbc.ScoreBee(progress,candidate,id)"))
+    throw new Error("Combo scoring is disconnected from the release bee selector");
 const special = new Set(["beepriorities", "beepriorityrounds", "usedrives", "buydrives", "driverules", "dicerules", "scorchfirst", "usedice", "useglitter", "dicetype", "customdice", "materials", "upgrades"]);
 for (const key of keys) {
     if (!bound.has(key) && !special.has(key)) throw new Error("Unbound RBC setting: " + key);
@@ -96,7 +117,7 @@ const stackTo = source.indexOf("\n\t\tlocal function discardStickers()", stackFr
 if (outsideFrom < 0 || outsideTo <= outsideFrom || stackFrom < 0 || stackTo <= stackFrom)
     throw new Error("Missing RBC toy helpers");
 const toys = source.slice(outsideFrom, outsideTo) + "\n" + source.slice(stackFrom, stackTo);
-const cog = source.slice(source.indexOf("local function cogStats("),source.indexOf("handleAmuletPopup = function(blockingGui)"));
+const cog = source.slice(source.indexOf("local function cogStats("),source.indexOf("local kinds = {[\"Ant Amulet\"]"));
 const upgradeNames = uiBlock.match(/AddModal\("Configure Upgrades", (\{[\s\S]*?\}), 135, "RBC Upgrades"\)/)?.[1];
 if (!upgradeNames || (upgradeNames.match(/"/g) || []).length < 120) throw new Error("Upgrade list incomplete");
 const stubs = `local Vector2={new=function(x,y) return {X=x,Y=y} end}
@@ -112,9 +133,11 @@ try {
     vm.loadstring(source, "ReleaseCompileOnly", true);
     console.log("Release compiled (not executed)");
     const fixtures = readFileSync(new URL("./ReleaseMenuSpec.luau", import.meta.url), "utf8")
+        .replace("-- INSERT FIELD TRAVEL", () => fieldTravel)
+        .replace("-- INSERT INVENTORY USE", () => inventoryUse)
         .replace("-- INSERT WORKSPACE LAUNCHER", () => launchSpec);
     const run = vm.loadstring(
-        "local rbc\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal position,vector,getHumanoid,TweenService,TweenInfo,Enum,CFrame\nlocal getRootPart, Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\nlocal connections, watchRbcMobs, currentField, setField, goToField, farmStep, convertHoney\n" + watcher + "\n" + toys + "\nrbc = {\n" +
+        "local rbc, KartaUnlockerEngine\nlocal cfg = {rbc = {preset = 'Blue'}}\nlocal gameApi = {}\nlocal inventory, cache, tracked, buffs, logger, saveConfig, getFieldAt\nlocal position,vector,getHumanoid,TweenService,TweenInfo,Enum,CFrame\nlocal getRootPart, Vector3, distanceTo, goTo, task, secureCall, localPlayer\nlocal toyUse, state, useToyTimed, workspace, reportStatus, availableFields, mobCooldown, monsterSpawners, ui = {}, {}\nlocal controls, RunService, handleAmuletPopup\nlocal connections, watchRbcMobs, currentField, setField, goToField, farmStep, convertHoney\nlocal tokenPriority={autofarm={}}\n" + watcher + "\n" + toys + "\nrbc = {\n" +
         helpers + "\n" + handlers + "\n}\n" +
         timing + "\n" + controller + "\n" + cog + "\n" + stubs + overlay + picker + groupPage + itemEditor + "\nreturn (function()\n" + fixtures + "\nend)()",
         "ReleaseMenuSynthetic", true);

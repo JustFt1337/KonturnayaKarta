@@ -756,6 +756,81 @@ task.wait = wait
 print("Farming: occupied slots, identity and partial sprinkler layout passed")
 
 do
+	local rbc, oldSettings, blocked = state.rbc, cfg.rbc, state.segmentBlocked
+	local unsafe, round = false, 4
+	cfg.rbc = {enabled=true}
+	state.rbc = {RunningSnapshot=function(n) return n == round end, RoundActive=function() return true end,
+		RoundOptions=function() return {} end,
+		FieldAvoid=function() end, FieldLanes=function() end, Escape=function() return false end}
+	state.segmentBlocked = function() return unsafe end
+	local function place() return farmState:Place({point(6,currentField)}, "Saturator", nil, round) end
+	local function gadget(owner)
+		local model = folder("Saturator")
+		model.Parent, model.Base = workspace.Gadgets, {Position=point(6,A)}
+		function model:GetAttribute(key) return key == "Owner" and owner or nil end
+		return model
+	end
+	-- Initial cache miss, attribute ownership, removal, and a delayed anonymous replica.
+	local own = gadget(tostring(localPlayer.UserId))
+	workspace.Gadgets.list = {own}
+	assert(place() and placed == 4 and farmState:sprinklerBusy(now,round) == "A")
+	farmState.field = "A"
+	farmState:sprinklerRemoved(gadget(99))
+	assert(farmState.field == "A")
+	own.Parent = nil
+	farmState:sprinklerRemoved(own)
+	assert(not farmState.field)
+	local stranger, old = gadget(99), gadget()
+	workspace.Gadgets.list = {stranger,old}
+	unsafe = true
+	assert(not place() and placed == 4)
+	unsafe = false
+	assert(not place() and placed == 5 and farmState:sprinklerBusy(now,round) == "A")
+	local finish = pending[#pending]
+	for _=1,20 do assert(not place() and placed == 5) end
+	now += 3
+	assert(not place() and placed == 5, "replication can take longer than two seconds")
+	local fresh = gadget()
+	workspace.Gadgets.list = {stranger,old,fresh}
+	finish()
+	assert(farmState.field == "A" and farmState.sprinklerLayout.slots[1].device == fresh)
+	now += 31
+	assert(place() and placed == 5)
+	farmState:sprinklerRemoved(fresh)
+	fresh.Parent = nil
+	assert(not place() and placed == 6)
+	local late = pending[#pending]
+	workspace.Gadgets.list = {gadget(99)}
+	late()
+	assert(not farmState.field, "a newly replicated foreign device is not our receipt")
+	now += 5
+	-- A late anonymous response after a field change must still match its original slot.
+	local other = gadget(localPlayer.Name)
+	other.Base.Position = point(6,B)
+	workspace.Gadgets.list = {other}
+	currentField, body.Position = B, point(6,B)
+	assert(place() and placed == 6)
+	currentField, body.Position = A, point(6,A)
+	local receipt = gadget()
+	workspace.Gadgets.list = {other,receipt}
+	assert(place() and placed == 6)
+	farmState:sprinklerRemoved(receipt)
+	receipt.Parent = nil
+	assert(not place() and placed == 7)
+	pending[#pending]()
+	now += 6
+	assert(not place() and placed == 8)
+	pending[#pending]()
+	now += 31
+	assert(farmState:sprinklerBusy(now,round) == "A" and not place() and placed == 8)
+	round += 1
+	assert(not farmState:sprinklerBusy(now,round) and not place() and placed == 9)
+	state.rbc, cfg.rbc, state.segmentBlocked = rbc, oldSettings, blocked
+	farmState.field, farmState.sprinklerLayout = nil, nil
+	print("Farming: RBC sprinkler replication, cooldown, ownership, removal and unsafe approach passed")
+end
+
+do
 	local logger = {log=function() end}
 	table.clear(buffs)
 	local function getFieldAt(pos) return type(pos)=="table" and (pos.field or A) or A end

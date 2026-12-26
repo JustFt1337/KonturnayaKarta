@@ -18,8 +18,13 @@ assert src.split(recommended, 1)[1].lstrip().startswith("antiLagFolder.Toggle(")
 assert src.index('debug_.AddFolder("Diagnostics")') < src.index(visual)
 binding += "\n" + visual + "\n"
 diag = (root / "KartaCore/src/Diagnostics.luau").read_text(encoding="utf-8")
-for forbidden in ("hookfunction", "workspace:GetDescendants", "env.world:GetDescendants", "queue.enqueue", "antiLagFolder.AddLabel", "Heartbeat:Wait", "pathLinks", "FireServer", "CanCollide"):
+for forbidden in ("hookfunction", "workspace:GetDescendants", "env.world:GetDescendants", "queue.enqueue", "antiLagFolder.AddLabel", "Heartbeat:Wait", "pathLinks", "FireServer"):
     assert forbidden not in controller + binding, forbidden
+assert 'if cfg.antilag.decorations then raycastParams.RespectCanCollide = true end' in src
+# Only the decorations filter can change physics, through reversible writes.
+scenery = controller.split('if k == "decorations" then', 1)[1].split('elseif k == "particles"', 1)[0]
+assert (controller + binding).count("CanCollide") == 1
+assert 'set(s, obj, "CanCollide", false)' in scenery
 spec = (root / "tests/AntiLag.luau").read_text(encoding="utf-8")
 assert spec.count("-- BIND VISUALS") == 1
 world = src.split("-- BEGIN FARM WORLD", 1)[1].split("-- END FARM WORLD", 1)[0]

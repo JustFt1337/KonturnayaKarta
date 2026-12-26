@@ -82,8 +82,50 @@ def contracts(tree):
 # immediate pre-P5 release, including changes introduced since the UI port.
 p4 = subprocess.check_output(["git", "show", "88358db020bdcb79acd37b200ea094c2fa30b9f3:release"], cwd=repo)
 before, after = contracts(Parser(lang).parse(p4).root_node), contracts(newroot)
+whirligig = 'rbcQuestFolder.AddSwitch("Whirligig to Hive", nil, "rbc", "whirligig"'
+reset = 'convertFolder.AddSwitch("Reset When Converting", nil, "convert", "resetWhenConverting"'
+new_controls = [c for c in after if '"rbc", "whirligig"' in c]
+assert len(new_controls) == 1 and new_controls[0].startswith(whirligig)
+assert sum(c.startswith(reset) for c in after) == 1
+
+combo_controls = [c for c in after if '"rbc", "combobee' in c]
+combo_bindings = (
+    'Dropdown("Combo Bee Mode", Profiles.rbcComboBeeModes, nil, syncComboBees, "rbc", "combobeemode"',
+    'Slider("Protect Top Priority", nil, 0, 10, "rbc", "combobeeprotect"',
+    'Slider("Combo Min Round", nil, 1, 25, "rbc", "combobeeminround"',
+    'Switch("Only With Combo Upgrades", nil, "rbc", "combobeeupgradesonly"',
+)
+assert len(combo_controls) == len(combo_bindings)
+for call, binding in zip(combo_controls, combo_bindings):
+    assert call.startswith("rbcBeePriorityFolder.Add" + binding), binding
+    assert "Tooltip" in call and "Decimal" not in call, binding
+
+showers = 'pass.AddSwitch("Farm Showers", function(on) state.syncFlightFeed(on) end, "autofarm", "farmshowers")'
+ants = 'antFolder.AddSwitch("Auto Ant Challenge", function(on) watchFlowers(on) end, "ant", "enabled")'
+assert after.count(showers) == 1 and after.count(ants) == 1
+finish_groups = 'farmFolder.AddSwitch("Finish Precise Groups", nil, "autofarm", "precisegroup"'
+finish_hint = 'Tooltip = "After choosing a Precise target, finish the reachable targets of that group before collecting tokens."'
+assert sum(c.startswith(finish_groups) and finish_hint in c for c in after) == 1
+assert 'threads:Cancel("windyfield")' not in updated.decode("utf8")
+
 def unchanged(calls):
-    return [c for c in calls if not c.startswith(("Movement.", "detectedFolder.", "rbcUpgradeFolder.AddModal("))]
+    # Pin the flight and fire subscriptions and the retirement of the Windy worker.
+    result = []
+    for c in calls:
+        if c in combo_controls:
+            continue
+        if c.startswith(("Movement.", "detectedFolder.", "rbcUpgradeFolder.AddModal(", whirligig)):
+            continue
+        if c.startswith((reset, finish_groups, 'farmFolder.AddSwitch("Track Precise"', 'rbcFolder.AddSwitch("Track Mobs"')):
+            c = re.sub(r',\s*\{\s*Tooltip\s*=\s*(?:\[\[.*?\]\]|"[^"]*"),?\s*\}(?=\)$)', "", c, flags=re.S)
+        if c == showers:
+            c = c.replace("function(on) state.syncFlightFeed(on) end", "nil")
+        if c == ants:
+            c = c.replace("function(on) watchFlowers(on) end", "nil")
+        if c.startswith('windyFolder.AddSwitch("Auto Kill Windy Bee"'):
+            c = re.sub(r'\n\n\s*if not n then\s*threads:Cancel\("windyfield"\)\s*end', '', c)
+        result.append(c)
+    return result
 
 assert unchanged(before) == unchanged(after), (len(before), len(after))
 assert "RBC table" in after
@@ -91,6 +133,15 @@ upgrade_modal = next((c for c in after if c.startswith('rbcUpgradeFolder.AddModa
 for name in ("Autocomplete", "DDoS", "Monetize", "Multi-Core"):
     assert f'"{name}"' in upgrade_modal, name
 movement = [c for c in after if c.startswith("Movement.")]
+for title, key, hint in (
+    ("Glider Tween Cover", "glidertweencover",
+     "Opens the equipped Glider accessory on tweens of 20 studs or more. Tween speed stays the same."),
+    ("Smart Glider Dash", "smartgliderdash",
+     "Uses your equipped Glider at its native 70 studs/s when running is slower. Targets Precise marks, priority tokens, falling objects and safe Evade positions."),
+):
+    matches = [c for c in after if f'"vars", "{key}"' in c]
+    assert len(matches) == 1 and matches[0].startswith(f'Movement.AddSwitch("{title}", nil, "vars", "{key}",'), key
+    assert f'Tooltip = "{hint}"' in matches[0], title
 for key in ("walkspeed", "tween"):
     for kind, suffix in (("Dropdown", "method"), ("Slider", "adaptivebonus"), ("Slider", "")):
         name = "tweenspeed" if key == "tween" and not suffix else key + suffix
@@ -109,6 +160,10 @@ print(f"{len(after)} production call sites checked, {len(rows)} legacy Studio fi
 for t in tabs:
     print(t,sum(counts[t].values()),counts[t]['AddFolder'],sum(f[1]==tabs.index(t)+1 and f[5] and not f[6] for f in fixtures))
 if len(sys.argv)>1:
+    output = Path(sys.argv[1])
+    # The argument names an output file, unlike CLI-based test runners.
+    if output.suffix.lower() in {'.exe', '.com', '.dll'}:
+        raise SystemExit("Refusing to overwrite an executable with the Studio fixture")
     # Only metadata and reviewed GUI modules go to Studio.
     code=''
     for name in ['UI','Bridge','Editors','Views','Host','Contracts','Smoke']:
@@ -118,4 +173,4 @@ if len(sys.argv)>1:
     assert ']===]' not in meta
     code+='local data=game.HttpService:JSONDecode([===['+meta+']===])\n'
     code+='local api,timing=Contracts(UI,Bridge,Editors,Views,Host,data)\nprint(timing,Smoke(api))\n'
-    Path(sys.argv[1]).write_bytes(code.encode())
+    output.write_bytes(code.encode())
