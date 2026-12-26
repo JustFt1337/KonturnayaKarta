@@ -248,6 +248,10 @@ do
 	rbc.frame.Visible=false
 	live.RoundState="Menu"
 	assert(not rbc.TakeShower())
+	rbc.challenge.Position.X.Scale=0.1
+	assert(rbc.RoundActive() and not rbc.RoundActive(true))
+	assert(not rbc.TakeShower() and #plays==3, "a stale challenge panel launched a tween")
+	rbc.challenge.Position.X.Scale=1.1
 	live.RoundState="Running"
 	marker.blocked=true
 	assert(not rbc.TakeShower())

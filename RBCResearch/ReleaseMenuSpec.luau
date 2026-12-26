@@ -1238,6 +1238,226 @@ do
 	buffs.Precision.Percent.Size.Y.Scale=0.4
 	eq(rbc.NeedsPrecision(5),true)
 end
+-- The real game sends option indices, with {x,y} records in the same order.
+-- These shapes include HC301 (Battle Momentum) and HC302 (Jugglers).
+do
+	local oldSettings, oldEngine, oldPlayer = cfg.rbc, KartaUnlockerEngine, localPlayer
+	local profile={preset="Blue",combobeemode="Off",combobeeprotect=0,combobeeminround=1}
+	cfg.rbc=profile
+	local function bee(name,lvl) return {Type=name,Lvl=lvl or 8} end
+	local hive={
+		x1={y1=bee("Hasty"), y2=bee("Ninja"), y3=bee("Lion")},
+		x2={y1=bee("Bomber"), y2=bee("Puppy"), y3=bee("Bomber")},
+		x3={y1=bee("Basic"), y2=bee("Digital"), y3=bee("Lion",20)},
+		x4={y1=bee("Commander"), y2=bee("Demo"), y3=bee("Riley")},
+	}
+	local battle={{1,1},{1,2},{1,3}}
+	local jugglers={{2,1},{2,2},{2,3}}
+	local active={{Name="HC301",X=1,Y=1},{Name="HC302",X=2,Y=1}}
+	local data={Honeycomb=hive,HiveCombos={Active=active}}
+	local run={Round=5,ActiveBeeOptions={{3,1},{2,3},{1,3}},ActiveBees={x1={y1=true,y2=true},x2={y1=true}}}
+	local function pick() return rbc.BeeChoice(run,data) end
+	local function expect(index,seek,c,a,p)
+		local card,roll=pick()
+		eq(card.index,index)
+		eq(roll,seek)
+		eq(card.completes,c)
+		eq(card.advances,a)
+		eq(card.participates,p)
+	end
+	local reads=0
+	local names={HC301=battle,HC302=jugglers}
+	KartaUnlockerEngine={HiveCombos={
+		GetSlots=function(name,x,y)
+			reads+=1
+			local cells=names[name]
+			if cells and cells[1][1]==x and cells[1][2]==y then return cells end
+		end,
+		Get=function(name)
+			if name=="HC302" then return {Slots={{1,1,"Bomber"},{1,2,"Puppy"},{1,3,"Bomber"}}} end
+		end,
+	}}
+	expect(1,true)
+	eq(reads,0)
+	profile.combobeemode="Tie-Breaker"
+	expect(1,true,0,0,0)
+	profile.combobeemode="Complete First"
+	expect(3,false,1,0,0)
+	profile.combobeemode="Max Combos"
+	expect(3,false,1,0,0)
+	-- A higher-level duplicate is not interchangeable with the missing slot.
+	run.ActiveBeeOptions={{3,3},{1,3},{3,1}}
+	profile.combobeemode="Tie-Breaker"
+	expect(3,true,0,0,0)
+	run.ActiveBeeOptions={{3,3},{1,3}}
+	expect(2,true,1,0,0)
+	run.ActiveBees.x1.y3=true
+	run.ActiveBeeOptions={{3,3},{3,1}}
+	profile.combobeemode="Max Combos"
+	expect(2,true,0,0,0)
+	run.ActiveBees.x1.y3=false
+	-- An optimistic client-side update may briefly leave an already chosen card.
+	run.ActiveBeeOptions={{1,1},{1,3}}
+	eq(pick(),nil)
+	-- A second active slot can arrive before its hive cell. The partial grid
+	-- must not route a stale card through the disabled-mode selector.
+	run.ActiveBees.x2.y8=true
+	eq(pick(),nil)
+	run.ActiveBees.x2.y8=nil
+	hive.x2.y8=bee("Empty")
+	run.ActiveBeeOptions={{2,8},{1,3}}
+	eq(pick(),nil)
+	run.ActiveBees.x2.y8=true
+	run.ActiveBeeOptions={{3,1},{3,3}}
+	eq(pick(),nil)
+	run.ActiveBees.x2.y8,hive.x2.y8=nil,nil
+	run.ActiveBeeOptions={{3,1},{2,3},{1,3}}
+	run.ActiveBees={[1]={[1]=true,[2]=true},["2"]={["1"]=true}}
+	expect(3,false,1,0,0)
+	run.ActiveBees={x1={y1=true},x2={}}
+	expect(3,false,0,1,0)
+	profile.combobeemode="Complete First"
+	expect(1,true,0,0,0)
+	profile.combobeemode="Max Combos"
+	run.ActiveBees={}
+	expect(2,true,0,0,1)
+	run.ActiveBeeOptions={{3,2},{2,3},{1,3}}
+	expect(2,false,0,0,1) -- Digital itself is on screen
+	run.ActiveBeeOptions={{3,1},{2,3},{1,3}}
+	run.ActiveBees={x1={y1=true,y2=true},x2={y1=true,y2=true},x4={y1=true,y2=true}}
+	-- Synthetic overlap stresses multiple completions. A repeated record
+	-- for the same active placement must not be counted twice.
+	table.insert(active,{Name="HC301",Slots=battle})
+	table.insert(active,{Name="Extra",Slots={{4,1},{4,2},{1,3}}})
+	expect(3,false,2,0,0)
+	profile.combobeemode="Complete First"
+	expect(3,false,2,0,0)
+	table.remove(active)
+	expect(2,false,1,0,0)
+	table.remove(active)
+	run.ActiveBees.x2.y2=nil
+
+	profile.beeprioritiesenabled=true
+	profile.beepriorities={Basic=3,Bomber=6,Lion=7,Digital=1}
+	profile.beepriorityrounds={Basic=5}
+	for _,mode in ipairs({"Complete First","Max Combos"}) do
+		profile.combobeemode=mode
+		profile.combobeeprotect=3
+		expect(1,false,0,0,0) -- do not spend a reroll even with a protected winner
+		profile.combobeeprotect=2
+		expect(3,false,1,0,0)
+		profile.combobeeprotect=3
+		run.Round=4
+		expect(3,false,1,0,0)
+		run.Round=5
+	end
+	profile.beeprioritiesenabled=false
+	profile.combobeeprotect=10
+	expect(3,false,1,0,0)
+	profile.beeprioritiesenabled=true
+	profile.combobeeprotect=0
+	profile.combobeemode="Tie-Breaker"
+	profile.beepriorityrounds={Basic=6,Bomber=6,Lion=6}
+	expect(3,true,1,0,0)
+	profile.beepriorityrounds={}
+	profile.beepriorities.Lion=3
+	expect(3,true,1,0,0)
+	profile.beepriorities.Lion=7
+	expect(1,true,0,0,0)
+	profile.combobeemode="Complete First"
+	profile.combobeeminround=6
+	expect(1,true)
+	run.Round="Round 6"
+	expect(3,false,1,0,0)
+	profile.combobeeupgradesonly=true
+	run.ActiveUpgradeOptions={{"Multi-Core",0,true}}
+	run.ActiveUpgrades={{"DDoS",2},{"Monetize",0},{"Autocomplete",false}}
+	expect(1,true)
+	for _,name in ipairs({"Multi-Core","Monetize","Autocomplete"}) do
+		run.ActiveUpgrades={{name,1}}
+		expect(3,false,1,0,0)
+	end
+	run.ActiveUpgrades={}
+	expect(1,true)
+	profile.combobeeupgradesonly=false
+
+	-- The optional fourth card uses the same slot lookup and original index.
+	run.ActiveBeeOptions={{3,1},{2,3},{3,3},{1,3}}
+	expect(4,false,1,0,0)
+	run.ActiveBeeOptions={{3,1},{2,3},{1,3}}
+	data.HiveCombos={Active={},Locked=active}
+	expect(1,true,0,0,0)
+	data.HiveCombos=nil
+	localPlayer={FindFirstChild=function(_,key)
+		eq(key,"Honeycomb")
+		return {Value={GetAttribute=function(_,attr) eq(attr,"HiveCombos") return "shown" end}}
+	end}
+	KartaUnlockerEngine.HiveCombos.DecodeShown=function(text)
+		eq(text,"shown")
+		return 7,{{Slots=battle}},{{Slots=jugglers}}
+	end
+	expect(3,false,1,0,0)
+	KartaUnlockerEngine.HiveCombos.DecodeShown=function() error("unknown format") end
+	expect(1,true,0,0,0)
+	-- If GetSlots is missing, use the same anchored placement as the editor.
+	KartaUnlockerEngine.HiveCombos.GetSlots=nil
+	KartaUnlockerEngine.Core={comboByName={HC301={def={Placements={{X=1,Y=1,Slots=battle}}}}}}
+	data.HiveCombos={Active={{Name="HC301",X=1,Y=1}}}
+	expect(3,false,1,0,0)
+	data.HiveCombos.Active[1].Y=2
+	expect(1,true,0,0,0)
+	-- Invalid coordinates cannot fall back to a different copy by bee type.
+	local def=KartaUnlockerEngine.Core.comboByName.HC301.def
+	def.Slots={{1,1,"Hasty"},{1,2,"Ninja"},{1,3,"Lion"}}
+	data.HiveCombos.Active={{Name="HC301",X=0,Y=1}}
+	expect(1,true,0,0,0)
+	data.HiveCombos.Active={{Name="HC301",X=1,Y=1}}
+	table.insert(def.Placements,1,false)
+	expect(3,false,1,0,0)
+	-- A known anchor without a usable placement must not credit a matching
+	-- bee type elsewhere. Name-only records still support type counting.
+	def.Placements=nil
+	expect(1,true,0,0,0)
+	-- Anonymous copies can refer to the same placement in a different order.
+	data.HiveCombos.Active={{Slots=battle},{Slots={{1,3},{1,1},{1,2}}}}
+	expect(3,false,1,0,0)
+	-- Two distinct placements of one combination can both need the same card.
+	data.HiveCombos.Active={{Name="A",Slots=battle},{Name="A",Slots={{2,1},{1,2},{1,3}}}}
+	expect(3,false,2,0,0)
+	data.HiveCombos.Active={{Slots={{1,1},{1,1},{1,3}}},{Slots={{4,10},{1,2},{1,3}}}}
+	expect(1,true,0,0,0)
+	-- A four-bee combo has a weaker early step and a strong penultimate step.
+	data.HiveCombos.Active={{Slots={{1,1},{1,2},{2,2},{1,3}}}}
+	run.ActiveBees={x1={y1=true}}
+	profile.combobeemode="Max Combos"
+	expect(3,true,0,0,1)
+	run.ActiveBees.x1.y2=true
+	expect(3,false,0,1,0)
+	run.ActiveBees.x2={y2=true}
+	expect(3,false,1,0,0)
+
+	-- No valid slot layout. Type counts consume just one of the two Bombers.
+	data.HiveCombos={Active={"HC302"}}
+	run.ActiveBeeOptions={{3,1},{Type="Bomber"},{Type="Lion",Lvl=8}}
+	run.ActiveBees={x2={y1=true}}
+	profile.combobeemode="Max Combos"
+	expect(2,false,0,1,0)
+	run.ActiveBees.x2.y2=true
+	expect(2,false,1,0,0)
+	run.ActiveBees.x2.y3=true
+	expect(1,false,0,0,0)
+	run.ActiveBees.x2.y3=false
+	data.HiveCombos={Active={{Name="HC302",Slots=jugglers}}}
+	expect(2,false,1,0,0)
+	local fingerprint=rbc.MenuOffer(run,"Bee")
+	eq(type(fingerprint),"string")
+	run.ActiveBeeOptions[2].Type="Hasty"
+	eq(rbc.MenuOffer(run,"Bee")==fingerprint,false)
+	profile.combobeemode="Off"
+	eq(rbc.MenuOffer(run,"Bee"),nil)
+	eq(pick(),nil)
+	cfg.rbc,KartaUnlockerEngine,localPlayer=oldSettings,oldEngine,oldPlayer
+end
 -- Verify the actual preset tables, editor and menu controller together.
 do
 	local profile={enabled=true,preset="Blue",beepriorities={Basic=1,Cool=2},rerollbees=true,rerollbeesmax=2}
@@ -1351,6 +1571,27 @@ do
 	eq(rbcStep(),true)
 	eq(table.concat(events,","),"RoboBearReroll,RoboBearBeeSelect")
 	eq(rbc.rerollbees,1)
+
+	-- Real controller with an affordable reroll and an unselected Digital.
+	-- The winner is index 2 even though Basic has a higher preset rank.
+	cells.x2={y1={Type="Bear",Lvl=6},y2={Type="Music",Lvl=6}}
+	data.HiveCombos={Active={{Name="Active",Slots={{2,1},{2,2},{1,2}}}}}
+	for _,mode in ipairs({"Complete First","Max Combos"}) do
+		profile.combobeemode=mode
+		offer.ActiveBees={x2={y1=true,y2=mode=="Complete First"}}
+		offer.ActiveBeeOptions={{1,1},{1,2}}
+		data.Eggs.Cog=100
+		rbc.ResetChallenge()
+		rbc.RoboBearReroll,rbc.RoboBearBeeSelect=nil,nil
+		rbc.frame.Visible,rbc.challenge.Visible,menu.BeeSelectScreen.Visible=true,false,true
+		events,ticks={},0
+		eq(rbcStep(),true)
+		eq(table.concat(events,","),"RoboBearBeeSelect")
+		eq(rbc.rerollbees,nil)
+		eq(rbc.menuCharge,nil)
+		eq(data.Eggs.Cog,100)
+	end
+	profile.combobeemode="Off"
 end
 do
 	eq(E.firstRound({["Round 1"]=true,["Round 2"]=true}),3)
@@ -2326,6 +2567,7 @@ local function combatScenario(round, mode, species)
 				watchRbcMobs(true)
 			end
 			if mode=="stale" then data["Defeat Monsters"]=8 end
+			if mode=="menu" then rbc.frame.Visible=true end
 		end
 		if tick==3 and mode=="late" then connections[listener](mob) end
 		if tick==6 then return false end
@@ -2352,7 +2594,7 @@ local function combatScenario(round, mode, species)
 	eq(tracked[key][mob],nil)
 end
 for _,round in ipairs({7,10,20}) do
-	for _,mode in ipairs({"active","done","missing","invalid","stale","change","disable","restart","late","mixed","convert","travel"}) do
+	for _,mode in ipairs({"active","done","missing","invalid","stale","change","disable","restart","late","mixed","convert","travel","menu"}) do
 		combatScenario(round,mode)
 	end
 	for _,species in ipairs({"Cogmower","Mechsquito","Mega Mechsquito"}) do
@@ -2369,21 +2611,21 @@ do
 	local oldCfg,oldLogger,oldGetField,oldDistance=cfg,logger,getFieldAt,distanceTo
 	local oldUI,oldInfo,oldGet,oldTypes=rbc.frame,rbc.challenge,gameApi.Cache,rbc.taskTypes
 	local oldRun,oldStatus,oldField=RunService,reportStatus,currentField
-	local currentFieldName, flights, root
+	local currentFieldName, flights, root, landingX
 	local UserInputService={}
 	local mt={__add=function(a,b) return Vector3.new(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end}
 	Vector3={new=function(x,y,z) return setmetatable({X=x,Y=y or 0,Z=z},mt) end}
 	local function tweenTo(destination,_,_,approach)
 		eq(approach,rbc.Landing)
-		eq(destination.X,100)
+		eq(destination.X,landingX)
 		eq(destination.Y,9)
 		root.Position=destination
 		flights+=1
 	end
 	-- INSERT FIELD TRAVEL
-	for _,gold in ipairs({false,true}) do
+	for _,round in ipairs({10,20,3}) do
+		local gold=round==3
 		for _,change in ipairs({"zone","part"}) do
-			local round=gold and 3 or 10
 			local name=gold and "Golden Cogmower" or "Cogmower"
 			local kind=gold and "goldcogs" or "cogs"
 			local objective=gold and questTask("Collect Pollen",100,0,"Blue")
@@ -2432,7 +2674,7 @@ do
 			getRootPart=function() return root end
 			getFieldAt=function(p) return p.X>50 and field or nil end
 			distanceTo=function(p) return math.abs(p.X-root.Position.X) end
-			flights=0
+			flights,landingX=0,100
 			local logs,steps,tick=0,0,0
 			logger={log=function(label,k,_,zone)
 				if label=="RBC: Hunting" then
@@ -2467,6 +2709,23 @@ do
 			end
 			assert(flights==1 and steps==20 and logs==1, name.." "..change..": flights="..flights.." steps="..steps.." logs="..logs)
 			eq(gumdrops,change=="part" and 3 or 0)
+			-- At a border a closer mob in a different field cannot steal a live
+			-- target, or force travel while another quest mob is still here.
+			local adjacent,rival
+			if not gold and change=="zone" then
+				adjacent={Name="Dandelion Field",Size=field.Size,Position=Vector3.new(190,0,0)}
+				availableFields[adjacent.Name]=true
+				workspace.FlowerZones[adjacent.Name]=adjacent
+				local original=field
+				getFieldAt=function(p) return p.X>=145 and adjacent or p.X>50 and original or nil end
+				root.Position=Vector3.new(142,0,0)
+				rival={Name=name,Parent=true,FindFirstChild=childOf,Body={Parent=true,Position=Vector3.new(147,0,0)}}
+				tracked[kind][rival]=true
+				tick=0
+				eq(rbcStep(),true)
+				eq(logs,1)
+				eq(flights,1)
+			end
 			-- A different live model in the same field is a real target change.
 			tracked[kind][mob]=nil
 			mob=table.clone(mob)
@@ -2475,6 +2734,14 @@ do
 			eq(rbcStep(),true)
 			eq(logs,2)
 			eq(flights,1)
+			if adjacent then
+				-- Once the field really is empty, the lock must allow travel.
+				tracked[kind][mob]=nil
+				field,body,landingX,tick=adjacent,rival.Body,adjacent.Position.X,0
+				eq(rbcStep(),true)
+				eq(logs,3)
+				eq(flights,2)
+			end
 		end
 	end
 	state,Vector3,getRootPart,position,vector=savedState,savedV,savedRoot,savedPosition,savedSize
@@ -2839,6 +3106,12 @@ do
 			eq(rbc.CanPrepare(),false)
 		end
 	end
+	rbc.frame.Visible=true
+	eq(rbc.RoundActive(true),false)
+	rbc.frame.Visible=false
+	state.rewardOpen=true
+	eq(rbc.RoundActive(true),false)
+	state.rewardOpen=nil
 	cfg.rbc.enabled=false
 	eq(rbc.RoundActive(),true)
 	eq(rbc.CanPrepare(),false)

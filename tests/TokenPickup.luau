@@ -55,6 +55,10 @@ local function run(opts, steer, x, height, outcome)
 	root.AssemblyLinearVelocity = Vector3.new(20,3,0)
 	local token = {Parent=true,Position=Vector3.new(x,height,0)}
 	local waitStarted
+	state.rbc.RoundActive = function(strict)
+		assert(strict, "a lingering challenge panel cannot keep a pickup alive")
+		return not (outcome=="endRound" and now>=0.1 or outcome=="endHold" and waitStarted)
+	end
 	state.tokenAnimatorMap = function()
 		assert(distanceTo(token.Position)<=1.5, "Smart Wait started too early")
 		waitStarted = now
@@ -90,6 +94,9 @@ local function run(opts, steer, x, height, outcome)
 		assert(waitStarted and now-waitStarted<0.2 and not token.deferred, "missed confirmation")
 	elseif outcome=="early" or outcome=="stuck" then
 		assert(not waitStarted and (not not token.deferred)==(outcome=="stuck"))
+	elseif outcome=="endRound" or outcome=="endHold" then
+		assert((not not waitStarted)==(outcome=="endHold") and not token.deferred)
+		assert(goal==root.Position.X and now<=0.4, "kept walking or waiting after round end")
 	elseif outcome=="timeout" then
 		assert(waitStarted and now-waitStarted>=0.29 and now-waitStarted<0.36 and token.deferred)
 	end
@@ -109,6 +116,8 @@ for _,steer in ipairs({false,true}) do
 end
 run({},true,11,0,"event") -- steering clamps to 9.5, MoveTo finishes the approach
 run({rbc=true},false,8,0,"event")
+run({rbc=true},false,8,0,"endRound")
+run({rbc=true},false,8,0,"endHold")
 run({},false,8,0,"early")
 run({},false,8,0,"stuck")
 for _,opts in ipairs({{}, {loot=true}, {rbc=true}, {rbcPrep=true}, {rbc=true,toyLoot=true}}) do

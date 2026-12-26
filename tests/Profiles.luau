@@ -85,7 +85,20 @@ print("Read-only profile comparison OK")
 
 -- Match the existing single-select controls and integer sliders.
 local controls = {misc={follow=false, dapperslots=5}, hive={amount=5},
-    rbc={preset="Blue",maxround=15,rerollupgmax=2}, autofarm={fieldinterval=10}}
+    rbc={preset="Blue",maxround=15,rerollupgmax=2,combobeemode="Off",combobeeprotect=3,
+        combobeeminround=1,combobeeupgradesonly=false}, autofarm={fieldinterval=10}}
+for _,mode in {"Off","Tie-Breaker","Complete First","Max Combos"} do
+    assert(Profiles.validate(controls,{rbc={combobeemode=mode,combobeeprotect=0,combobeeminround=25,combobeeupgradesonly=true}}))
+    assert(Profiles.validate(controls,{rbc={combobeemode=mode,combobeeprotect=10,combobeeminround=1,combobeeupgradesonly=false}}))
+end
+for key,values in {
+    combobeemode={"", "Max", false, 1}, combobeeupgradesonly={"true", 1, {}},
+    combobeeprotect={-1, 11, 0.5, false, "3"}, combobeeminround={0, 26, 1.5, false, "1"},
+} do
+    for _,value in values do
+        assert(not Profiles.validate(controls,{rbc={[key]=value}}), key.." accepted "..tostring(value))
+    end
+end
 assert(Profiles.validate(controls, {misc={follow="None"}}))
 assert(Profiles.validate(controls, {misc={follow=false},rbc={preset="White",maxround=25}}))
 for _, invalid in {

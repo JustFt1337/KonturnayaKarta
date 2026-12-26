@@ -55,7 +55,7 @@ return function(path,names)
 	local function fast(name,detected)
 		return detected.fastlobtween and detected.fastloballowed and detected.fastloballowed[name]==true
 	end
-	local function selectLob(now,root,speed,af,detected,allowed,pingLead)
+	local function selectLob(now,root,speed,af,detected,allowed,pingLead,fastWindow)
 		local best,bestTier,bestDeadline,bestBoost,bestOrder,bestTime
 		local reach=math.max(0,path.Reach()-1)
 		for id,item in pairs(live) do
@@ -71,6 +71,7 @@ return function(path,names)
 			local flight=item.flight
 			local elapsed=now-item.start
 			local useFast=fast(name,detected)
+			if fastWindow and not useFast then continue end
 			local velocity=useFast and 400 or speed
 			if velocity<=0 then continue end
 			-- Prefer the latest catchable point before the Lob lands.
@@ -80,7 +81,7 @@ return function(path,names)
 			local first=math.max(flight.TimeUp+0.001,elapsed+0.05)
 			local last=flight.TimeFloor-0.045
 			if first>last then continue end
-			local chosen,chosenT
+			local chosen,chosenT,departAt
 			for step=0,12 do
 				local t=last-(last-first)*step/12
 				if not path.CanCatchAt(flight,t) then continue end
@@ -96,6 +97,15 @@ return function(path,names)
 				if remaining<0 then continue end
 				local shortfall=math.max(0,(root-point).Magnitude-velocity*remaining)
 				if shortfall*shortfall+vertical*vertical>reach*reach then continue end
+				if fastWindow then
+					-- Ant only. Leave at the latest safe instant, reserving at least
+					-- the selector's 50 ms lookahead plus one 30 Hz frame.
+					local at=item.start+t
+					departAt=at-math.max(0.05,(root-point).Magnitude/velocity+pingLead)-1/30
+					if now+0.12<departAt then break end
+					if not fastWindow(point,departAt,at) then continue end
+					if now<departAt then break end
+				end
 				chosen,chosenT=point,t
 				break
 			end
@@ -103,7 +113,7 @@ return function(path,names)
 			local at=item.start+chosenT
 			-- Re-evaluate from the current root before ranking. A future
 			-- high-priority Lob must not mask another one due now.
-			local departAt=at-(root-chosen).Magnitude/velocity-(useFast and pingLead or 0.04)
+			departAt=departAt or at-(root-chosen).Magnitude/velocity-(useFast and pingLead or 0.04)
 			if now+0.12<departAt then continue end
 			-- Starred Lobs always jump ahead of ordinary ones. Within a
 			-- priority tier, select the one whose catch window closes

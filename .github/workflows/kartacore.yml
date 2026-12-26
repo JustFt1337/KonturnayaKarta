@@ -40,6 +40,7 @@ jobs:
       - name: Check flight timing, tween and WalkSpeed methods, and precise tracking
         run: |
           python3 tests/Flights.py ./build/luau
+          python3 tests/antlob.py ./build/luau
           python3 tests/motion.py ./build/luau
           python3 tests/trackprecise.py ./build/luau
           python3 tests/P5Fixes.py ./build/luau
@@ -90,6 +91,8 @@ jobs:
         run: node tests/RuntimeFixes.mjs
       - name: Check planter goals, nectar selection and timer cards
         run: node tests/Planters.mjs
+      - name: Check default RBC bee selection and reroll decisions
+        run: node tests/CombatMenu.mjs
       - name: Check RBC Auto Rejoin fallback and limits
         run: node tests/RBCRejoin.mjs
       - name: Check RBC lifecycle and reproducible standalone bundles

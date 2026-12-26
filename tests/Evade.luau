@@ -111,6 +111,37 @@ assert(#rbc.HazardSnapshot(mobs)==0 and #sample(-12,24)==1)
 cfg.combat.avoidmobs=true
 print("Evade mobile approach, near misses, safe exits, jump and aggro passed")
 
+-- A partial flight feed can shadow a world body that already has velocity.
+-- Check the very first snapshot, including the long spelling of Golden.
+do
+	local function approaching(name,kind,at,speed)
+		local part={Position=point(at),AssemblyLinearVelocity=point(speed),Parent=true}
+		local record={Alive=true,Part=part,Pos=part.Position,Moving=true,PosNext=point(40)}
+		local frame={time=now,zones={},flying={[name]={record}}}
+		local lanes=rbc.Hazards({[kind]={[model({Body=part})]=true}},frame)
+		assert(#lanes==1 and #frame.zones==1 and frame.zones[1].kind==kind)
+		assert(safe(lanes)~=position,"flight feed masked incoming "..name)
+	end
+	approaching("Cogmower","cogs",-12,24)
+	approaching("Mechsquito","mech",-10,24)
+	approaching("Mega Mechsquito","megamech",-12,24)
+	approaching("Golden Cogmower","goldcogs",-12,24)
+	for _,name in ipairs({"Golden Cogmower","Gold Cogmower"}) do
+		local record={Alive=true,Pos=point(-4)}
+		local lanes=rbc.Hazards({}, {time=now,zones={},flying={[name]={record}}})
+		assert(#lanes==1 and safe(lanes)~=position,"missed flight-only golden")
+	end
+	-- With a 150 ms observation delay the measured approach enters the
+	-- six-stud disk within 0.27 s. Do not inflate a stationary or near miss.
+	state.pingLead=function() return 0.15 end
+	assert(safe(sample(-16,24))~=position,"late reaction to a delayed approach")
+	assert(safe(sample(-7,0))==position and safe(sample(-16,24,7))==position)
+	assert(safe(sample(-16,-24))==position and safe(sample(-30,60))==position)
+	assert(safe({rbc.Sweep({Pos=point(-16),Part={AssemblyLinearVelocity=point(24)},
+		Moving=true,PosNext=point(-9)},now,"cogs",true)})==position,"overshot destination with lag")
+	state.pingLead=nil
+end
+
 -- Partial LocalFlyingEntity data may include another representation of the
 -- same body. Missing flight records must not hide a world model.
 local body={Position=point(-14),Parent=true}

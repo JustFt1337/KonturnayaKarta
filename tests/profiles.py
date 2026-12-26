@@ -38,6 +38,9 @@ local old=assert(Profiles.decode(cfg,function() return {rbc={cogconvert=true}} e
 local merged={rbc=table.clone(cfg.rbc)}
 Profiles.merge(merged,old)
 assert(merged.rbc.cogconvert and merged.rbc.whirligig==false)
+assert(merged.rbc.combobeemode=="Off" and merged.rbc.combobeeprotect==3)
+assert(merged.rbc.combobeeminround==1 and merged.rbc.combobeeupgradesonly==false)
+assert(old.rbc.combobeemode==nil, "merge rewrote the original profile")
 """
 
 cases = "\n".join("assert(Profiles.decode(cfg,function() return " + literal(raw) + ' end,"{}"))' for raw in presets.values())

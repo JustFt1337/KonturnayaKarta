@@ -17,10 +17,21 @@ def section(name):
     return src.split(begin, 1)[1].split(end, 1)[0]
 
 
-for name in ("TWEEN RETIRE", "SIDE TASK PRIORITY", "TOY COOLDOWN", "TOY UNAVAILABLE", "TOY LOOT", "TOKEN JUMP"):
+for name in ("TWEEN RETIRE", "SIDE TASK PRIORITY", "SIDE TASK ADMISSION", "TOY COOLDOWN", "TOY UNAVAILABLE", "TOY LOOT", "TOKEN JUMP"):
     marker = "-- INSERT " + name
     assert spec.count(marker) == 1, marker
     spec = spec.replace(marker, section(name))
+
+for name, first, last in (
+    ("QUEST FILTER", "function planterInfo.questEnabled(", "function planterInfo.questEntries()"),
+    ("AUTOQUEST", "v129 = function(options)", "\n\tend\n\n\tlocal rbc"),
+    ("CHOOSE FIELD", "function state.chooseFarmField()", "-- END FARM OVERRIDES"),
+    ("MATERIALS", "useItems = function(useOptions)", "-- BEGIN ANT LANES"),
+    ("INVENTORY", "inventory.Use = function(owner, itemName", "local function getTimer(name)"),
+):
+    start = src.index(first)
+    assert spec.count("-- INSERT " + name) == 1
+    spec = spec.replace("-- INSERT " + name, src[start:src.index(last, start)])
 
 # Static integration contracts for the fixes.
 assert "request.tween = true" in src

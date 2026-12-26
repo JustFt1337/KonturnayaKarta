@@ -8049,7 +8049,7 @@ end
 end)
 
     return UI.Account({
-        build = "f7602cf6", style = launchStyle(),
+        build = "a013b8f2", style = launchStyle(),
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })
@@ -8725,6 +8725,10 @@ local cfg = {
 		beeprioritiesenabled = false,
 		beepriorities = {},
 		beepriorityrounds = {},
+		combobeemode = "Off",
+		combobeeprotect = 3,
+		combobeeminround = 1,
+		combobeeupgradesonly = false,
 		bestbluefield = false,
 		bestredfield = false,
 		bestwhitefield = false,
@@ -9355,6 +9359,7 @@ local limits = {
 	["rbc.precisemin"] = {1, 15}, ["rbc.highestcogmax"] = {1, 15},
 	["rbc.rerollmin"] = {4, 25}, ["rbc.rerollupgmax"] = {0, 5},
 	["rbc.rerollbeesmax"] = {0, 5},
+	["rbc.combobeeprotect"] = {0, 10}, ["rbc.combobeeminround"] = {1, 25},
 	["serverhop.mindelay"] = {0, 120}, ["serverhop.maxfailures"] = {1, 20},
 	["serverhop.resethistory"] = {0, 500},
 	["misc.waxSlot"] = {1,200}, ["misc.waxSample"] = {1,100},
@@ -9364,6 +9369,7 @@ local limits = {
 Profiles.speedMethods = {"Flat", "Recommended: Adaptive"}
 Profiles.rbcMasks = {"Diamond Mask", "Demon Mask", "Gummy Mask", "Honey Mask", "Bubble Mask", "Fire Mask"}
 Profiles.rbcTools = {"Tide Popper", "Dark Scythe", "Gummyballer", "Petal Wand"}
+Profiles.rbcComboBeeModes = {"Off", "Tie-Breaker", "Complete First", "Max Combos"}
 local function inspect(schema, values, path, depth)
 	if depth > 32 then return "Profile nesting exceeds 32 levels" end
 	for key, value in pairs(values) do
@@ -9386,6 +9392,9 @@ local function inspect(schema, values, path, depth)
 			return "Unknown wax: "..id
 		end
 		if path == "rbc" then
+			if key == "combobeemode" and not table.find(Profiles.rbcComboBeeModes, value) then
+				return "Unknown preset: " .. id
+			end
 			local mask = key == "bluemask" or key == "redmask" or key == "whitemask"
 			local tool = key == "bluetool" or key == "redtool" or key == "whitetool"
 			if (mask or tool) and not table.find(mask and Profiles.rbcMasks or Profiles.rbcTools, value) then
@@ -9397,7 +9406,9 @@ local function inspect(schema, values, path, depth)
 		end
 		if default ~= nil and type(default) ~= kind then
 			-- false is also the "unset/empty" value for many optional profile fields.
-			local legacy = value == false and type(default) ~= "boolean" and id ~= "vars.walkspeedadaptivebonus" and id ~= "vars.tweenadaptivebonus"
+			local legacy = value == false and type(default) ~= "boolean"
+				and id ~= "vars.walkspeedadaptivebonus" and id ~= "vars.tweenadaptivebonus"
+				and id ~= "rbc.combobeeprotect" and id ~= "rbc.combobeeminround"
 				or default == false and (kind == (optional[id] or optional[key])
 					or kind == "table" and (selections[key] or path == "amulet"))
 			if not legacy then return "Invalid type: " .. id end
@@ -10745,6 +10756,7 @@ local K = (function()
 	local viewKeys = {
 		["cfg.planters.method"]=true, ["cfg.hive.feedtype"]=true, ["cfg.toys.interrupt"]=true,
 		["cfg.vars.walkspeedmethod"]=true, ["cfg.vars.tweenmethod"]=true,
+		["cfg.rbc.combobeemode"]=true,
 		["cfg.autofarm.lootTokens"]=true, ["cfg.autofarm.prioritytokens"]=true, ["cfg.autofarm.dupedtokens"]=true, ["cfg.memorymatch.blacklist"]=true,
 	}
 	function K.viewOnly(source,key)
@@ -10797,6 +10809,9 @@ local K = (function()
 		visual.precise = visual.particles and visual.hiddenparticles["Precise Targets"] == true
 		local ranks = result.rbc.beepriorities
 		local round = result.rbc
+		if not table.find(Profiles.rbcComboBeeModes, round.combobeemode) then round.combobeemode = defaults.rbc.combobeemode end
+		round.combobeeprotect = math.clamp(math.floor(round.combobeeprotect), 0, 10)
+		round.combobeeminround = math.clamp(math.floor(round.combobeeminround), 1, 25)
 		round.homepagemin = math.clamp(math.floor(round.homepagemin), 1, 10)
 		for _, kind in ipairs({"mask","tool"}) do
 			local key = kind .. "min"
@@ -19472,7 +19487,7 @@ end
 	end
 
 	watchFlowers = function(enable)
-		local wanted = enable or cfg.autofarm.farmleaves or cfg.autoquest.ants
+		local wanted = enable or cfg.autofarm.farmleaves or cfg.autoquest.ants or cfg.ant.enabled
 		local folder = wanted and workspace:FindFirstChild("Flowers") or nil
 		if folder and tracked.flowerSource == folder and connections:Get("flowers") then return end
 		connections:Cancel("flowers")
@@ -20515,7 +20530,7 @@ end
 		return (destination.X-root.Position.X)^2 + (destination.Z-root.Position.Z)^2 <= 36^2
 			and math.abs(destination.X-position.X) <= vector.X/2 + 1 and math.abs(destination.Z-position.Z) <= vector.Z/2 + 1
 	end
-	function state.shortWalk(destination, timeout, range, interrupt)
+	function state.shortWalk(destination, timeout, range, interrupt, haltOnInterrupt)
 		if not state.canSteer(destination) then return state.walk(destination, timeout, range, interrupt) end
 		state.checkFarmPass()
 		local field, character = currentField, localPlayer.Character
@@ -20555,7 +20570,7 @@ end
 			error("return",0)
 		end)
 		local current = request.current()
-		request.close(not ok)
+		request.close(not ok or result == false and haltOnInterrupt)
 		if not ok then error(result,0) end
 		if not current or request.epoch ~= state.farmEpoch then error("return",0) end
 		if result == "fallback" then
@@ -60138,7 +60153,7 @@ do
 					local function fast(name,detected)
 						return detected.fastlobtween and detected.fastloballowed and detected.fastloballowed[name]==true
 					end
-					local function selectLob(now,root,speed,af,detected,allowed,pingLead)
+					local function selectLob(now,root,speed,af,detected,allowed,pingLead,fastWindow)
 						local best,bestTier,bestDeadline,bestBoost,bestOrder,bestTime
 						local reach=math.max(0,path.Reach()-1)
 						for id,item in pairs(live) do
@@ -60154,6 +60169,7 @@ do
 							local flight=item.flight
 							local elapsed=now-item.start
 							local useFast=fast(name,detected)
+							if fastWindow and not useFast then continue end
 							local velocity=useFast and 400 or speed
 							if velocity<=0 then continue end
 							-- Prefer the latest catchable point before the Lob lands.
@@ -60163,7 +60179,7 @@ do
 							local first=math.max(flight.TimeUp+0.001,elapsed+0.05)
 							local last=flight.TimeFloor-0.045
 							if first>last then continue end
-							local chosen,chosenT
+							local chosen,chosenT,departAt
 							for step=0,12 do
 								local t=last-(last-first)*step/12
 								if not path.CanCatchAt(flight,t) then continue end
@@ -60179,6 +60195,15 @@ do
 								if remaining<0 then continue end
 								local shortfall=math.max(0,(root-point).Magnitude-velocity*remaining)
 								if shortfall*shortfall+vertical*vertical>reach*reach then continue end
+								if fastWindow then
+									-- Ant only. Leave at the latest safe instant, reserving at least
+									-- the selector's 50 ms lookahead plus one 30 Hz frame.
+									local at=item.start+t
+									departAt=at-math.max(0.05,(root-point).Magnitude/velocity+pingLead)-1/30
+									if now+0.12<departAt then break end
+									if not fastWindow(point,departAt,at) then continue end
+									if now<departAt then break end
+								end
 								chosen,chosenT=point,t
 								break
 							end
@@ -60186,7 +60211,7 @@ do
 							local at=item.start+chosenT
 							-- Re-evaluate from the current root before ranking. A future
 							-- high-priority Lob must not mask another one due now.
-							local departAt=at-(root-chosen).Magnitude/velocity-(useFast and pingLead or 0.04)
+							departAt=departAt or at-(root-chosen).Magnitude/velocity-(useFast and pingLead or 0.04)
 							if now+0.12<departAt then continue end
 							-- Starred Lobs always jump ahead of ordinary ones. Within a
 							-- priority tier, select the one whose catch window closes
@@ -62045,12 +62070,12 @@ do
 						or human.Health<=0 or not cfg.detected.fastshowertween or not cfg.autofarm.farmshowers then return false end
 					if opts then return currentField==field and cfg.autofarm.enabled end
 					local rbc=state.rbc
-					return session==state.rbcEpoch and cfg.rbc.enabled and not rbc.frame.Visible
+					return session==state.rbcEpoch and cfg.rbc.enabled and rbc.frame and not rbc.frame.Visible
 				end
 				local moved = false
 				-- The challenge panel can be off-screen while the server is Running.
 				-- Check the round at dispatch and on each heartbeat, not for each star.
-				while active() and (opts or state.rbc.RoundActive()) do
+				while active() and (opts or state.rbc.RoundActive(true)) do
 					state.checkFarmPass()
 					if not active() then break end
 					local entry = state.fastShowerQueue(root,field,opts)[1]
@@ -62070,7 +62095,7 @@ do
 						while RunService.Heartbeat:Wait() and request.current() and active() do
 							state.checkFarmPass()
 							if opts and opts.checkPuff then opts.checkPuff() end
-							if not opts and not state.rbc.RoundActive() then return end
+							if not opts and not state.rbc.RoundActive(true) then return end
 							if not request.current() or not active() then return end
 							if not tracked.showers[star] or pair and not tracked.showers[pair] or os.clock()>=entry.deadline then
 								tracked.showerClock[star]=nil
@@ -62308,21 +62333,34 @@ do
 				end)
 			end
 			function state.lobTarget(opts)
+				local ant=opts.ant
 				if not cfg.autofarm.farmlobs or not state.lobs or not next(state.lobs.live) or opts.rbc or opts.rbcPrep or opts.precisionPrep
-					or opts.loot or opts.ignorefield or opts.nowait or state.serverHopActive or state.convertRun then return end
+					or opts.ignorefield or opts.nowait or state.serverHopActive or state.convertRun then return end
+				if ant then
+					if not cfg.detected.fastlobtween or not ant.challenge.Busy.Value
+						or ant.session~=state.rbcEpoch or not currentField or currentField.Name~="Ant Field" then return end
+				elseif opts.loot or currentField and currentField.Name=="Ant Field" then return end
 				local root,human=flightParts()
-				if not root then return end
-				local item=state.lobs.select(workspace:GetServerTimeNow(),root.Position,human.WalkSpeed,
+				if not root or ant and getFieldAt(root.Position)~=currentField then return end
+				local now=workspace:GetServerTimeNow()
+				local fastWindow
+				if ant then
+					local hazards=state.antScan(opts)
+					fastWindow=function(point,departAt,catchAt)
+						return state.antLobSafe(hazards,root.Position,point,math.max(0,departAt-now),catchAt-now,human.WalkSpeed)
+					end
+				end
+				local item=state.lobs.select(now,root.Position,human.WalkSpeed,
 					cfg.autofarm,cfg.detected,function(point)
 						if opts.origin and opts.range and (point-opts.origin).Magnitude>opts.range then return false end
 						return eligible(opts,point)
-					end, cfg.detected.fastlobtween and state.pingLead() or 0)
+					end, cfg.detected.fastlobtween and state.pingLead() or 0,fastWindow)
 				if item then return "Lob",item end
 			end
 			function state.collectLob(item,opts)
 				local root,humanoid=flightParts()
 				if not root or not state.lobs then return end
-				local lobs,epoch,field=state.lobs,state.farmEpoch,currentField
+				local lobs,epoch,field,ant=state.lobs,state.farmEpoch,currentField,opts.ant
 				local request
 				local function valid()
 					return state and cfg and (not request or request.current()) and state.lobs==lobs and lobs.live[item.id]==item and epoch==state.farmEpoch
@@ -62330,7 +62368,14 @@ do
 						and not state.convertRun and currentField==field and root.Parent and humanoid.Health>0
 						and workspace:GetServerTimeNow()<item.deadline
 				end
-				if not valid() or state.walkOwned() or select(2,state.lobTarget(opts))~=item then return end
+				if not valid() or state.walkOwned() then return end
+				if select(2,state.lobTarget(opts))~=item then
+					if ant and ant.challenge.Busy.Value and ant.session==state.rbcEpoch and currentField==field
+						and field and field.Name=="Ant Field" and getFieldAt(root.Position)==field then
+						return state.antDodge(root,humanoid,state.antScan(opts))
+					end
+					return
+				end
 				request=state.beginMotion(root.Parent,humanoid,root)
 				state.lobMove=request
 				assert(request.scope.add("lob",function()
@@ -62341,6 +62386,7 @@ do
 				local function move()
 					if not valid() then return end
 					if item.fast then
+						if ant then humanoid:MoveTo(root.Position) end
 						local duration=(point-root.Position).Magnitude/400
 						tween=TweenService:Create(root,TweenInfo.new(duration,Enum.EasingStyle.Linear),{CFrame=CFrame.new(point)*root.CFrame.Rotation})
 						assert(request.scope.add("tween",function() tween:Cancel() end))
@@ -62348,15 +62394,29 @@ do
 					else
 						humanoid:MoveTo(point)
 					end
-					while RunService.Heartbeat:Wait() and valid() do
+					while RunService.Heartbeat:Wait() do
+						if ant then
+							if not request.current() or state.stop or state.unloading or state.serverHopActive or state.convertRun
+								or currentField~=field or not ant.challenge.Busy.Value or ant.session~=state.rbcEpoch then break end
+							local hazards=state.antScan(opts)
+							local remaining=item.catchAt-workspace:GetServerTimeNow()
+							if not state.antLobSafe(hazards,root.Position,point,0,remaining,humanoid.WalkSpeed)
+								or isPathClear(point,opts.avoid) then
+								return hazards
+							end
+							if remaining < -state.antStayMargin then break end
+						end
+						if not valid() then break end
 						state.checkFarmPass()
 						if tween and not lobs.fast(item.name,cfg.detected) then break end
 						if opts.checkPuff then opts.checkPuff() end
 					end
 				end
-				local ok,err=pcall(move)
-				request.close(not tween)
-				if not ok then error(err,0) end
+				local ok,result=pcall(move)
+				-- Retire only our own tween before handing the same tick to Evade.
+				local released=request.close(ant~=nil or not tween)
+				if not ok then error(result,0) end
+				if released and result then state.antDodge(root,humanoid,result) end
 				return true
 			end
 			local function puppy(opts)
@@ -62408,6 +62468,10 @@ do
 			end
 			function state.specialTarget(opts,short)
 				local kind,item
+				if opts.ant and cfg.autofarm.farmlobs and cfg.detected.fastlobtween then
+					kind,item = decide("Lob",state.lobTarget,opts)
+					if kind then return kind,item end
+				end
 				if (short and opts.combo) or (not short and cfg.autofarm.farmcombococonuts) then
 					kind,item = decide("Combo",combo,opts)
 					if kind then return kind,item end
@@ -62590,7 +62654,8 @@ do
 					if cloudMode and (buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0) >= 0.8 then return end
 					if not RunService.Heartbeat:Wait() or not request.current() then return end
 					state.checkFarmPass()
-					if hasId and not trackedKey and interruptForStar == true and state.preciseRoundEnded() then
+					if interruptForStar == true and not state.rbc.RoundActive(true) then
+						if hasId and not trackedKey then state.preciseGroupLock = nil end
 						return "interrupted"
 					end
 					if interruptForStar and ((interruptForStar~="prep" and state.rbc.TakeShower()) or state.rbc.Escape()) then
@@ -63243,6 +63308,10 @@ do
 			-- Let the current walk release its own lease before handing off.
 			local lob
 			local function interrupt()
+				local ant = options.ant
+				if ant and (not ant.challenge.Busy.Value or ant.session ~= state.rbcEpoch
+					or state.antTokenThreat(options)) then return true end
+				if options.rbc and not state.rbc.RoundActive(true) then return true end
 				if cfg.autofarm.farmlobs then
 					lob=select(2,state.lobTarget(options))
 					return lob~=nil
@@ -63258,7 +63327,7 @@ do
 				local done = state.shortWalk(token.Position,true,pickupRadius,function()
 					if options.checkPuff then options.checkPuff() end
 					return interrupt() or not tokenStillPresent(token) or options.snailPath and not options.snailPath(token,token.Position)
-				end)
+				end, options.ant ~= nil)
 				if lob then return state.collectLob(lob,options) end
 				if done == false or not tokenStillPresent(token) then return true end
 				reached = distanceTo(token.Position,true) <= pickupRadius
@@ -65117,6 +65186,9 @@ do
 				"Super Smoothie",
 			}) do
 				if not useOptions.RBC then
+					-- Older profiles can store a material timestamp as {time=...}.
+					local saved = cache.Materials[materialName]
+					if type(saved) == "table" then cache.Materials[materialName] = saved.time end
 					local materials2 = cfg.toys.materials2 and cfg.toys.materials2[materialName]
 
 					if not (materialName ~= "Stinger" or not useOptions.Starsaw and (not cfg.toys.materials or not materials2 or not materials2[1] or not materials2[7] or not buffs["Pop Star Aura"] and not buffs["Scorching Star Aura"] and not buffs["Gummy Star Aura"])) then
@@ -65149,28 +65221,21 @@ do
 						end
 					end
 
-					if not (materialName ~= "Gumdrops" or not useOptions.Gumdrops and not buffs.UnlimitedGumdrops) then
-						if not cache.Materials[materialName] then
-							if not inventory:Use(materialName, true) then
-								continue
-							end
+					if materialName == "Gumdrops" and (useOptions.Gumdrops or buffs.UnlimitedGumdrops) then
+						local last = cache.Materials[materialName]
+						local now = os.time()
+						if last and now - last <= 2.5 then continue end
+						local snapshot = useOptions.Gumdrops and gameApi:Cache()
+						if useOptions.Gumdrops and type(snapshot) ~= "table" then continue end
+						local times = snapshot and snapshot.PlayerActiveTimes
+						local used = type(times) == "table" and times.Gumdrops
+						if type(used) == "number" and now - used <= 2.5 then continue end
+						if inventory:Use(materialName, snapshot) then
 							logger.log("Using material:", materialName)
-							cache.Materials[materialName] = os.time()
+							cache.Materials[materialName] = now
 							saveConfig(true)
-							continue
 						end
-
-						local lastUsed = cache.Materials[materialName]
-
-						if os.time() - lastUsed > 2.5 then
-							if inventory:Use(materialName, true) then
-								logger.log("Using material:", materialName)
-								cache.Materials[materialName] = os.time()
-								saveConfig(true)
-							end
-
-							continue
-						end
+						continue
 					end
 
 					if not (materialName ~= "Stinger" or not useOptions.Stingers) then
@@ -65295,7 +65360,14 @@ do
 		end
 
 		-- BEGIN ANT LANES
-		function state.antLanes(lanes, walls, now, avoid)
+		local function antWarning(door)
+			if not door then return false end
+			if door.BrickColor.Name == "Really red" then return true end
+			local c = door.Color
+			return c and c.R > 0.9 and c.G < 0.25 and c.B < 0.25
+		end
+
+		function state.antLanes(lanes, walls, now, avoid, hazards)
 			local left = walls and walls:FindFirstChild("WallLeft")
 			local right = walls and walls:FindFirstChild("WallRight")
 			local z = {}
@@ -65305,23 +65377,154 @@ do
 				local b = right and right:FindFirstChild(id)
 				local door = a or b
 				if door then z[i] = door.Position.Z end
-				if (a and a.BrickColor.Name == "Really red") or (b and b.BrickColor.Name == "Really red") then
-					lanes[i] = {z=z[i], untilAt=now+8}
+				if antWarning(a) or antWarning(b) then
+					lanes[i] = {z=z[i], fromAt=now, untilAt=now+8}
 				elseif lanes[i] and now >= lanes[i].untilAt then
 					lanes[i] = nil
 				end
 			end
 			lanes.sealed = z[1] and z[2] and not z[3] and 2*z[2]-z[1] or nil
 			if not avoid then return end
-			local function block(line)
-				-- Centrelines are 19 studs apart. Keep the adjacent lane usable.
-				for x=20,164,12 do
-					local p = Vector3.new(x,39,line)
+			-- The normal loot picker uses disks. Evade and lobs need a continuous
+			-- XZ corridor, even when the root passes above the doors.
+			local x = position and position.X or 92
+			local half = vector and vector.X/2+10 or 72
+			local function block(line, warning)
+				local starts = warning and math.max(0,(warning.fromAt or now)-now) or 0
+				if hazards then
+					table.insert(hazards,{Vector3.new(x-half,39,line),2*half,0,13,
+						starts=starts, ends=warning and warning.untilAt-now})
+				end
+				if starts>0 then return end
+				for at=x-half,x+half,12 do
+					local p = Vector3.new(at,39,line)
 					avoid[p] = math.max(avoid[p] or 0,13)
 				end
 			end
 			if lanes.sealed then block(lanes.sealed) end
-			for i=1,3 do if lanes[i] then block(lanes[i].z) end end
+			for i=1,3 do if lanes[i] then block(lanes[i].z,lanes[i]) end end
+		end
+
+		-- Rebuild the same loot map and its time-aware counterpart from one
+		-- observation. The shallow copy made by pickTarget shares the Ant run.
+		function state.antScan(opts)
+			local ant, now = opts.ant, os.clock()
+			local avoid, hazards = {}, {}
+			state.antLanes(ant.lanes,ant.challenge:FindFirstChild("Walls"),now,avoid,hazards)
+			local function track(body,radius)
+				local p = body.Position
+				avoid[p] = math.max(avoid[p] or 0,radius)
+				local vx,_,vz = state.rbc.Velocity(body,p,body.AssemblyLinearVelocity,now,true)
+				local lane = {p,vx,vz,radius+2,vx=vx,vz=vz,horizon=1}
+				table.insert(hazards,lane)
+				return lane
+			end
+			for mob in pairs(tracked.mobs) do
+				if not mob.Parent or not mob.Name:find("%f[%a]Ant%f[%A]") then continue end
+				local body = state.rbc.MobBody(mob)
+				if body and state.rbc.NearField(body.Position) then
+					track(body,mob.Name:find("%f[%a]Giant Ant%f[%A]") and 25 or 15)
+				end
+			end
+			for fire in pairs(tracked.antfire) do
+				if not fire.Parent then continue end
+				local p = fire:IsA("Attachment") and fire.WorldPosition or fire.Position
+				avoid[p] = math.max(avoid[p] or 0,8)
+				table.insert(hazards,{p,0,0,8})
+			end
+			-- A mower may already be on the field when the door watcher starts.
+			local obstacles = ant.challenge:FindFirstChild("Obstacles")
+			local runtime = workspace:FindFirstChild("Runtime")
+			local entities = runtime and runtime:FindFirstChild("Entities")
+			local mowers = workspace:FindFirstChild("AntChallengeMowers") or entities and entities:FindFirstChild("AntChallengeMowers")
+			local function scan(folder)
+				if not folder then return end
+				for _,mower in ipairs(folder:GetChildren()) do
+					local body = mower:IsA("BasePart") and mower or mower:FindFirstChild("HitBox")
+						or mower:IsA("Model") and mower.PrimaryPart
+					if body and body:IsA("BasePart") then
+						local size=body.Size
+						local lane=track(body,math.max(13,math.sqrt(size.X^2+size.Z^2)/2))
+						if not state.rbc.Moving(lane) then
+							-- An anchored mower needs a second position sample before
+							-- its direction is known. Reserve its lane in the meantime.
+							local half=vector.X/2+10
+							lane[1],lane[2]=Vector3.new(position.X-half,39,body.Position.Z),2*half
+							lane.horizon=nil
+						end
+					end
+				end
+			end
+			scan(obstacles)
+			scan(mowers)
+			-- Replace only our previous observation. A caller can add its own
+			-- exclusions while a walk or tween is in progress.
+			local map = opts.avoid or {}
+			if opts.antZones then
+				for p,r in pairs(opts.antZones) do if map[p]==r then map[p]=nil end end
+			end
+			for p,r in pairs(avoid) do map[p]=math.max(map[p] or 0,r) end
+			opts.avoid,opts.antZones=map,avoid
+			return hazards
+		end
+
+		-- EdgeClear permits an exit from inside a hazard. A voluntary intercept
+		-- must also start clear. Clip timed door warnings to the segment in use.
+		local function antClear(hazards,a,b,start,dt)
+			local evade = state.rbc
+			for _,lane in ipairs(hazards) do
+				local t0 = math.max(start,lane.starts or 0)
+				local t1 = math.min(start+dt,lane.ends or math.huge)
+				if t1<t0 then continue end
+				local p = t0>start and a:Lerp(b,(t0-start)/dt) or a
+				local q = t1<start+dt and a:Lerp(b,(t1-start)/dt) or b
+				if evade.LaneDistance(p,lane,t0)<=lane[4]
+					or not evade.EdgeClear(p,q,lane,t1-t0,t0) then return false end
+			end
+			return true
+		end
+
+		state.antStayMargin = 0.18
+		function state.antLobSafe(hazards,origin,point,depart,catch,speed)
+			-- All times here are seconds relative to the same observation.
+			-- Include arrival slack and a walkable first escape step after pickup.
+			local travel = (point-origin).Magnitude/400
+			local leave = math.max(depart+travel,catch)+state.antStayMargin
+			if not antClear(hazards,origin,point,depart,travel)
+				or not antClear(hazards,point,point,depart,leave-depart) then return false end
+			for i=0,3 do
+				local dx = i==0 and 6 or i==1 and -6 or 0
+				local dz = i==2 and 6 or i==3 and -6 or 0
+				local step = point+Vector3.new(dx,0,dz)
+				if math.abs(step.X-position.X)<=vector.X/2 and math.abs(step.Z-position.Z)<=vector.Z/2
+					and antClear(hazards,point,step,leave,6/math.max(1,speed)) then return true end
+			end
+			return false
+		end
+
+		-- A mower can enter the lane after selection, even with Fast Lob off.
+		-- Retire the token lease before the challenge loop issues the dodge.
+		function state.antTokenThreat(opts)
+			local origin = getRootPart().Position
+			return not antClear(state.antScan(opts),origin,origin,0,0.25)
+		end
+
+		local function antMove(human,target)
+			-- A delayed AntiGlide from a pickup must not cancel the escape.
+			state.motionGeneration = (state.motionGeneration or 0) + 1
+			state.idleMove = {antOwner=coroutine.running(), target=target, human=human, untilAt=0,
+				field=currentField, epoch=state.farmEpoch, generation=state.motionGeneration}
+			human:MoveTo(target)
+		end
+
+		function state.antDodge(root,human,hazards)
+			if state.walkOwned() or state.stop or state.unloading or state.convertRun or state.serverHopActive then return false end
+			local origin = root.Position
+			if antClear(hazards,origin,origin,0,0.25) then return false end
+			local target,hold = state.rbc.SafePoint(origin,position,vector,hazards,true,nil,0)
+			if target==origin and not hold then return false end
+			antMove(human,target)
+			return true
 		end
 		-- END ANT LANES
 
@@ -65333,70 +65536,34 @@ do
 			end
 
 			if not inventory:Has({ ["Ant Pass"] = 1 }) then
-				if not (not cfg.ant.antpass or not (state.bees >= 20)) then
-					while true do
-						local heartbeat
-
-						if not toyUse.time["Ant Pass Dispenser"] then
-							if not (not inventory:Has({ Ticket = 10, ["Ant Pass"] = "lessthan10" }, true) or not toyUse:Do("Ant Pass Dispenser")) then
-								heartbeat = RunService.Heartbeat
-
-								if heartbeat:Wait() then
-									inventory.time["Ant Pass"] = nil
-									inventory.time.Ticket = nil
-									continue
-								end
-							end
-
-							break
-						end
-
-						local antPassDispenser = toyUse.time["Ant Pass Dispenser"]
-
-						if os.clock() - antPassDispenser > 300 then
-							if not (not inventory:Has({ Ticket = 10, ["Ant Pass"] = "lessthan10" }, true) or not toyUse:Do("Ant Pass Dispenser")) then
-								heartbeat = RunService.Heartbeat
-
-								if heartbeat:Wait() then
-									inventory.time["Ant Pass"] = nil
-									inventory.time.Ticket = nil
-									continue
-								end
-							end
-						elseif not getTimer("Ant Pass Dispenser") then
-							if not (not inventory:Has({ Ticket = 10, ["Ant Pass"] = "lessthan10" }, true) or not toyUse:Do("Ant Pass Dispenser")) then
-								heartbeat = RunService.Heartbeat
-
-								if heartbeat:Wait() then
-									inventory.time["Ant Pass"] = nil
-									inventory.time.Ticket = nil
-									continue
-								end
-							end
-
-							break
-						else
-							local now = os.time()
-
-							if getTimer("Ant Pass Dispenser") < now then
-								if not (not inventory:Has({ Ticket = 10, ["Ant Pass"] = "lessthan10" }, true) or not toyUse:Do("Ant Pass Dispenser")) then
-									heartbeat = RunService.Heartbeat
-
-									if heartbeat:Wait() then
-										inventory.time["Ant Pass"] = nil
-										inventory.time.Ticket = nil
-										continue
-									end
-								end
-
-								break
-							end
-						end
-
-						break
-					end
+				-- A failed bulk check or the previous run can leave a stale
+				-- inventory timer. Only buy from a fresh, empty pass balance.
+				local function balance()
+					local eggs = gameApi:Cache("Eggs")
+					if type(eggs) ~= "table" then return end
+					return eggs.AntPass or 0, eggs.Ticket or 0
 				end
-			else
+				local passes, tickets = balance()
+				if not passes then return end
+				if passes == 0 then
+					if not cfg.ant.antpass or state.bees < 20 or tickets < 10 then return end
+					local function needPass()
+						local count, available = balance()
+						return cfg.ant.antpass and not antChallenge.Busy.Value and count == 0 and available >= 10
+					end
+					current()
+					if not toyUse:Do("Ant Pass Dispenser", nil, needPass) then return end
+					local deadline = os.clock() + 4
+					while os.clock() < deadline and balance() == 0 do
+						if not RunService.Heartbeat:Wait() then break end
+						current()
+					end
+					inventory.time["Ant Pass"], inventory.time.Ticket = nil, nil
+					return
+				end
+				inventory.time["Ant Pass"] = nil
+			end
+			do
 				reportStatus(3, "Ant Field", "Ant Challenge")
 				logger.log("Doing Ant Challenge")
 
@@ -65447,6 +65614,7 @@ do
 
 				local epoch, session, character = state.farmEpoch, state.rbcEpoch, localPlayer.Character
 				local lanes, now3, owner = {}, os.clock(), coroutine.running()
+				local ant = {lanes=lanes,challenge=antChallenge,session=session}
 				threads:Add("Lawnmower", function()
 					while state and antChallenge.Busy.Value and os.clock()-now3 < 300
 						and epoch == state.farmEpoch and session == state.rbcEpoch and character == localPlayer.Character and not state.stop
@@ -65456,57 +65624,47 @@ do
 					end
 				end)
 
-				while not (not antChallenge.Busy.Value or not (os.clock() - now3 < 300)) do
-					if not RunService.Heartbeat:Wait() then
-						break
-					end
-					current()
-					local antChallenge2 = cfg.combat.stingers and cfg.combat.wlstingers and cfg.combat.wlstingers["Ant Challenge"]
-					local antChallenge3 = cfg.combat.starsaw and cfg.combat.wlstarsaw and cfg.combat.wlstarsaw["Ant Challenge"]
-
-					if not (not antChallenge2 and not antChallenge3) then
-						useItems({ Skip = true, Stingers = antChallenge2, Starsaw = antChallenge3 })
-					end
-
-					local avoidMap = {}
-
-					for mob in pairs(tracked.mobs) do
-						local radius = mob.Name:find("%f[%a]Giant Ant%f[%A]") and 25
-							or mob.Name:find("%f[%a]Ant%f[%A]") and 15
-						local root = radius and mob:FindFirstChild("HumanoidRootPart")
-						if root then
-							local pos = root.Position
-							avoidMap[pos] = math.max(avoidMap[pos] or 0, radius)
+				local ok, err = pcall(function()
+					local nextMoveTime
+					while antChallenge.Busy.Value and os.clock() - now3 < 300 do
+						if not RunService.Heartbeat:Wait() then
+							break
 						end
-					end
+						current()
+						local antChallenge2 = cfg.combat.stingers and cfg.combat.wlstingers and cfg.combat.wlstingers["Ant Challenge"]
+						local antChallenge3 = cfg.combat.starsaw and cfg.combat.wlstarsaw and cfg.combat.wlstarsaw["Ant Challenge"]
 
-					for k in pairs(tracked.antfire) do
-						avoidMap[k.Position] = math.max(avoidMap[k.Position] or 0,8)
-					end
+						if not (not antChallenge2 and not antChallenge3) then
+							useItems({ Skip = true, Stingers = antChallenge2, Starsaw = antChallenge3 })
+						end
 
-					state.antLanes(lanes,antChallenge:FindFirstChild("Walls"),os.clock(),avoidMap)
-					local farmOptions = { loot = true, avoid = avoidMap }
+						if not antChallenge.Busy.Value then break end
+						local farmOptions = {loot=true,ant=ant}
+						local hazards = state.antScan(farmOptions)
+						if state.antDodge(getRootPart(),getHumanoid(),hazards) then continue end
 
-					if not collectTarget(farmOptions) and (not nextMoveTime or nextMoveTime < os.clock()) then
-						local target = randomFieldPosition(farmOptions, true)
+						if not collectTarget(farmOptions) and not state.walkOwned() and (not nextMoveTime or nextMoveTime < os.clock()) then
+							local target = randomFieldPosition(farmOptions, true)
 
-						if not target then
-							nextMoveTime = os.clock() + 0.2
-						else
-							local distance = distanceTo(target, true)
-
-							if distance > 5 then
-								local travelTime = distance / getHumanoid().WalkSpeed
-								nextMoveTime = os.clock() + (travelTime > 1 and 1 or travelTime)
-								getHumanoid():MoveTo(target)
-							else
+							if not target then
 								nextMoveTime = os.clock() + 0.2
+							else
+								local distance = distanceTo(target, true)
+
+								if distance > 5 then
+									local travelTime = distance / getHumanoid().WalkSpeed
+									nextMoveTime = os.clock() + (travelTime > 1 and 1 or travelTime)
+									antMove(getHumanoid(),target)
+								else
+									nextMoveTime = os.clock() + 0.2
+								end
 							end
 						end
 					end
-				end
-
+				end)
 				threads:Cancel("Lawnmower")
+				if state and state.idleMove and state.idleMove.antOwner == owner then state.stopIdleMove() end
+				if not ok then error(err,0) end
 				inventory.time["Ant Pass"] = os.clock()
 			end
 		end
@@ -69713,15 +69871,18 @@ end
 			return if field then owner else state.sideTaskReason(cfg.autofarm, buffs, owner, shower)
 		end
 
-		local function sideBlocker(pass, name)
-			local field = name == "Field"
-			local reason = protectedWindow(field, name)
-			if pass and pass.toyLoot and reason and (reason == "Pop Star" or reason == "Scorching Star"
+		local function taskWindow(pass, name)
+			local reason = protectedWindow(name == "Field", name)
+			if pass and pass.toyLoot and (reason == "Pop Star" or reason == "Scorching Star"
 				or reason == "Gummy Star" or reason == "Tidal Surge" or reason == "Star Shower") then
-				-- Let a short, already-started toy loot window finish before
-				-- the next star/shower dispatch; RBC/convert owners still win.
-				reason = nil
+				-- Finish active toy loot across conversion probes. Other owners still win.
+				return nil
 			end
+			return reason
+		end
+
+		local function sideBlocker(pass, name)
+			local reason = taskWindow(pass, name)
 			if reason or not pass then return reason end
 			if cfg.convert.convertHoney or cfg.convert.convertHiveBalloon then
 				local now = os.clock()
@@ -69734,7 +69895,7 @@ end
 					if not ok then error(due, 0) end
 					-- The cache read may yield across a new star or a committed RBC choice.
 					if not state or pass ~= state.farmPass then error("return", 0) end
-					reason = protectedWindow(field, name)
+					reason = taskWindow(pass, name)
 					if not state or pass ~= state.farmPass or pass.profile ~= state.config or state.passEpoch ~= state.farmEpoch then
 						error("return", 0)
 					end
@@ -71620,6 +71781,8 @@ end
 																v140.Type = "Tool"
 																v140.Tool = v139.Tag
 																table.insert(data2, v140)
+															elseif v140.Type == "Goo" and not v139.Zone then
+																table.insert(data, v140)
 															end
 														else
 															v140.Type2 = "Color"
@@ -72729,6 +72892,7 @@ end
 						end
 
 						questData.Current = v134
+						if v134.Type == "Goo" then options.gooquestField = v134.Field end
 						setField(v134.Field, "Quests")
 						return
 					end
@@ -72749,6 +72913,7 @@ end
 						end
 
 						questData.Current = v134
+						if v134.Type == "Goo" then options.gooquestField = autoquest.bestbluefield end
 						setField(autoquest.bestbluefield, "Quests")
 						return
 					end
@@ -72761,13 +72926,14 @@ end
 						end
 
 						questData.Current = v134
+						if v134.Type == "Goo" then options.gooquestField = autoquest.bestredfield end
 						setField(autoquest.bestredfield, "Quests")
 						return
 					end
 
 					if v134.Color ~= "White" then
 						if not v134.Field and not (v134.Type ~= "Goo" or autoquest.goomethod ~= "Gumdrops") then
-							options.gooquest = true
+							options.gooquest, options.gooquestAny = true, true
 						end
 
 						continue
@@ -72785,6 +72951,7 @@ end
 					end
 
 					questData.Current = v134
+					if v134.Type == "Goo" then options.gooquestField = bestWhiteField end
 					setField(bestWhiteField, "Quests")
 					return
 				end
@@ -72958,6 +73125,8 @@ end
 		RoundActive = function(requireRunning)
 			local panel = rbc.challenge
 			if not panel or not panel.Visible then return false end
+			-- A prompt can mount one frame before the challenge snapshot changes.
+			if requireRunning and (rbc.frame and rbc.frame.Visible or state and state.rewardOpen) then return false end
 			if rbc.RunningSnapshot() then return true end
 			-- A lingering panel is useful for menu detection, but must not
 			-- prolong an in-flight field action after the server ended the round.
@@ -73014,8 +73183,12 @@ end
 							tostring(entry.Color), tostring(entry.Amount), tostring(entry.MonsterType)))
 					end
 				elseif stage == "Bee" then
-					if not rbc.ValidNumber(offer[1]) or not rbc.ValidNumber(offer[2]) then return end
-					table.insert(parts, offer[1] .. ":" .. offer[2])
+					if rbc.ValidNumber(offer[1]) and rbc.ValidNumber(offer[2]) then
+						table.insert(parts, offer[1] .. ":" .. offer[2])
+					elseif offer[1] == nil and offer[2] == nil and type(offer.Type) == "string"
+						and rbc.ComboBeeMode(challenge,rbc.RoundKey(challenge.Round)) then
+						table.insert(parts, string.format("%q:%s",offer.Type,tostring(offer.Lvl)))
+					else return end
 				else
 					if type(offer[1]) ~= "string" or not rbc.ValidNumber(offer[2]) then return end
 					-- An animated lock can change without replacing a single card.
@@ -73122,6 +73295,153 @@ end
 			end
 			return best, amount
 		end,
+		-- BEGIN RBC COMBO BEES
+		ComboBeeMode = function(challenge, round)
+			local settings = cfg.rbc
+			local mode = settings.combobeemode
+			if mode ~= "Tie-Breaker" and mode ~= "Complete First" and mode ~= "Max Combos" then return end
+			if not round or round < (settings.combobeeminround or 1) then return end
+			if not settings.combobeeupgradesonly then return mode end
+			if type(challenge.ActiveUpgrades) ~= "table" then return end
+			for _, entry in ipairs(challenge.ActiveUpgrades) do
+				if type(entry) ~= "table" then continue end
+				local name, level = entry[1], entry[2]
+				if (name == "Multi-Core" or name == "Monetize" or name == "Autocomplete")
+					and rbc.ValidNumber(level) and level > 0 and level % 1 == 0 then return mode end
+			end
+		end,
+		-- Honeycomb uses x1/y1 keys. ActiveBees also arrives as a numeric grid
+		-- or with decimal string keys. Never infer a slot from the option index.
+		BeeSlot = function(x, y)
+			if rbc.ValidNumber(x) and x >= 1 and x <= 5 and x % 1 == 0
+				and rbc.ValidNumber(y) and y >= 1 and y <= 10 and y % 1 == 0 then
+				return (y-1)*5+x
+			end
+		end,
+		BeeAt = function(hive, x, y)
+			local col = hive["x"..x] or hive[x] or hive[tostring(x)]
+			if type(col) == "table" then return col["y"..y] or col[y] or col[tostring(y)] end
+		end,
+		ComboLayout = function(hc, record, name)
+			if record.Slots ~= nil then return record.Slots, true end
+			if not name then return end
+			local x, y = tonumber(record.X or record.x), tonumber(record.Y or record.y)
+			local anchor = rbc.BeeSlot(x,y)
+			if not anchor and (record.X ~= nil or record.x ~= nil or record.Y ~= nil or record.y ~= nil) then return end
+			-- GetSlots accounts for the staggered columns of the hive.
+			if anchor and hc and hc.GetSlots then
+				local ok, placed = pcall(hc.GetSlots, name, x, y)
+				if ok and placed then return placed, true end
+			end
+			-- Some clients expose only the catalogue used by the combo editor.
+			local core = KartaUnlockerEngine and KartaUnlockerEngine.Core
+			local combo = core and core.comboByName and core.comboByName[name]
+			local def = combo and combo.def
+			if not def and hc and hc.Get then
+				local ok, entry = pcall(hc.Get, name)
+				if ok then def = entry end
+			end
+			if type(def) ~= "table" then return end
+			if anchor then
+				if type(def.Placements) ~= "table" then return end
+				for _, layout in ipairs(def.Placements) do
+					if type(layout) == "table" and layout.X == x and layout.Y == y then return layout.Slots, true end
+				end
+				return -- inconsistent anchor, do not credit another copy
+			end
+			return def.Slots, false
+		end,
+		ComboBees = function(challenge, data)
+			local hive, picked = data.Honeycomb, challenge.ActiveBees
+			if type(picked) ~= "table" then return end
+			local selected, counts = {}, {}
+			for col, row in pairs(picked) do
+				if type(row) ~= "table" then return end
+				local x = tonumber(tostring(col):match("^x?(%d+)$") or "")
+				for key, active in pairs(row) do
+					if not active then continue end
+					local y = tonumber(tostring(key):match("^y?(%d+)$") or "")
+					local id = rbc.BeeSlot(x,y)
+					local bee = id and rbc.BeeAt(hive,x,y)
+					if type(bee) ~= "table" or type(bee.Type) ~= "string" or bee.Type == "" or bee.Type == "Empty" then return end
+					if not selected[id] then
+						selected[id] = true
+						counts[bee.Type] = (counts[bee.Type] or 0)+1
+					end
+				end
+			end
+
+			local hc = KartaUnlockerEngine and KartaUnlockerEngine.HiveCombos
+			local records = type(data.HiveCombos) == "table" and data.HiveCombos.Active
+			if type(records) ~= "table" and hc and hc.DecodeShown and localPlayer then
+				local object = localPlayer:FindFirstChild("Honeycomb")
+				local shown = object and object.Value and object.Value:GetAttribute("HiveCombos")
+				if type(shown) == "string" then
+					local ok, _, active = pcall(hc.DecodeShown, shown)
+					if ok then records = active end
+				end
+			end
+			local groups, seen = {}, {}
+			for _, record in ipairs(type(records) == "table" and records or {}) do
+				if type(record) == "string" then record = {Name=record} end
+				if type(record) ~= "table" then continue end
+				local name = record.Name or record.name
+				if name and type(name) ~= "string" then continue end
+				local slots, exact = rbc.ComboLayout(hc,record,name)
+				if not rbc.ValidList(slots) or #slots < 2 then continue end
+				local ids, missing, need, left = {}, {}, {}, 0
+				for _, slot in ipairs(slots) do
+					if type(slot) ~= "table" then left = -1 break end
+					local kind = slot[3]
+					if exact then
+						local id = rbc.BeeSlot(slot[1],slot[2])
+						if not id or ids[id] then left = -1 break end
+						ids[id] = true
+						if selected[id] then continue end
+						missing[id] = true
+						local bee = rbc.BeeAt(hive,slot[1],slot[2])
+						kind = type(bee) == "table" and bee.Type
+					end
+					if type(kind) ~= "string" or kind == "" or kind == "Empty" then left = -1 break end
+					need[kind] = (need[kind] or 0)+1
+					left += 1
+				end
+				if left < 0 then continue end
+				-- Distinguish placements, while ignoring reordered copies of the same cells.
+				local key = name
+				if exact then
+					local cells = {}
+					for id in pairs(ids) do table.insert(cells,id) end
+					table.sort(cells)
+					key = (name or "") .. ":" .. table.concat(cells,",")
+				end
+				if key and seen[key] then continue end
+				if key then seen[key] = true end
+				if not exact then
+					for kind, n in pairs(need) do
+						local used = math.min(counts[kind] or 0,n)
+						need[kind], left = n-used, left-used
+					end
+				end
+				if left > 0 then
+					local metric = if left == 1 then "completes"
+						elseif left == 2 and left < #slots then "advances" else "participates"
+					table.insert(groups,{slots=exact and missing, types=need, metric=metric})
+				end
+			end
+			return {selected=selected, counts=counts, groups=groups}
+		end,
+		ScoreBee = function(progress, card, id)
+			card.completes,card.advances,card.participates = 0,0,0
+			for _, group in ipairs(progress.groups) do
+				-- A second copy of the same type in another cell earns no credit.
+				local matches
+				if id and group.slots then matches = group.slots[id]
+				else matches = (group.types[card.name] or 0)>0 end
+				if matches then card[group.metric] += 1 end
+			end
+		end,
+		-- END RBC COMBO BEES
 		BeeChoice = function(challenge, data)
 			local options, hive = challenge.ActiveBeeOptions, data.Honeycomb
 			if not rbc.ValidList(options) or type(hive) ~= "table" then return end
@@ -73131,8 +73451,24 @@ end
 			local thresholds = custom and cfg.rbc.beepriorityrounds
 			local round = rbc.RoundKey(challenge.Round)
 			if type(ranks) ~= "table" then return end
-			local best
+			local mode = rbc.ComboBeeMode(challenge,round)
+			local progress = mode and rbc.ComboBees(challenge,data)
+			-- A partial active grid must not route an already picked card through Off.
+			if mode and challenge.ActiveBees ~= nil and not progress then return end
+			local protect = custom and (cfg.rbc.combobeeprotect or 3) or 0
+			local best, keepOffer
 			local function better(a, b)
+				if progress then
+					local ap,bp = a.priority,b.priority
+					if custom and (ap <= protect or bp <= protect) and ap ~= bp then return ap < bp end
+					-- A rank deferred by minRound is not yet a live priority.
+					local ranked = ap ~= bp and math.min(ap,bp) < 100
+					if mode == "Tie-Breaker" and ranked then return ap < bp end
+					if a.completes ~= b.completes then return a.completes > b.completes end
+					if mode == "Complete First" and ranked then return ap < bp end
+					if a.advances ~= b.advances then return a.advances > b.advances end
+					if a.participates ~= b.participates then return a.participates > b.participates end
+				end
 				if a.priority ~= b.priority then return a.priority < b.priority end
 				if custom and a.name ~= b.name then return a.name < b.name end
 				if a.gifted ~= b.gifted then return a.gifted end
@@ -73143,10 +73479,27 @@ end
 				return a.index < b.index
 			end
 			for i, option in ipairs(options) do
-				if type(option) ~= "table" or not rbc.ValidNumber(option[1]) or not rbc.ValidNumber(option[2]) then return end
-				local column = hive["x" .. option[1]]
-				local bee = type(column) == "table" and column["y" .. option[2]]
-				if type(bee) ~= "table" or type(bee.Type) ~= "string" or not rbc.ValidNumber(bee.Lvl) then return end
+				if type(option) ~= "table" then return end
+				local bee, id
+				if progress then
+					id = rbc.BeeSlot(option[1],option[2])
+					if id then
+						if progress.selected[id] then return end -- stale offer, wait for the next snapshot
+						bee = rbc.BeeAt(hive,option[1],option[2])
+					elseif option[1] == nil and option[2] == nil and type(option.Type) == "string" then
+						bee = option
+						keepOffer = true -- never charge on an incomplete card
+					else return end
+				else
+					if not rbc.ValidNumber(option[1]) or not rbc.ValidNumber(option[2]) then return end
+					local column = hive["x" .. option[1]]
+					bee = type(column) == "table" and column["y" .. option[2]]
+				end
+				if type(bee) ~= "table" or type(bee.Type) ~= "string" then return end
+				if mode and (bee.Type == "Empty" or bee.Type == "") then return end
+				local level = bee.Lvl
+				if progress and not id and level == nil then level = 0 end
+				if not rbc.ValidNumber(level) then return end
 				local mutation, strength = rbc.MutationScore(bee.Mutas)
 				local rank = tonumber(ranks[bee.Type])
 				local minimum = type(thresholds) == "table" and thresholds[bee.Type] or 1
@@ -73163,17 +73516,26 @@ end
 					gifted = type(bee.Traits) == "table" and table.find(bee.Traits, "Gifted") ~= nil,
 					beequip = type(bee.Equips) == "table" and bee.Equips[1] ~= nil,
 					mutation = mutation, strength = strength,
-					lvl = bee.Lvl,
+					lvl = level,
 				}
+				if progress then
+					rbc.ScoreBee(progress,candidate,id)
+					if bee.Type == "Digital" or mode ~= "Tie-Breaker" and (candidate.completes > 0
+						or mode == "Max Combos" and candidate.advances > 0) then keepOffer = true end
+				end
 				if not best or better(candidate, best) then best = candidate end
 			end
+			if keepOffer then return best, false end
 			-- R6 only checked already active bees, so it could reroll Digital itself.
 			if custom then
 				local minimum = type(thresholds) == "table" and thresholds.Digital or 1
 				local digital = tonumber(ranks.Digital)
 				if not digital or digital >= best.priority or not round or not rbc.ValidNumber(minimum) or round < minimum then return best, false end
 			end
-			if best.priority == 0 or rbc.HasDigital(challenge, hive) ~= false then return best, false end
+			if best.priority == 0 then return best, false end
+			if progress then
+				if progress.counts.Digital then return best, false end
+			elseif rbc.HasDigital(challenge, hive) ~= false then return best, false end
 			for _, column in pairs(hive) do
 				if type(column) == "table" then
 					for _, cell in pairs(column) do
@@ -73713,11 +74075,23 @@ end
 		Sweep = function(body,now,kind,flying)
 			local ordinary=kind=="field"
 			local p=flying and body.Pos or body.Position
-			local v=not flying and body.AssemblyLinearVelocity or nil
+			-- A flight record suppresses its matching world model. Preserve the
+			-- measured velocity even on the first frame of a new record.
+			local part=if flying then body.Part else body
+			local v
+			if not flying or body.Moving ~= false and (type(part)=="table"
+				or typeof(part)=="Instance" and part:IsA("BasePart")) then
+				v=part.AssemblyLinearVelocity
+			end
 			local vx,vy,vz=rbc.Velocity(body,p,v,now,ordinary)
 			local jump=ordinary and math.abs(vy)>6
 			local speed=math.max(1,math.sqrt(vx*vx+vz*vz))
 			local horizon=math.min(jump and 0.55 or 0.38,(jump and 24 or ordinary and 16 or 12)/speed)
+			-- Account for observation lag only on mobile RBC enemies. The
+			-- extension is bounded in time and distance and still ends at PosNext.
+			if not ordinary and kind~="cogturrets" and speed>1 and state and state.pingLead then
+				horizon+=math.clamp(state.pingLead(),0,math.min(0.20,4/speed))
+			end
 			local dest=flying and body.Moving and body.PosNext
 			if dest and kind~="cogturrets" then
 				-- PosNext is a destination, not a velocity or a permanent wall.
@@ -73801,7 +74175,7 @@ end
 			end
 			return avoid
 		end,
-		FlyingKinds = {Cogmower="cogs",["Gold Cogmower"]="goldcogs",Cogturret="cogturrets",
+		FlyingKinds = {Cogmower="cogs",["Gold Cogmower"]="goldcogs",["Golden Cogmower"]="goldcogs",Cogturret="cogturrets",
 			Mechsquito="mech",["Mega Mechsquito"]="megamech"},
 		Hazards = function(entities,frame)
 			local lanes,now={},frame and frame.time or os.clock()
@@ -74630,7 +75004,7 @@ end
 				local untilAt, epoch = os.clock() + 0.3, state.rbcEpoch
 				state.walk(point, true, 2, function()
 					if os.clock() >= untilAt or not body.Parent or not cfg.rbc.enabled or state.rbcEpoch ~= epoch
-						or not rbc.RoundActive() or rbc.TakeShower() or rbc.Escape() then return true end
+						or not rbc.RoundActive(true) or rbc.TakeShower() or rbc.Escape() then return true end
 					local now = body.Position
 					return (now.X-mob.X)^2 + (now.Z-mob.Z)^2 > 6^2
 				end)
@@ -75135,7 +75509,7 @@ end
 			if not rules and (not target or settings.goomethod ~= "Gumdrops") then return end
 			-- Travelling to the field can outlast the quest or the round.
 			local live, data, current = rbc.RunningSnapshot(round)
-			if not live or current ~= round or not settings.enabled or not rbc.RoundActive() then return end
+			if not live or current ~= round or not settings.enabled or not rbc.RoundActive(true) then return end
 			local groups = rbc.ReadTaskGroups(live, data)
 			if not groups or groups.remaining == 0 then return end
 			local quests, mobs = {}, {}
@@ -75204,14 +75578,21 @@ end
 				body, field, _, model = self.Mob(kind, nil, nil, focus.model)
 			end
 			if not body then
-				local nearest = math.huge
-				for _, candidate in ipairs({"cogs", "megamech", "mech"}) do
-					local part, zone, distance, entity = self.Mob(candidate, nil, groups, focus.model)
-					if part and (entity == focus.model or distance < nearest) then
-						kind, body, field, nearest, model = candidate, part, zone, distance, entity
-						if entity == focus.model then break end
+				-- At a border a closer mob can be on a different field. Finish
+				-- the current wave first, then widen to any valid quest field.
+				local zoneFilter = currentField and currentField.Name == focus.field and currentField or nil
+				repeat
+					local nearest = math.huge
+					for _, candidate in ipairs({"cogs", "megamech", "mech"}) do
+						local part, zone, distance, entity = self.Mob(candidate, zoneFilter, groups, focus.model)
+						if part and (entity == focus.model or distance < nearest) then
+							kind, body, field, nearest, model = candidate, part, zone, distance, entity
+							if entity == focus.model then break end
+						end
 					end
-				end
+					if body or not zoneFilter then break end
+					zoneFilter = nil
+				until false
 			end
 			focus.model = model
 			if not body then return end
@@ -75228,7 +75609,7 @@ end
 			local function current()
 				return state and not state.stop and not state.unloading and not state.serverHopActive and not state.convertRun
 					and state.rbcEpoch == epoch and state.farmEpoch == farm and state.config == profile
-					and cfg and cfg.rbc and cfg.rbc.enabled and self.RoundActive()
+					and cfg and cfg.rbc and cfg.rbc.enabled and self.RoundActive(true)
 					and currentField and currentField.Name == field.Name and availableFields[field.Name]
 			end
 			local function target()
@@ -75798,7 +76179,8 @@ end
 								rbc.BoostInventory(currentRound, target.Field)
 								rbc.UseMaterials(currentRound, target)
 
-								if cfg.face.shiftlock then
+								if not activeSession() or not rbc.RoundActive(true) then error("return", 0) end
+								if cfg.face and cfg.face.shiftlock then
 									input:handleShiftLock(true)
 								end
 
@@ -77822,6 +78204,8 @@ end
 					state.combofield = nil
 				end
 			end
+			-- A Beacon or Combo Coconut can change the destination after AutoQuest.
+			if options.gooquestField and options.gooquestField ~= currentFieldName then options.gooquest = options.gooquestAny end
 			state.checkFarmPass()
 			return options
 	end
@@ -79437,6 +79821,7 @@ do
 	table.sort(combos, function(a, b) return a.index < b.index end)
 end
 Core.combos = combos
+Core.comboByName = comboByName
 -- A non-empty selection is a user constraint: only these combos need plans
 -- or a queue. Auto Select explicitly passes forceAll=true to scan the catalog.
 function Core.combosForSelection(selected, forceAll)
@@ -89551,7 +89936,7 @@ from each cast and checks colour when events are missing.]],
 				mondoFolder.AddSwitch("Prepare To Kill Mondo Chick", nil, "combat", "mondoprep")
 				mondoFolder.AddSlider("Time Before Spawning (seconds)", nil, 1, 60, "combat", "mondopreptime", { Left = true })
 				antFolder.AddLabel("Fire cannot be dodged if hide flowers is enabled")
-				antFolder.AddSwitch("Auto Ant Challenge", nil, "ant", "enabled")
+				antFolder.AddSwitch("Auto Ant Challenge", function(on) watchFlowers(on) end, "ant", "enabled")
 				antFolder.AddSwitch("Auto Buy Ant Pass", nil, "ant", "antpass")
 				antFolder.AddSwitch("Auto Ant Amulet", nil, "amulet", "ant")
 				antFolder.AddSwitch("Auto Keep Old", nil, "amulet", "ant2")
@@ -91668,6 +92053,34 @@ from each cast and checks colour when events are missing.]],
 				local rbcAmuletFolder = controls.rbc.AddFolder("Amulet Settings", true)
 				local beePriorityNames = K.bees
 
+				-- BEGIN RBC COMBO BEES UI
+				do
+					local protect, minimum, upgrades
+					local function syncComboBees(mode)
+						if not upgrades then return end
+						local show = mode ~= "Off"
+						protect.SetVisible(show)
+						minimum.SetVisible(show)
+						upgrades.SetVisible(show)
+					end
+					rbcBeePriorityFolder.AddDropdown("Combo Bee Mode", Profiles.rbcComboBeeModes, nil, syncComboBees, "rbc", "combobeemode", {
+						Tooltip = "Tie-Breaker uses combos for ties and unranked bees. Complete First favors finishing a combo. Max Combos weighs completions, progress and participation before bee priority.",
+					})
+					protect = rbcBeePriorityFolder.AddSlider("Protect Top Priority", nil, 0, 10, "rbc", "combobeeprotect", {
+						Left = true, LocalLayout = true,
+						Tooltip = "With Bee Priorities on, keep the top ranks ahead of combos from each bee's first priority round. Set to 0 to protect none.",
+					})
+					minimum = rbcBeePriorityFolder.AddSlider("Combo Min Round", nil, 1, 25, "rbc", "combobeeminround", {
+						Left = true, LocalLayout = true,
+						Tooltip = "Start using combos to choose bees in this round.",
+					})
+					upgrades = rbcBeePriorityFolder.AddSwitch("Only With Combo Upgrades", nil, "rbc", "combobeeupgradesonly", {
+						LocalLayout = true,
+						Tooltip = "Use combos only after buying Multi-Core, Monetize or Autocomplete.",
+					})
+					syncComboBees(cfg.rbc.combobeemode)
+				end
+				-- END RBC COMBO BEES UI
 				rbcBeePriorityFolder.AddSwitch("Bee Priorities", nil, "rbc", "beeprioritiesenabled", {
 					Tooltip = "Use your hive order, including Digital. Tap a bee to set its first priority round.",
 				})
@@ -92715,7 +93128,7 @@ Are you sure you want to enable it?]])
 					return switch
 				end
 				local fastLob = fastSwitch("Fast Lob Tween","fastlobtween",
-					"Requires Farm Lobs. Only selected types use fast movement. Other types use normal walking.")
+					"Requires Farm Lobs. Only selected types use fast movement. In Ant Challenge, skip unsafe flights and walking catches.")
 				detectedFolder.AddDropdown("Allowed Fast Lobs",state.lobNames,false,nil,"detected","fastloballowed",
 					{Multiple=true,ItemIcons=state.lobIcons,ParentSwitch=fastLob})
 				fastSwitch("Fast Shower Tween","fastshowertween","Requires Farm Showers. Uses fast movement for safe drops in your field, including during RBC.")
