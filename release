@@ -8049,7 +8049,7 @@ end
 end)
 
     return UI.Account({
-        build = "726c8982", style = launchStyle(),
+        build = "dbf7ccea", style = launchStyle(),
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })
@@ -8731,6 +8731,7 @@ local cfg = {
 		goomethod = "Gumdrops",
 		highestcog = false,
 		cogconvert = false,
+		whirligig = false,
 		highestcogmax = 9,
 		rerollquests = false,
 		rerollmin = 10,
@@ -17903,7 +17904,7 @@ end
 				end
 				local age = lane.time and math.max(0, now-lane.time) or 0
 				if state.rbc.LaneDistance(target,lane,age+dt) < value
-					or not allowExit and state.rbc.LaneDistance(origin,lane,age) < value
+					or not allowExit and not lane.horizon and state.rbc.LaneDistance(origin,lane,age) < value
 					or not state.rbc.EdgeClear(origin,target,lane,dt,age,value) then return true end
 				continue
 			end
@@ -18594,7 +18595,7 @@ end
 		function tracked.particles(group)
 			local members, slot = tracked.world("particles")
 			if not slot then return empty end
-			if group == "precise" then return merged(state.effects.crosshairs(),tracked.precise) end
+			if group == "precise" then return merged(state.effects.crosshairs(),tracked.precise), slot end
 			if members ~= slot.previous then
 				local views = {fuzzbombs={},triangulate={},lobBalls={},petals={},marks={},bubbles={},precise={},stars={}}
 				for item in pairs(members) do
@@ -19637,6 +19638,7 @@ end
 
 	watchRbcMobs = function(enable)
 		if not state or not cfg then return end
+		local monsters = enable and workspace:FindFirstChild("Monsters")
 		if not enable then
 			if not cfg.rbc.enabled then
 				state.rbcEpoch = (state.rbcEpoch or 0) + 1
@@ -19646,12 +19648,15 @@ end
 				if state.rbc and state.rbc.ResetHazards then state.rbc.ResetHazards() end
 			end
 			if cfg.rbc.enabled or cfg.beesmas.roboparty then return end
-		elseif connections:Get("rbcmobs") and connections:Get("rbcmobs2") then
+		elseif connections:Get("rbcmobs") and connections:Get("rbcmobs2")
+			and state.rbcWatch and state.rbcWatch.monsters == monsters
+			and (not monsters or connections:Get("rbcmonsters") and connections:Get("rbcmonsters2")) then
 			return
 		end
 
 		local mobKeys = {
 			["Gold Cogmower"] = "goldcogs",
+			["Golden Cogmower"] = "goldcogs",
 			Cogturret = "cogturrets",
 			["Party Mechsquito"] = "partymech",
 			["Party Cogmower"] = "partycog",
@@ -19665,30 +19670,48 @@ end
 			state.rbcWatch = nil
 			connections:Cancel("rbcmobs")
 			connections:Cancel("rbcmobs2")
+			connections:Cancel("rbcmonsters")
+			connections:Cancel("rbcmonsters2")
 			for _, key in pairs(mobKeys) do table.clear(tracked[key]) end
 		end
-		if not enable or connections:Get("rbcmobs") or connections:Get("rbcmobs2") then
+		if not enable or connections:Get("rbcmobs") or connections:Get("rbcmobs2")
+			or connections:Get("rbcmonsters") or connections:Get("rbcmonsters2") then
 			releaseWatch()
 			if not enable then return end
 		end
 
-		-- Both signals and the initial snapshot belong to one subscription.
-		local owner = {}
+		-- Local animations live at the root, replicated monsters can carry a level suffix.
+		local owner = {monsters=monsters}
 		state.rbcWatch = owner
-		local function update(child, present)
-			if not state or state.rbcWatch ~= owner then return end
-			local key = mobKeys[child.Name]
-			if key then tracked[key][child] = present end
+		local function subscribe(source, tag)
+			local function add(child)
+				if not state or state.rbcWatch ~= owner then return end
+				if source == workspace and child.Name == "Monsters" and child ~= monsters then
+					watchRbcMobs(true)
+					return
+				end
+				local key = mobKeys[child.Name:gsub("%s*%(Lvl%.?%s*%d+%)$", "")]
+				if key then
+					owner[child] = key
+					tracked[key][child] = true
+				end
+			end
+			connections:Add(tag, source.ChildAdded:Connect(add))
+			connections:Add(tag.."2", source.ChildRemoved:Connect(function(child)
+				if not state or state.rbcWatch ~= owner then return end
+				if child == monsters then watchRbcMobs(true) return end
+				local key = owner[child]
+				if key then
+					owner[child], tracked[key][child] = nil, nil
+					if child.Parent and (child.Parent == workspace or child.Parent == monsters) then add(child) end
+				end
+			end))
+			for _, child in ipairs(source:GetChildren()) do add(child) end
 		end
 		local ok, err = pcall(function()
 			for _, key in pairs(mobKeys) do table.clear(tracked[key]) end
-			connections:Add("rbcmobs", workspace.ChildAdded:Connect(function(child)
-				update(child, true)
-			end))
-			connections:Add("rbcmobs2", workspace.ChildRemoved:Connect(function(child)
-				update(child, nil)
-			end))
-			for _, child in ipairs(workspace:GetChildren()) do update(child, true) end
+			subscribe(workspace, "rbcmobs")
+			if monsters then subscribe(monsters, "rbcmonsters") end
 		end)
 		if not ok then
 			releaseWatch()
@@ -19795,6 +19818,7 @@ input.open = function(owner, menu, menuName, apiName, apiArg)
 
 	if not menu.Visible then
 		logger.warn("Failed to open", menuName)
+		if state.convertRun then error("return", 0) end
 		getHumanoid().Health = 0
 		localPlayer.CharacterAdded:Wait()
 		task.wait(1)
@@ -20208,6 +20232,8 @@ local function findPath(from, to, useCannon, nodes, links, avoid, budget)
 	end
 
 	local raycastParams = RaycastParams.new()
+	-- Walk must be able to join the route through locally hidden scenery.
+	if cfg.antilag.decorations then raycastParams.RespectCanCollide = true end
 	table.insert(filterList, workspace.Map)
 	table.insert(filterList, workspace.Gates)
 	raycastParams.FilterDescendantsInstances = filterList
@@ -20758,7 +20784,7 @@ do
 		local rootPart = character and character:FindFirstChild("HumanoidRootPart")
 		if not rootPart or not humanoid or humanoid.Health <= 0 then error("return", 0) end
 
-		if not state.bees or not (not not (state.bees >= 15) and distanceTo(locations.GummyBearShop) < 500) then
+		if state.convertRun or not state.bees or state.bees < 15 or distanceTo(locations.GummyBearShop) >= 500 then
 			if not skipCaveCheck and state.bees then
 				local raycastParams = RaycastParams.new()
 				raycastParams.FilterDescendantsInstances = { workspace.Cave }
@@ -20918,7 +20944,8 @@ do
 
 	goTo = function(target, label, gentleTween)
 		if state.convertRun and state.convertConflict("goTo") then error("return",0) end
-		if distanceTo(target) > 10 then
+		-- The hive interaction radius is smaller than the normal arrival tolerance.
+		if distanceTo(target) > (label == "Hive" and 9 or 10) then
 			state.stopface = true
 
 			local released = state.releaseFace and state.releaseFace()
@@ -55356,6 +55383,10 @@ do
 			end
 			tracked.precise2 = tracked.precise2 or {}
 			tracked.precisegroup = tracked.precisegroup or {}
+			if effectName == "LocalTargetPracticeBeam" and effectData.Player and effectData.Player ~= localPlayer then
+				if effectData.Action == "Make" and state.noteForeignPrecise then state.noteForeignPrecise(effectData) end
+				return true
+			end
 			if state and state.preciseColor
 				and (effectName == "LocalTargetPracticeBeam" or effectName == "Precise Shot" or effectName == "PrecisionPopUp") then
 				return true
@@ -55363,26 +55394,8 @@ do
 			if effectName == "Precise Shot" or effectName == "PrecisionPopUp" then
 				return true
 			end
-			if effectName == "LocalTargetPracticeBeam" and effectData.Player and effectData.Player ~= localPlayer then return true end
-			if effectName == "LocalTargetPracticeBeam" and effectData.Action == "TurnPurple" then
-				local id = effectData.ID
-				if id ~= nil then
-					local entry, feid = tracked.precise2[id], effectData.FEID
-					if not entry or feid and entry.FEID ~= feid then
-						entry = nil
-						for _, item in pairs(tracked.precise2) do
-							if item.ID == id and (not feid or item.FEID == feid) then
-								entry = item
-								break
-							end
-						end
-					end
-					if entry then entry.Purple = true end
-				end
-				return true
-			end
 			if effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "Make" or effectData.Player ~= localPlayer then
-				if effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "Touch" then
+				if effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "Touch" and effectData.Action ~= "TurnPurple" then
 					if not ((effectName ~= "LocalTargetPracticeBeam" or effectData.Action ~= "TurnPurple") and (effectName ~= "PrecisionPopUp" or effectData.Player ~= localPlayer) or legacySuppression) then
 						return true
 					end
@@ -55521,24 +55534,20 @@ do
 				else
 					local id = effectData.ID
 					if id ~= nil then
-						local feid = effectData.FEID
+						local feid = tonumber(effectData.FEID) or effectData.FEID
+						local key = effectData.Action == "TurnPurple" and "Purple" or "Touched"
 						local preciseEntry = tracked.precise2[id]
-						if preciseEntry and (feid == nil or preciseEntry.FEID == nil or preciseEntry.FEID == feid) then
-							-- Keep the newest matching record.
-						else
-							preciseEntry = nil
+						if feid and (not preciseEntry or preciseEntry.FEID ~= feid) then
+							if preciseEntry and preciseEntry.FEID then preciseEntry = nil end
 							for _, item in pairs(tracked.precise2) do
-								if item.ID == id and (feid == nil or item.FEID == nil or item.FEID == feid) then
-									preciseEntry = item
-									break
-								end
+								if item.ID == id and item.FEID == feid then preciseEntry = item break end
 							end
 						end
 						if preciseEntry then
-							preciseEntry.Touched = true
+							preciseEntry[key] = true
+							if preciseEntry.Purple and preciseEntry.GroupRef then preciseEntry.GroupRef.Complete = true end
 						else
-							-- The game may report the touch before the Make event.
-							-- Keep it briefly and apply it when the matching target is made.
+							-- Touch and TurnPurple can both precede Make in a batch.
 							local now = os.clock()
 							local duration = tonumber(effectData.Dur)
 							if not duration or duration ~= duration or duration < 0 or duration == math.huge then
@@ -55554,7 +55563,7 @@ do
 								list = {}
 								pending[id] = list
 							end
-							local record = { FEID = feid, UntilTime = now + duration }
+							local record = { FEID = feid, Key = key, UntilTime = now + duration }
 							list[#list + 1] = record
 							if #list > 4 then table.remove(list, 1) end
 							threadCount += 1
@@ -55578,7 +55587,7 @@ do
 				local id = effectData.ID
 				if id ~= nil then
 					local now = os.clock()
-					local feid = effectData.FEID
+					local feid = tonumber(effectData.FEID) or effectData.FEID
 					local duration = tonumber(effectData.Dur)
 					local reliable = duration and duration > 0 and duration < math.huge
 					if not duration or duration ~= duration or duration < 0 or duration == math.huge then
@@ -55597,46 +55606,14 @@ do
 							end
 						end
 					end
+					if raw and raw ~= entry then
+						-- A private key keeps the displaced record alive until its own ticket expires.
+						raw.Key = {}
+						tracked.precise2[raw.Key], tracked.precisegroup[raw.Key] = raw, raw.Group
+					end
 					if entry and entry ~= raw then
-						-- The same object was moved aside by an ID conflict. Promote it back
-						-- to the wire ID and preserve the record that currently owns the ID.
-						if raw then
-							tracked.preciseKeySerial = (tracked.preciseKeySerial or 0) + 1
-							local otherKey = "__precise_old:" .. tostring(id) .. ":" .. tracked.preciseKeySerial
-							while tracked.precise2[otherKey] ~= nil or tracked.precisegroup[otherKey] ~= nil do
-								tracked.preciseKeySerial += 1
-								otherKey = "__precise_old:" .. tostring(id) .. ":" .. tracked.preciseKeySerial
-							end
-							local rawGroup = tracked.precisegroup[id]
-							tracked.precise2[id] = nil
-							tracked.precisegroup[id] = nil
-							tracked.precise2[otherKey] = raw
-							tracked.precisegroup[otherKey] = rawGroup
-							raw.Key = otherKey
-						end
-						local previousKey = entry.Key or id
-						local group = tracked.precisegroup[previousKey]
-						tracked.precise2[previousKey] = nil
-						tracked.precisegroup[previousKey] = nil
-						tracked.precise2[id] = entry
-						tracked.precisegroup[id] = group
-						entry.Key = id
-					elseif not entry and raw then
-						-- The wire ID now belongs to another bee/cast. Preserve the old object
-						-- under its own key so its history and timer remain independent.
-						tracked.preciseKeySerial = (tracked.preciseKeySerial or 0) + 1
-						local oldKey = "__precise_old:" .. tostring(id) .. ":" .. tracked.preciseKeySerial
-						while tracked.precise2[oldKey] ~= nil or tracked.precisegroup[oldKey] ~= nil do
-							tracked.preciseKeySerial += 1
-							oldKey = "__precise_old:" .. tostring(id) .. ":" .. tracked.preciseKeySerial
-						end
-						local rawGroup = tracked.precisegroup[id]
-						tracked.precise2[id] = nil
-						tracked.precisegroup[id] = nil
-						tracked.precise2[oldKey] = raw
-						tracked.precisegroup[oldKey] = rawGroup
-						raw.Key = oldKey
-						raw = nil
+						tracked.precise2[entry.Key], tracked.precisegroup[entry.Key] = nil, nil
+						tracked.precise2[id], tracked.precisegroup[id], entry.Key = entry, entry.Group, id
 					end
 					if not entry then
 						entry = {
@@ -55649,45 +55626,39 @@ do
 							Created = now,
 						}
 						tracked.precise2[id] = entry
-						-- A group belongs to one ability cast, not just to the bee.
-						local casts = tracked.preciseCasts
-						if not casts then
-							casts = {}
-							tracked.preciseCasts = casts
-						end
-						local cast = feid ~= nil and casts[feid] or nil
-						local groupKey = nil
-						if cast and cast.Count < 3 and now <= cast.JoinUntil and cast.Epoch == state.farmEpoch then
-							cast.Count += 1
-							groupKey = cast.Key
-						else
-							if feid ~= nil then
-								local used = false
-								for _, item in pairs(tracked.precise2) do
-									if item ~= entry and tracked.precisegroup[item.Key or item.ID] == feid then
-										used = true
-										break
-									end
-								end
-								if not used then groupKey = feid end
-							end
-							if groupKey == nil then
-								tracked.preciseKeySerial = (tracked.preciseKeySerial or 0) + 1
-								groupKey = "__precise_cast:" .. tostring(feid) .. ":" .. tracked.preciseKeySerial
-							end
-							if feid ~= nil then
-								cast = {Key=groupKey, Count=1, JoinUntil=now+1.2, Epoch=state.farmEpoch}
-								casts[feid] = cast
-							end
-						end
-						tracked.precisegroup[id] = groupKey
-						entry.Group, entry.GroupRef = groupKey, cast
 					else
 						if effectData.Pos ~= nil then entry.Position = effectData.Pos end
-						entry.Mark = effectData.Mark
+						if effectData.Mark ~= nil then entry.Mark = effectData.Mark end
 						if feid ~= nil then entry.FEID = feid end
 					end
-					-- Apply a touch that arrived before this Make.
+					if not entry.GroupRef then
+						-- Missing FEID still describes a burst, never an independent cast per target.
+						local zone = entry.Position and getFieldAt and getFieldAt(entry.Position)
+						local field = zone and zone.Name or effectData.ZoneName
+						local channel = feid or false
+						local casts = tracked.preciseCasts or {}
+						tracked.preciseCasts = casts
+						local cast = casts[channel]
+						-- TurnPurple can precede its own Make batch. A closed cast
+						-- still owns those slots until its third member arrives.
+						if not cast or cast.Count >= 3 or now > cast.JoinUntil
+							or cast.Epoch ~= state.farmEpoch or cast.Field and field and cast.Field ~= field then
+							local key = feid
+							if key then
+								for _, group in pairs(tracked.precisegroup) do
+									if group == key then key = nil break end
+								end
+							end
+							if not key then
+								tracked.preciseKeySerial = (tracked.preciseKeySerial or 0) + 1
+								key = "__precise_cast:" .. tracked.preciseKeySerial
+							end
+							cast = {Key=key, Count=0, JoinUntil=now+1.2, Epoch=state.farmEpoch, Field=field}
+							casts[channel] = cast
+						end
+						cast.Count += 1
+						entry.Group, entry.GroupRef, tracked.precisegroup[id] = cast.Key, cast, cast.Key
+					end
 					local pending = tracked.preciseTouches
 					if pending and pending[id] then
 						local list = pending[id]
@@ -55696,13 +55667,14 @@ do
 							if not touch or not touch.UntilTime or touch.UntilTime < now then
 								table.remove(list, index)
 							elseif touch.FEID == nil or feid == nil or touch.FEID == feid then
-								entry.Touched = true
+								entry[touch.Key] = true
+								if entry.Purple then entry.GroupRef.Complete = true end
 								table.remove(list, index)
-								break
 							end
 						end
 						if #list == 0 then pending[id] = nil end
 					end
+					state.preciseDirty = true
 					entry.Version = (entry.Version or 0) + 1
 					local version = entry.Version
 					entry.ExpiresAt = reliable and now + duration or nil
@@ -56400,7 +56372,7 @@ do
 
 		local minigameLayer = gameGui.MinigameLayer
 
-		if buffs.AntChallenge then
+		if buffs.AntChallenge and not state.convertRun then
 			getHumanoid().Health = 0
 			localPlayer.CharacterAdded:Wait()
 			task.wait(1)
@@ -58666,7 +58638,7 @@ do
 			if not layout then return end
 			for _, slot in ipairs(layout.slots) do
 				if slot.device == gadget then
-					slot.device = nil
+					slot.device, slot.sent, slot.attempts = nil, nil, 0
 					self.field = nil
 					return
 				end
@@ -58675,26 +58647,48 @@ do
 
 		-- A Follow-only visit can resume ordinary farming while placement is
 		-- pending or throttled. Neither state confirms a device on this field.
-		function farmState:sprinklerBusy(now)
+		function farmState:sprinklerBusy(now, roundNumber)
 			local layout = self.sprinklerLayout
 			if not layout or layout.character ~= localPlayer.Character or layout.stamp ~= tracked.sprinklerOwner
-				or layout.epoch ~= state.farmEpoch then return end
+				or layout.epoch ~= state.farmEpoch or layout.round ~= roundNumber then return end
 			for _, slot in ipairs(layout.slots) do
-				if not slot.device and not slot.pending and (slot.attempts<2 or now-slot.sent>30) then return end
+				if slot.device and slot.device.Parent ~= workspace.Gadgets then return end
+				if slot.pending and roundNumber and now-slot.sent >= 5 then return end
+				if not slot.device and not slot.pending and (slot.attempts<2 or not roundNumber and now-slot.sent>30) then return end
 			end
 			return layout.field.Name
 		end
 
-		farmState.Place = function(farm, positions, sprinklerName, visit)
+		farmState.Place = function(farm, positions, sprinklerName, visit, roundNumber)
 			local character, field = localPlayer.Character, currentField
 			local version = state.walkVersion
 			sprinklerName = sprinklerName or gameApi:Cache("EquippedSprinkler")
 			if not sprinklerName or not field or #positions == 0 then return false end
 			local layout = farm.sprinklerLayout
-			if not layout or layout.field ~= field or layout.name ~= sprinklerName or layout.character ~= character
+			local round = roundNumber and state.rbc
+			local epoch = state.rbcEpoch
+			-- A mixed quest can revisit a field while a previous command is still replicating.
+			if round then
+				local saved = round.sprinklers
+				if not saved or saved.number ~= roundNumber or saved.epoch ~= epoch then
+					saved = {number=roundNumber, epoch=epoch}
+					round.sprinklers = saved
+				end
+				layout = saved[field]
+			end
+			local function refresh()
+				for _, gadget in ipairs(workspace.Gadgets:GetChildren()) do
+					if gadget.Name == sprinklerName then tracked.sprinklers[gadget] = true end
+				end
+			end
+			if not layout or layout.round ~= roundNumber or layout.field ~= field or layout.name ~= sprinklerName or layout.character ~= character
 				or layout.epoch ~= state.farmEpoch or layout.stamp ~= tracked.sprinklerOwner or #layout.slots ~= #positions then
-				layout = {field=field, name=sprinklerName, character=character, stamp=tracked.sprinklerOwner, epoch=state.farmEpoch, slots={}}
+				layout = {field=field, name=sprinklerName, character=character, stamp=tracked.sprinklerOwner, epoch=state.farmEpoch, slots={}, round=roundNumber}
+				if round then round.sprinklers[field] = layout end
+			end
+			if layout ~= farm.sprinklerLayout then
 				farm.sprinklerLayout, farm.field = layout, nil
+				refresh()
 			end
 			for i, spot in ipairs(positions) do
 				local slot = layout.slots[i]
@@ -58710,10 +58704,21 @@ do
 			local function occupied(slot)
 				for gadget in pairs(tracked.sprinklers) do
 					if gadget.Parent ~= workspace.Gadgets or gadget.Name ~= sprinklerName then continue end
-					local base = gadget:FindFirstChild("Base")
-					local owner = gadget:FindFirstChild("Owner") or gadget:FindFirstChild("PlayerName")
-					if not owner or not owner:IsA("ValueBase") or (owner.Value ~= localPlayer
-						and owner.Value ~= localPlayer.Name and owner.Value ~= localPlayer.UserId) then continue end
+					local base = gadget:FindFirstChild("Base", true)
+					if not base or base.IsA and not base:IsA("BasePart") then
+						base = gadget.IsA and gadget:IsA("Model") and gadget.PrimaryPart
+					end
+					local owner = gadget:FindFirstChild("Owner") or gadget:FindFirstChild("PlayerName") or gadget:FindFirstChild("UserId")
+					local id = owner and owner:IsA("ValueBase") and owner.Value
+					if not id and gadget.GetAttribute then
+						id = gadget:GetAttribute("Owner") or gadget:GetAttribute("PlayerName") or gadget:GetAttribute("UserId")
+					end
+					if id then
+						if id ~= localPlayer and id ~= localPlayer.Name and tostring(id) ~= tostring(localPlayer.UserId) then continue end
+					elseif owner or (slot.device ~= gadget and (not slot.before or slot.before[gadget])) then
+						-- An anonymous pre-existing device is not evidence of our own placement.
+						continue
+					end
 					if not base or getFieldAt(base.Position) ~= field
 						or (base.Position.X - slot.spot.X)^2 + (base.Position.Z - slot.spot.Z)^2 > 25 then continue end
 					local used = false
@@ -58721,22 +58726,25 @@ do
 						if other ~= slot and other.device == gadget then used = true break end
 					end
 					if not used then
-						slot.device, slot.pending = gadget, nil
+						slot.device, slot.pending, slot.before = gadget, nil, nil
 						return true
 					end
 				end
-				slot.device = nil
+				if slot.device then slot.device, slot.sent, slot.attempts = nil, nil, 0 end
 				return false
 			end
 			local function confirmed()
+				local complete = true
 				for _, slot in ipairs(layout.slots) do
-					if not occupied(slot) then return false end
+					if not occupied(slot) then complete = false end
 				end
-				return true
+				return complete
 			end
 			local function check()
 				state.checkFarmPass()
 				if visit and not state.validSprinklerVisit(visit) then error("return",0) end
+				if round and (not cfg.rbc.enabled or epoch ~= state.rbcEpoch or not round.RunningSnapshot(roundNumber)
+					or not round.RoundActive()) then error("return",0) end
 				if not live() or version ~= state.walkVersion or character ~= localPlayer.Character or field ~= currentField
 					or not character or not character:FindFirstChild("Humanoid") or character.Humanoid.Health <= 0
 					or getFieldAt(getRootPart().Position) ~= field then error("return",0) end
@@ -58749,12 +58757,19 @@ do
 				local slot = layout.slots[i]
 				if occupied(slot) then continue end
 				farm.field = nil
+				if slot.pending and round and os.clock() - slot.sent >= 5 then slot.pending = nil end
 				if slot.pending then continue end
-				-- Bound missing replication and rapid replacement. A long-lived device may be renewed.
-				if slot.sent and os.clock() - slot.sent > 30 then slot.attempts = 0 end
+				-- In a round the retry budget resets only on removal or transition.
+				if not round and slot.sent and os.clock() - slot.sent > 30 then slot.attempts = 0 end
 				if slot.attempts >= 2 then continue end
 				check()
-				walkTo(spot, true)
+				if round then
+					local options = round.RoundOptions(field.Name, false)
+					local p = getRootPart().Position
+					local avoid = round.FieldAvoid(options.avoid, round.FieldLanes(tracked), p.Y)
+					if state.segmentBlocked(p, spot, avoid, true, true) then continue end
+				end
+				if walkTo(spot, true, nil, round and round.Escape) == false then return false end
 				version = state.walkVersion
 
 				if i > 1 then
@@ -58768,15 +58783,18 @@ do
 				check()
 				local p=getRootPart().Position
 				if layout.slots[i] ~= slot or (p.X-spot.X)^2+(p.Z-spot.Z)^2>25 then error("return",0) end
+				refresh()
 				if occupied(slot) or slot.pending then continue end
-				local request = {}
+				-- Without replicated ownership, only accept a new matching device in this request's slot.
+				local request = table.clone(tracked.sprinklers)
+				slot.before = request
 				slot.pending, slot.sent, slot.attempts = request, os.clock(), slot.attempts + 1
 				-- Reserve before sending. Replication can lag behind both the walk and the next farm pass.
-				task.delay(2, function()
+				task.delay(round and 5 or 2, function()
 					if not live() or layout.slots[i] ~= slot or slot.pending ~= request then return end
-					slot.pending = nil
+					refresh()
 					if confirmed() then farm.field=field.Name return end
-					farm.field = nil
+					slot.pending, farm.field = nil, nil
 					if not slot.device and slot.attempts >= 2 and state and state.farmTrace then
 						state.farmCount("Sprinkler unconfirmed")
 					end
@@ -58792,7 +58810,7 @@ do
 			return live() and confirmed()
 		end
 -- END FARM SPRINKLERS
-		farmState.Handle = function(farm, visit)
+		farmState.Handle = function(farm, visit, roundNumber)
 			local EquippedSprinkler = gameApi:Cache("EquippedSprinkler")
 			farm.equipped = EquippedSprinkler
 			local complete
@@ -58800,7 +58818,7 @@ do
 			if EquippedSprinkler == "The Supreme Saturator" or EquippedSprinkler == "Basic Sprinkler" then
 				complete = farm:Place({
 					cfg.autofarm.sprinklerpos == "Top" and position + Vector3.new(0, 0, -vector.Z / 4) or cfg.autofarm.sprinklerpos == "Bottom" and position + Vector3.new(0, 0, vector.Z / 4) or position,
-				}, EquippedSprinkler, visit)
+				}, EquippedSprinkler, visit, roundNumber)
 			elseif EquippedSprinkler == "Silver Soakers" then
 				local place = farm.Place
 				local spots = {}
@@ -58808,7 +58826,7 @@ do
 				local spotB = position + Vector3.new(12, 0, 12)
 				spots[1] = spotA
 				spots[2] = spotB
-				complete = place(farm, spots, EquippedSprinkler, visit)
+				complete = place(farm, spots, EquippedSprinkler, visit, roundNumber)
 			elseif EquippedSprinkler ~= "Golden Gushers" then
 				if EquippedSprinkler == "Diamond Drenchers" then
 					local place = farm.Place
@@ -58821,7 +58839,7 @@ do
 					spots[2] = spotB
 					spots[3] = spotC
 					spots[4] = spotD
-					complete = place(farm, spots, EquippedSprinkler, visit)
+					complete = place(farm, spots, EquippedSprinkler, visit, roundNumber)
 				end
 			else
 				local place = farm.Place
@@ -58832,7 +58850,7 @@ do
 				spots[1] = spotA
 				spots[2] = spotB
 				spots[3] = spotC
-				complete = place(farm, spots, EquippedSprinkler, visit)
+				complete = place(farm, spots, EquippedSprinkler, visit, roundNumber)
 			end
 
 			if complete then farm.field = currentFieldName end
@@ -60488,7 +60506,6 @@ do
 			local TOLERANCE = 0.12
 			local GROUP_SIZE = 3
 			local GROUP_WINDOW = 1.2
-			local GROUP_KEEP = 12
 			local SCAN_INTERVAL = 0.05
 			local GONE_TTL = 2.5
 
@@ -60502,152 +60519,237 @@ do
 				end
 			end
 
-			local world, gone, groups, groupOf = {}, {}, {}, {}
+			local world, gone, groups, foreign, excluded = {}, {}, {}, {}, {}
 			local groupSerial, lastScan = 0, -math.huge
 
-			local function clearGroupMember(part, group)
-				if not group then return end
-				for index = #group.Members, 1, -1 do
-					if group.Members[index] == part then table.remove(group.Members, index) end
+			function state.noteForeignPrecise(data)
+				if cfg.autofarm.trackprecise and data.Pos then
+					state.preciseDirty = true
+					foreign[data.Pos] = os.clock() + math.clamp(tonumber(data.Dur) or 2.5, 0, 30)
 				end
-				if #group.Members == 0 then group.Closed = true end
 			end
 
-			local function removeRecord(record)
-				local part = record.Key
-				if tracked.precise2[part] == record then tracked.precise2[part] = nil end
-				if tracked.precisegroup[part] == record.Group then tracked.precisegroup[part] = nil end
-				clearGroupMember(part, record.GroupRef)
-				if groupOf[part] == record.GroupRef then groupOf[part] = nil end
-				if world[part] == record then world[part] = nil end
-				gone[record] = nil
+			local function removeRecord(part, record)
+				if record.SeenAt and tracked.precise2[part] == record then
+					tracked.precise2[part], tracked.precisegroup[part] = nil, nil
+				end
+				world[part], gone[record] = nil, nil
 			end
 
-			local function retire(part, now)
-				local record = world[part]
-				if not record or record.Gone then return end
-				record.Gone = true
-				gone[record] = now + GONE_TTL
+			local function near(a,b)
+				if not a or math.abs(a.Y-b.Y) > 5 then return end
+				local d = (a.X-b.X)^2 + (a.Z-b.Z)^2
+				if d <= 4 then return d end
 			end
 
-			local function newGroup(now)
-				groupSerial += 1
-				local group = {
-					Key = "__precise_color_group:" .. groupSerial,
-					Members = {},
-					Count = 0,
-					JoinUntil = now + GROUP_WINDOW,
-					Closed = false,
-				}
-				groups[#groups + 1] = group
-				while #groups > GROUP_KEEP do table.remove(groups, 1) end
-				return group
+			-- Match a physical target to at most one Make. FEID belongs to a cast,
+			-- so it cannot identify which one of its three parts just changed colour.
+			local function match(part)
+				local id = part.GetAttribute and part:GetAttribute("ID")
+				local best, distance
+				for _, item in pairs(tracked.precise2) do
+					if not item.Created or item.Part and item.Part ~= part or item.Gone then continue end
+					local d = near(item.Position,part.Position)
+					if d and id ~= nil and tostring(id) == tostring(item.ID) then return item end
+					if d and (not distance or d < distance) then best, distance = item, d end
+				end
+				-- Nearby simultaneous casts may overlap. The first part in the
+				-- feed need not belong to us, even within the match radius.
+				if not (part.GetAttribute and part:GetAttribute("Owner")) then
+					for pos in pairs(foreign) do
+						local d = near(pos,part.Position)
+						if d and (not distance or d <= distance) then return false end
+					end
+				end
+				return best
 			end
 
-			local function groupFor(part, now)
-				local group = groups[#groups]
-				if not group or group.Closed or group.Count >= GROUP_SIZE or now > group.JoinUntil then
-					group = newGroup(now)
+			local function fromColor(part, now)
+				local field = getFieldAt and getFieldAt(part.Position) or false
+				local group = groups[field]
+				if not group or group.Count >= GROUP_SIZE or now > group.JoinUntil or group.Epoch ~= state.farmEpoch then
+					groupSerial += 1
+					group = {Key="__precise_color_group:"..groupSerial, Count=0, JoinUntil=now+GROUP_WINDOW, Epoch=state.farmEpoch}
+					groups[field] = group
 				end
 				group.Count += 1
-				group.Members[#group.Members + 1] = part
-				groupOf[part] = group
-				return group
+				local record = {Name=true, ID=part, Key=part, SeenAt=now, Group=group.Key, GroupRef=group}
+				tracked.precise2[part], tracked.precisegroup[part] = record, group.Key
+				return record
+			end
+
+			-- A partial feed can leave two events and one colour-only part, or
+			-- different IDs for every beam. Never split a complete or interleaved cast.
+			local function mergeTriple(batch, index, now)
+				local first, last, feid, conflict = now, 0
+				local physical, refs, count = true, {}, 0
+				local winner = batch[index].GroupRef
+				for i = index, index+2 do
+					local item = batch[i]
+					local born, cast = item.Created or item.SeenAt, item.GroupRef
+					first, last = math.min(first,born), math.max(last,born)
+					physical = physical and item.Part ~= nil
+					if feid and item.FEID and item.FEID ~= feid then conflict = true end
+					feid = feid or item.FEID
+					if not refs[cast] then refs[cast], count = true, count + cast.Count end
+					if cast.Count > winner.Count then winner = cast end
+				end
+				if count ~= GROUP_SIZE or last-first > GROUP_WINDOW then return false end
+				-- Give the original FEIDs their entire join window before
+				-- inferring a triple from one tight burst of local crosshairs.
+				if conflict and (not physical or last-first > 0.3 or now < last+GROUP_WINDOW) then return false end
+				local lock = state.preciseGroupLock
+				if lock and refs[lock.Ref] then winner = lock.Ref end
+				for cast in pairs(refs) do cast.Count = GROUP_SIZE end
+				for i = index, index+2 do
+					local item = batch[i]
+					item.Group, item.GroupRef, tracked.precisegroup[item.Key] = winner.Key, winner, winner.Key
+				end
+				return true
+			end
+
+			local function reconcile(now, slot)
+				local partial = {}
+				for _, item in pairs(tracked.precise2) do
+					local cast = item.GroupRef
+					if not cast or cast.Count >= GROUP_SIZE or cast.Complete or not item.Position or item.Gone
+						or cast.Epoch and cast.Epoch ~= state.farmEpoch or item.ExpiresAt and now >= item.ExpiresAt then continue end
+					local field = getFieldAt and getFieldAt(item.Position) or false
+					local batch = partial[field] or {}
+					partial[field] = batch
+					table.insert(batch,item)
+				end
+				for _, batch in pairs(partial) do
+					if #batch < GROUP_SIZE then continue end
+					table.sort(batch,function(a,b)
+						local ta,tb = a.Created or a.SeenAt, b.Created or b.SeenAt
+						if ta ~= tb then return ta < tb end
+						local oa,ob = slot and slot.order[a.Part], slot and slot.order[b.Part]
+						if oa ~= ob then return (oa or math.huge) < (ob or math.huge) end
+						return tostring(a.ID) < tostring(b.ID)
+					end)
+					local i = 1
+					while i+2 <= #batch do
+						i += mergeTriple(batch,i,now) and GROUP_SIZE or 1
+					end
+				end
 			end
 
 			function state.updatePreciseWorld()
-				if not (cfg and cfg.autofarm and cfg.autofarm.trackprecise and state.preciseColor) then return end
+				if not (cfg.autofarm.trackprecise and (state.preciseColor or state.flightFeed or state.localFXTarget)) then return end
 				local now = os.clock()
-				if now - lastScan < SCAN_INTERVAL then return end
-				lastScan = now
+				if now - lastScan < SCAN_INTERVAL and not state.preciseDirty then return end
+				lastScan, state.preciseDirty = now, nil
+				for pos, expires in pairs(foreign) do
+					if now >= expires then foreign[pos] = nil end
+				end
 				for record, expires in pairs(gone) do
-					if now >= expires then removeRecord(record) end
+					if now >= expires then removeRecord(record.Part,record) end
 				end
-				local seen = {}
-				local parts = tracked.particles("precise")
+				local parts, slot = tracked.particles("precise")
+				for part in pairs(excluded) do
+					if not parts[part] then excluded[part] = nil end
+				end
+				local seen, fresh = {}, {}
 				for part in pairs(parts) do
-					local color, size = part.Color, part.Size
-					if color and color.R and color.G and color.B and size and size.X and part.Parent then
-						local kind = colorKind(part)
-						if kind and size.X >= 1 then
-							seen[part] = true
-							local record = world[part]
-							if not record then
-								local group = groupFor(part, now)
-								record = {
-									Name = true,
-									ID = part,
-									Key = part,
-									Part = part,
-									Position = part.Position,
-									SeenAt = now,
-									Mark = kind == "mark",
-									Touched = kind == "touched",
-									Purple = kind == "purple",
-									Group = group.Key,
-									GroupRef = group,
-								}
-								world[part] = record
-								tracked.precise2[part] = record
-								tracked.precisegroup[part] = group.Key
-							else
-								record.Position = part.Position
-								if record.Gone then record.Gone, gone[record] = nil, nil end
-								if kind == "mark" then record.Mark = true end
-								if kind == "touched" then record.Touched = true end
-								if kind == "purple" then record.Purple = true end
+					if excluded[part] or not part.Parent or not part.Size then continue end
+					local kind = part.Size.X >= 1 and colorKind(part)
+					local owner = part.GetAttribute and part:GetAttribute("Owner")
+					if owner and owner ~= localPlayer and tostring(owner) ~= tostring(localPlayer.UserId)
+						and owner ~= localPlayer.Name then continue end
+					-- An authoritative Make remains valid while its Crosshair
+					-- changes size or passes through an intermediate colour.
+					if not kind and not state.flightFeed and not state.localFXTarget then continue end
+					seen[part] = kind or "event"
+					table.insert(fresh,part)
+				end
+				-- The membership feed keeps insertion order. A hash traversal can
+				-- interleave two consecutive triples that arrived on one frame.
+				if slot then
+					table.sort(fresh,function(a,b) return (slot.order[a] or math.huge) < (slot.order[b] or math.huge) end)
+				end
+				for _, part in ipairs(fresh) do
+					local kind, previous = seen[part], world[part]
+					local record = previous
+					if not record or record.SeenAt or tracked.precise2[record.Key] ~= record then
+						local event = match(part)
+						if event == false then
+							excluded[part] = true
+							if previous then removeRecord(part,previous) end
+							continue
+						elseif event then
+							if previous and previous.SeenAt then
+								-- A late Make replaces a colour placeholder in place.
+								local cast = previous.GroupRef
+								event.Touched = event.Touched or previous.Touched or touchedMarks and touchedMarks[previous]
+								event.Mark = event.Mark or previous.Mark
+								event.Purple = event.Purple or previous.Purple
+								if cast.Count == GROUP_SIZE and event.GroupRef.Count == 1 then
+									event.GroupRef.Count = GROUP_SIZE
+									event.Group, event.GroupRef, tracked.precisegroup[event.Key] = cast.Key, cast, cast.Key
+								else
+									cast.Count -= 1
+									local lock = state.preciseGroupLock
+									if lock and lock.Ref == cast then lock.Ref, lock.Group = event.GroupRef, event.Group end
+								end
+								removeRecord(part,previous)
 							end
+							record = event
+						elseif previous and previous.Created then
+							-- An expired event must not respawn from its fading part.
+							continue
+						elseif kind == "event" then
+							seen[part] = nil
+							continue
 						else
-							retire(part, now)
+							record = previous or fromColor(part,now)
 						end
-					else
-						retire(part, now)
 					end
+					world[part], record.Part, record.Position = record, part, part.Position
+					record.Gone, gone[record] = nil, nil
+					if kind == "mark" then record.Mark = true end
+					if kind == "touched" then record.Touched = true end
+					if kind == "purple" or record.Purple then record.Purple, record.GroupRef.Complete = true, true end
 				end
-				for part in pairs(world) do
-					if not seen[part] then retire(part, now) end
+				for part, record in pairs(world) do
+					if not seen[part] and not record.Gone then record.Gone, gone[record] = true, now+GONE_TTL end
 				end
+				reconcile(now,slot)
 			end
 
 			local function clearWorld()
-				for part in pairs(world) do removeRecord(world[part]) end
+				for part, record in pairs(world) do removeRecord(part,record) end
 				table.clear(groups)
-				table.clear(groupOf)
+				table.clear(foreign)
+				table.clear(excluded)
 				groupSerial, lastScan = 0, -math.huge
 			end
 
 			function state.syncPreciseColor()
-				local eventFeed = state.flightFeed or state.localFXTarget ~= nil
-				local enabled = cfg and cfg.autofarm and cfg.autofarm.trackprecise == true and not eventFeed
+				local enabled = cfg.autofarm.trackprecise == true
+				state.preciseColor = enabled and not (state.flightFeed or state.localFXTarget) or nil
 				if enabled then
-					state.preciseColor = true
-					for key, record in pairs(tracked.precise2) do
-						if type(record) ~= "table" or not record.Part then
-							if state.effects then state.effects.remove(state.effects.current(record)) end
-							tracked.precise2[key] = nil
-							tracked.precisegroup[key] = nil
-						end
-					end
 					if not connections:Get("preciseColor") then
 						connections:Add("preciseColor", RunService.Heartbeat:Connect(function()
-							if state.preciseColor then pcall(state.updatePreciseWorld) end
+							pcall(state.updatePreciseWorld)
 						end))
 					end
 				else
-					state.preciseColor = nil
 					connections:Cancel("preciseColor")
 					clearWorld()
+					state.preciseGroupLock = nil
 				end
 			end
 			function state.clearPreciseColor()
 				clearWorld()
+				state.preciseGroupLock = nil
 				if state.effects then
 					for _, item in pairs(tracked.precise2) do state.effects.remove(state.effects.current(item)) end
 				end
 				table.clear(tracked.precise2)
 				table.clear(tracked.precisegroup)
-				table.clear(tracked.preciseCasts)
-				table.clear(tracked.preciseTouches)
+				if tracked.preciseCasts then table.clear(tracked.preciseCasts) end
+				if tracked.preciseTouches then table.clear(tracked.preciseTouches) end
 			end
 		end
 		-- END PRECISE COLOR
@@ -60991,7 +61093,9 @@ do
 
 			function state.preciseInField(item,opts)
 				if not item or not item.Position then return false end
-				if item.Name == true and (item.Gone or item.Mine == false or item.Part and not item.Part.Parent
+				if item.Name == true and (item.Gone or item.Purple
+					or item.GroupRef and (item.GroupRef.Complete or item.GroupRef.Epoch and item.GroupRef.Epoch ~= state.farmEpoch)
+					or item.Mine == false or item.Part and not item.Part.Parent
 					or item.ExpiresAt and item.ExpiresAt <= os.clock()) then return false end
 				local field = getFieldAt(item.Position)
 				if opts and opts.ignorefield then return not field end
@@ -61209,12 +61313,12 @@ do
 			end
 
 			function state.outsideLineup(opts,pos)
-				if not opts.xflame or not opts.range then return false end
+				if not (opts.xflame or opts.mob) or not opts.range then return false end
 				local dx,dz = opts.origin.X-pos.X,opts.origin.Z-pos.Z
 				return dx*dx+dz*dz > opts.range*opts.range
 			end
 			local function allowed(opts,pos,range)
-				if opts.xflame then
+				if opts.xflame or opts.mob then
 					if state.outsideLineup(opts,pos) then return false end
 				elseif range and opts.range and (opts.origin-pos).magnitude >= opts.range then return false end
 				if opts.avoid and isPathClear(pos,opts.avoid) then return false end
@@ -61277,7 +61381,7 @@ do
 					local pos, icon = entry.position, cached and item.Icon or (decal and decal.Texture)
 					if not icon or icon == "" then continue end
 					if opts.snailPath and not opts.snailPath(item,pos) then continue end
-					if opts.xflame and state.outsideLineup(opts,pos) then continue end
+					if state.outsideLineup(opts,pos) then continue end
 					if opts.checkheight and math.abs(pos.Y-getRootPart().Position.Y) >= 6 then continue end
 					if opts.avoid and isPathClear(pos,opts.avoid) then
 						if opts.rbc or opts.rbcPrep then tracked.deferTarget(item,0.5) end
@@ -61330,7 +61434,7 @@ do
 						end
 						continue
 					end
-					if not opts.xflame and opts.range and (opts.origin-pos).magnitude >= opts.range then continue end
+					if not opts.xflame and not opts.mob and opts.range and (opts.origin-pos).magnitude >= opts.range then continue end
 					if not opts.loot and not opts.skipoverlap and (cfg.autofarm.farmballoons2 or cfg.autofarm.farmmarks)
 						and not questTasks:check(pos) then continue end
 					if not fallback or rank<fallback.rank or rank==fallback.rank and d<fallback.d then
@@ -61661,7 +61765,7 @@ do
 						kind,item = stage("Flame",flames,opts)
 						if kind then return kind,item end
 					end
-					if af.farmtriangulate then
+					if af.farmtriangulate and not opts.mob then
 						kind,item = stage("Triangulate",triangle,opts)
 						if kind then return kind,item end
 					end
@@ -61719,7 +61823,7 @@ do
 				local scorchingStarAura = autofarm.autoscorchingstar and state.liveScorchingAura(buffs["Scorching Star Aura"])
 				local precision, preciseMarkActive, preciseMarkCount
 				local precise2Kind, precise2Distance
-				local routes = {}
+				local routes, purple = {}, false
 				local lockable, lockKey = false, nil
 				if opts.precisionPrep or not (not standInPrecise and not autofarm.farmprecise and not autofarm.farmprecisemark) then
 					precision = buffs.Precision
@@ -61739,11 +61843,13 @@ do
 						end
 					end
 
-					local purple = preciseMarkActive and not scorchingStarAura and not standInPrecise
+					purple = preciseMarkActive and not scorchingStarAura and not standInPrecise
 					-- Populate avoidance before scoring any path, independent of pairs order.
-					-- A shared observer can be active for RBC without any Precise events.
+					-- Even a connected LocalFX feed can miss a batch. Keep the colour
+					-- observer in sync before deciding whether there are any targets.
 					local useRecords = autofarm.trackprecise and state.precise
-						and ((state.preciseColor and type(state.updatePreciseWorld) == "function") or next(tracked.precise2) ~= nil)
+						and (state.preciseColor or state.flightFeed or state.localFXTarget or next(tracked.precise2) ~= nil)
+					if useRecords and state.updatePreciseWorld then state.updatePreciseWorld() end
 					if not useRecords then
 						local marks = tracked.particles("precise")
 						if purple then
@@ -61771,8 +61877,7 @@ do
 							end
 						end
 					else
-						if state.updatePreciseWorld then state.updatePreciseWorld() end
-						lockable = cfg.autofarm.precisegroup and not (opts.precisionPrep or opts.rbc or opts.rbcPrep)
+						lockable = cfg.autofarm.precisegroup
 						if lockable then
 							local lock = state.preciseGroupLock
 							if lock then
@@ -61780,6 +61885,8 @@ do
 									state.preciseGroupLock = nil
 								else
 									lockKey = lock.Group
+									-- Reaching x10 mid-route must not abandon the other beams.
+									if lock.Collect then purple, refreshSkip = false, false end
 								end
 							end
 						end
@@ -61792,7 +61899,7 @@ do
 									local group = groups[key] or {count=0}
 									groups[key] = group
 									group.count += 1
-									if item.Touched and not item.Mark then group.collect = true end
+									if (item.Touched or touchedMarks[item]) and not item.Mark then group.collect = true end
 								end
 							end
 							for id, item in pairs(tracked.precise2) do
@@ -61810,22 +61917,21 @@ do
 							preciseCount += 1
 							local groupId = tracked.precisegroup[id]
 							if lockKey ~= nil and groupId ~= lockKey then continue end
-							if not purple then
-								if refreshSkip and not standInPrecise then continue end
+							local group = groups[groupId]
+							if not purple or group and group.collect then
+								if refreshSkip and not (standInPrecise or purple) then continue end
 								local key = groupId or item
-								local route = routes[key] or {members=0}
+								local route = routes[key] or {members=0, ref=item.GroupRef}
 								routes[key] = route
 								route.members += 1
-								if item.Touched or touchedMarks[item] then continue end
+								if item.Touched or touchedMarks[item] then route.started = true continue end
 								if tracked.cooling(item) or state.outsideLineup(opts,item.Position) then route.blocked = true end
 								table.insert(route,item)
 								continue
 							end
 							if item.Touched or touchedMarks[item] or tracked.cooling(item) then continue end
-							local group = groups[groupId]
-							precise2Kind = group and group.collect and "Precise2All"
-								or group and group.count == 3 and item.Mark and "Precise2Purple"
-							if precise2Kind and eligiblePrecise(opts,item,precise2Kind == "Precise2Purple",true) then
+							precise2Kind = group and group.count == 3 and item.Mark and "Precise2Purple"
+							if precise2Kind and eligiblePrecise(opts,item,true,true) then
 								precise2Distance = distanceTo(item.Position,true)
 								if not bestPrecise or precise2Distance < bestPrecise.d then
 									bestPrecise = {name=precise2Kind,d=precise2Distance,v=item}
@@ -61836,12 +61942,15 @@ do
 				end
 				if next(routes) then
 					local speed=getHumanoid().WalkSpeed
-					local kind=standInPrecise and "Precise2Convert" or "Precise2"
-					for _,route in pairs(routes) do
-						if route.blocked or standInPrecise and route.members~=3 then continue end
-						local order,cost=state.preciseOrder(route,opts,speed,standInPrecise and 4 or nil)
-						if order and (not bestPrecise or #order>bestPrecise.n or #order==bestPrecise.n and cost<bestPrecise.d) then
-							bestPrecise={name=kind,d=cost,n=#order,v=order[1]}
+					local kind = standInPrecise and "Precise2Convert" or purple and "Precise2All" or "Precise2"
+					for _, route in pairs(routes) do
+						if route.blocked then continue end
+						if route.members < 3 and (standInPrecise or lockable and route.ref and not route.started and not lockKey) then continue end
+						local order,cost = state.preciseOrder(route,opts,speed,standInPrecise and 4 or nil)
+						if not order then continue end
+						local priority = lockable and route.started and 4 or #order
+						if not bestPrecise or priority > (bestPrecise.n or 0) or priority == bestPrecise.n and cost < bestPrecise.d then
+							bestPrecise = {name=kind,d=cost,n=priority,v=order[1]}
 						end
 					end
 				end
@@ -62015,7 +62124,7 @@ do
 
 			local petalReach = 2
 			local function petalAllowed(opts,item)
-				if item.Name==true and not opts.ignorefield and not opts.xflame then
+				if item.Name==true and not opts.ignorefield and not opts.xflame and not opts.mob then
 					return item.ZoneName==currentFieldName and (not opts.avoid or not isPathClear(item.Position,opts.avoid))
 				end
 				return eligible(opts,item.Position)
@@ -62490,6 +62599,9 @@ do
 					if trackedKey == "flames" then
 						local value = tracked.fireEntry(object)
 						if not value or not state.needsFlame() or state.liveFlame(object,value,os.clock()) ~= object then break end
+					elseif hasId and not trackedKey then
+						if tracked.precise2[object.Key or object.ID] ~= object or object.Touched
+							or not state.preciseInField(object) then break end
 					elseif object.Name ~= true then
 						if not object.Parent then break end
 					elseif trackedKey and not tracked[trackedKey][hasId and object.ID or object] then
@@ -62739,7 +62851,7 @@ do
 			local avoid = table.clone(options.avoid or {})
 			if records then
 				for _, item in pairs(tracked.precise2) do
-					if item ~= mark and not item.Touched and not touchedMarks[item] and not item.Gone then
+					if item ~= mark and not item.Touched and not touchedMarks[item] and state.preciseInField(item,options) then
 						avoid[item] = math.max(avoid[item] or 0, 10)
 					end
 				end
@@ -62774,8 +62886,8 @@ do
 					if os.clock() >= deadline or currentField ~= field or epoch ~= state.farmEpoch
 						or character ~= localPlayer.Character or (mark.Position-destination).Magnitude>1 then return true end
 					if records then
-						if tracked.precise2[mark.Key or mark.ID] ~= mark or mark.Gone or mark.Part and not mark.Part.Parent
-							or mark.ExpiresAt and mark.ExpiresAt <= os.clock() then return true end
+						if tracked.precise2[mark.Key or mark.ID] ~= mark or mark.Touched
+							or not state.preciseInField(mark,options) then return true end
 					elseif not mark.Parent then return true end
 					if options.rbc or options.rbcPrep then
 						if state.rbc.Escape() then return true end
@@ -62885,7 +62997,7 @@ do
 				if group==nil then return end
 				local candidates={}
 				for key,candidate in pairs(tracked.precise2) do
-					if tracked.precisegroup[key]==group and not completed[candidate] and not candidate.Touched
+					if tracked.precisegroup[key]==group and candidate.GroupRef==startMark.GroupRef and not completed[candidate] and not candidate.Touched
 						and not touchedMarks[candidate] and not tracked.cooling(candidate)
 						and state.preciseInField(candidate,options) and not state.outsideLineup(options,candidate.Position) then
 						table.insert(candidates,candidate)
@@ -62959,6 +63071,8 @@ do
 					local world = field.CFrame:PointToWorldSpace(localCorner)
 					local point = Vector3.new(world.X,origin.Y,world.Z)
 					local d = distanceTo(point,true)
+					-- Keep Triangulate local in a round, without dragging the player across the whole field.
+					if options.rbc and d > 16 then continue end
 					if (not target or d > distance) and not state.outsideLineup(options,point)
 						and (not options.range or not options.origin or (options.origin-point).Magnitude < options.range)
 						and not state.segmentBlocked(origin,point,avoid,true,true,nil,0) then
@@ -63257,11 +63371,11 @@ do
 					local key = targetObject.Key or targetObject.ID
 					if tracked.precise2[key] ~= targetObject or targetObject.Touched then return end
 					local group = tracked.precisegroup[key] or targetObject.Group
-					if group ~= nil and cfg.autofarm.precisegroup and not (options.precisionPrep or options.rbc or options.rbcPrep) then
+					if group ~= nil and cfg.autofarm.precisegroup then
 						local lock = state.preciseGroupLock
 						if not lock or lock.Group ~= group or lock.Ref ~= targetObject.GroupRef then
 							state.preciseGroupLock = {Group=group, Ref=targetObject.GroupRef, Epoch=state.farmEpoch,
-								At=os.clock(), Field=currentField}
+								At=os.clock(), Field=currentField, Collect=targetKind ~= "Precise2Purple"}
 						end
 					end
 				elseif not targetObject.Parent then return end
@@ -63277,8 +63391,10 @@ do
 					if targetKind == "Precise Convert" then return followPrecise(targetObject,options) end
 					if targetKind == "Precise Purple" then return dodgePrecise(targetObject,options) end
 					if targetKind == "Precise2Convert" then return followMarks(targetObject,options) end
-					if targetKind == "Precise2Purple" or targetKind == "Precise2All" then return dodgeMarks(targetObject,options) end
-					if targetKind == "Precise2" then return collectObject(targetObject,nil,6,nil,nil,nil,nil,true,interrupt) end
+					if targetKind == "Precise2Purple" then return dodgeMarks(targetObject,options) end
+					if targetKind == "Precise2" or targetKind == "Precise2All" then
+						return collectObject(targetObject,nil,3,nil,nil,nil,nil,true,interrupt)
+					end
 					return collectObject(targetObject,"precise",6,nil,nil,nil,nil,nil,interrupt)
 				end)
 				state.finishPreciseChase(chase)
@@ -63406,7 +63522,9 @@ do
 				end
 			end
 		end
-			if not collectTarget(options) and not options.ignoreflower and not state.walkOwned() and (not nextMoveTime or nextMoveTime < os.clock()) then
+			if options.mob and state.rbc.Pursue(options) then return end
+			-- A round without a pickup can hold its safe position. Keep ordinary field roaming unchanged.
+			if not collectTarget(options) and not options.rbc and not options.ignoreflower and not state.walkOwned() and (not nextMoveTime or nextMoveTime < os.clock()) then
 				local target = randomFieldPosition(options)
 
 				if not target or options.snailPath and not options.snailPath(nil,target) or not options.loot and not options.skipoverlap and not (not cfg.autofarm.farmballoons2 and not cfg.autofarm.farmmarks or questTasks:check(target)) then
@@ -66662,10 +66780,11 @@ do
 		local function valid(run)
 			if not state or not cfg or state.convertRun ~= run or run.finishing or state.stop or state.serverHopActive or not cfg.autofarm.enabled or run.epoch ~= state.farmEpoch
 				or run.character ~= localPlayer.Character or not alive(run.character) then return false end
-			if run.challenge and not gameGui.RBChallenge.Visible then return false end
-			if not run.challenge and cfg.rbc.enabled and gameGui.RBChallenge.Visible
-				and gameGui.RBChallenge.Position.X.Scale<=0.9 then return false end
-			if run.reason == "rbc" and (not cfg.rbc.enabled or not gameGui.RBChallenge.Visible) then return false end
+			if run.round then
+				if not cfg.rbc.enabled or run.session ~= state.rbcEpoch or not gameGui.RBChallenge.Visible
+					or not state.rbc.RunningSnapshot(run.round) then return false end
+			elseif run.challenge ~= state.rbc.RoundActive() then return false end
+			if run.reason == "rbc" and not cfg.rbc.enabled then return false end
 			return run.revision==settingsRevision()
 		end
 
@@ -67036,7 +67155,7 @@ do
 						or tripReady and (types["Ticket Converters"] or state.beesmas and types["Honey Wreath"]))) then
 				local run={owner=coroutine.running(),epoch=sample.epoch,character=sample.character,
 					settings=c,revision=version,reason="instant",
-					challenge=gameGui.RBChallenge.Visible and gameGui.RBChallenge.Position.X.Scale<=0.9}
+					challenge=state.rbc.RoundActive()}
 				if not claim(run) then return false end
 				local ok,result=pcall(instant,run,sample.fill,sample.inField)
 				local active=valid(run)
@@ -67049,10 +67168,24 @@ do
 			return reason~=nil
 		end
 
+		local function tryWhirligig(run)
+			if not ready("whirligig",180) or not ready("Whirligig",180) or not inventory:Has({Whirligig=1}) then return end
+			local times = gameApi:Cache("PlayerActiveTimes")
+			if type(times) ~= "table" then return end
+			if times.Whirligig and workspace:GetServerTimeNow() - times.Whirligig < 180 then return end
+			-- Inventory and cache reads can yield. Recheck before spending.
+			if not valid(run) or run.challenge and not (cfg.rbc.enabled and cfg.rbc.whirligig) then return end
+			if distanceTo(localPlayer.SpawnPos.Value.Position,true) > 9 then
+				return consume(run,"Whirligig","whirligig")
+			end
+		end
+
 		local function prepare(run)
-			local c = cfg.convert
+			local c = run.settings
 			local function away() return distanceTo(localPlayer.SpawnPos.Value.Position,true) > 9 end
-			if c.resetWhenConverting and away() then
+			-- A respawn discards the bag. Only a balloon-only trip outside RBC can opt in.
+			if c.resetWhenConverting and run.balloon and not run.challenge
+				and localPlayer.CoreStats.Pollen.Value == 0 and away() then
 				phase(run,"Respawn")
 				getHumanoid().Health = 0
 				local deadline = os.clock()+15
@@ -67066,10 +67199,14 @@ do
 			end
 			if not valid(run) then return false end
 			if run.balloon and c.autoHoneyMask then honeyMask(run) end
-			if valid(run) and run.balloon and c.instantToggle and c.instantType and c.instantType.Whirligig
-				and ready("whirligig",180) and away() and consume(run,"Whirligig","whirligig") then
-				local deadline = os.clock()+4
-				while valid(run) and away() and os.clock()<deadline do RunService.Heartbeat:Wait() end
+			local useWhirligig = if run.challenge then cfg.rbc.enabled and cfg.rbc.whirligig
+				else run.balloon and c.instantToggle and c.instantType and c.instantType.Whirligig
+			if useWhirligig and valid(run) and away() then
+				local ok, sent = pcall(tryWhirligig,run)
+				if ok and sent then
+					local deadline = os.clock()+4
+					while valid(run) and away() and os.clock()<deadline do RunService.Heartbeat:Wait() end
+				end
 			end
 			return valid(run)
 		end
@@ -67079,11 +67216,7 @@ do
 			phase(run,"Travelling")
 			local spawn = localPlayer.SpawnPos.Value.Position
 			if distanceTo(spawn,true)>9 then
-				goTo(spawn + Vector3.new(0,0,cfg.vars.movement=="Tween" and 8 or 0),"Hive")
-				if valid(run) and distanceTo(spawn,true)>9 and cfg.vars.movement=="Tween" then
-					getHumanoid():MoveTo(spawn + Vector3.new(0,0,8))
-					task.wait(0.5)
-				end
+				goTo(spawn,"Hive")
 				if not valid(run) then return end
 				if distanceTo(spawn,true)>9 then error("hive out of reach",0) end
 			end
@@ -67248,7 +67381,7 @@ do
 
 		local function execute(run)
 			if not valid(run) or not prepare(run) then return "cancelled" end
-			if cfg.toys.enabled and cfg.boosters.enabled2 and cfg.boosters.allowed then
+			if not run.challenge and cfg.toys.enabled and cfg.boosters.enabled2 and cfg.boosters.allowed then
 				pickBoostedField(nil,true)
 			end
 			local failures=0
@@ -67270,11 +67403,11 @@ do
 			return "cancelled"
 		end
 
-		convertHoney = function(force)
+		convertHoney = function(force, round)
 			if state.convertRun then state.convertConflict("convertHoney") return end
 			local reason, balloon, sample
 			if force then
-				if not cfg.rbc.enabled or not gameGui.RBChallenge.Visible then return end
+				if not cfg.rbc.enabled or not state.rbc.RoundActive() then return end
 				reason = "rbc"
 			else
 				reason, balloon, sample = selectMode()
@@ -67283,7 +67416,7 @@ do
 			local version=sample and sample.version or settingsRevision()
 			local run = {reason=reason,balloon=reason ~= "honey" and balloon,settings=version.convert,revision=version,
 				owner=coroutine.running(),epoch=state.farmEpoch,character=localPlayer.Character,
-				challenge=gameGui.RBChallenge.Visible and gameGui.RBChallenge.Position.X.Scale <= 0.9}
+				challenge=force or state.rbc.RoundActive(),round=round,session=state.rbcEpoch}
 			run.started,run.wall,run.gifts=os.clock(),os.time(),{}
 			if cooling(reason) or not claim(run) then return end
 			local ok,result=pcall(execute,run)
@@ -72833,7 +72966,7 @@ end
 			return result
 		end,
 		ResetChallenge = function()
-			rbc.menuPending, rbc.menuCharge = nil, nil
+			rbc.menuPending, rbc.menuCharge, rbc.sprinklers = nil, nil, nil
 			rbc.driveState, rbc.quitRound, rbc.quitTime = nil, nil, nil
 			rbc.rerollbeesround, rbc.rerollbees = nil, nil
 			rbc.rerollupground, rbc.rerollupg = nil, nil
@@ -73495,6 +73628,7 @@ end
 				local id = icon and icon:match("%d+")
 				if not id or not (preparing and rbc.PrepToken(preparing,id) or not preparing and id=="2000457501") then continue end
 				if getFieldAt(token.Position) ~= currentField then continue end
+				if options.mob and state.outsideLineup(options,token.Position) then continue end
 				if tracked.cooling and tracked.cooling(token) then continue end
 				if options.mobAvoid and isPathClear(token.Position,options.mobAvoid,true,true) then
 					tracked.deferTarget(token,0.5)
@@ -73592,16 +73726,43 @@ end
 			end
 			return vx,vy,vz
 		end,
-		Sweep = function(body,now,ordinary)
-			local p=body.Position
-			local vx,vy,vz=rbc.Velocity(body,p,body.AssemblyLinearVelocity,now,ordinary)
+		Sweep = function(body,now,kind,flying)
+			local ordinary=kind=="field"
+			local p=flying and body.Pos or body.Position
+			local v=not flying and body.AssemblyLinearVelocity or nil
+			local vx,vy,vz=rbc.Velocity(body,p,v,now,ordinary)
 			local jump=ordinary and math.abs(vy)>6
 			local speed=math.max(1,math.sqrt(vx*vx+vz*vz))
 			local horizon=math.min(jump and 0.55 or 0.38,(jump and 24 or ordinary and 16 or 12)/speed)
-			return {p,vx*horizon,vz*horizon,jump and 9 or ordinary and 7 or 6,vx=vx,vz=vz,time=now}
+			local dest=flying and body.Moving and body.PosNext
+			if dest and kind~="cogturrets" then
+				-- PosNext is a destination, not a velocity or a permanent wall.
+				local reach=(dest.X-p.X)*vx+(dest.Z-p.Z)*vz
+				horizon=math.clamp(reach/(speed*speed),0,horizon)
+			end
+			local radius=jump and 9 or ordinary and 7 or kind=="mech" and 4 or 6
+			local lane={p,vx*horizon,vz*horizon,radius,vx=vx,vz=vz,time=now}
+			if kind~="cogturrets" then
+				lane.horizon=horizon
+			elseif dest then
+				lane[2],lane[3]=dest.X-p.X,dest.Z-p.Z
+			end
+			return lane
+		end,
+		MobBody = function(model)
+			local humanoid = model:FindFirstChild("Humanoid")
+			if humanoid and humanoid.Health and humanoid.Health <= 0 then return end
+			local body = model:FindFirstChild("Body")
+			if body and (not body.IsA or body:IsA("BasePart")) then return body end
+			return model:FindFirstChild("HumanoidRootPart") or (model.IsA and model:IsA("Model") and model.PrimaryPart or nil)
+		end,
+		NearField = function(p)
+			return not position or not vector or math.abs(p.X-position.X)<=vector.X/2+40
+				and math.abs(p.Z-position.Z)<=vector.Z/2+40 and math.abs(p.Y-position.Y)<=42
 		end,
 		FieldSpecies = {"Ladybug","Rhino","Spider","Mantis","Scorpion","Werewolf"},
 		FieldLanes = function(entities,at)
+			if cfg and cfg.combat and cfg.combat.avoidmobs==false then return end
 			if not entities or not entities.mobs or not next(entities.mobs) then return end
 			local now=at or os.clock()
 			local cache=rbc.fieldScan
@@ -73618,14 +73779,14 @@ end
 					if model.Name:find(species,1,true) then known=true break end
 				end
 				if not known then continue end
+				local target=model:FindFirstChild("Target")
+				if target and target.Value and target.Value.Name~=localPlayer.Name then continue end
 				local root=model:FindFirstChild("HumanoidRootPart")
 				if not root then continue end
-				local p=root.Position
-				if position and vector and (math.abs(p.X-position.X)>vector.X/2+40
-					or math.abs(p.Z-position.Z)>vector.Z/2+40 or math.abs(p.Y-position.Y)>42) then continue end
+				if not rbc.NearField(root.Position) then continue end
 				local humanoid=model:FindFirstChild("Humanoid")
 				if humanoid and humanoid.Health<=0 then continue end
-				table.insert(lanes,rbc.Sweep(root,now,true))
+				table.insert(lanes,rbc.Sweep(root,now,"field"))
 			end
 			rbc.fieldScan={epoch=state and state.rbcEpoch,farm=state and state.farmEpoch,
 				source=entities.mobs,center=position,time=now,lanes=lanes}
@@ -73640,7 +73801,7 @@ end
 			if not lanes or not lanes[1] then return avoid end
 			avoid=avoid or {}
 			for _,lane in ipairs(lanes) do
-				if rbc.Moving(lane) then
+				if lane.horizon or rbc.Moving(lane) then
 					avoid[{hazardLane=lane}]=lane[4]+2
 					continue
 				end
@@ -73654,38 +73815,48 @@ end
 			end
 			return avoid
 		end,
+		FlyingKinds = {Cogmower="cogs",["Gold Cogmower"]="goldcogs",Cogturret="cogturrets",
+			Mechsquito="mech",["Mega Mechsquito"]="megamech"},
 		Hazards = function(entities,frame)
 			local lanes,now={},frame and frame.time or os.clock()
 			local regular=rbc.FieldLanes(entities,now)
 			if regular then
 				for _,lane in ipairs(regular) do table.insert(lanes,lane) end
 			end
-			for _,kind in ipairs({"cogturrets","goldcogs","cogs"}) do
-				for model in pairs(entities[kind] or {}) do
-					local body=model:FindFirstChild("Body")
-					local p=body and body.Position
-					if not p then continue end
-					local lane=p.X and p.Z and rbc.Sweep(body,now,false)
-					if lane then table.insert(lanes,lane) end
-					if frame and not frame.flying then
-						table.insert(frame.zones,{kind=kind,pos=p,field=getFieldAt(p),lane=lane})
-					end
+			local seen={}
+			local function add(kind,body,flying)
+				local p=flying and body.Pos or body.Position
+				if not rbc.NearField(p) then return end
+				local lane=rbc.Sweep(body,now,kind,flying)
+				table.insert(lanes,lane)
+				if frame then
+					local dest=flying and kind=="cogturrets" and body.Moving and body.PosNext
+					table.insert(frame.zones,{kind=kind,pos=p,dest=dest,field=getFieldAt(p),lane=lane})
 				end
 			end
+			-- A partial flight feed supplements the replicated models. Suppress only
+			-- matching bodies, never an entire species when the table happens to exist.
 			if frame and frame.flying then
-				for kind,group in pairs(frame.flying) do
-					if kind=="Bee" or kind=="Mechsquito" then continue end
-					for entity in pairs(group) do
-						local p=entity.Alive and entity.Pos
-						if not p then continue end
-						local dest=entity.Moving and entity.PosNext or nil
-						local vx,_,vz=rbc.Velocity(entity,p,nil,now,false)
-						local lane={p,dest and dest.X-p.X or vx*0.38,dest and dest.Z-p.Z or vz*0.38,6,vx=vx,vz=vz,time=now}
-						table.insert(lanes,lane)
-						table.insert(frame.zones,{kind="flying",pos=p,dest=dest,field=getFieldAt(p),lane=lane})
+				for name,group in pairs(frame.flying) do
+					local kind=rbc.FlyingKinds[name]
+					if not kind or type(group)~="table" then continue end
+					for key,value in pairs(group) do
+						local entity=type(key)=="table" and key or value
+						if type(entity)~="table" or not entity.Alive or not entity.Pos
+							or entity.ClientParams and entity.ClientParams.Party then continue end
+						if entity.Part then seen[entity.Part]=true end
+						if entity.Model then seen[entity.Model]=true end
+						add(kind,entity,true)
 					end
 				end
 				frame.flying=nil
+			end
+			for _,kind in ipairs({"cogturrets","goldcogs","cogs","mech","megamech"}) do
+				for model in pairs(entities[kind] or {}) do
+					if seen[model] then continue end
+					local body=rbc.MobBody(model)
+					if body and body.Position and not seen[body] then add(kind,body,false) end
+				end
 			end
 			for saw in pairs(entities.cogsaws or {}) do
 				local a,b=saw.Start,saw.End
@@ -73714,13 +73885,14 @@ end
 			local frame=rbc.hazardFrame
 			local epoch=state and state.rbcEpoch
 			local tracking=cfg and cfg.rbc and cfg.rbc.trackmobs==true
+			local skipField=cfg and cfg.combat and cfg.combat.avoidmobs==false
 			local farm=state and state.farmEpoch
 			if frame and frame.source==entities and frame.epoch==epoch and frame.farm==farm and frame.field==currentField
-				and frame.tracking==tracking and now>=frame.time and now<frame.validUntil then
+				and frame.tracking==tracking and frame.skipField==skipField and now>=frame.time and now<frame.validUntil then
 				return frame.lanes,frame
 			end
 			frame={time=now,validUntil=now+0.05,epoch=epoch,farm=farm,source=entities,field=currentField,
-				tracking=tracking,zones={}}
+				tracking=tracking,skipField=skipField,zones={}}
 			if tracking then
 				local ok,groups=pcall(function()
 					return getupvalue(require(ReplicatedStorage.LocalFlyingEntity).Destroy,3)
@@ -73733,16 +73905,14 @@ end
 		end,
 		RoundOptions = function(field,cogMode,body)
 			local lanes,frame=rbc.HazardSnapshot(tracked)
-			local avoid,first={}
+			local avoid={}
 			for _,zone in ipairs(frame.zones) do
 				if zone.kind=="saw" then
 					if rbc.Moving(zone.lane) then avoid[{hazardLane=zone.lane}]=15
 					else rbc.Avoid(avoid,zone.pos,zone.dest,10) end
 				elseif zone.field and zone.field.Name==field then
-					local radius=if zone.kind=="flying" then (cogMode and 15 or 20)
-						elseif zone.kind=="cogturrets" and not cogMode then 15 else 20
-					first=first or zone.pos
-					if zone.lane and rbc.Moving(zone.lane) then
+					local radius=if zone.kind=="cogturrets" then (cogMode and 20 or 15) else zone.lane[4]+2
+					if zone.lane.horizon or rbc.Moving(zone.lane) then
 						avoid[{hazardLane=zone.lane}]=radius
 					else
 						avoid[zone.pos]=math.max(radius,avoid[zone.pos] or 0)
@@ -73750,23 +73920,24 @@ end
 					end
 				end
 			end
-			local options=rbc.FieldOptions(avoid,first)
+			local options=rbc.FieldOptions(avoid)
 			options.hazardLanes=lanes
 			if cogMode then
 				options.origin=body and body.Position or nil
-				options.range=body and 44 or nil
+				options.range=body and 22 or nil
+				options.mob=body
 				options.skipoverlap=true
 			end
 			return options
 		end,
-		-- Forecast mobs for up to 1.5 s. A timed saw vanishes at its endpoint,
-		-- while an untimed segment remains a capsule.
+		-- Stop extrapolating at the sampled sweep limit. Turrets keep their
+		-- longer lead. Timed saws vanish at Pos2, untimed ones remain capsules.
 		LaneDistance = function(pos,lane,arrival)
 			local a,dx,dz=lane[1],lane[2],lane[3]
 			local x,z=pos.X-a.X,pos.Z-a.Z
 			if arrival and lane.life and arrival>=lane.life then return math.huge end
 			if arrival and rbc.Moving(lane) then
-				if not lane.life then arrival=math.min(arrival,1.5) end
+				if not lane.life then arrival=math.min(arrival,lane.horizon or 1.5) end
 				return math.sqrt((x-lane.vx*arrival)^2+(z-lane.vz*arrival)^2)
 			end
 			local length=dx*dx+dz*dz
@@ -73856,8 +74027,9 @@ end
 				-- Relative motion gives the closest approach *between* cell arrivals.
 				-- Truncate the player segment too when a saw expires mid-step.
 				if lane.life and elapsed>=lane.life then return true end
-				local t=lane.life and elapsed or math.min(elapsed,1.5)
-				local dt=math.min(duration,(lane.life or 1.5)-t)
+				local limit=lane.life or lane.horizon or 1.5
+				local t=math.min(elapsed,limit)
+				local dt=math.min(duration,limit-t)
 				local fraction=duration>0 and dt/duration or 0
 				x,z=x-lane.vx*t,z-lane.vz*t
 				local rx,rz=u*fraction-lane.vx*dt,v*fraction-lane.vz*dt
@@ -73878,10 +74050,16 @@ end
 			return true
 		end,
 		EdgeScore = function(a,b,lanes,length,initial,speed,elapsed)
-			local score=math.huge
+			local score,exitGain=math.huge,math.huge
 			for _,lane in ipairs(lanes) do
-				if not rbc.EdgeClear(a,b,lane,length/speed,elapsed) then return end
+				if rbc.EdgeClear(a,b,lane,length/speed,elapsed) then continue end
+				-- A close, faster mob can hit even a stationary player before the
+				-- first step ends. Keep a lateral exit only if all safe routes fail.
+				if length~=6 or not lane.horizon or not rbc.Moving(lane)
+					or rbc.EdgeClear(a,a,lane,length/speed,elapsed) then return end
+				exitGain=math.min(exitGain,rbc.LaneDistance(b,lane)-rbc.LaneDistance(a,lane))
 			end
+			if exitGain<math.huge then return nil,exitGain end
 			for step=1,math.ceil(length/4) do
 				local d=math.min(length,step*4)
 				local point=if d==length then b else a:Lerp(b,d/length)
@@ -73910,7 +74088,8 @@ end
 				if #open==0 or os.clock()>=deadline then break end
 				local index=1
 				for i=2,#open do
-					if open[i].f<open[index].f then index=i end
+					if open[i].f<open[index].f or open[i].f==open[index].f
+							and open[i].gap>open[index].gap then index=i end
 				end
 				local node=table.remove(open,index)
 				if node.cost>costs[node.key] then continue end
@@ -73942,13 +74121,30 @@ end
 				end
 			end
 		end,
-		SafePoint = function(origin,center,size,lanes,walking,approaching,age)
-			age=age or 0
-			local initial=rbc.Clearance(origin,lanes,age)
-			if not approaching and initial>=(walking and 3 or 8) then
-				if rbc.Refuge(origin,lanes,age) then return origin end
-				approaching=true
+		-- A margin for picking a refuge must not itself interrupt a pickup.
+		-- Follow actual relative motion first, then test the rest of a short lunge.
+		Threatened = function(p,lanes,age,velocity,landing)
+			local speed=velocity and math.sqrt(velocity.X^2+velocity.Z^2) or 0
+			local dt=math.min(0.25,8/math.max(1,speed))
+			local ahead=velocity and p+velocity*dt or p
+			for _,lane in ipairs(lanes) do
+				local radius=lane[4]
+				local distance=rbc.LaneDistance(p,lane,age)
+				if lane.horizon then
+					if landing then radius+=2 end
+					if distance<radius and (landing or rbc.LaneDistance(ahead,lane,age+dt)<radius) then return true end
+					if not rbc.EdgeClear(p,ahead,lane,dt,age,radius) then return true end
+					local remaining=lane.horizon-age-dt
+					if remaining>0 and not rbc.EdgeClear(ahead,ahead,lane,remaining,age+dt,radius) then return true end
+				elseif distance<radius+(landing and 8 or 3) or not rbc.EdgeClear(p,ahead,lane,dt,age,radius+2)
+					or not rbc.EdgeClear(p,p,lane,0.9,age,radius+3) then return true end
 			end
+			return false
+		end,
+		SafePoint = function(origin,center,size,lanes,walking,velocity,age)
+			age=age or 0
+			if not rbc.Threatened(origin,lanes,age,velocity,not walking) then return origin end
+			local initial=rbc.Clearance(origin,lanes,age)
 			local deadline=os.clock()+0.002
 			local speed=walking and rbc.WalkSpeed() or 400
 			local function search()
@@ -73969,35 +74165,38 @@ end
 					if first then return first,hold end
 				end
 			end
-			local best,score=origin,approaching and -math.huge or initial
-			for _,radius in ipairs({12,24}) do
+			local best,score=origin,initial>=(walking and 0 or 8) and -math.huge or initial
+			local exit,improvement=origin,0
+			for _,radius in ipairs(walking and {6,12,24} or {12,24}) do
 				for i=0,11 do
-					if os.clock()>=deadline then return best end
+					if os.clock()>=deadline then return best==origin and exit or best end
 					local angle=i*math.pi/6
 					local x,z=origin.X+radius*math.cos(angle),origin.Z+radius*math.sin(angle)
 					if math.abs(x-center.X)>size.X/2 or math.abs(z-center.Z)>size.Z/2 then continue end
 					local candidate=Vector3.new(x,origin.Y,z)
 					local gap
 					if walking then
-						gap=rbc.EdgeScore(origin,candidate,lanes,radius,initial,speed,age)
+						local gain
+						gap,gain=rbc.EdgeScore(origin,candidate,lanes,radius,initial,speed,age)
+						if gain and gain>improvement then exit,improvement=candidate,gain end
 					else
 						local eta=age+radius/speed
 						gap=rbc.Clearance(candidate,lanes,eta)-rbc.HazardRisk(candidate,lanes,eta)
 					end
 					if gap and gap>score and rbc.Refuge(candidate,lanes,age+radius/speed) then best,score=candidate,gap end
 				end
-				if score>=8 then break end
+				if score>=(walking and 3 or 8) then break end
 			end
 			if walking and not moving and (best==origin or score<=0) then
 				local first=search()
 				if first then return first end
 			end
-			return best
+			return best==origin and exit or best
 		end,
 		Landing = function(origin)
 			if not position or not vector then return origin end
 			local lanes,frame=rbc.HazardSnapshot(tracked)
-			return rbc.SafePoint(origin,position,vector,lanes,false,false,os.clock()-frame.time)
+			return rbc.SafePoint(origin,position,vector,lanes,false,nil,os.clock()-frame.time)
 		end,
 		Escape = function()
 			if not position or not vector or not cfg or not cfg.rbc.enabled or state.stop
@@ -74010,14 +74209,8 @@ end
 			local lanes,frame=rbc.HazardSnapshot(tracked,now)
 			if frame.checked then return false end
 			frame.checked=true
-			local p,v=root.Position,root.AssemblyLinearVelocity
-			local dt=math.min(0.25,8/math.max(1,v.Magnitude))
-			local ahead,age=p+v*dt,now-frame.time
-			local danger=false
-			for _,lane in ipairs(lanes) do
-				if not rbc.EdgeClear(p,ahead,lane,dt,age,lane[4]+2) then danger=true break end
-			end
-			local target,hold=rbc.SafePoint(p,position,vector,lanes,true,danger,age)
+			local p=root.Position
+			local target,hold=rbc.SafePoint(p,position,vector,lanes,true,root.AssemblyLinearVelocity,now-frame.time)
 			if state.farmTrace and state.farmTiming then state.farmTiming(state.farmTrace,"RBC escape",now) end
 			if target==p and not hold then return false end
 			-- Interrupt only our own pickup. A foreign worker's tween/lease wins.
@@ -74417,6 +74610,42 @@ end
 				avoidTable[point] = math.max(avoidTable[point] or 0, 15)
 			end
 		end,
+		-- Hold an attack band instead of walking through the mob or rerolling field points.
+		Pursue = function(options)
+			local body, root = options.mob, getRootPart()
+			if not body.Parent or not root or state.walkOwned() then return true end
+			local p, mob = root.Position, body.Position
+			local dx, dz = p.X - mob.X, p.Z - mob.Z
+			local distance = math.sqrt(dx*dx + dz*dz)
+			if distance >= 10 and distance <= 20 then return false end
+			local x, z = mob.X, mob.Z
+			if cfg.rbc.trackmobs then
+				local vx, _, vz = rbc.Velocity(body, mob, body.AssemblyLinearVelocity, os.clock(), false)
+				local lead = math.min(0.18, 4 / math.max(1, math.sqrt(vx*vx + vz*vz)))
+				x, z = x + vx*lead, z + vz*lead
+			end
+			local angle = math.atan2(dz, dx)
+			local point
+			for _, offset in ipairs({0, 1, -1, 2, -2, 3}) do
+				local theta = angle + offset * math.pi/3
+				local at = Vector3.new(x + 15*math.cos(theta), p.Y, z + 15*math.sin(theta))
+				if math.abs(at.X-position.X) > vector.X/2 or math.abs(at.Z-position.Z) > vector.Z/2 then continue end
+				if getFieldAt(at) == currentField and not state.segmentBlocked(p, at, options.avoid, true, true) then
+					point = at
+					break
+				end
+			end
+			if point then
+				local untilAt, epoch = os.clock() + 0.3, state.rbcEpoch
+				state.walk(point, true, 2, function()
+					if os.clock() >= untilAt or not body.Parent or not cfg.rbc.enabled or state.rbcEpoch ~= epoch
+						or not rbc.RoundActive() or rbc.Escape() then return true end
+					local now = body.Position
+					return (now.X-mob.X)^2 + (now.Z-mob.Z)^2 > 6^2
+				end)
+			end
+			return true
+		end,
 		FieldOptions = function(avoid, origin)
 			local options = { rbc = true }
 			if next(avoid) then options.avoid = avoid end
@@ -74562,6 +74791,9 @@ end
 			end
 			if deferred then task.defer(finish) else finish() end
 		end,
+		CarryingPollen = function(groups)
+			return #groups.convert > 0 and localPlayer.CoreStats.Pollen.Value > 0
+		end,
 		EquipmentStep = function(round, groups, active)
 			local settings, epoch, session = cfg.rbc, state.farmEpoch, state.rbcEpoch
 			local character = localPlayer.Character
@@ -74577,7 +74809,9 @@ end
 				local latest, profile = rbc.GearRequest(settings,kind,round,fresh)
 				return latest == expected
 			end
-			local mask, profile = rbc.GearRequest(settings,"mask",round,groups)
+			-- Leaving the Gummy shop normally requires a respawn. Defer that detour.
+			local mask = rbc.GearRequest(settings,"mask",round,groups)
+			if mask == "Gummy Mask" and rbc.CarryingPollen(groups) then return false end
 			if mask then
 				local accessories = gameApi:Cache("Accessories")
 				if type(accessories) ~= "table" or not table.find(accessories,mask) then mask = nil end
@@ -74592,6 +74826,7 @@ end
 				if state.roundMask(rbc,mask,round,check) then return true end
 			end
 			local tool = rbc.GearRequest(settings,"tool",round,groups)
+			if tool == "Gummyballer" and rbc.CarryingPollen(groups) then return false end
 			local run = rbc.collectorLease
 			if run and (not tool or run.character ~= character or run.epoch ~= epoch
 				or run.session ~= session or run.settings ~= settings) then
@@ -74882,6 +75117,7 @@ end
 			end
 			if reset then
 				if not valid(reset[1],reset[2],reset[3]) then return end
+				if controller.convertRun or rbc.CarryingPollen(groups) then return end
 				if character == localPlayer.Character and humanoid.Health > 0 then
 					state.pending = {}
 					humanoid.Health = 0
@@ -74905,8 +75141,9 @@ end
 				quests, mobs = rbc.MaterialFlags(groups, target, settings.preset)
 			elseif cogType == "goldcogs" then
 				mobs["Golden Cogmowers"] = true
-			elseif #groups.cogs > 0 then
-				mobs["Quest Cogmowers"], mobs["Field Cogmowers"] = true, true
+			elseif cogType then
+				local label = if cogType == "megamech" then "Mega Mechsquitoes" elseif cogType == "mech" then "Mechsquitoes" else "Cogmowers"
+				mobs["Quest "..label], mobs["Field "..label] = true, true
 			end
 			local stinger = rules and rules.Stinger
 			if target and type(stinger) == "table" and stinger[1] then
@@ -74915,7 +75152,7 @@ end
 					cogturrets = "Cogturrets", goldcogs = "Golden Cogmowers",
 				}) do
 					for entity in pairs(tracked[kind] or {}) do
-						local body = entity:FindFirstChild("Body")
+						local body = rbc.MobBody(entity)
 						local field = body and getFieldAt(body.Position)
 						if field and field.Name == target.Field then mobs[label] = true break end
 					end
@@ -74945,21 +75182,28 @@ end
 				end
 			end
 		end,
-		HandleCogmowers = function(self, allowNormal, round)
+		HandleCogmowers = function(self, groups, round, focus)
 			local kind, body, field = "goldcogs"
-			if rbc.GoldAllowed(cfg.rbc, round) then body, field = self.Mob(kind) end
-			if not body and allowNormal then
-				kind = "cogs"
-				body, field = self.Mob(kind)
+			if self.GoldAllowed(cfg.rbc, round) then body, field = self.Mob(kind, nil, nil, focus.body) end
+			if not body then
+				local nearest = math.huge
+				for _, candidate in ipairs({"cogs", "megamech", "mech"}) do
+					local part, zone, distance = self.Mob(candidate, nil, groups, focus.body)
+					if part and (part == focus.body or distance < nearest) then
+						kind, body, field, nearest = candidate, part, zone, distance
+						if part == focus.body then break end
+					end
+				end
 			end
+			focus.body = body
 			if not body then return end
 			logger.log("RBC: Hunting", kind, "in", field.Name)
 			if kind == "goldcogs" then
-				return rbc.WithGoldPriority(tokenPriority.autofarm, self.FarmCogmowers, self, field, kind, round)
+				return self.WithGoldPriority(tokenPriority.autofarm, self.FarmCogmowers, self, field, kind, round, focus)
 			end
-			return self:FarmCogmowers(field, kind, round)
+			return self:FarmCogmowers(field, kind, round, focus)
 		end,
-		FarmCogmowers = function(self, field, kind, round)
+		FarmCogmowers = function(self, field, kind, round, focus)
 			local epoch, farm, profile = state.rbcEpoch, state.farmEpoch, state.config
 			local gold = kind == "goldcogs"
 			local deadline = os.clock() + (gold and 6 or 1)
@@ -74977,13 +75221,14 @@ end
 				local seekGold = self.GoldAllowed(cfg.rbc, round)
 				if gold then
 					if not seekGold then return end
-				elseif #groups.cogs == 0 or seekGold and self.Mob("goldcogs") then
+				elseif seekGold and self.Mob("goldcogs") then
 					return
 				end
-				return self.Mob(kind, field)
+				local body = self.Mob(kind, field, groups, focus.body)
+				if body == focus.body then return body end
 			end
-			setField(field.Name)
-			reportStatus(3, nil, "RBC · Cogmowers")
+			setField(field.Name, "RBC")
+			reportStatus(3, nil, "RBC · " .. (kind == "mech" and "Mechsquito" or kind == "megamech" and "Mega Mechsquito" or "Cogmower"))
 			-- Give the round planner a turn even when a tracked model never despawns.
 			while os.clock() < deadline and RunService.Heartbeat:Wait() do
 				if not target() then break end
@@ -74995,9 +75240,7 @@ end
 				goToField(self)
 				if not target() then break end
 				if self.Escape() then continue end
-				if cfg.autofarm.autosprinkler and farmState.field ~= field.Name then farmState:Handle() end
-				-- Movement can yield across a kill, a field change or the end of the round.
-				if not target() then break end
+				-- A short combat detour must not replace the field's sprinkler layout.
 				self.UseMaterials(round, nil, kind)
 				if cfg.face.shiftlock then input:handleShiftLock(true) end
 				local body = target()
@@ -75006,17 +75249,27 @@ end
 			end
 			return true
 		end,
-		Mob = function(kind, targetField)
+		Mob = function(kind, targetField, groups, preferred)
+			local tasks = groups and kind ~= "goldcogs" and groups[kind == "megamech" and "mega" or kind]
+			if tasks and #tasks == 0 then return end
 			local best, zone, nearest = nil, nil, math.huge
 			for model in pairs(tracked[kind]) do
-				local body = model.Parent and model:FindFirstChild("Body")
+				local body = model.Parent and rbc.MobBody(model)
 				if not body or not body.Parent then continue end
 				local field = getFieldAt(body.Position)
 				if not field or not availableFields[field.Name] or targetField and field ~= targetField then continue end
-				local distance = distanceTo(body.Position)
+				if tasks then
+					local needed = false
+					for _, objective in ipairs(tasks) do
+						if not objective.Field or objective.Field == field.Name then needed = true break end
+					end
+					if not needed then continue end
+				end
+				local distance = distanceTo(body.Position, true)
+				if body == preferred then return body, field, distance end
 				if distance < nearest then best, zone, nearest = body, field, distance end
 			end
-			return best, zone
+			return best, zone, nearest
 		end,
 		DefaultMask = function(deferred)
 			local run = rbc.maskLease
@@ -75387,7 +75640,7 @@ end
 
 			-- Restored settings can enter a round without a switch callback.
 			watchRbcMobs(true)
-			local warnedMissingCog = false
+			local focus, warnedMissingMob = {}, false
 			local now = os.clock()
 
 			while true do
@@ -75411,7 +75664,7 @@ end
 						for _, convertTask in ipairs(groups.convert) do
 							local value = localPlayer.CoreStats.Pollen.Value
 							if value >= convertTask.remaining or bagPercent() > (cfg.rbc.preset == "Blue" and 50 or 25) then
-								convertHoney(true)
+								convertHoney(true, currentRound)
 								if not activeSession() or not rbc.RoundActive() then error("return", 0) end
 								live, data, liveRound = rbc.RunningSnapshot(currentRound)
 								if not live or liveRound ~= currentRound then error("return", 0) end
@@ -75429,14 +75682,14 @@ end
 							continue
 						end
 						if rbc.DriveStep(currentRound, live, data, groups) then continue end
-						local cogmowerTask = #groups.cogs > 0
+						local mobTasks = #groups.cogs + #groups.mech + #groups.mega
 						if not activeSession() or not rbc.RoundActive() then error("return", 0) end
-						if rbc:HandleCogmowers(cogmowerTask, currentRound) then
+						if rbc:HandleCogmowers(groups, currentRound, focus) then
 							continue
-						elseif cogmowerTask and groups.remaining == #groups.cogs then
-							if not warnedMissingCog then
-								logger.warn("RBC: waiting for an accessible Cogmower in round", currentRound, "tracked", next(tracked.cogs) ~= nil)
-								warnedMissingCog = true
+						elseif mobTasks > 0 and groups.remaining == mobTasks then
+							if not warnedMissingMob then
+								logger.warn("RBC: waiting for an accessible quest mob in round", currentRound)
+								warnedMissingMob = true
 							end
 							task.wait(0.15)
 							continue
@@ -75451,8 +75704,9 @@ end
 								end, boosted)
 								if type(target.Field) ~= "string" or not availableFields[target.Field] then error("return", 0) end
 								reportStatus(1, target.Field, "RBC · Round " .. tostring(currentRound))
-								setField(target.Field)
+								setField(target.Field, "RBC")
 								goToField(rbc)
+								if not activeSession() or not rbc.RoundActive() then error("return", 0) end
 								if rbc.Escape() then continue end
 
 								if not (target.Field ~= "Mountain Top Field" or not tracked.mondo) then
@@ -75460,8 +75714,11 @@ end
 								end
 
 
-								if not (not cfg.autofarm.autosprinkler or farmState.field == target.Field) then
-									farmState:Handle()
+								if cfg.autofarm.autosprinkler and farmState.field ~= target.Field
+									and farmState:sprinklerBusy(os.clock(), currentRound) ~= target.Field then
+									farmState:Handle(nil, currentRound)
+									if not activeSession() or not rbc.RoundActive() then error("return", 0) end
+									if rbc.Escape() then continue end
 								end
 
 								rbc.BoostInventory(currentRound, target.Field)
@@ -87650,9 +87907,14 @@ threads:Add("antistuck", function()
 		elseif not position2 or not (distanceTo(position2) < 8) then
 			position2 = getRootPart().Position
 		else
-			logger.warn("Character is stuck, resetting")
+			-- A trip may have just timed out. Retry movement without losing a loaded bag.
+			if localPlayer.CoreStats.Pollen.Value == 0 then
+				logger.warn("Character is stuck, resetting")
+				getHumanoid().Health = 0
+			else
+				logger.warn("Character is stuck, restarting movement")
+			end
 			retryAt = os.clock() + 300
-			getHumanoid().Health = 0
 			position2 = nil
 
 			if threads:Get("Autofarm") then
@@ -88520,8 +88782,8 @@ do
 					end
 				end, "autofarm", "trackprecise", {
 					Tooltip = [[Detects Precise targets from the game's LocalFX effect
-events and groups them by FEID, so every target group belongs to one bee.
-Falls back to Crosshair colour only if the event feed is unavailable.]],
+events and matches them with your Crosshairs. Uses groups of three
+from each cast and checks colour when events are missing.]],
 				})
 
 				farmFolder.AddSlider("Minimum Time Left To Farm Precise (secs)", nil, 0, 60, "autofarm", "precisemin", { Left = true })
@@ -88736,7 +88998,9 @@ Falls back to Crosshair colour only if the event feed is unavailable.]],
 
 					convertFolder.AddSwitch("Use Enzymes For Converting Balloon", nil, "convert", "useEnzymesBalloon")
 					convertFolder.Group("Return to hive",true)
-					convertFolder.AddSwitch("Reset When Converting", nil, "convert", "resetWhenConverting")
+					convertFolder.AddSwitch("Reset When Converting", nil, "convert", "resetWhenConverting", {
+						Tooltip = "Only for a hive balloon with an empty bag outside RBC. Pollen is always carried to the hive.",
+					})
 				end
 				registerConvert()
 				pos.Group("Guiding Star",true)
@@ -91402,7 +91666,7 @@ Falls back to Crosshair colour only if the event feed is unavailable.]],
 						ui.Notify("Track Mobs", "Failed to start tracking:\n" .. tostring(result))
 					end
 				end, "rbc", "trackmobs", {
-					Tooltip = "Use LocalFX event stream (no hook) for mob movement predictions when choosing where to dodge.",
+					Tooltip = "Use movement predictions for pursuit and dodging. Active mob quests are followed even without prediction.",
 				})
 
 				rbcFolder.Group("Debug")
@@ -91425,6 +91689,9 @@ Falls back to Crosshair colour only if the event feed is unavailable.]],
 				rbcQuestFolder.Group("Quest selection")
 				rbcQuestFolder.AddSwitch("Choose Highest Cog Quest", nil, "rbc", "highestcog")
 				rbcQuestFolder.AddSwitch("Allow Convert For Cogs", nil, "rbc", "cogconvert")
+				rbcQuestFolder.AddSwitch("Whirligig to Hive", nil, "rbc", "whirligig", {
+					Tooltip = "Use a Whirligig for hive trips during a round. If unavailable, return using your movement setting.",
+				})
 				rbcQuestFolder.AddSlider("Maximum Round For Cog Quest", nil, 1, 15, "rbc", "highestcogmax", { Left = true })
 				rbcQuestFolder.AddSwitch("Reroll If Hive Color Not Met", nil, "rbc", "rerollquests")
 				rbcQuestFolder.AddSlider("Minimum Round For Reroll", nil, 4, 25, "rbc", "rerollmin", { Left = true })
@@ -92019,10 +92286,11 @@ Are you sure you want to enable it?]])
 								first, node = node, node.Parent
 							end
 							if k == "decorations" then
-								if obj:IsA("BasePart") or obj:IsA("Decal") then
-									if not obj:IsA("Decal") or not string.find(obj.Texture, "3581259086", 1, true) then
-										set(s, obj, "LocalTransparencyModifier", 1)
-									end
+								if obj:IsA("BasePart") then
+									set(s, obj, "CanCollide", false)
+									set(s, obj, "LocalTransparencyModifier", 1)
+								elseif obj:IsA("Decal") and not string.find(obj.Texture, "3581259086", 1, true) then
+									set(s, obj, "LocalTransparencyModifier", 1)
 								elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
 									set(s, obj, "Enabled", false)
 								end
@@ -92259,7 +92527,7 @@ Are you sure you want to enable it?]])
 						{"bees","Hide Bees"},
 						{"flowers","Hide Flowers"},
 						{"balloons","Hide Field Balloons"},
-						{"decorations","Hide Decorations","Reversible local scenery filter. Preserves routes, warnings and collisions."},
+						{"decorations","Hide Decorations","Hidden scenery can be walked through. Turning this off restores visibility and collisions."},
 						{"textures","Simplify Textures","Map and scenery only. Reduces shadows, reflections and decals. Keeps mesh assets and physics intact."},
 						{"norender","Disable 3D Rendering","Requires rendering access. Restores rendering on exit."},
 						{"players","Hide Other Players"},

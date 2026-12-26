@@ -19,7 +19,7 @@ confirm()
 assert(not confirm("B",4) and not confirm("B",9))
 print("Profile selection OK")
 
-local schema = {misc = {anonymous = false, dapperslots = 5}, toys = {route = false}, rbc = {beepriorities = {}}}
+local schema = {misc = {anonymous = false, dapperslots = 5}, toys = {route = false}, rbc = {beepriorities = {}, whirligig = false}}
 local function decode(t) return Profiles.decode(schema, function() return t end, "{}") end
 for _, bad in {false, {}, {{misc = {}}}, {unknown = {}}, {misc = 1},
 	{misc = {anonymous = true}, toys = "bad"}, {misc = {dapperslots = 6}},
@@ -73,10 +73,11 @@ assert(not Profiles.trySave(function() return false end))
 assert(not Profiles.trySave(error))
 print("Editor save contract OK")
 
-local current = {misc = {anonymous = true, dapperslots = 5}, toys = {route = false}, rbc = {beepriorities = {a = 1}}}
+local current = {misc = {anonymous = true, dapperslots = 5}, toys = {route = false}, rbc = {beepriorities = {a = 1}, whirligig = true}}
 local stored = {rbc = {beepriorities = {a = 2}}, toys = {route = {"private"}}, extra = {key = "hidden"}}
-local paths = Profiles.diff(Settings.Registry, current, stored, Settings.copy)
-assert(table.concat(paths, ",") == "misc.anonymous,rbc.beepriorities,toys.route")
+local paths, details = Profiles.diff(Settings.Registry, current, stored, Settings.copy)
+assert(table.concat(paths, ",") == "misc.anonymous,rbc.beepriorities,rbc.whirligig,toys.route")
+assert(details["rbc.whirligig"]=="On → Off" and stored.rbc.whirligig==nil)
 assert(#Profiles.diff(Settings.Registry, current, current, Settings.copy) == 0)
 assert(current.rbc.beepriorities.a == 1 and not next(schema.rbc.beepriorities))
 assert(stored.rbc.beepriorities.a == 2 and not stored.misc)

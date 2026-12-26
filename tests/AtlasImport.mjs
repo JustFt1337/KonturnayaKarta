@@ -212,6 +212,7 @@ assert(raw.sprouts.rarity3==false and raw.puffshrooms.blacklistedfields==false)
 assert(snap.vars.walkspeedmethod=="Flat" and snap.vars.walkspeedadaptivebonus==0)
 assert(snap.vars.walkdynamic==nil and snap.vars.walkspeed2==nil and snap.vars.smartws==nil)
 assert(not snap.detected.fastcoconuttween and not snap.detected.fastcombococonuttween)
+assert(snap.rbc.whirligig==false)
 assert(snap.rbc.buydrives and next(snap.rbc.buydrives)==nil)
 assertAllFalse(snap.amulet,"default")
 

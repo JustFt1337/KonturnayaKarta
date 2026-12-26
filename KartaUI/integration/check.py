@@ -82,8 +82,22 @@ def contracts(tree):
 # immediate pre-P5 release, including changes introduced since the UI port.
 p4 = subprocess.check_output(["git", "show", "88358db020bdcb79acd37b200ea094c2fa30b9f3:release"], cwd=repo)
 before, after = contracts(Parser(lang).parse(p4).root_node), contracts(newroot)
+whirligig = 'rbcQuestFolder.AddSwitch("Whirligig to Hive", nil, "rbc", "whirligig"'
+reset = 'convertFolder.AddSwitch("Reset When Converting", nil, "convert", "resetWhenConverting"'
+new_controls = [c for c in after if '"rbc", "whirligig"' in c]
+assert len(new_controls) == 1 and new_controls[0].startswith(whirligig)
+assert sum(c.startswith(reset) for c in after) == 1
+
 def unchanged(calls):
-    return [c for c in calls if not c.startswith(("Movement.", "detectedFolder.", "rbcUpgradeFolder.AddModal("))]
+    # Ignore help text alone. Preserve the callbacks, setting names and order.
+    result = []
+    for c in calls:
+        if c.startswith(("Movement.", "detectedFolder.", "rbcUpgradeFolder.AddModal(", whirligig)):
+            continue
+        if c.startswith((reset, 'farmFolder.AddSwitch("Track Precise"', 'rbcFolder.AddSwitch("Track Mobs"')):
+            c = re.sub(r',\s*\{\s*Tooltip\s*=\s*(?:\[\[.*?\]\]|"[^"]*"),?\s*\}(?=\)$)', "", c, flags=re.S)
+        result.append(c)
+    return result
 
 assert unchanged(before) == unchanged(after), (len(before), len(after))
 assert "RBC table" in after

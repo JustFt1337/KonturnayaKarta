@@ -43,6 +43,7 @@ jobs:
           python3 tests/motion.py ./build/luau
           python3 tests/trackprecise.py ./build/luau
           python3 tests/P5Fixes.py ./build/luau
+          python3 tests/evade.py ./build/luau
       - name: Test and demonstrate
         run: python3 KartaCore/check.py ./build/luau
       - name: Test Server Hop controller, history and integration

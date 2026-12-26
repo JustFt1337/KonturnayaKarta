@@ -91,6 +91,24 @@ for _, dodge in ipairs({dodgePrecise, dodgeMarks}) do
 end
 """
 
+def fragment(start, end):
+    return source[source.index(start):source.index(end, source.index(start))]
+
+
+groups = (root / "tests/PreciseGroups.luau").read_text(encoding="utf-8")
+for marker, body in {
+    "LOCALFX": handler,
+    "COLOR": color,
+    "PLANNER": fragment("function state.preciseInField(", "function state.releasePreciseSpeed("),
+    "SELECTOR": fragment("local function eligible(opts,pos)", "function state.precisionTarget("),
+    "ROUTE": fragment("function state.preciseRoute(", "local function followPreciseRoute("),
+    "DISPATCH": fragment("local function dispatchTarget(", 'if targetKind == "Token" then') + "end",
+}.items():
+    anchor = f"-- INSERT {marker}\n"
+    assert groups.count(anchor) == 1
+    groups = groups.replace(anchor, body + "\n")
+
+
 with tempfile.TemporaryDirectory() as tmp:
     directory = Path(tmp)
     for name, text in (
@@ -98,6 +116,7 @@ with tempfile.TemporaryDirectory() as tmp:
         ("TrackPreciseObserver.luau", observer),
         ("PreciseColor.luau", color_spec),
         ("PreciseRoutes.luau", route_spec),
+        ("PreciseGroups.luau", groups),
     ):
         path = directory / name
         path.write_text(text, encoding="utf-8")

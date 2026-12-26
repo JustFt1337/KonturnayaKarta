@@ -26,6 +26,20 @@ defaults = source.split("local PRECISE_METHOD_SPEED", 1)[1]
 defaults = "local PRECISE_METHOD_SPEED" + defaults.split("local cache = {}", 1)[0]
 presets = json.loads((root / "tests/fixtures/legacy-presets.json").read_text(encoding="utf-8"))
 assert len(presets) >= 12
+defaults += """
+assert(cfg.rbc.whirligig == false)
+for _,enabled in {true,false} do
+    local function profile() return {rbc={whirligig=enabled}} end
+    local loaded=assert(Profiles.decode(cfg, profile, "{}"))
+    assert(loaded.rbc.whirligig==enabled)
+end
+assert(not Profiles.decode(cfg,function() return {rbc={whirligig=1}} end,"{}"))
+local old=assert(Profiles.decode(cfg,function() return {rbc={cogconvert=true}} end,"{}"))
+local merged={rbc=table.clone(cfg.rbc)}
+Profiles.merge(merged,old)
+assert(merged.rbc.cogconvert and merged.rbc.whirligig==false)
+"""
+
 cases = "\n".join("assert(Profiles.decode(cfg,function() return " + literal(raw) + ' end,"{}"))' for raw in presets.values())
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "profiles.luau"

@@ -499,7 +499,7 @@ rbc.BuyDrives()
 eq(#orders,5)
 
 local hp={Health=100}
-localPlayer={Character={FindFirstChildOfClass=function() return hp end}}
+localPlayer={CoreStats={Pollen={Value=0}},Character={FindFirstChildOfClass=function() return hp end}}
 local running={Round=5,RoundState="Running",ActiveBees={x1={y3=true}},ActiveQuest=active.ActiveQuest}
 gameApi.Event=function(_,event,item)
 	assert(event=="PlayerActivesCommand")
@@ -532,6 +532,24 @@ gameApi.Cache=function() return {RoboChallenges={ActiveChallenge={Round=6}}} end
 step()
 eq(hp.Health,100)
 gameApi.Cache=function() return liveData end
+-- Repeating a Digital drive may be deferred, but cannot discard a quest bag.
+localPlayer.CoreStats.Pollen.Value=20
+do
+	local gear = rbc.GearRequest
+	local calls = 0
+	rbc.GearRequest = function(_,kind)
+		calls += 1
+		if kind == "mask" then return "Gummy Mask" end
+	end
+	eq(rbc.EquipmentStep(5,groups,function() return true end),false)
+	eq(calls,1)
+	rbc.GearRequest = function(_,kind) if kind=="tool" then return "Gummyballer" end end
+	eq(rbc.EquipmentStep(5,groups,function() return true end),false)
+	rbc.GearRequest = gear
+end
+step()
+eq(hp.Health,100)
+localPlayer.CoreStats.Pollen.Value=0
 eq(step(),true)
 eq(hp.Health,0)
 hp.Health=100
@@ -1983,15 +2001,18 @@ do
 end
 
 -- Exercise the actual watcher, dispatcher and combat loop without a live client.
-local function combatScenario(round, mode)
+local function combatScenario(round, mode, species)
+	local monster = species or "Cogmower"
+	local group = if monster=="Mechsquito" then "mech" elseif monster=="Mega Mechsquito" then "mega" else "cogs"
+	local key = if group=="mega" then "megamech" else group
 	local pollen = questTask("Collect Pollen",100,20,"Blue")
-	local cog = questTask("Defeat Monsters",3,5,nil,nil,"Cogmower")
+	local cog = questTask("Defeat Monsters",3,5,nil,species and "Spider Field",monster)
 	local live = {Round=round,RoundState="Running",ActiveQuest={Tasks={pollen,cog}}}
 	local data = {RoboChallenges={ActiveChallenge=live},["Collect Pollen"]=119,["Defeat Monsters"]=6}
 	local before = rbc.TaskGroups(live,data,stat)
 	eq(before.remaining,2)
 	eq(before.pollen[1].remaining,1)
-	eq(before.cogs[1].remaining,2)
+	eq(before[group][1].remaining,2)
 	cfg = {rbc={enabled=true,preset="Blue"},beesmas={roboparty=false},toys={},convert={},combat={},autofarm={},face={}}
 	rbc.frame={Visible=false}
 	rbc.challenge={Visible=true,Position={X={Scale=0}}}
@@ -2007,7 +2028,11 @@ local function combatScenario(round, mode)
 		table.insert(live.ActiveQuest.Tasks,questTask("Convert Pollen",100,0))
 		data["Convert Pollen"]=0
 		rbc.taskTypes["Convert Pollen"]={GetStat=stat}
-		convertHoney=function()
+		rbc.challenge.Position.X.Scale=1.25
+		cfg.rbc.cogconvert=false
+		convertHoney=function(force,expected)
+			eq(force,true)
+			eq(expected,round)
 			conversions+=1
 			data=table.clone(data)
 			data["Convert Pollen"]=100
@@ -2017,8 +2042,10 @@ local function combatScenario(round, mode)
 	pollen.Zone="Spider Field"
 	tracked={cogs={},goldcogs={},cogsaws={},cogturrets={},mech={},megamech={},partycog={},partymech={},partycogturret={},partymegamech={}}
 	local field={Name="Spider Field"}
-	local body={Position={},Parent=true}
-	local mob={Name="Cogmower",Parent=true,FindFirstChild=function(_,key) if key=="Body" then return body end end}
+	local body={Position={X=12,Y=0,Z=0},Parent=true}
+	local part=species and "HumanoidRootPart" or "Body"
+	local mob={Name=monster..(species and " (Lvl 12)" or ""),Parent=true,
+		FindFirstChild=function(_,name) if name==part then return body end end}
 	availableFields={[field.Name]=true}
 	getFieldAt=function() return field end
 	distanceTo=function() return 1 end
@@ -2026,8 +2053,17 @@ local function combatScenario(round, mode)
 	local function connect(_,fn) return fn end
 	workspace={ChildAdded={Connect=connect},ChildRemoved={Connect=connect},
 		GetChildren=function() return if mode=="late" or mode=="mixed" then {} else {mob} end}
+	function workspace:FindFirstChild(name) return self[name] end
+	local listener="rbcmobs"
+	if species then
+		listener="rbcmonsters"
+		cfg.rbc.trackmobs=mode=="active"
+		cfg.autofarm.autosprinkler=mode=="active" -- no center detours while fighting
+		workspace.Monsters={ChildAdded=workspace.ChildAdded,ChildRemoved=workspace.ChildRemoved,GetChildren=workspace.GetChildren}
+		workspace.GetChildren=function() return {{Name="Party "..monster}} end
+	end
 	local steps,targets,tick=0,0,0
-	setField=function(name) eq(name,field.Name) currentField=field end
+	setField=function(name,reason) eq(name,field.Name) eq(reason,"RBC") currentField=field end
 	reportStatus=function() end
 	goToField=function()
 		if mode=="travel" then cfg.rbc.enabled=false end
@@ -2039,6 +2075,8 @@ local function combatScenario(round, mode)
 			return
 		end
 		eq(options.origin,body.Position)
+		eq(options.mob,body)
+		eq(options.range,22)
 		steps+=1
 		data["Defeat Monsters"]=8
 	end
@@ -2056,7 +2094,7 @@ local function combatScenario(round, mode)
 			if mode=="missing" then data["Defeat Monsters"]=nil end
 			if mode=="invalid" then data["Defeat Monsters"]=0/0 end
 		elseif tick==2 then
-			if mode=="mixed" then connections.rbcmobs(mob) end
+			if mode=="mixed" then connections[listener](mob) end
 			if mode=="missing" or mode=="invalid" then data["Defeat Monsters"]=6 end
 			if mode=="change" then live.Round+=1 end
 			if mode=="disable" then cfg.rbc.enabled=false end
@@ -2069,7 +2107,7 @@ local function combatScenario(round, mode)
 			end
 			if mode=="stale" then data["Defeat Monsters"]=8 end
 		end
-		if tick==3 and mode=="late" then connections.rbcmobs(mob) end
+		if tick==3 and mode=="late" then connections[listener](mob) end
 		if tick==6 then return false end
 		return true
 	end}}
@@ -2088,13 +2126,17 @@ local function combatScenario(round, mode)
 	end
 	local fight=mode=="mixed" or mode=="active" or mode=="late" or mode=="missing" or mode=="invalid"
 	eq(steps,if fight then 1 else 0)
-	eq(tracked.cogs[mob],true)
-	connections.rbcmobs2(mob)
-	eq(tracked.cogs[mob],nil)
+	eq(tracked[key][mob],true)
+	mob.Name="retired"
+	connections[listener.."2"](mob)
+	eq(tracked[key][mob],nil)
 end
 for _,round in ipairs({7,10,20}) do
 	for _,mode in ipairs({"active","done","missing","invalid","stale","change","disable","restart","late","mixed","convert","travel"}) do
 		combatScenario(round,mode)
+	end
+	for _,species in ipairs({"Cogmower","Mechsquito","Mega Mechsquito"}) do
+		for _,mode in ipairs({"active","mixed","stale","late"}) do combatScenario(round,mode,species) end
 	end
 end
 do

@@ -97,6 +97,18 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text("local Profiles = {Diagnostics=(function()\n" + diag + "\nend)()}\n" + spec, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
 
+    rounds = (root / "tests/RBCRounds.luau").read_text(encoding="utf-8")
+    for marker, start, end in (
+        ("VELOCITY", "Velocity = function(key,p,v,now,ordinary)", "Sweep = function(body,"),
+        ("BODY", "MobBody = function(model)", "FieldSpecies = {"),
+        ("MOB", "Mob = function(kind, targetField, groups, preferred)", "DefaultMask = function("),
+        ("PURSUE", "Pursue = function(options)", "FieldOptions = function("),
+        ("STEP", "\n\t\tfarmStep = function(options)", "\n\t\twalkPattern = function("),
+    ):
+        rounds = rounds.replace("-- INSERT " + marker, between(start, end))
+    path.write_text(rounds, encoding="utf-8")
+    subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=10)
+
     analytics = (root / "tests/ScorchAnalytics.luau").read_text(encoding="utf-8")
     path.write_text(analytics.replace("-- INSERT ANALYTICS", section("SCORCH ANALYTICS")), encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=10)

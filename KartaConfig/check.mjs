@@ -102,6 +102,9 @@ local function count(t)
 end
 print("Profile fields",count(k.default()))
 local r=c.rbc
+assert(r.whirligig==false and k.snapshot({rbc={cogconvert=true}}).rbc.whirligig==false)
+assert(not pcall(k.parse,json({rbc={whirligig="true"}})))
+r.whirligig=true
 r.goldwindows={}
 r.cogupgrades=false
 r.passcooldown=0
@@ -223,6 +226,7 @@ local full=json(k.snapshot(c))
 k.flush(true)
 assert(not files[file]:find("secret%-42") and not files[file]:find('"left"'))
 local k2,c2=boot(42)
+assert(c2.rbc.whirligig==true)
 assert(json(k2.snapshot(c2))==full and c2.webhook.key=="secret-42")
 local snap=k.snapshot(c)
 r.beepriorityrounds.Basic=3
@@ -249,9 +253,9 @@ k.bindAccount("Preset 1")
 k.rename("Preset 1","One")
 assert(s.config=="One" and not files[file])
 k.switch("Two")
-assert(c.rbc==r and r.maxround==15 and c.toys.wealthclock==false and r.upgrades==false)
+assert(c.rbc==r and r.whirligig==false and r.maxround==15 and c.toys.wealthclock==false and r.upgrades==false)
 k.switch("One")
-assert(c.rbc.goldwindows and next(c.rbc.goldwindows)==nil and c.rbc.beepriorityrounds.Basic==3)
+assert(r.whirligig==true and c.rbc.goldwindows and next(c.rbc.goldwindows)==nil and c.rbc.beepriorityrounds.Basic==3)
 local other,otherCfg=boot(77)
 other.bindAccount("Two")
 local _,_,a=boot(42)

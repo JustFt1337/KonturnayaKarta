@@ -1,4 +1,4 @@
-"""Exercise P5 tween, side-task, Beesmas toy and RBC upgrade regressions."""
+"""Exercise P5 movement, hive trips, side tasks, Beesmas and RBC regressions."""
 from pathlib import Path
 import subprocess
 import sys
@@ -45,4 +45,16 @@ for name in ("Autocomplete", "DDoS", "Monetize", "Multi-Core"):
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "P5Fixes.luau"
     path.write_text(spec, encoding="utf-8")
+    subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "luau", str(path)], check=True, timeout=30)
+
+    hive = (root / "tests/HiveTrips.luau").read_text(encoding="utf-8")
+    hive = hive.replace("-- INSERT CONVERT", section("CONVERT"))
+    for name, first, last in (
+        ("TRAVEL", "goTo = function(target, label, gentleTween)", "goToField = function(roundTools)"),
+        ("ROUND", "RunningSnapshot = function(expected)", "QuitRound = function(expected)"),
+        ("RECOVERY", 'threads:Add("antistuck",', 'threads:Add("Auto Glitter",'),
+    ):
+        start = src.index(first)
+        hive = hive.replace("-- INSERT " + name, src[start:src.index(last, start)])
+    path.write_text(hive, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "luau", str(path)], check=True, timeout=30)
