@@ -89,11 +89,12 @@ assert len(new_controls) == 1 and new_controls[0].startswith(whirligig)
 assert sum(c.startswith(reset) for c in after) == 1
 
 showers = 'pass.AddSwitch("Farm Showers", function(on) state.syncFlightFeed(on) end, "autofarm", "farmshowers")'
-assert after.count(showers) == 1
+ants = 'antFolder.AddSwitch("Auto Ant Challenge", function(on) watchFlowers(on) end, "ant", "enabled")'
+assert after.count(showers) == 1 and after.count(ants) == 1
 assert 'threads:Cancel("windyfield")' not in updated.decode("utf8")
 
 def unchanged(calls):
-    # Pin the new shower subscription and retire only the obsolete Windy worker cleanup.
+    # Pin the flight and fire subscriptions and the retirement of the Windy worker.
     result = []
     for c in calls:
         if c.startswith(("Movement.", "detectedFolder.", "rbcUpgradeFolder.AddModal(", whirligig)):
@@ -102,6 +103,8 @@ def unchanged(calls):
             c = re.sub(r',\s*\{\s*Tooltip\s*=\s*(?:\[\[.*?\]\]|"[^"]*"),?\s*\}(?=\)$)', "", c, flags=re.S)
         if c == showers:
             c = c.replace("function(on) state.syncFlightFeed(on) end", "nil")
+        if c == ants:
+            c = c.replace("function(on) watchFlowers(on) end", "nil")
         if c.startswith('windyFolder.AddSwitch("Auto Kill Windy Bee"'):
             c = re.sub(r'\n\n\s*if not n then\s*threads:Cancel\("windyfield"\)\s*end', '', c)
         result.append(c)

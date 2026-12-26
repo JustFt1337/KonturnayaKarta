@@ -40,6 +40,7 @@ jobs:
       - name: Check flight timing, tween and WalkSpeed methods, and precise tracking
         run: |
           python3 tests/Flights.py ./build/luau
+          python3 tests/antlob.py ./build/luau
           python3 tests/motion.py ./build/luau
           python3 tests/trackprecise.py ./build/luau
           python3 tests/P5Fixes.py ./build/luau

@@ -8049,7 +8049,7 @@ end
 end)
 
     return UI.Account({
-        build = "45fd57d5", style = launchStyle(),
+        build = "846a7266", style = launchStyle(),
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })
@@ -19554,7 +19554,7 @@ end
 	end
 
 	watchFlowers = function(enable)
-		local wanted = enable or cfg.autofarm.farmleaves or cfg.autoquest.ants
+		local wanted = enable or cfg.autofarm.farmleaves or cfg.autoquest.ants or cfg.ant.enabled
 		local folder = wanted and workspace:FindFirstChild("Flowers") or nil
 		if folder and tracked.flowerSource == folder and connections:Get("flowers") then return end
 		connections:Cancel("flowers")
@@ -60207,7 +60207,7 @@ do
 					local function fast(name,detected)
 						return detected.fastlobtween and detected.fastloballowed and detected.fastloballowed[name]==true
 					end
-					local function selectLob(now,root,speed,af,detected,allowed,pingLead)
+					local function selectLob(now,root,speed,af,detected,allowed,pingLead,fastWindow)
 						local best,bestTier,bestDeadline,bestBoost,bestOrder,bestTime
 						local reach=math.max(0,path.Reach()-1)
 						for id,item in pairs(live) do
@@ -60223,6 +60223,7 @@ do
 							local flight=item.flight
 							local elapsed=now-item.start
 							local useFast=fast(name,detected)
+							if fastWindow and not useFast then continue end
 							local velocity=useFast and 400 or speed
 							if velocity<=0 then continue end
 							-- Prefer the latest catchable point before the Lob lands.
@@ -60232,7 +60233,7 @@ do
 							local first=math.max(flight.TimeUp+0.001,elapsed+0.05)
 							local last=flight.TimeFloor-0.045
 							if first>last then continue end
-							local chosen,chosenT
+							local chosen,chosenT,departAt
 							for step=0,12 do
 								local t=last-(last-first)*step/12
 								if not path.CanCatchAt(flight,t) then continue end
@@ -60248,6 +60249,15 @@ do
 								if remaining<0 then continue end
 								local shortfall=math.max(0,(root-point).Magnitude-velocity*remaining)
 								if shortfall*shortfall+vertical*vertical>reach*reach then continue end
+								if fastWindow then
+									-- Ant only. Leave at the latest safe instant, reserving at least
+									-- the selector's 50 ms lookahead plus one 30 Hz frame.
+									local at=item.start+t
+									departAt=at-math.max(0.05,(root-point).Magnitude/velocity+pingLead)-1/30
+									if now+0.12<departAt then break end
+									if not fastWindow(point,departAt,at) then continue end
+									if now<departAt then break end
+								end
 								chosen,chosenT=point,t
 								break
 							end
@@ -60255,7 +60265,7 @@ do
 							local at=item.start+chosenT
 							-- Re-evaluate from the current root before ranking. A future
 							-- high-priority Lob must not mask another one due now.
-							local departAt=at-(root-chosen).Magnitude/velocity-(useFast and pingLead or 0.04)
+							departAt=departAt or at-(root-chosen).Magnitude/velocity-(useFast and pingLead or 0.04)
 							if now+0.12<departAt then continue end
 							-- Starred Lobs always jump ahead of ordinary ones. Within a
 							-- priority tier, select the one whose catch window closes
@@ -62369,21 +62379,34 @@ do
 				end)
 			end
 			function state.lobTarget(opts)
+				local ant=opts.ant
 				if not cfg.autofarm.farmlobs or not state.lobs or not next(state.lobs.live) or opts.rbc or opts.rbcPrep or opts.precisionPrep
-					or opts.loot or opts.ignorefield or opts.nowait or state.serverHopActive or state.convertRun then return end
+					or opts.ignorefield or opts.nowait or state.serverHopActive or state.convertRun then return end
+				if ant then
+					if not cfg.detected.fastlobtween or not ant.challenge.Busy.Value
+						or ant.session~=state.rbcEpoch or not currentField or currentField.Name~="Ant Field" then return end
+				elseif opts.loot or currentField and currentField.Name=="Ant Field" then return end
 				local root,human=flightParts()
-				if not root then return end
-				local item=state.lobs.select(workspace:GetServerTimeNow(),root.Position,human.WalkSpeed,
+				if not root or ant and getFieldAt(root.Position)~=currentField then return end
+				local now=workspace:GetServerTimeNow()
+				local fastWindow
+				if ant then
+					local hazards=state.antScan(opts)
+					fastWindow=function(point,departAt,catchAt)
+						return state.antLobSafe(hazards,root.Position,point,math.max(0,departAt-now),catchAt-now,human.WalkSpeed)
+					end
+				end
+				local item=state.lobs.select(now,root.Position,human.WalkSpeed,
 					cfg.autofarm,cfg.detected,function(point)
 						if opts.origin and opts.range and (point-opts.origin).Magnitude>opts.range then return false end
 						return eligible(opts,point)
-					end, cfg.detected.fastlobtween and state.pingLead() or 0)
+					end, cfg.detected.fastlobtween and state.pingLead() or 0,fastWindow)
 				if item then return "Lob",item end
 			end
 			function state.collectLob(item,opts)
 				local root,humanoid=flightParts()
 				if not root or not state.lobs then return end
-				local lobs,epoch,field=state.lobs,state.farmEpoch,currentField
+				local lobs,epoch,field,ant=state.lobs,state.farmEpoch,currentField,opts.ant
 				local request
 				local function valid()
 					return state and cfg and (not request or request.current()) and state.lobs==lobs and lobs.live[item.id]==item and epoch==state.farmEpoch
@@ -62391,7 +62414,14 @@ do
 						and not state.convertRun and currentField==field and root.Parent and humanoid.Health>0
 						and workspace:GetServerTimeNow()<item.deadline
 				end
-				if not valid() or state.walkOwned() or select(2,state.lobTarget(opts))~=item then return end
+				if not valid() or state.walkOwned() then return end
+				if select(2,state.lobTarget(opts))~=item then
+					if ant and ant.challenge.Busy.Value and ant.session==state.rbcEpoch and currentField==field
+						and field and field.Name=="Ant Field" and getFieldAt(root.Position)==field then
+						return state.antDodge(root,humanoid,state.antScan(opts))
+					end
+					return
+				end
 				request=state.beginMotion(root.Parent,humanoid,root)
 				state.lobMove=request
 				assert(request.scope.add("lob",function()
@@ -62402,6 +62432,7 @@ do
 				local function move()
 					if not valid() then return end
 					if item.fast then
+						if ant then humanoid:MoveTo(root.Position) end
 						local duration=(point-root.Position).Magnitude/400
 						tween=TweenService:Create(root,TweenInfo.new(duration,Enum.EasingStyle.Linear),{CFrame=CFrame.new(point)*root.CFrame.Rotation})
 						assert(request.scope.add("tween",function() tween:Cancel() end))
@@ -62409,15 +62440,29 @@ do
 					else
 						humanoid:MoveTo(point)
 					end
-					while RunService.Heartbeat:Wait() and valid() do
+					while RunService.Heartbeat:Wait() do
+						if ant then
+							if not request.current() or state.stop or state.unloading or state.serverHopActive or state.convertRun
+								or currentField~=field or not ant.challenge.Busy.Value or ant.session~=state.rbcEpoch then break end
+							local hazards=state.antScan(opts)
+							local remaining=item.catchAt-workspace:GetServerTimeNow()
+							if not state.antLobSafe(hazards,root.Position,point,0,remaining,humanoid.WalkSpeed)
+								or isPathClear(point,opts.avoid) then
+								return hazards
+							end
+							if remaining < -state.antStayMargin then break end
+						end
+						if not valid() then break end
 						state.checkFarmPass()
 						if tween and not lobs.fast(item.name,cfg.detected) then break end
 						if opts.checkPuff then opts.checkPuff() end
 					end
 				end
-				local ok,err=pcall(move)
-				request.close(not tween)
-				if not ok then error(err,0) end
+				local ok,result=pcall(move)
+				-- Retire only our own tween before handing the same tick to Evade.
+				local released=request.close(ant~=nil or not tween)
+				if not ok then error(result,0) end
+				if released and result then state.antDodge(root,humanoid,result) end
 				return true
 			end
 			local function puppy(opts)
@@ -62469,6 +62514,10 @@ do
 			end
 			function state.specialTarget(opts,short)
 				local kind,item
+				if opts.ant and cfg.autofarm.farmlobs and cfg.detected.fastlobtween then
+					kind,item = decide("Lob",state.lobTarget,opts)
+					if kind then return kind,item end
+				end
 				if (short and opts.combo) or (not short and cfg.autofarm.farmcombococonuts) then
 					kind,item = decide("Combo",combo,opts)
 					if kind then return kind,item end
@@ -65326,7 +65375,14 @@ do
 		end
 
 		-- BEGIN ANT LANES
-		function state.antLanes(lanes, walls, now, avoid)
+		local function antWarning(door)
+			if not door then return false end
+			if door.BrickColor.Name == "Really red" then return true end
+			local c = door.Color
+			return c and c.R > 0.9 and c.G < 0.25 and c.B < 0.25
+		end
+
+		function state.antLanes(lanes, walls, now, avoid, hazards)
 			local left = walls and walls:FindFirstChild("WallLeft")
 			local right = walls and walls:FindFirstChild("WallRight")
 			local z = {}
@@ -65336,23 +65392,139 @@ do
 				local b = right and right:FindFirstChild(id)
 				local door = a or b
 				if door then z[i] = door.Position.Z end
-				if (a and a.BrickColor.Name == "Really red") or (b and b.BrickColor.Name == "Really red") then
-					lanes[i] = {z=z[i], untilAt=now+8}
+				if antWarning(a) or antWarning(b) then
+					lanes[i] = {z=z[i], fromAt=now, untilAt=now+8}
 				elseif lanes[i] and now >= lanes[i].untilAt then
 					lanes[i] = nil
 				end
 			end
 			lanes.sealed = z[1] and z[2] and not z[3] and 2*z[2]-z[1] or nil
 			if not avoid then return end
-			local function block(line)
-				-- Centrelines are 19 studs apart. Keep the adjacent lane usable.
-				for x=20,164,12 do
-					local p = Vector3.new(x,39,line)
+			-- The normal loot picker uses disks. Evade and lobs need a continuous
+			-- XZ corridor, even when the root passes above the doors.
+			local x = position and position.X or 92
+			local half = vector and vector.X/2+10 or 72
+			local function block(line, warning)
+				local starts = warning and math.max(0,(warning.fromAt or now)-now) or 0
+				if hazards then
+					table.insert(hazards,{Vector3.new(x-half,39,line),2*half,0,13,
+						starts=starts, ends=warning and warning.untilAt-now})
+				end
+				if starts>0 then return end
+				for at=x-half,x+half,12 do
+					local p = Vector3.new(at,39,line)
 					avoid[p] = math.max(avoid[p] or 0,13)
 				end
 			end
 			if lanes.sealed then block(lanes.sealed) end
-			for i=1,3 do if lanes[i] then block(lanes[i].z) end end
+			for i=1,3 do if lanes[i] then block(lanes[i].z,lanes[i]) end end
+		end
+
+		-- Rebuild the same loot map and its time-aware counterpart from one
+		-- observation. The shallow copy made by pickTarget shares the Ant run.
+		function state.antScan(opts)
+			local ant, now = opts.ant, os.clock()
+			local avoid, hazards = {}, {}
+			state.antLanes(ant.lanes,ant.challenge:FindFirstChild("Walls"),now,avoid,hazards)
+			local function track(body,radius)
+				local p = body.Position
+				avoid[p] = math.max(avoid[p] or 0,radius)
+				local vx,_,vz = state.rbc.Velocity(body,p,body.AssemblyLinearVelocity,now,true)
+				local lane = {p,vx,vz,radius+2,vx=vx,vz=vz,horizon=1}
+				table.insert(hazards,lane)
+				return lane
+			end
+			for mob in pairs(tracked.mobs) do
+				if not mob.Parent or not mob.Name:find("%f[%a]Ant%f[%A]") then continue end
+				local body = state.rbc.MobBody(mob)
+				if body and state.rbc.NearField(body.Position) then
+					track(body,mob.Name:find("%f[%a]Giant Ant%f[%A]") and 25 or 15)
+				end
+			end
+			for fire in pairs(tracked.antfire) do
+				if not fire.Parent then continue end
+				local p = fire:IsA("Attachment") and fire.WorldPosition or fire.Position
+				avoid[p] = math.max(avoid[p] or 0,8)
+				table.insert(hazards,{p,0,0,8})
+			end
+			-- A mower may already be on the field when the door watcher starts.
+			local obstacles = ant.challenge:FindFirstChild("Obstacles")
+			local runtime = workspace:FindFirstChild("Runtime")
+			local entities = runtime and runtime:FindFirstChild("Entities")
+			local mowers = workspace:FindFirstChild("AntChallengeMowers") or entities and entities:FindFirstChild("AntChallengeMowers")
+			local function scan(folder)
+				if not folder then return end
+				for _,mower in ipairs(folder:GetChildren()) do
+					local body = mower:IsA("BasePart") and mower or mower:FindFirstChild("HitBox")
+						or mower:IsA("Model") and mower.PrimaryPart
+					if body and body:IsA("BasePart") then
+						local size=body.Size
+						local lane=track(body,math.max(13,math.sqrt(size.X^2+size.Z^2)/2))
+						if not state.rbc.Moving(lane) then
+							-- An anchored mower needs a second position sample before
+							-- its direction is known. Reserve its lane in the meantime.
+							local half=vector.X/2+10
+							lane[1],lane[2]=Vector3.new(position.X-half,39,body.Position.Z),2*half
+							lane.horizon=nil
+						end
+					end
+				end
+			end
+			scan(obstacles)
+			scan(mowers)
+			-- Replace only our previous observation. A caller can add its own
+			-- exclusions while a walk or tween is in progress.
+			local map = opts.avoid or {}
+			if opts.antZones then
+				for p,r in pairs(opts.antZones) do if map[p]==r then map[p]=nil end end
+			end
+			for p,r in pairs(avoid) do map[p]=math.max(map[p] or 0,r) end
+			opts.avoid,opts.antZones=map,avoid
+			return hazards
+		end
+
+		-- EdgeClear permits an exit from inside a hazard. A voluntary intercept
+		-- must also start clear. Clip timed door warnings to the segment in use.
+		local function antClear(hazards,a,b,start,dt)
+			local evade = state.rbc
+			for _,lane in ipairs(hazards) do
+				local t0 = math.max(start,lane.starts or 0)
+				local t1 = math.min(start+dt,lane.ends or math.huge)
+				if t1<t0 then continue end
+				local p = t0>start and a:Lerp(b,(t0-start)/dt) or a
+				local q = t1<start+dt and a:Lerp(b,(t1-start)/dt) or b
+				if evade.LaneDistance(p,lane,t0)<=lane[4]
+					or not evade.EdgeClear(p,q,lane,t1-t0,t0) then return false end
+			end
+			return true
+		end
+
+		state.antStayMargin = 0.18
+		function state.antLobSafe(hazards,origin,point,depart,catch,speed)
+			-- All times here are seconds relative to the same observation.
+			-- Include arrival slack and a walkable first escape step after pickup.
+			local travel = (point-origin).Magnitude/400
+			local leave = math.max(depart+travel,catch)+state.antStayMargin
+			if not antClear(hazards,origin,point,depart,travel)
+				or not antClear(hazards,point,point,depart,leave-depart) then return false end
+			for i=0,3 do
+				local dx = i==0 and 6 or i==1 and -6 or 0
+				local dz = i==2 and 6 or i==3 and -6 or 0
+				local step = point+Vector3.new(dx,0,dz)
+				if math.abs(step.X-position.X)<=vector.X/2 and math.abs(step.Z-position.Z)<=vector.Z/2
+					and antClear(hazards,point,step,leave,6/math.max(1,speed)) then return true end
+			end
+			return false
+		end
+
+		function state.antDodge(root,human,hazards)
+			if state.walkOwned() or state.stop or state.unloading or state.convertRun or state.serverHopActive then return false end
+			local origin = root.Position
+			if antClear(hazards,origin,origin,0,0.25) then return false end
+			local target,hold = state.rbc.SafePoint(origin,position,vector,hazards,true,nil,0)
+			if target==origin and not hold then return false end
+			human:MoveTo(target)
+			return true
 		end
 		-- END ANT LANES
 
@@ -65478,6 +65650,7 @@ do
 
 				local epoch, session, character = state.farmEpoch, state.rbcEpoch, localPlayer.Character
 				local lanes, now3, owner = {}, os.clock(), coroutine.running()
+				local ant = {lanes=lanes,challenge=antChallenge,session=session}
 				threads:Add("Lawnmower", function()
 					while state and antChallenge.Busy.Value and os.clock()-now3 < 300
 						and epoch == state.farmEpoch and session == state.rbcEpoch and character == localPlayer.Character and not state.stop
@@ -65499,24 +65672,11 @@ do
 						useItems({ Skip = true, Stingers = antChallenge2, Starsaw = antChallenge3 })
 					end
 
-					local avoidMap = {}
-
-					for mob in pairs(tracked.mobs) do
-						local radius = mob.Name:find("%f[%a]Giant Ant%f[%A]") and 25
-							or mob.Name:find("%f[%a]Ant%f[%A]") and 15
-						local root = radius and mob:FindFirstChild("HumanoidRootPart")
-						if root then
-							local pos = root.Position
-							avoidMap[pos] = math.max(avoidMap[pos] or 0, radius)
-						end
-					end
-
-					for k in pairs(tracked.antfire) do
-						avoidMap[k.Position] = math.max(avoidMap[k.Position] or 0,8)
-					end
-
-					state.antLanes(lanes,antChallenge:FindFirstChild("Walls"),os.clock(),avoidMap)
-					local farmOptions = { loot = true, avoid = avoidMap }
+					if not antChallenge.Busy.Value then break end
+					local farmOptions = {loot=true,ant=ant}
+					local hazards = state.antScan(farmOptions)
+					if cfg.autofarm.farmlobs and cfg.detected.fastlobtween
+						and state.antDodge(getRootPart(),getHumanoid(),hazards) then continue end
 
 					if not collectTarget(farmOptions) and (not nextMoveTime or nextMoveTime < os.clock()) then
 						local target = randomFieldPosition(farmOptions, true)
@@ -89520,7 +89680,7 @@ from each cast and checks colour when events are missing.]],
 				mondoFolder.AddSwitch("Prepare To Kill Mondo Chick", nil, "combat", "mondoprep")
 				mondoFolder.AddSlider("Time Before Spawning (seconds)", nil, 1, 60, "combat", "mondopreptime", { Left = true })
 				antFolder.AddLabel("Fire cannot be dodged if hide flowers is enabled")
-				antFolder.AddSwitch("Auto Ant Challenge", nil, "ant", "enabled")
+				antFolder.AddSwitch("Auto Ant Challenge", function(on) watchFlowers(on) end, "ant", "enabled")
 				antFolder.AddSwitch("Auto Buy Ant Pass", nil, "ant", "antpass")
 				antFolder.AddSwitch("Auto Ant Amulet", nil, "amulet", "ant")
 				antFolder.AddSwitch("Auto Keep Old", nil, "amulet", "ant2")
@@ -92684,7 +92844,7 @@ Are you sure you want to enable it?]])
 					return switch
 				end
 				local fastLob = fastSwitch("Fast Lob Tween","fastlobtween",
-					"Requires Farm Lobs. Only selected types use fast movement. Other types use normal walking.")
+					"Requires Farm Lobs. Only selected types use fast movement. In Ant Challenge, skip unsafe flights and walking catches.")
 				detectedFolder.AddDropdown("Allowed Fast Lobs",state.lobNames,false,nil,"detected","fastloballowed",
 					{Multiple=true,ItemIcons=state.lobIcons,ParentSwitch=fastLob})
 				fastSwitch("Fast Shower Tween","fastshowertween","Requires Farm Showers. Uses fast movement for safe drops in your field, including during RBC.")
