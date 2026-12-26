@@ -6769,6 +6769,34 @@ function KartaUI.Account(host, onReady, owner)
     if not identity and not host.preview then
         device.canRemember, device.rememberDefault = false, false
     end
+    if host.offline then
+        -- Account verification is disabled for this build. Use a local session
+        -- and never call the account server for sign-in or license checks.
+        local username = identity and identity.username or "Local"
+        local display = identity and identity.display or username
+        local now = os.time()
+        local localAccount = {
+            username = username, display = display, kkid = "LOCAL",
+            roblox = identity and identity.roblox or nil,
+            role = "user", badges = {}, state = "active",
+            profile = "Offline", profile_id = "offline",
+            used = 1, avatar_label = display,
+            device = "Local session", seen = now, expires = now + 315360000,
+            license = {status = "active", slots = 1, ends = nil,
+                features = {"stats", "diagnostics", "dashboard", "cloud_publish", "studio"}},
+        }
+        device.canRemember, device.rememberDefault = false, false
+        device.saved = function() return "offline" end
+        device.check = function() return localAccount end
+        device.accept = function() return false end
+        device.forget = function() return true end
+        device.renew = function() return true end
+        device.release = function() end
+        device.logout = function() return {} end
+        device.signIn = function() return nil, "Account verification is disabled" end
+        device.request = function() return nil, "unauthorized" end
+        device.telemetry = function() return nil, "unauthorized" end
+    end
     local roleNames={owner="Owner",admin="Admin",moderator="Moderator",user="Member"}
     local function roleName(value)
         return roleNames[value] or (type(value)=="string" and #value>0
@@ -8049,7 +8077,9 @@ end
 end)
 
     return UI.Account({
-        build = "726c8982", style = launchStyle(),
+        build = "ed64cbae", style = launchStyle(),
+        -- Verification is disabled for the main release; remove this flag to restore it.
+        offline = true,
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })

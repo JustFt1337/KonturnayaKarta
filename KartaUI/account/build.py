@@ -147,6 +147,8 @@ local kk = (function()
 %s
     return UI.Account({
         build = "%s", style = launchStyle(),
+        -- Verification is disabled for the main release; remove this flag to restore it.
+        offline = true,
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })
