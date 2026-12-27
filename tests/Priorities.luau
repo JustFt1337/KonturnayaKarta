@@ -59,7 +59,8 @@ local function reportStatus() end
 local function findSprout() return sprout end
 local function findPuffshroom() end
 local function mobCooldown() return false end
-local function stickBugChallenge() error("stick stole Windy") end
+local stickBugCalls=0
+local function stickBugChallenge() stickBugCalls+=1 end
 local function shouldConvert() return false end
 local monsterSpawners={StumpSnail={},MushroomBush={Name="MushroomBush",Position={field=a},MonsterType="Ladybug"}}
 local function getRootPart() return {Position={field=currentField}} end
@@ -90,6 +91,11 @@ cfg.combat.killmondochick,cfg.combat.killvicious=true,true
 tracked.mondo=spawn("Mondo Chick",b,8)
 tracked.vicious[spawn("Vicious Bee (Lvl 8)",a,8)]=true
 assert(not state.admitSideTask("Field mob") and not state.admitSideTask("Snail"))
+assert(state.admitSideTask("Bosses") and state.admitSideTask("stickbug"))
+assert(not state.admitSideTask("Quests"))
+assert(fight() and stickBugCalls==1 and picks==0 and #path==0 and not state.combatRun)
+stick.Visible=false
+reset()
 step=function(n)
 	if n==2 then windy.HumanoidRootPart.Position={field=nil} end
 	if n==3 then
@@ -110,6 +116,7 @@ local function blocked(label)
 	local ok,why=state.admitSideTask("Snail")
 	assert(not ok and why==label,tostring(why))
 end
+stick.Visible=true
 blocked("Stick Bug")
 stick.Visible=false
 blocked("Mondo")
@@ -203,4 +210,4 @@ windy.HumanoidRootPart.Position={field=b}
 step=function(n) if n==2 then windy.Parent=nil end end
 assert(fight())
 assert(tick<10 and state.admitSideTask("Snail") and reporting.stats["Total Windy Kills"]==1)
-print("Priorities: Windy flight and handoff, ordinary combat cancellation, RBC, Snail and refreshed AutoQuest passed")
+print("Priorities: Stick Bug ownership, Windy flight and handoff, ordinary combat cancellation, RBC, Snail and refreshed AutoQuest passed")

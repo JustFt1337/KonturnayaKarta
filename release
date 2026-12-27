@@ -8077,7 +8077,7 @@ end
 end)
 
     return UI.Account({
-        build = "9e846f3f", style = launchStyle(),
+        build = "9b037955", style = launchStyle(),
         -- Verification is disabled for the main release; remove this flag to restore it.
         offline = true,
         vault = clientVault(),
@@ -70669,6 +70669,16 @@ end
 			end
 		end
 
+		function state.stickBugChallengeActive()
+			if not (cfg and cfg.stickbug and cfg.stickbug.enabled) then return false end
+			if not (cfg.vars and cfg.vars.movement == "Tween") then return false end
+			local playerGui = localPlayer and localPlayer.PlayerGui
+			local screen = playerGui and playerGui.ScreenGui
+			local challengeInfo = screen and screen.ChallengeInfo
+			local info = challengeInfo and challengeInfo.SBChallengeInfo
+			return info ~= nil and info.Visible and info.Position.X.Scale < 0.9
+		end
+
 		function state.sideTaskReason(settings, auras, owner, shower)
 			if owner then return owner end
 			if settings.autopopstar and auras["Pop Star Aura"] then return "Pop Star" end
@@ -70683,6 +70693,10 @@ end
 		local function protectedWindow(field, name)
 			local owner = state.reservedFarmOwner()
 			if owner then return owner end
+			if state.stickBugChallengeActive and state.stickBugChallengeActive() then
+				if name == "Bosses" or name == "stickbug" then return end
+				return "Stick Bug"
+			end
 			local run = state.combatRun
 			if run and run.windy then
 				if name == "Bosses" and run.owner == coroutine.running() then return end
@@ -70720,6 +70734,13 @@ end
 		end
 
 		local function sideBlocker(pass, name)
+			-- The challenge is time-limited and owns the field while it runs.
+			-- Keep the boss dispatcher alive for it (the inside gate only admits
+			-- the Stick Bug branch), and let conversion wait for the next pass.
+			if state.stickBugChallengeActive and state.stickBugChallengeActive()
+				and (name == "Bosses" or name == "stickbug") then
+				return nil
+			end
 			local reason = taskWindow(pass, name)
 			if reason or not pass then return reason end
 			if cfg.convert.convertHoney or cfg.convert.convertHiveBalloon then
@@ -72530,6 +72551,7 @@ end
 		end
 
 		v129 = function(options)
+			if state.stickBugChallengeActive and state.stickBugChallengeActive() then return end
 			if cfg.autoquest.enabled then
 				local data = {}
 				local data2 = {}
@@ -80525,6 +80547,7 @@ end
 					state.runSideTask("Bosses", v127)
 					state.checkFarmPass()
 					if state.reservedFarmOwner() then return end
+					if state.stickBugChallengeActive and state.stickBugChallengeActive() then return end
 					operation = "farm"
 					v134()
 				end)
