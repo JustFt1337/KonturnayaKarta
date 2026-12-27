@@ -8077,7 +8077,7 @@ end
 end)
 
     return UI.Account({
-        build = "bbfdf0bb", style = launchStyle(),
+        build = "d16a71b7", style = launchStyle(),
         -- Verification is disabled for the main release; remove this flag to restore it.
         offline = true,
         vault = clientVault(),
@@ -19856,6 +19856,28 @@ input.pressButton = function(owner, button, v63, v64, useActivated)
 	end
 
 	RunService.Heartbeat:Wait()
+end
+
+input.clickButton = function(owner, button)
+	-- A few game buttons call QuestionBox:Ask. Running their callbacks from
+	-- firesignal executes Ask on this worker's C-call boundary, where its
+	-- task.wait cannot yield and leaves QuestionBox locked. Deliver a real
+	-- GUI click instead, exactly like the reward popup path.
+	if not button or not button.Visible or not button.Active or not button.Interactable then return false end
+	local center = button.AbsolutePosition + button.AbsoluteSize / 2
+
+	for _, hit in ipairs(localPlayer.PlayerGui:GetGuiObjectsAtPosition(center.X, center.Y)) do
+		if hit == button or hit:IsDescendantOf(button) then
+			local point = center + getService("GuiService"):GetGuiInset()
+			VirtualInputManager:SendMouseButtonEvent(point.X, point.Y, 0, true, game, 1)
+			VirtualInputManager:SendMouseButtonEvent(point.X, point.Y, 0, false, game, 1)
+			RunService.Heartbeat:Wait()
+			return true
+		end
+		if hit.Active then break end
+	end
+
+	return false
 end
 
 input.pressActivateButton = function(owner, shouldPress, throwIfBlocked)
@@ -69003,7 +69025,7 @@ do
 						local optionFrame = npc.OptionFrame
 
 						if not (not optionFrame.Visible or not optionFrame.Option2.Visible) then
-							input:pressButton(optionFrame.Option2, true, true)
+							input:clickButton(optionFrame.Option2)
 							local now = os.clock()
 
 							while not string.find(npc.TextBox.Text, "Hey there") and os.clock() - now < 2 do
@@ -69037,11 +69059,11 @@ do
 
 										if not option1 then
 											option1 = npc.ButtonOverlay
-											input:pressButton(option1, true, true)
+											input:clickButton(option1)
 											continue
 										elseif option1.TextTransparency == 0 or not cfg.stickbug.tickets then
 											if option1.TextTransparency == 0 then
-												input:pressButton(option1, true, true)
+												input:clickButton(option1)
 												continue
 											else
 												text = optionFrame2.Option1.Text
@@ -69088,12 +69110,12 @@ do
 													setTimer("Stick Bug", now2)
 													option1 = optionFrame2.Option3
 													v122 = true
-													input:pressButton(option1, true, true)
+													input:clickButton(option1)
 													continue
 												end
 											end
 										else
-											input:pressButton(optionFrame2.Option2, true, true)
+											input:clickButton(optionFrame2.Option2)
 											continue
 										end
 									else

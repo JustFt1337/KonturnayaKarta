@@ -37,6 +37,12 @@ for name, first, last in (
 assert "request.tween = true" in src
 assert "request.tweenConstraints" in src
 assert "function state.alignMotion(request" in src
+assert "input.clickButton = function(owner, button)" in src
+assert "owner:pressButton(yesButton, true, true)" in src
+stickbug_begin = src.index("stickBugChallenge = function()")
+stickbug = src[stickbug_begin:src.index("if exitTo ~= 1 then", stickbug_begin)]
+assert "input:pressButton(" not in stickbug
+assert stickbug.count("input:clickButton(") == 5
 assert "handleMondoChick" not in src
 assert "\nlocal killMondo\n\nlocal function destroyTotems()" in src
 assert "killMondo = function(v126, v127)" in src
@@ -98,3 +104,9 @@ with tempfile.TemporaryDirectory() as tmp:
         priorities = priorities.replace("-- INSERT " + marker, src[begin:src.index(end, begin)])
     path.write_text(priorities, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
+
+    click = (root / "tests/InputClick.luau").read_text(encoding="utf-8")
+    begin = src.index("input.clickButton = function(owner, button)")
+    click = click.replace("-- INSERT CLICK", src[begin:src.index("\ninput.pressActivateButton = function", begin)])
+    path.write_text(click, encoding="utf-8")
+    subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "luau", str(path)], check=True, timeout=15)
