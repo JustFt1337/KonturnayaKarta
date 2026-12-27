@@ -231,7 +231,7 @@ local targets = {
 }
 -- Exercise the visual filters and the production membership feeds on the same objects.
 do
-	local state, tracked = {farmCore=farmCore}, {}
+	local state, tracked = {farmCore=farmCore}, {totems={},stickbugtext={}}
 	-- INSERT FARM WORLD
 	local icon=node("FrontDecal",targets.dupedtokens,"Decal")
 	icon.Texture="rbxassetid://5877939956"
@@ -289,6 +289,12 @@ for k in pairs(entries) do
 		state.refreshBss()
 		assert(bss.Enabled and cfg.antilag.bssui)
 		state.rewardOpen=false
+		state.refreshBss()
+		assert(not bss.Enabled)
+		state.combatRun={stickDialog=true}
+		state.refreshBss()
+		assert(bss.Enabled and cfg.antilag.bssui and not state.rewardOpen)
+		state.combatRun=nil
 		state.refreshBss()
 		assert(not bss.Enabled)
 	elseif k=="norender" then assert(not rendering and frames==1)

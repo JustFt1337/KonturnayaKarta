@@ -24,7 +24,7 @@ end
 local function node(name)
 	local item={Name=name,ChildAdded=signal(),ChildRemoved=signal(),changed=signal(),Visible=false}
 	function item:FindFirstChild(key) return self[key] end
-	function item:GetPropertyChangedSignal(key) assert(key=="Visible") return self.changed end
+	function item:GetPropertyChangedSignal(key) assert(key=="Visible" or key=="Text") return self.changed end
 	function item:show(v) self.Visible=v self.changed:fire() end
 	return item
 end
@@ -35,7 +35,7 @@ local function button(name,x)
 	function b:IsDescendantOf() return false end
 	return b
 end
-local function labelNode(text) return {Text=text} end
+local function labelNode(text) local label=node("Label") label.Text=text return label end
 local playerGui,screen=node("PlayerGui"),node("ScreenGui")
 local popup,question,frame,box=node("RewardsPopUp"),node("QuestionBox"),node("AmuletFrame"),node("Box")
 playerGui.ScreenGui,screen.RewardsPopUp,screen.QuestionBox=screen,popup,question
@@ -48,6 +48,7 @@ option2.Text="Pay 50 Tickets to start the challenge."
 optionFrame.Option2=option2
 npc.OptionFrame=optionFrame
 screen.NPC=npc
+dialog.NameTag=npc.NameTag
 popup.AmuletFrame,question.Box=frame,box
 screen.Enabled=true
 frame.Title,frame.InfoNew,frame.InfoOld=labelNode("Diamond Cog Amulet"),labelNode("+8% Pollen"),labelNode("+7% Pollen")
@@ -58,7 +59,7 @@ local localPlayer={PlayerGui=playerGui, CoreStats={Honey={Value=9e11}}}
 local ScreenGui={Enabled=true}
 local state={farmEpoch=1, config="A",stop=true}
 local cfg={autofarm={enabled=true},amulet={rbc2=true},rbc={preset="Blue"},misc={},
-	vars={movement="Tween"},stickbug={enabled=true,tickets=true}}
+	vars={movement="Tween"},stickbug={enabled=true,spawn=true,tickets=true}}
 local connections,threads={list={}},{list={}}
 -- INSERT OWNERS
 local function getService(name)
@@ -102,6 +103,10 @@ function VirtualInputManager:SendMouseButtonEvent(x,y,index,down)
 	if not ignore then press(b) end
 end
 local game,gameApi={},{}
+function gameApi:Cache(path)
+	assert(path[1]=="Eggs" and path[2]=="Ticket")
+	return 50
+end
 local ui={editors={},env={amulets=function() error("unnecessary load") end},Notify=function() end}
 local function secureCall(fn,...) return fn(...) end
 local changeOffer
@@ -285,14 +290,20 @@ for _, text in ipairs({"Pay 50 Tickets?","Place Petal Planter?","Spend tickets?"
 	question:show(false)
 	assert(not state.rewardOpen and ScreenGui.Enabled,text)
 end
--- Auto Stick Bug may be between its NPC walk and the confirmation while the
--- player already has the ticket prompt open. It must still answer Yes.
+-- A late prompt after a retired run must not spend tickets on a new profile.
+-- The same prompt caused by a live, authorized click receives exactly one Yes.
 npc.NameTag.Text="Stick Bug"
 npc:show(false)
 box.TextBox.Text="Pay 50 Tickets?"
+local beforeQuestionBox=questionBoxCalls
+question:show(true)
+advance(.51)
+assert(questionBoxCalls==beforeQuestionBox and not state.rewardOpen and ScreenGui.Enabled)
+question:show(false)
+state.combatRun={stickDialog=true,paying=true}
 question:show(true)
 assert(not state.rewardOpen and ScreenGui.Enabled)
-local beforeQuestionBox=questionBoxCalls
+screen.ChildAdded:fire(popup) -- rebinding to the same question must not double-submit
 advance(.51)
 assert(questionBoxCalls==beforeQuestionBox+1 and lastQuestionBox.answerYes
 	and lastQuestionBox.timeout==2 and type(lastQuestionBox.active)=="function","Stick Bug ticket Yes")
@@ -301,7 +312,9 @@ question:show(false)
 advance(.01)
 cfg.stickbug.tickets=false
 beforeQuestionBox=questionBoxCalls
-question:show(true)
+state.combatRun=nil
+question.Visible=true
+observe(true) -- simulate the initial mount while a saved profile is loading
 advance(.51)
 assert(questionBoxCalls==beforeQuestionBox,"disabled ticket purchase was answered")
 cfg.stickbug.tickets=true
@@ -311,9 +324,11 @@ assert(questionBoxCalls==beforeQuestionBox+1 and lastQuestionBox.answerYes,
 question:show(false)
 state.stop=true
 beforeQuestionBox=questionBoxCalls
+state.combatRun={stickDialog=true,paying=true}
 question:show(true)
 advance(.51)
 assert(questionBoxCalls==beforeQuestionBox,"Stopped Karta answered the ticket prompt")
+state.combatRun=nil
 question:show(false)
 state.stop=false
 npc.NameTag.Text="Other NPC"
@@ -330,6 +345,17 @@ for _, text in ipairs({"Equip the new amulet?","Spend 500 billion honey to guara
 	question:show(false)
 	assert(not state.rewardOpen and ScreenGui.Enabled,text)
 end
+-- Reusing the same visible box must not leave the previous decision in effect.
+box.TextBox.Text="Equip the new amulet?"
+question:show(true)
+assert(state.rewardOpen and not ScreenGui.Enabled)
+box.TextBox.Text="Place Petal Planter?"
+box.TextBox.changed:fire()
+assert(not state.rewardOpen and ScreenGui.Enabled)
+box.TextBox.Text="Equip the new amulet?"
+box.TextBox.changed:fire()
+assert(state.rewardOpen and not ScreenGui.Enabled)
+question:show(false)
 -- Explicit Moon/Star workers pause Autofarm. Only decline known misses.
 -- A successful roll remains for the player's own Replace and confirmation.
 for _,star in {false,true} do

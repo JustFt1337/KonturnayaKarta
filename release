@@ -8077,7 +8077,7 @@ end
 end)
 
     return UI.Account({
-        build = "8a3fc501", style = launchStyle(),
+        build = "11c6db70", style = launchStyle(),
         -- Verification is disabled for the main release; remove this flag to restore it.
         offline = true,
         vault = clientVault(),
@@ -11579,6 +11579,7 @@ local K = (function()
 		local previousSeason = K.season
 		if state.dashboardLogs then state.dashboardLogs.reset() end
 		if state.resetDashboard then state.resetDashboard() end
+		if state.resetStickBug then state.resetStickBug() end
 		state.lastDeferred, state.farmPass = nil, nil
 		state.farmEpoch = (state.farmEpoch or 0) + 1
 		if state.retirePrecise then state.retirePrecise() end
@@ -12013,6 +12014,7 @@ end
 
 local function stopped(self, id, report)
 	if id == "Autofarm" and state and not state.unloading and not self.list[id] then
+		cleanup(report, "resetStickBug", state.resetStickBug)
 		cleanup(report, "stopDiagnostics", state.stopDiagnostics)
 	end
 end
@@ -18507,6 +18509,8 @@ end
 					for item in pairs(old.order) do state.effects.remove(state.effects.current(item)) end
 					for item in pairs(old.disks) do tracked.clearDisk(item) end
 					table.clear(old.disks)
+					table.clear(tracked.totems)
+					table.clear(tracked.stickbugtext)
 				end
 				local ok, why = old.feed.destroy()
 				if not ok then warn(key, why) end
@@ -18576,6 +18580,8 @@ end
 					for _, item in ipairs(root:GetChildren()) do
 						if item.Parent ~= root then continue end
 						if accept(item) then table.insert(list,item)
+						elseif slot.disks and (item.Name == "StickBugTotem" or item.Name == "PollenHealthBar") then
+							tracked.otherParticleAdded(item, slot)
 						elseif slot.disks and item.Name == "WarningDisk" and item.Size.X > 20
 							and item.Size.X <= 38 and item:FindFirstChild("GuiAttach") then
 							slot.disks[item] = {}
@@ -19419,9 +19425,9 @@ end
 					P:Disconnect()
 				end
 			end
-		elseif L == "StickBugTotem" and cfg.stickbug.enabled then
+		elseif L == "StickBugTotem" then
 			tracked.totems[n] = true
-		elseif L == "PollenHealthBar" and cfg.stickbug.enabled then
+		elseif L == "PollenHealthBar" then
 			tracked.stickbugtext[n] = true
 		elseif (L == "Gust" or L == "TornadoInstance") and cfg.combat.killwindy then
 			tracked.avoid[n] = 22
@@ -19444,7 +19450,8 @@ end
 		elseif H == "Grenade" then
 			tracked.grenades[n] = nil
 		elseif H == "Spinner" then
-			tracked.avoid[n.Part] = nil
+			local part = n:FindFirstChild("Part")
+			if part then tracked.avoid[part] = nil end
 		elseif H == "StickBugTotem" then
 			tracked.totems[n] = nil
 		elseif H == "PollenHealthBar" then
@@ -19895,23 +19902,10 @@ input.clickButton = function(owner, button)
 	for _, hit in ipairs(localPlayer.PlayerGui:GetGuiObjectsAtPosition(center.X, center.Y)) do
 		if hit == button or hit:IsDescendantOf(button) then
 			local point = center + getService("GuiService"):GetGuiInset()
-			-- CoreGui sits above the game UI and is not visible to the
-			-- PlayerGui hit test above. Hide Karta's own ScreenGui for this
-			-- click so a reveal, window or notification cannot swallow it.
-			local atlas = type(_G) == "table" and rawget(_G, "atlas") or nil
-			local hideAtlas = false
-			if atlas then
-				local okEnabled, enabled = pcall(function() return atlas.Enabled end)
-				hideAtlas = okEnabled and enabled == true
-			end
-			if hideAtlas then pcall(function() atlas.Enabled = false end) end
-			local ok, err = pcall(function()
-				VirtualInputManager:SendMouseButtonEvent(point.X, point.Y, 0, true, game, 1)
-				VirtualInputManager:SendMouseButtonEvent(point.X, point.Y, 0, false, game, 1)
-				RunService.Heartbeat:Wait()
-			end)
-			if hideAtlas then pcall(function() atlas.Enabled = true end) end
-			if not ok then error(err, 0) end
+			-- Never switch off Karta for a click. A cancellation can occur at any yield.
+			VirtualInputManager:SendMouseButtonEvent(point.X, point.Y, 0, true, game, 1)
+			VirtualInputManager:SendMouseButtonEvent(point.X, point.Y, 0, false, game, 1)
+			RunService.Heartbeat:Wait()
 			return true
 		end
 		if hit.Active then break end
@@ -19944,14 +19938,16 @@ input.pressActivateButton = function(owner, shouldPress, throwIfBlocked)
 	return true
 end
 
-input.open = function(owner, menu, menuName, apiName, apiArg)
+input.open = function(owner, menu, menuName, apiName, apiArg, current)
 	for i = 1, 2 do
 		if not menu.Visible then
 			owner:pressActivateButton()
+			if current and (not current() or localPlayer.PlayerGui.ScreenGui.QuestionBox.Visible) then return false end
 			secureCall(gameApi[apiName], localPlayer, apiArg)
 			local now = os.clock()
 
 			while not menu.Visible do
+				if current and not current() then return false end
 				if not (os.clock() - now < 2) then
 					break
 				end
@@ -19962,12 +19958,14 @@ input.open = function(owner, menu, menuName, apiName, apiArg)
 
 	if not menu.Visible then
 		logger.warn("Failed to open", menuName)
+		if current then return false end
 		if state.convertRun then error("return", 0) end
 		getHumanoid().Health = 0
 		localPlayer.CharacterAdded:Wait()
 		task.wait(1)
 		error("return", 0)
 	end
+	return true
 end
 
 input.questionBox = function(owner, answerYes, timeout, active)
@@ -19984,12 +19982,9 @@ input.questionBox = function(owner, answerYes, timeout, active)
 		return
 	end
 	local yesButton = answerYes and questionBox.Box.YesButton or questionBox.Box.NoButton
-	local now2 = os.clock()
-
-	while not (not questionBox.Visible or not (os.clock() - now2 < 2)) do
-		if active and not active() then return end
-		owner:pressButton(yesButton, true, true)
-	end
+	if active and not active() then return end
+	-- A confirmation can take several frames to disappear. Never submit twice.
+	owner:pressButton(yesButton, true, true)
 
 	return true
 end
@@ -56443,6 +56438,9 @@ do
 		-- Bug is configured to pay. This is independent of rewardOpen: Karta's own
 		-- UI must stay visible for this player-owned question.
 		local STICKBUG_TICKET_QUESTION = "Pay 50 Tickets?"
+		function state.stickBugTicketOption(button)
+			return button and clean(button.Text):find("Pay 50 Tickets", 1, true) ~= nil
+		end
 		local function isStickBugTicketQuestion(screen, question)
 			if not question or not question.Visible then return false end
 			local box = child(question, "Box")
@@ -56451,14 +56449,18 @@ do
 			if not npc or label(npc, "NameTag") ~= "Stick Bug" then return false end
 			local optionFrame = child(npc, "OptionFrame")
 			local option2 = optionFrame and child(optionFrame, "Option2")
-			return option2 ~= nil
-				and string.find(clean(option2.Text or ""), "Pay 50 Tickets", 1, true) ~= nil
+			return state.stickBugTicketOption(option2)
+		end
+		state.isStickBugTicketQuestion = isStickBugTicketQuestion
+		function state.stickBugHasTickets()
+			local tickets = gameApi:Cache({"Eggs", "Ticket"})
+			return (tonumber(tickets) or 0) >= 50
 		end
 		local function canAnswerStickBugTicket()
 			return state and not state.stop and not state.unloading and not state.disconnect
 				and not state.serverHopActive and not state.rewardOpen
 				and cfg and cfg.autofarm and cfg.autofarm.enabled
-				and cfg.stickbug and cfg.stickbug.enabled and cfg.stickbug.tickets
+				and cfg.stickbug and cfg.stickbug.enabled and cfg.stickbug.spawn and cfg.stickbug.tickets
 				and cfg.vars and cfg.vars.movement == "Tween"
 		end
 
@@ -56686,47 +56688,49 @@ do
 		-- Let the game receive manual input even with a Karta modal or Hide BSS UI.
 		-- Lifetime is tied to the GUI, independently of Autofarm / Stop Everything.
 		local playerGui = localPlayer.PlayerGui
-		local function observe()
+		local prompt
+		local function observe(mounting)
 			local screen = child(playerGui, "ScreenGui")
 			local popup, question = child(screen, "RewardsPopUp"), child(screen, "QuestionBox")
-			local stickBugPromptVersion, stickBugPromptScheduled = 0, false
-			local function update()
+			local function update(initial)
 				if not state or state.unloading or child(playerGui, "ScreenGui") ~= screen then return end
 				if not isStickBugTicketQuestion(screen, question) then
-					stickBugPromptVersion += 1
-					stickBugPromptScheduled = false
-				elseif not stickBugPromptScheduled then
-					stickBugPromptScheduled = true
-					stickBugPromptVersion += 1
-					local version = stickBugPromptVersion
-					-- Give the normal Stick Bug worker the first chance to answer;
-					-- if it is between tasks, this keeps the prompt from deadlocking.
-					-- Retry briefly while a saved profile/Stop setting is still being
-					-- applied at startup, without ever clicking before the settings allow it.
+					prompt = nil
+				elseif (not prompt or prompt.question ~= question) and not state.stop and (initial == true
+					or state.combatRun and state.combatRun.stickDialog and state.combatRun.paying == true) then
+					-- One responder per presentation, including a prompt already open at
+					-- startup. Never let a delayed Yes cross a stop, profile or GUI change.
+					local ticket = {question=question}
+					prompt = ticket
+					local owner = state.combatRun
+					-- The initial mount can recover an existing prompt. A later
+					-- presentation must consume a click made by this exact run.
+					if owner then owner.paying = ticket end
+					local profile, epoch, generation = state.config, state.farmEpoch, state.stickBugGeneration
+					local function same()
+						return state and not state.unloading and prompt == ticket
+							and (not owner or state.combatRun == owner and owner.stickDialog and owner.paying == ticket)
+							and not (state.stickBugChallengeActive and state.stickBugChallengeActive())
+							and profile == state.config and epoch == state.farmEpoch and generation == state.stickBugGeneration
+							and child(playerGui, "ScreenGui") == screen and child(screen, "QuestionBox") == question
+							and isStickBugTicketQuestion(screen, question)
+					end
+					local function active()
+						return same() and canAnswerStickBugTicket()
+					end
 					local function attempt(remaining)
-						if version ~= stickBugPromptVersion then return end
-						if child(playerGui, "ScreenGui") ~= screen or child(screen, "QuestionBox") ~= question then return end
-						if not isStickBugTicketQuestion(screen, question) then return end
+						if not same() then return end
 						if not canAnswerStickBugTicket() then
-							if remaining > 0 then
+							if remaining > 0 and not state.stop then
 								task.delay(0.25, function() attempt(remaining - 1) end)
-							else
-								stickBugPromptScheduled = false
 							end
 							return
 						end
-						if input and input.questionBox then
-							local function active()
-								if not canAnswerStickBugTicket() or not question or not question.Visible then return false end
-								local box = child(question, "Box")
-								return box ~= nil and label(box, "TextBox") == STICKBUG_TICKET_QUESTION
-							end
-							pcall(input.questionBox, input, true, 2, active)
-						else
-							stickBugPromptScheduled = false
+						if state.stickBugHasTickets() and active() then
+							input:questionBox(true, 2, active)
 						end
 					end
-					task.delay(0.5, function() attempt(20) end)
+					task.delay(0.5, function() attempt(initial == true and 20 or 0) end)
 				end
 				if popup and popup.Visible then
 					if not offer or offer.popup ~= popup then
@@ -56759,14 +56763,16 @@ do
 			bind("rewardRemoved", screen and screen.ChildRemoved, changed)
 			bind("rewardVisibility", popup and popup:GetPropertyChangedSignal("Visible"), update)
 			bind("rewardQuestion", question and question:GetPropertyChangedSignal("Visible"), update)
-			update()
+			local text = child(child(question, "Box"), "TextBox")
+			bind("rewardQuestionText", text and text:GetPropertyChangedSignal("Text"), update)
+			update(mounting)
 		end
 		local function changedScreen(node)
 			if node.Name == "ScreenGui" then observe() end
 		end
 		connections:Add("rewardMount", playerGui.ChildAdded:Connect(changedScreen))
 		connections:Add("rewardUnmount", playerGui.ChildRemoved:Connect(changedScreen))
-		observe()
+		observe(true)
 		-- END REWARD OFFERS
 
 		-- BEGIN AMULET GENERATORS
@@ -56885,7 +56891,8 @@ do
 		local windShrineGui = localPlayer.PlayerGui.ScreenGui.WindShrineGui
 		local quantityBox = localPlayer.PlayerGui.ScreenGui.QuantityBox
 
-		if dialog.Visible then
+		if dialog.Visible and not (cfg.stickbug.enabled and cfg.stickbug.spawn and cfg.vars.movement == "Tween"
+			and dialog.NameTag.Text == "Stick Bug") then
 			skipDialog(dialog)
 		end
 
@@ -68969,786 +68976,424 @@ end
 
 local killMondo
 
-local function destroyTotems()
-	for k in pairs(tracked.totems) do
-		local Part = k:FindFirstChild("Part")
-
-		if Part then
-			local field = getFieldAt(Part.Position)
-
-			if field then
-				setField(field.Name, "StickBug")
-				logger.log("Breaking Stick Bug totem in " .. field.Name)
-				local now = os.clock()
-
-				while not (not Part.Parent or not Part.Parent.Parent or not (os.clock() - now < 180)) do
-					if not RunService.Heartbeat:Wait() then
-						break
-					end
-
-					if not cfg.convert.convertHoney and not cfg.convert.convertHiveBalloon or not state.tryConversion() then
-						goToField()
-
-						if cfg.combat.avoidmobs then
-							getAggroMobs()
-						end
-
-						if not (not cfg.autofarm.autosprinkler or farmState.field == field.Name) then
-							farmState:Handle()
-						end
-
-						if cfg.face.shiftlock then
-							input:handleShiftLock(true)
-						end
-
-						if field.Name ~= "Mountain Top Field" or not tracked.mondo then
-							farmStep({ skipoverlap = true })
-						else
-							killMondo(true, true)
-						end
-					elseif shouldConvert() then
-						convertHoney()
-					end
-				end
-
-				if cfg.stickbug.loot then
-					local now2 = os.clock()
-
-					while os.clock() - now2 < 6 do
-						if not RunService.Heartbeat:Wait() then
-							break
-						end
-						goToField()
-						farmStep({ loot = true, loot2 = true })
-					end
-				end
-			end
-		end
-	end
-end
-
 local autofarmLoop
 
 do
+	-- BEGIN STICK BUG CHALLENGE
 	local stickBugChallenge
-
-	local function stickBugStickerAvailable()
-		for token in pairs(tracked.tokens) do
-			local sticker = token.Name == true and token.Rainbow
-			if not sticker then
-				local decal = token.Name ~= true and token:FindFirstChild("FrontDecal")
-				sticker = decal and state.isStickerIcon and state.isStickerIcon(decal.Texture)
+	do
+		-- An active HUD takes precedence over all entry checks, including a full blessing.
+		local function canStart()
+			local settings = cfg.stickbug
+			if not settings.spawn or os.clock() < (state.stickBugRetryAt or 0) then return false end
+			local blessing = buffs.NymphBlessing
+			if settings.maintain and blessing and blessing.Text.Text == "x250"
+				and blessing.Percent.Size.Y.Scale >= 0.1 then return false end
+			local now = os.time()
+			local ready = getTimer("Stick Bug")
+			if not ready or ready <= now then
+				local last = gameApi:Cache({"SystemTimes", "StickBugFreeEntry"})
+				local left = last and 129600 - (workspace:GetServerTimeNow() - last)
+				if not left or left <= 0 then return true end
+				ready = now + math.ceil(left)
+				setTimer("Stick Bug", ready)
 			end
-			if sticker and not (tracked.cooling and tracked.cooling(token))
-				and not (tracked.tokenCollected and tracked.tokenCollected[token]) then
+			return settings.tickets and state.stickBugHasTickets()
+		end
+
+		local function rememberCooldown(text)
+			local clock = text:match("%(([%d:]+)s?%)")
+			if not clock then return end
+			local parts, seconds = clock:split(":"), 0
+			if #parts > 4 then return end
+			for i, part in ipairs(parts) do
+				local n = tonumber(part)
+				if not n then return end
+				seconds = seconds * (if #parts == 4 and i == 2 then 24 else 60) + n
+			end
+			if seconds > 0 then setTimer("Stick Bug", os.time() + seconds) end
+		end
+
+		local function checkStickBug()
+			state.checkCombat()
+			if not cfg.autofarm.enabled or not cfg.stickbug.enabled or cfg.vars.movement ~= "Tween"
+				or state.serverHopActive or state.rewardOpen then error("return", 0) end
+		end
+
+		local function startChallenge(run, screen)
+			local npc, questionBox = screen.NPC, screen.QuestionBox
+			local function current()
+				checkStickBug()
+				return cfg.stickbug.spawn and localPlayer.PlayerGui:FindFirstChild("ScreenGui") == screen
+					and not state.stickBugChallengeActive()
+			end
+			if questionBox.Visible and not state.isStickBugTicketQuestion(screen, questionBox) then return end
+			local stickBug = workspace.NPCs["Stick Bug"]
+			if not questionBox.Visible then
+				goTo(stickBug.Platform.Position, "Stick Bug")
+				if not current() then return end
+			end
+			local frame = npc.OptionFrame
+			local shownAt, opened, chosen
+			local retryAt, attempts = 0, 0
+			local deadline = os.clock() + 16
+			-- A frame may be hidden and shown again between two heartbeats. Each
+			-- presentation has its own game debounce, even when the buttons are reused.
+			run.optionChanged = frame:GetPropertyChangedSignal("Visible"):Connect(function()
+				shownAt, retryAt, attempts = nil, 0, 0
+			end)
+			while current() and os.clock() < deadline do
+				if questionBox.Visible then
+					-- The reward observer is the only responder. The NPC may be hidden.
+					if not state.isStickBugTicketQuestion(screen, questionBox) then return end
+					chosen = true
+				elseif not npc.Visible and not chosen then
+					if opened then return end
+					opened = true
+					if not input:open(npc, "Stick Bug", "NPCs", stickBug, current) then return end
+					continue
+				elseif npc.Visible then
+					if npc.NameTag.Text ~= "Stick Bug" then return end
+					if not frame.Visible then
+						-- Advance the greeting, a stale farewell, or post-choice dialogue.
+						-- Never let generic skipDialog pick a paid option on our behalf.
+						shownAt = nil
+						input:pressButton(npc.ButtonOverlay, true, true)
+						continue
+					end
+					shownAt = shownAt or os.clock()
+					if not chosen and os.clock() - shownAt >= 0.30 and os.clock() >= retryAt
+						and attempts < 3 and not state.robloxMenu then
+						local free, paid = frame.Option1, frame.Option2
+						local ticketMenu = state.stickBugTicketOption(paid)
+						if not ticketMenu and not free.Text:lower():find("free", 1, true) then
+							-- An initial menu can offer a challenge alongside a quest.
+							local text = paid.Text:lower()
+							if paid.Visible and text:find("challenge", 1, true) and not text:find("ticket", 1, true) then
+								retryAt, attempts = os.clock() + 1, attempts + 1
+								input:clickButton(paid)
+							end
+						elseif free.Visible and free.TextTransparency == 0 then
+							chosen = true
+							deadline = os.clock() + 16
+							input:pressButton(free, true, true)
+						elseif free.Visible then
+							rememberCooldown(free.Text)
+							local allowed = ticketMenu and cfg.stickbug.tickets and state.stickBugHasTickets()
+							if not current() or questionBox.Visible or not npc.Visible or npc.NameTag.Text ~= "Stick Bug"
+								or not frame.Visible or not free.Visible
+								or not shownAt or os.clock() - shownAt < 0.30 or free.TextTransparency == 0 then continue end
+							if not paid.Visible or not allowed or not cfg.stickbug.tickets or not state.stickBugTicketOption(paid) then
+								if frame.Option3.Visible then input:pressButton(frame.Option3, true, true) end
+								return
+							end
+							-- Delivery is not acceptance. Retry only while the same
+							-- menu is still open, never after the question appeared.
+							retryAt, attempts = os.clock() + 1, attempts + 1
+							run.paying = true
+							if input:clickButton(paid) then
+								chosen = questionBox.Visible or not npc.Visible or not frame.Visible
+								if chosen then deadline = os.clock() + 16 end
+							else
+								run.paying = nil
+							end
+						end
+					end
+				end
+				RunService.Heartbeat:Wait()
+			end
+			if os.clock() >= deadline then logger.warn("Stick Bug start timeout") end
+		end
+
+		local function stickBugStickerAvailable()
+			for token in pairs(tracked.tokens) do
+				local sticker = token.Name == true and token.Rainbow
+				if not sticker then
+					local decal = token.Name ~= true and token:FindFirstChild("FrontDecal")
+					sticker = decal and state.isStickerIcon and state.isStickerIcon(decal.Texture)
+				end
+				if sticker and not (tracked.cooling and tracked.cooling(token))
+					and not (tracked.tokenCollected and tracked.tokenCollected[token]) then
+					return true
+				end
+			end
+			return false
+		end
+
+		-- BEGIN STICK BUG OIL
+		local function useStickBugOil()
+			if not cfg.stickbug.oil then return end
+			local last = cache.Materials.Oil
+			if type(last) == "table" then
+				last = last.time
+				cache.Materials.Oil = last
+			end
+			if last and os.time() - last <= 600 then return end
+			if inventory:Use("Oil", true) then
+				logger.log("Using material: Oil")
+				cache.Materials.Oil = os.time()
+				saveConfig(true)
+			end
+		end
+		-- END STICK BUG OIL
+
+		local function stickBugRoot(field)
+			-- The shared "Stick" index also contains nymphs. A missing, dead,
+			-- off-field or parked boss is never a movement target.
+			for mob in pairs(tracked.stickbug) do
+				if mob.Parent and mob.Name:find("Stick Bug", 1, true) then
+					local root = mob:FindFirstChild("HumanoidRootPart")
+					local human = mob:FindFirstChildOfClass("Humanoid")
+					if root and root.Parent and (not human or human.Health > 0)
+						and math.abs(root.Position.Y - field.Position.Y) < 60
+						and getFieldAt(root.Position) == field then return root end
+				end
+			end
+		end
+
+		local function hazards(fieldName)
+			local mondo = fieldName == "Mountain Top Field" and tracked.mondo
+			local body = mondo and mondo.Parent and mondo:FindFirstChild("HumanoidRootPart")
+			if not body then return tracked.avoid end
+			local avoid = table.clone(tracked.avoid)
+			avoid[body.Position] = 40
+			return avoid
+		end
+
+		local function clearPlatform(run)
+			local platform = run.stickPlatform
+			run.stickPlatform = nil
+			if platform then pcall(platform.Destroy, platform) end
+		end
+
+		local function groundStep(run, fieldName, loot, totem)
+			clearPlatform(run)
+			setField(fieldName, "StickBug")
+			local avoid = hazards(fieldName)
+			if getFieldAt(getRootPart().Position) ~= currentField then
+				if avoid ~= tracked.avoid and isPathClear(currentField.Position, avoid, true) then
+					local safe = randomFieldPosition({avoid=avoid})
+					if not safe then return end
+					goTo(safe, fieldName)
+				else
+					goToField()
+				end
+				checkStickBug()
+			end
+			if not loot and cfg.autofarm.autosprinkler and farmState.field ~= fieldName then
+				farmState:Handle()
+				checkStickBug()
+			end
+			if cfg.face.shiftlock then input:handleShiftLock(true) end
+			local opts = {avoid=avoid, skipoverlap=not loot, loot=loot, loot2=loot}
+			if not loot and not totem then
+				for bar in pairs(tracked.stickbugtext) do
+					if bar.Parent and getFieldAt(bar.Position) == currentField then
+						opts.origin, opts.range = bar.Position, 20
+						break
+					end
+				end
+			end
+			farmStep(opts)
+		end
+
+		local function collectStickBugLoot(run, fieldName, duration, final)
+			if not cfg.stickbug.loot or not fieldName then return end
+			local deadline, quiet = os.clock() + duration, nil
+			state.stickBugLootUntil = deadline
+			clearPlatform(run)
+			setField(fieldName, "StickBug")
+			while cfg.stickbug.loot and os.clock() < deadline do
+				RunService.Heartbeat:Wait()
+				checkStickBug()
+				local active = state.stickBugChallengeActive()
+				if (final and active) or (not final and not active) then break end
+				if pickTarget({loot=true, loot2=true, avoid=hazards(fieldName)}) == "Token" then
+					quiet = nil
+					groundStep(run, fieldName, true)
+				else
+					quiet = quiet or os.clock()
+					if os.clock() - quiet >= 1.5 then break end
+				end
+			end
+			state.stickBugLootUntil = nil
+		end
+
+		local function totemStep(run)
+			if not cfg.stickbug.totem then
+				run.totem = nil
+				return false
+			end
+			local target = run.totem
+			if target and (not tracked.totems[target.model] or not target.part.Parent
+				or not target.model.Parent or os.clock() >= target.deadline) then
+				run.totem = nil
+				run.visited[target.model] = true
+				collectStickBugLoot(run, target.field, 6, false)
 				return true
 			end
-		end
-		return false
-	end
-
-	local function collectStickBugLoot(fieldName, duration)
-		if not cfg.stickbug.loot or not fieldName then return end
-		state.stickBugLootUntil = os.clock() + 45
-		local ok, err = pcall(function()
-			setField(fieldName, "StickBug")
-			goToField()
-			local deadline = os.clock() + duration
-			local quietSince
-			local logged = false
-			while os.clock() < deadline do
-				if not RunService.Heartbeat:Wait() then break end
-				local kind = pickTarget({ loot = true, loot2 = true })
-				if kind == "Token" then
-					quietSince = nil
-					if not logged then
-						logged = true
-						logger.log("Collecting Stick Bug loot")
-					end
-					if getFieldAt(getRootPart().Position) ~= currentField then
-						goToField()
-					end
-					farmStep({ loot = true, loot2 = true })
-				else
-					if not quietSince then quietSince = os.clock() end
-					if os.clock() - quietSince >= 1.5 then break end
-				end
-			end
-		end)
-		state.stickBugLootUntil = nil
-		if not ok then
-			if err == "return" then error("return", 0) end
-			logger.warn("Stick Bug loot", err)
-		end
-	end
-
-	-- BEGIN STICK BUG OIL
-	local function useStickBugOil()
-		if not cfg.stickbug.oil then return end
-		local last = cache.Materials.Oil
-		if type(last) == "table" then
-			last = last.time
-			cache.Materials.Oil = last
-		end
-		if last and os.time() - last <= 600 then return end
-		if inventory:Use("Oil", true) then
-			logger.log("Using material: Oil")
-			cache.Materials.Oil = os.time()
-			saveConfig(true)
-		end
-	end
-	-- END STICK BUG OIL
-
-	stickBugChallenge = function()
-		local sbChallengeInfo = localPlayer.PlayerGui.ScreenGui.ChallengeInfo.SBChallengeInfo
-
-		if not state.stickBugHudShown(sbChallengeInfo) then
-			if cfg.stickbug.spawn then
-				local ok = not (not cfg.stickbug.tickets and getTimer("Stick Bug"))
-
-				if not ok then
-					local now = os.time()
-					ok = getTimer("Stick Bug") < now
-				end
-
-				if ok then
-					if not cfg.stickbug.maintain or not buffs.NymphBlessing or buffs.NymphBlessing.Text.Text ~= "x250" or buffs.NymphBlessing.Percent.Size.Y.Scale < 0.1 then
-						if not cfg.stickbug.tickets and not getTimer("Stick Bug") then
-							local freeEntryTime = gameApi:Cache({ "SystemTimes", "StickBugFreeEntry" })
-							if not (not freeEntryTime or not (workspace:GetServerTimeNow() - freeEntryTime < 129600)) then
-								setTimer("Stick Bug", os.time() + (129600 - (workspace:GetServerTimeNow() - freeEntryTime)))
-								return
-							end
-						end
-
-						if not (not cfg.combat.demonmask or not cfg.combat.dmwhitelist or not cfg.combat.dmwhitelist["Stick Bug"]) then
-							if state.combatMask then state.combatMask() else equipAccessory("Demon Mask",true) end
-						end
-
-						reportStatus(3, nil, "Stick Bug Challenge")
-						logger.log("Doing Stick Bug Challenge")
-						local stickBug = workspace.NPCs["Stick Bug"]
-						goTo(stickBug.Platform.Position, "Stick Bug")
-						local npc = localPlayer.PlayerGui.ScreenGui.NPC
-						-- input.open does nothing while the shared NPC menu is
-						-- already visible. A cancelled Stick Bug conversation can
-						-- be left on "Cold feet? I'll wait."; close it so the next
-						-- open starts at the greeting this flow expects.
-						if npc.Visible and not string.find(npc.TextBox.Text, "Hey there") then
-							skipDialog(npc)
-						end
-						input:open(npc, "Stick Bug", "NPCs", stickBug)
-						local optionFrame = npc.OptionFrame
-
-						if not (not optionFrame.Visible or not optionFrame.Option2.Visible) then
-							input:clickButton(optionFrame.Option2)
-							local now = os.clock()
-
-							while not string.find(npc.TextBox.Text, "Hey there") and os.clock() - now < 2 do
-								RunService.Heartbeat:Wait()
-							end
-						end
-
-						if not string.find(npc.TextBox.Text, "Hey there") then
-							controls["Auto Stick Bug"].Set(false)
-							skipDialog(npc, true)
-						else
-							local questionBox = localPlayer.PlayerGui.ScreenGui.QuestionBox
-							local now, v122, optionSeen, questionSeen = os.clock(), nil, false, false
-							local exitTo = nil
-							local text
-
-							while true do
-								-- The game hides the NPC dialog while the common
-								-- QuestionBox is open. Keep processing the ticket prompt
-								-- in that state instead of abandoning it as a closed dialog.
-								local closed = not npc.Visible and not questionBox.Visible
-								if closed or not (os.clock() - now < 8) then
-									if not closed then
-										logger.warn("Stick Bug start timeout", tostring(npc.Visible),
-											tostring(questionBox.Visible), tostring(optionFrame.Visible))
-									end
-									exitTo = 1
-									break
-								else
-									if not RunService.Heartbeat:Wait() then
-										exitTo = 1
-										break
-									elseif not questionBox.Visible then
-										local optionFrame2 = npc.OptionFrame
-										local option1 = optionFrame2.Visible and optionFrame2.Option1
-										if option1 and not optionSeen then
-											optionSeen = true
-											now = os.clock()
-										end
-
-										if not option1 then
-											option1 = npc.ButtonOverlay
-											input:pressButton(option1, true, true)
-											continue
-										elseif option1.TextTransparency == 0 or not cfg.stickbug.tickets then
-											if option1.TextTransparency == 0 then
-												input:pressButton(option1, true, true)
-												continue
-											else
-												text = optionFrame2.Option1.Text
-												local timeText = string.match(text, "%(([^)]+)%)")
-
-												if timeText then
-													local timeDigits = string.gsub(timeText, "s", "")
-													local daysPart = nil
-													local hoursPart = nil
-													local minutesPart = nil
-													local v128, colonCount = string.gsub(timeDigits, ":", "")
-													local secondsPart
-
-													if colonCount == 3 then
-														daysPart, hoursPart, minutesPart, secondsPart = string.match(timeDigits, "(%d+):(%d+):(%d+):(%d+)")
-													elseif colonCount ~= 2 then
-														if colonCount ~= 1 then
-															secondsPart = string.match(timeDigits, "%d+")
-														else
-															minutesPart, secondsPart = string.match(timeDigits, "(%d+):(%d+)")
-														end
-													else
-														hoursPart, minutesPart, secondsPart = string.match(timeDigits, "(%d+):(%d+):(%d+)")
-													end
-
-													local now2 = os.time()
-
-													if daysPart then
-														now2 += tonumber(daysPart) * 86400
-													end
-
-													if hoursPart then
-														now2 += tonumber(hoursPart) * 3600
-													end
-
-													if minutesPart then
-														now2 += tonumber(minutesPart) * 60
-													end
-
-													if secondsPart then
-														now2 += tonumber(secondsPart)
-													end
-
-													setTimer("Stick Bug", now2)
-													option1 = optionFrame2.Option3
-													v122 = true
-													input:pressButton(option1, true, true)
-													continue
-												end
-											end
-										else
-											input:clickButton(optionFrame2.Option2)
-											continue
-										end
-									else
-										if not questionSeen then
-											questionSeen = true
-											now = os.clock()
-										end
-										input:questionBox(cfg.stickbug.tickets, 2, true)
-										continue
-									end
-
-									break
-								end
-							end
-
-							if exitTo ~= 1 then
-								logger.warn(text, color)
-								return
-							end
-
-							if not v122 then
-								local now2 = os.clock()
-
-								while not state.stickBugHudShown(sbChallengeInfo) and os.clock() - now2 < 8 do
-									RunService.Heartbeat:Wait()
-								end
-
-								if state.stickBugHudShown(sbChallengeInfo) then
-									stickBugChallenge()
-								end
-							end
-						end
+			if not target then
+				for model in pairs(tracked.totems) do
+					local part = model.Parent and not run.visited[model] and model:FindFirstChild("Part")
+					local field = part and getFieldAt(part.Position)
+					if field and availableFields[field.Name] then
+						target = {model=model, part=part, field=field.Name, deadline=os.clock()+180}
+						run.totem = target
+						logger.log("Breaking Stick Bug totem in " .. field.Name)
+						break
 					end
 				end
 			end
-		else
-			local targetValue = sbChallengeInfo.TargetValue
-			local label = findMatch(availableFields, targetValue.Text, true)
-			if not label then
+			if not target then return false end
+			if cfg.combat.avoidmobs then getAggroMobs() end
+			groundStep(run, target.field, false, true)
+			return true
+		end
+
+		local offsets = {Vector3.new(-20,20,0), Vector3.new(0,20,-20),
+			Vector3.new(20,20,0), Vector3.new(0,20,20)}
+		local function attack(run, root)
+			local avoid = hazards(currentFieldName)
+			local anchor = root.Position
+			local circle = cfg.stickbug.circle
+			local point
+			if circle then
+				for _ = 1, 4 do
+					run.corner = (run.corner or 0) % 4 + 1
+					local candidate = anchor + offsets[run.corner]
+					if not isPathClear(candidate, avoid, true) then point = candidate break end
+				end
+			else
+				local candidate = anchor + Vector3.new(0,20,25)
+				if not isPathClear(candidate, avoid, true) then point = candidate end
+			end
+			if not point then
+				groundStep(run, currentFieldName, false)
 				return
 			end
-
-			useStickBugOil()
-
-			if cfg.stickbug.totem then
-				destroyTotems()
-			end
-
-			local humanoidRootPart = nil
-			local v123 = nil
-			local v124 = "d"
-
-			local function findStickBugRoot()
-				if not label then return nil end
-				local target = workspace.FlowerZones:FindFirstChild(label)
-				if not target then return nil end
-				for k in pairs(tracked.stickbug) do
-					local root = k:FindFirstChild("HumanoidRootPart")
-					if root and string.find(k.Name, "Stick Bug", 1, true) then
-						local humanoid = k:FindFirstChildOfClass("Humanoid")
-						if (not humanoid or humanoid.Health > 0) and getFieldAt(root.Position) == target then
-							return root
-						end
-					end
-				end
-			end
-
-			local function stickBugRootGone(root)
-				if not root or root.Parent == nil then return true end
-				local humanoid = root.Parent:FindFirstChildOfClass("Humanoid")
-				if humanoid and humanoid.Health <= 0 then return true end
-				local target = label and workspace.FlowerZones:FindFirstChild(label)
-				return target ~= nil and getFieldAt(root.Position) ~= target
-			end
-
-			humanoidRootPart = findStickBugRoot()
-			if not humanoidRootPart then
-				local waitUntil = os.clock() + 2
-				while not humanoidRootPart and os.clock() < waitUntil
-					and state.stickBugHudShown(sbChallengeInfo) do
-					RunService.Heartbeat:Wait()
-					humanoidRootPart = findStickBugRoot()
-				end
-			end
-			if not humanoidRootPart then
-				if state.platform then state.platform.Position = Vector3.new(0, 0, 0) end
-				collectStickBugLoot(label, 3)
-				return
-			end
-
-			if not (not cfg.combat.demonmask or not cfg.combat.dmwhitelist or not cfg.combat.dmwhitelist["Stick Bug"]) then
-				if state.combatMask then state.combatMask() else equipAccessory("Demon Mask",true) end
-			end
-
-			setField(label, "StickBug")
-			local platform = state.platform
-			local now = os.clock()
-
+			state.stopIdleMove()
+			local platform = run.stickPlatform
 			if not platform then
 				platform = Instance.new("Part")
-				state.platform = platform
-				platform.Anchored = true
-				platform.CanCollide = true
-				platform.Transparency = 1
+				run.stickPlatform = platform
+				platform.Anchored, platform.CanCollide, platform.Transparency = true, true, 1
 				platform.Size = Vector3.new(200, 1, 200)
+				platform.Position = point
 				platform.Parent = workspace
-			else
-				platform.Orientation = Vector3.new(0, 0, 0)
-				platform.Size = Vector3.new(200, 1, 200)
 			end
-
-			threads:Cancel("stickbugfield")
-
-			local lastBossLabel = label
-
-			threads:Add("stickbugfield", function()
-				while state.stickBugHudShown(sbChallengeInfo) and os.clock() - now < 600 do
-					if RunService.Heartbeat:Wait() then
-						local match = findMatch(availableFields, targetValue.Text, true)
-
-						if match then
-							if match ~= label then
-								local now2 = os.clock()
-
-								if cfg.stickbug.loot then
-									v123 = true
-									humanoidRootPart = nil
-									state.stickBugLootUntil = math.max(state.stickBugLootUntil or 0, os.clock() + 45)
-								end
-
-								while not localPlayer.Character:FindFirstChild("Splinter Trap") and os.clock() - now2 < 4 do
-									RunService.Heartbeat:Wait()
-								end
-
-								local now3 = os.clock()
-
-								while not (not localPlayer.Character:FindFirstChild("Splinter Trap") or not (os.clock() - now3 < 30)) do
-									RunService.Heartbeat:Wait()
-								end
-
-								if cfg.stickbug.loot then
-									local lootOptions = { loot = true, loot2 = true }
-									local now4 = os.clock()
-
-									while not (not pickTarget(lootOptions) or not (os.clock() - now4 < 10)) do
-										RunService.Heartbeat:Wait()
-									end
-								end
-
-								if not (not (os.clock() - now2 < 6) or cfg.vars.movement ~= "Tween") then
-									task.wait(6 - (os.clock() - now2))
-								end
-
-								humanoidRootPart = nil
-								label = match
-								humanoidRootPart = findStickBugRoot()
-								v123 = nil
-							end
-
-							if humanoidRootPart and stickBugRootGone(humanoidRootPart) then
-								humanoidRootPart = nil
-								if cfg.stickbug.loot then v123 = true end
-							end
-							if not humanoidRootPart then
-								humanoidRootPart = findStickBugRoot()
-							end
-							continue
-						end
-					end
-
-					break
-				end
-
-				label = nil
-			end)
-
-			while label do
-				if not RunService.Heartbeat:Wait() then
-					break
-				end
-
-				if humanoidRootPart and stickBugRootGone(humanoidRootPart) then
-					humanoidRootPart = nil
-					if cfg.stickbug.loot then v123 = true end
-				end
-
-				if cfg.stickbug.totem then
-					destroyTotems()
-				end
-
-				if not (not label or not humanoidRootPart) then
-					lastBossLabel = label
-					reportStatus(3, nil, "Stick Bug Challenge")
-					setField(label, "StickBug")
-					local v125 = humanoidRootPart.Position.Y < 300 and getFieldAt(humanoidRootPart.Position) == currentField
-					local v126 = true
-
-					for k in pairs(tracked.stickbug) do
-						local HumanoidRootPart = k:FindFirstChild("HumanoidRootPart")
-
-						if not (not HumanoidRootPart or getFieldAt(HumanoidRootPart.Position) ~= currentField) then
-							v126 = nil
-						end
-					end
-
-					if not v126 then
-						local ok2, y, position2, position3
-
-						if not (not v125 or cfg.stickbug.circle) then
-							local ok3 = distanceTo(humanoidRootPart.Position + Vector3.new(0, 20, 25)) > 30
-
-							if not ok3 then
-								local y2 = humanoidRootPart.Position.Y
-								ok3 = not not (math.abs(getRootPart().Position.Y - y2 - 20) > 10)
-							end
-
-							if ok3 then
-								platform.Position = humanoidRootPart.Position + Vector3.new(0, 20, 25)
-								goTo(platform.Position + Vector3.new(0, 10, 0), "Stickbug Platform")
-							elseif not v125 and not cfg.stickbug.circle then
-								ok2 = distanceTo(position + Vector3.new(0, 20, 25)) > 30
-
-								if ok2 then
-									platform.Position = position + Vector3.new(0, 20, 25)
-									goTo(platform.Position + Vector3.new(0, 10, 0), "Sticknymph Platform")
-								else
-									y = position.Y
-									ok2 = not not (math.abs(getRootPart().Position.Y - y - 20) > 10)
-
-									if ok2 then
-										platform.Position = position + Vector3.new(0, 20, 25)
-										goTo(platform.Position + Vector3.new(0, 10, 0), "Sticknymph Platform")
-									elseif not v125 or not cfg.stickbug.circle then
-										if not v125 and cfg.stickbug.circle then
-											position2 = nil
-
-											if v124 == "d" then
-												position2 = position + Vector3.new(-20, 20, 0)
-												v124 = "l"
-											elseif v124 == "l" then
-												position2 = position + Vector3.new(0, 20, -20)
-												v124 = "u"
-											elseif v124 ~= "u" then
-												if v124 == "r" then
-													position2 = position + Vector3.new(0, 20, 20)
-													v124 = "d"
-												end
-											else
-												position2 = position + Vector3.new(20, 20, 0)
-												v124 = "r"
-											end
-
-											platform.Position = position2
-											goTo(platform.Position, "Sticknymph Platform", true)
-										end
-									else
-										position3 = nil
-
-										if v124 == "d" then
-											position3 = humanoidRootPart.Position + Vector3.new(-20, 20, 0)
-											v124 = "l"
-										elseif v124 == "l" then
-											position3 = humanoidRootPart.Position + Vector3.new(0, 20, -20)
-											v124 = "u"
-										elseif v124 ~= "u" then
-											if v124 == "r" then
-												position3 = humanoidRootPart.Position + Vector3.new(0, 20, 20)
-												v124 = "d"
-											end
-										else
-											position3 = humanoidRootPart.Position + Vector3.new(20, 20, 0)
-											v124 = "r"
-										end
-
-										platform.Position = position3
-										goTo(platform.Position, "Stickbug Platform", true)
-									end
-								end
-							elseif not v125 or not cfg.stickbug.circle then
-								if not v125 and cfg.stickbug.circle then
-									position2 = nil
-
-									if v124 == "d" then
-										position2 = position + Vector3.new(-20, 20, 0)
-										v124 = "l"
-									elseif v124 == "l" then
-										position2 = position + Vector3.new(0, 20, -20)
-										v124 = "u"
-									elseif v124 ~= "u" then
-										if v124 == "r" then
-											position2 = position + Vector3.new(0, 20, 20)
-											v124 = "d"
-										end
-									else
-										position2 = position + Vector3.new(20, 20, 0)
-										v124 = "r"
-									end
-
-									platform.Position = position2
-									goTo(platform.Position, "Sticknymph Platform", true)
-								end
-							else
-								position3 = nil
-
-								if v124 == "d" then
-									position3 = humanoidRootPart.Position + Vector3.new(-20, 20, 0)
-									v124 = "l"
-								elseif v124 == "l" then
-									position3 = humanoidRootPart.Position + Vector3.new(0, 20, -20)
-									v124 = "u"
-								elseif v124 ~= "u" then
-									if v124 == "r" then
-										position3 = humanoidRootPart.Position + Vector3.new(0, 20, 20)
-										v124 = "d"
-									end
-								else
-									position3 = humanoidRootPart.Position + Vector3.new(20, 20, 0)
-									v124 = "r"
-								end
-
-								platform.Position = position3
-								goTo(platform.Position, "Stickbug Platform", true)
-							end
-						elseif not v125 and not cfg.stickbug.circle then
-							ok2 = distanceTo(position + Vector3.new(0, 20, 25)) > 30
-
-							if ok2 then
-								platform.Position = position + Vector3.new(0, 20, 25)
-								goTo(platform.Position + Vector3.new(0, 10, 0), "Sticknymph Platform")
-							else
-								y = position.Y
-								ok2 = not not (math.abs(getRootPart().Position.Y - y - 20) > 10)
-
-								if ok2 then
-									platform.Position = position + Vector3.new(0, 20, 25)
-									goTo(platform.Position + Vector3.new(0, 10, 0), "Sticknymph Platform")
-								elseif not v125 or not cfg.stickbug.circle then
-									if not v125 and cfg.stickbug.circle then
-										position2 = nil
-
-										if v124 == "d" then
-											position2 = position + Vector3.new(-20, 20, 0)
-											v124 = "l"
-										elseif v124 == "l" then
-											position2 = position + Vector3.new(0, 20, -20)
-											v124 = "u"
-										elseif v124 ~= "u" then
-											if v124 == "r" then
-												position2 = position + Vector3.new(0, 20, 20)
-												v124 = "d"
-											end
-										else
-											position2 = position + Vector3.new(20, 20, 0)
-											v124 = "r"
-										end
-
-										platform.Position = position2
-										goTo(platform.Position, "Sticknymph Platform", true)
-									end
-								else
-									position3 = nil
-
-									if v124 == "d" then
-										position3 = humanoidRootPart.Position + Vector3.new(-20, 20, 0)
-										v124 = "l"
-									elseif v124 == "l" then
-										position3 = humanoidRootPart.Position + Vector3.new(0, 20, -20)
-										v124 = "u"
-									elseif v124 ~= "u" then
-										if v124 == "r" then
-											position3 = humanoidRootPart.Position + Vector3.new(0, 20, 20)
-											v124 = "d"
-										end
-									else
-										position3 = humanoidRootPart.Position + Vector3.new(20, 20, 0)
-										v124 = "r"
-									end
-
-									platform.Position = position3
-									goTo(platform.Position, "Stickbug Platform", true)
-								end
-							end
-						elseif not v125 or not cfg.stickbug.circle then
-							if not v125 and cfg.stickbug.circle then
-								position2 = nil
-
-								if v124 == "d" then
-									position2 = position + Vector3.new(-20, 20, 0)
-									v124 = "l"
-								elseif v124 == "l" then
-									position2 = position + Vector3.new(0, 20, -20)
-									v124 = "u"
-								elseif v124 ~= "u" then
-									if v124 == "r" then
-										position2 = position + Vector3.new(0, 20, 20)
-										v124 = "d"
-									end
-								else
-									position2 = position + Vector3.new(20, 20, 0)
-									v124 = "r"
-								end
-
-								platform.Position = position2
-								goTo(platform.Position, "Sticknymph Platform", true)
-							end
-						else
-							position3 = nil
-
-							if v124 == "d" then
-								position3 = humanoidRootPart.Position + Vector3.new(-20, 20, 0)
-								v124 = "l"
-							elseif v124 == "l" then
-								position3 = humanoidRootPart.Position + Vector3.new(0, 20, -20)
-								v124 = "u"
-							elseif v124 ~= "u" then
-								if v124 == "r" then
-									position3 = humanoidRootPart.Position + Vector3.new(0, 20, 20)
-									v124 = "d"
-								end
-							else
-								position3 = humanoidRootPart.Position + Vector3.new(20, 20, 0)
-								v124 = "r"
-							end
-
-							platform.Position = position3
-							goTo(platform.Position, "Stickbug Platform", true)
-						end
-
-						local stickBug = cfg.combat.stingers and cfg.combat.wlstingers and cfg.combat.wlstingers["Stick Bug"]
-						local stickBug2 = cfg.combat.starsaw and cfg.combat.wlstarsaw and cfg.combat.wlstarsaw["Stick Bug"]
-
-						if not (not stickBug and not stickBug2) then
-							useItems({ Skip = true, Stingers = stickBug, Starsaw = stickBug2 })
-						end
-
-						if not cfg.stickbug.circle or stickBugStickerAvailable() then
-							farmStep({
-								origin = platform.Position,
-								loot = true,
-								range = 30,
-								ignoreflower = true,
-								ignorefield = true,
-								checkheight = true,
-							})
-						end
-					else
-						platform.Position = Vector3.new(0, 0, 0)
-
-						if getFieldAt(getRootPart().Position) ~= currentField then
-							local position2 = getRootPart().Position
-							local fieldCenter = position + Vector3.new(0, 3, 0)
-							local clampedX = math.clamp(position2.X, fieldCenter.X - vector.X / 2, fieldCenter.X + vector.X / 2)
-							local clampedZ = math.clamp(position2.Z, fieldCenter.Z - vector.Z / 2, fieldCenter.Z + vector.Z / 2)
-							goTo(Vector3.new(clampedX, fieldCenter.Y, clampedZ), label)
-						end
-
-						if not (not cfg.autofarm.autosprinkler or farmState.field == label) then
-							farmState:Handle()
-						end
-
-						local stickbugText = nil
-						local avoid = {}
-						local farmOptions = {}
-
-						for k in pairs(tracked.stickbugtext) do
-							local field = getFieldAt(k.Position)
-							if not (not field or field.Name ~= label) then
-								stickbugText = k
-								break
-							end
-						end
-
-						if not (label ~= "Mountain Top Field" or not tracked.mondo) then
-							local HumanoidRootPart = tracked.mondo:FindFirstChild("HumanoidRootPart")
-
-							if HumanoidRootPart then
-								avoid[HumanoidRootPart.Position] = 40
-							end
-						end
-
-						for k, avoidRadius in pairs(tracked.avoid) do
-							avoid[k] = avoidRadius
-						end
-
-						if stickbugText then
-							farmOptions.origin = stickbugText.Position
-							farmOptions.range = 20
-						end
-
-						if not v123 then
-							farmOptions.skipoverlap = true
-						else
-							farmOptions.loot = true
-							farmOptions.loot2 = true
-						end
-
-						farmOptions.avoid = avoid
-						farmStep(farmOptions)
-					end
-				end
+			platform.Position = point
+			if circle or distanceTo(point) > 30 or math.abs(getRootPart().Position.Y - point.Y) > 10 then
+				goTo(point, "Stickbug Platform", circle)
+				checkStickBug()
 			end
-
-			threads:Cancel("stickbugfield")
-			if cfg.stickbug.loot then
-				collectStickBugLoot(lastBossLabel or label or currentFieldName, 10)
+			if not state.stickBugChallengeActive() or stickBugRoot(currentField) ~= root then return end
+			local combat = cfg.combat
+			local stingers = combat.stingers and combat.wlstingers and combat.wlstingers["Stick Bug"]
+			local saw = combat.starsaw and combat.wlstarsaw and combat.wlstarsaw["Stick Bug"]
+			if stingers or saw then useItems({Skip=true, Stingers=stingers, Starsaw=saw}) end
+			if not circle or stickBugStickerAvailable() then
+				farmStep({origin=point, loot=true, range=30, ignoreflower=true,
+					ignorefield=true, checkheight=true, avoid=avoid})
 			end
 		end
+
+		local function fight(run)
+			local label, missingSince, changing
+			run.visited = {}
+			while RunService.Heartbeat:Wait() do
+				checkStickBug()
+				local info = state.stickBugInfo()
+				if not state.stickBugHudShown(info) then
+					missingSince = missingSince or os.clock()
+					if os.clock() - missingSince >= 2 then break end
+					continue
+				end
+				missingSince = nil
+				local target = info:FindFirstChild("TargetValue")
+				local nextField = target and findMatch(availableFields, target.Text, true)
+				if nextField and availableFields[nextField] then
+					if label and nextField ~= label then
+						if not changing then
+							changing = os.clock()
+							clearPlatform(run)
+							collectStickBugLoot(run, label, 10, false)
+							continue
+						end
+						local elapsed = os.clock() - changing
+						local trapped = localPlayer.Character:FindFirstChild("Splinter Trap")
+						if elapsed < 6 or trapped and elapsed < 34 then continue end
+					end
+					label, changing = nextField, nil
+				end
+				if totemStep(run) or not label or changing then continue end
+				if not workspace.FlowerZones:FindFirstChild(label) then continue end
+				setField(label, "StickBug")
+				local root = stickBugRoot(currentField)
+				if root then
+					attack(run, root)
+				else
+					-- Keep the field and the combat owner throughout the nymph phase.
+					local loot = cfg.stickbug.loot and pickTarget({loot=true, loot2=true, avoid=hazards(label)}) == "Token"
+					groundStep(run, label, loot)
+				end
+			end
+			collectStickBugLoot(run, label, 10, true)
+		end
+
+		local function closeDialog(run)
+			if run.optionChanged then
+				pcall(run.optionChanged.Disconnect, run.optionChanged)
+				run.optionChanged = nil
+			end
+			if run.stickDialog then
+				run.stickDialog, run.paying = nil, nil
+				if state.refreshBss then pcall(state.refreshBss) end
+			end
+		end
+
+		function state.finishStickBug(run)
+			state.stickBugLootUntil = nil
+			clearPlatform(run)
+			if state.passOwner == run.owner then
+				pcall(state.stopIdleMove)
+				state.stopface = nil
+			end
+			pcall(stopMovement, run.owner)
+			closeDialog(run)
+		end
+
+		stickBugChallenge = function()
+			local run = state.combatRun
+			if not state.stickBugChallengeActive() then
+				local eligible = canStart()
+				-- The stat read may have yielded just as a challenge started.
+				if not eligible and not state.stickBugChallengeActive() then return false end
+			end
+			checkStickBug()
+			run.stickbug = true
+			if not state.stickBugChallengeActive() then
+				state.stickBugRetryAt = os.clock() + 30
+				reportStatus(3, nil, "Stick Bug Challenge")
+				logger.log("Starting Stick Bug Challenge")
+				run.stickDialog = true
+				if state.refreshBss then state.refreshBss() end
+				startChallenge(run, localPlayer.PlayerGui.ScreenGui)
+				closeDialog(run)
+				checkStickBug()
+				if not state.stickBugChallengeActive() then return true end
+			end
+			state.stickBugRetryAt = nil
+			if cfg.combat.demonmask and cfg.combat.dmwhitelist and cfg.combat.dmwhitelist["Stick Bug"] then
+				state.combatMask()
+			end
+			checkStickBug()
+			reportStatus(3, nil, "Stick Bug Challenge")
+			useStickBugOil()
+			fight(run)
+			return true
+		end
 	end
+	-- END STICK BUG CHALLENGE
 
 -- BEGIN SPROUT ADAPTER
 do
@@ -70803,10 +70448,7 @@ end
 			local combat = cfg.combat
 			if not combat.snail or state.bees < 15 then return "Snail disabled" end
 			if questHasActiveTasks(cfg.autoquest, questData) then return "AutoQuest" end
-			if cfg.stickbug.enabled then
-				local info = localPlayer.PlayerGui.ScreenGui.ChallengeInfo.SBChallengeInfo
-				if state.stickBugHudShown(info) then return "Stick Bug" end
-			end
+			if state.stickBugWindowActive() then return "Stick Bug" end
 			if combat.killmondochick and state.bees >= 25 and state.mondoReady(tracked.mondo) then return "Mondo" end
 			if combat.killvicious and (next(tracked.vicious) or next(tracked.giftedvicious))
 				and state.serverHopScanVicious() then return "Vicious" end
@@ -70836,23 +70478,28 @@ end
 			end
 		end
 
+		function state.stickBugInfo()
+			local gui = localPlayer and localPlayer:FindFirstChild("PlayerGui")
+			local screen = gui and gui:FindFirstChild("ScreenGui")
+			local info = screen and screen:FindFirstChild("ChallengeInfo")
+			return info and info:FindFirstChild("SBChallengeInfo")
+		end
+
 		function state.stickBugHudShown(info)
 			if not (info and info.Visible) then return false end
+			-- Visible is also true at rest, with a stale label and X offset 0.
 			local position = info.Position
-			if not (position and position.X) then return false end
-			-- The live HUD rests off-screen at X offset 0 with Visible still set,
-			-- then slides in to X offset -220 while the challenge is running.
-			return (position.X.Offset or 0) < 0
+			if position and position.X and position.X.Offset ~= nil then
+				return position.X.Offset < 0
+			end
+			local target = info:FindFirstChild("TargetValue")
+			return target ~= nil and target.Text:match("^Lvl %d+ at .+") ~= nil
 		end
 
 		function state.stickBugChallengeActive()
 			if not (cfg and cfg.stickbug and cfg.stickbug.enabled) then return false end
 			if not (cfg.vars and cfg.vars.movement == "Tween") then return false end
-			local playerGui = localPlayer and localPlayer.PlayerGui
-			local screen = playerGui and playerGui.ScreenGui
-			local challengeInfo = screen and screen.ChallengeInfo
-			local info = challengeInfo and challengeInfo.SBChallengeInfo
-			return state.stickBugHudShown(info)
+			return state.stickBugHudShown(state.stickBugInfo())
 		end
 
 		function state.inStickBugLoot()
@@ -70860,7 +70507,8 @@ end
 		end
 
 		function state.stickBugWindowActive()
-			return (state.stickBugChallengeActive and state.stickBugChallengeActive())
+			return (state.combatRun and state.combatRun.stickbug)
+				or (state.stickBugChallengeActive and state.stickBugChallengeActive())
 				or (state.inStickBugLoot and state.inStickBugLoot())
 		end
 
@@ -70924,7 +70572,7 @@ end
 			-- the Stick Bug branch), and let conversion wait for the next pass.
 			if state.stickBugWindowActive and state.stickBugWindowActive()
 				and (name == "Bosses" or name == "stickbug") then
-				return nil
+				return state.reservedFarmOwner()
 			end
 			local reason = taskWindow(pass, name)
 			if reason or not pass then return reason end
@@ -70959,6 +70607,12 @@ end
 
 		function state.checkFarmTask(pass)
 			if pass.cancelled then error("return", 0) end
+			-- Ordinary visits have a 330s deadline. Only a live Stick Bug owner
+			-- may renew it; all other ownership and cancellation checks still run.
+			if pass.task == "Bosses" and state.combatRun and state.combatRun.stickbug
+				and os.clock() + 15 >= pass.deadline and state.stickBugChallengeActive() then
+				pass.deadline = os.clock() + 330
+			end
 			local reason = os.clock() >= pass.deadline and "task timeout" or sideBlocker(pass, pass.task)
 			if reason then
 				pass.cancelled = true
@@ -71051,6 +70705,21 @@ end
 
 		local function finishCombat(run, deferred)
 			if not state or state.combatRun ~= run then return end
+			if run.stickbug then
+				-- Keep the owner discoverable during a yielding mask restore. A
+				-- concurrent hard cancellation must still release its lease.
+				state.finishStickBug(run)
+				if deferred then
+					-- Changing masks requires travel to a shop. Never launch such
+					-- a trip after Stop or on behalf of the retired profile.
+					if state.maskOwner == run then state.maskOwner = nil end
+				elseif run.maskCharacter then
+					state.releaseMask(run, false)
+				end
+				if not state or state.combatRun ~= run then return end
+				-- The shop trip for a restore can itself leave a movement request.
+				if not deferred then pcall(stopMovement, run.owner) end
+			end
 			state.combatRun = nil
 			if run.priority then run.priority["3030569073"] = run.cloudVial end
 			if run.thorn and tracked and tracked.avoid[run.thorn] == 8 then tracked.avoid[run.thorn] = run.oldRadius end
@@ -71059,12 +70728,19 @@ end
 				state.platform = nil
 				pcall(platform.Destroy,platform)
 			end
-			if run.maskCharacter then state.releaseMask(run,deferred) end
+			if run.maskCharacter and not run.stickbug then state.releaseMask(run,deferred) end
 		end
 
 		function state.retireCombat(worker)
 			local run = state and state.combatRun
 			if run and run.owner == worker then finishCombat(run,true) end
+		end
+
+		function state.resetStickBug()
+			state.stickBugGeneration = (state.stickBugGeneration or 0) + 1
+			state.stickBugRetryAt, state.stickBugLootUntil = nil, nil
+			local run = state.combatRun
+			if run and run.stickbug then finishCombat(run, true) end
 		end
 
 		function state.runBosses(crabOnly)
@@ -71196,9 +70872,8 @@ end
 			end
 			state.combatRun.checkedWindy = true
 
-			if not (not cfg.stickbug.enabled or cfg.vars.movement ~= "Tween") and allowed("stickbug") then
-				stickBugChallenge()
-			end
+			if cfg.stickbug.enabled and cfg.vars.movement == "Tween" and allowed("stickbug")
+				and stickBugChallenge() then return end
 
 			if not (not combat.killkingbeetle or not (not combat.babylove or buffs.BabyLove)) and allowed("kingbeetle") then
 				local ok5 = not toyUse.time.kingbeetle
@@ -80339,7 +80014,6 @@ end
 				state.serverHopAction = nil
 				serverHopAutofarmRunning = threads:Get("Autofarm") ~= nil
 				threads:Cancel("Autofarm")
-				threads:Cancel("stickbugfield")
 				threads:Cancel("Lawnmower")
 				threads:Cancel("face")
 				if state.releaseFace then state.releaseFace() end
@@ -89499,7 +89173,7 @@ threads:Add("antistuck", function()
 	while task.wait(60) do
 		if state.serverHopActive or not cfg.autofarm.enabled or not (not state.stop and not not (distanceTo(localPlayer.SpawnPos.Value.Position, true) > 9) and not getFieldAt(getRootPart().Position) and (not cfg.combat.killcrab or not not (distanceTo(Vector3.new(-258, 106, 483)) > 30)) and (not cfg.combat.killcommando or not not (distanceTo(Vector3.new(530, 68, 160)) > 50)) and (not cfg.toys.windshrine and not cfg.combat.donatevials and not cfg.autoquest.windshrine or not not (distanceTo(workspace.NPCs["Wind Shrine"].Platform.Position) > 15)) and (not cfg.toys.enabled or not gameGui.MinigameLayer.Visible) and (not cfg.combat.commandohelp or not not (distanceTo(Vector3.new(470, 49, 165)) > 15))) then
 			position2 = nil
-		elseif state.convertRun or os.clock() < retryAt then
+		elseif state.convertRun or (state.combatRun and state.combatRun.stickbug) or os.clock() < retryAt then
 			position2 = nil
 		elseif not position2 or not (distanceTo(position2) < 8) then
 			position2 = getRootPart().Position
@@ -94170,7 +93844,7 @@ Are you sure you want to enable it?]])
 					local function refresh(k)
 						if not controller then return end
 						if tokenFilters[k] then k = "tokens" end
-						local enabled = cfg.antilag[k] == true and not (k == "bssui" and state.rewardOpen)
+						local enabled = cfg.antilag[k] == true and not (k == "bssui" and (state.rewardOpen or state.combatRun and state.combatRun.stickDialog))
 						return controller.apply(k, enabled, cfg.antilag.honeytokens == true, cfg.antilag.hiddenparticles, cfg.antilag.treattokens == true)
 					end
 					local function sync()

@@ -40,8 +40,8 @@ assert(events[1].x==120 and events[1].y==146 and events[1].button==0 and events[
 	and events[1].gameObject==game and events[1].dt==1,"mouse-down at the inset-corrected center")
 assert(events[2].x==120 and events[2].y==146 and events[2].button==0 and events[2].down==false,
 	"mouse-up at the inset-corrected center")
-assert(hiddenDuringClick,"Karta UI must be hidden for the real click")
-assert(atlas.Enabled,"Karta UI must be restored after the click")
+assert(not hiddenDuringClick,"Karta UI must remain visible during clicks")
+assert(atlas.Enabled,"Karta UI must still be visible after a click")
 events={}
 local blocker={Active=true,IsDescendantOf=function() return false end}
 hits={blocker,button}

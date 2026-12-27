@@ -335,13 +335,19 @@ do
 	print("Farming: production precision/X-Flame window and puff forecast passed")
 end
 -- INSERT PARTICLE EVENTS
+tracked.totems,tracked.stickbugtext={},{}
 tracked.showers,tracked.showerClock,tracked.meteors = {},{},{}
 do
 	local source = workspace.Particles
+	local totem = put(source,folder("StickBugTotem"))
+	local bar = put(source,folder("PollenHealthBar"))
 	local disk = folder("WarningDisk")
 	disk.Size,disk.BrickColor = {X=5},{Name="Royal purple"}
 	put(source,disk)
 	tracked.world("particles")
+	assert(tracked.totems[totem] and tracked.stickbugtext[bar])
+	take(source,bar)
+	assert(not tracked.stickbugtext[bar])
 	assert(tracked.showerClock[disk] == now)
 	disk.Size.X = 14
 	take(source,disk)
@@ -363,6 +369,7 @@ do
 	put(workspace.Particles,combo)
 	tracked.world("particles")
 	assert(not tracked.showers[disk] and not next(source.ChildAdded.live))
+	assert(not tracked.totems[totem])
 	assert(tracked.combococonuts[combo] and not tracked.comboScore(combo))
 	combo.GuiAttach.Gui=folder("Gui")
 	assert(not tracked.comboScore(combo))

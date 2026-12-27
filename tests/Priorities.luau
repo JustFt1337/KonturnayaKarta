@@ -23,6 +23,10 @@ end
 -- a challenge is running. Position.X.Scale stays 1 in both states.
 local stick={Visible=false,Position={X={Scale=1,Offset=-220}}}
 local localPlayer={Character=spawn("me",a),Name="me",PlayerGui={ScreenGui={ChallengeInfo={SBChallengeInfo=stick}}}}
+for _,node in {localPlayer,localPlayer.PlayerGui,localPlayer.PlayerGui.ScreenGui,
+	localPlayer.PlayerGui.ScreenGui.ChallengeInfo,stick} do
+	function node:FindFirstChild(name) return self[name] end
+end
 local state={bees=35,config={},farmEpoch=1,rbcEpoch=1}
 local cfg={combat={killwindy=true,windymin=3,windymax=15,snail=true,viciousmin=1,viciousmax=12,mondochicktime=15},
 	autofarm={},convert={},beesmas={},rbc={},vars={movement="Tween"},autoquest={},stickbug={},sprouts={},puffshrooms={},

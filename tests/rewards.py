@@ -20,7 +20,9 @@ assert "questionBox.Box.NoButton" not in close and "state.rewardOpen" in close
 assert "isAmuletQuestion" in offers
 assert "isStickBugTicketQuestion" in offers and "canAnswerStickBugTicket" in offers
 assert "not npc.Visible" not in offers
-assert "not npc.Visible and not questionBox.Visible" in src
+assert src.count("input:questionBox(") == 1, "Only the guarded observer may answer tickets"
+assert 'input:questionBox(true, 2, active)' in offers
+assert 'text:GetPropertyChangedSignal("Text")' in offers
 assert "question and question.Visible or false" not in offers
 assert "AMULET_EQUIP_QUESTION" in offers and "STAR_AMULET_HONEY_QUESTION" in offers
 assert offers.count('"Equip the new amulet?"') == 1

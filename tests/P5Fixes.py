@@ -47,43 +47,28 @@ assert src.count('if state.stickBugWindowActive and state.stickBugWindowActive()
 assert 'if name == "Bosses" or name == "stickbug" then return end' in src
 assert 'and (name == "Bosses" or name == "stickbug") then' in src
 assert "sbChallengeInfo.Position.X.Scale" not in src
-assert "if not state.stickBugHudShown(sbChallengeInfo) then" in src
-assert "while state.stickBugHudShown(sbChallengeInfo) and os.clock() - now < 600 do" in src
-assert "return (position.X.Offset or 0) < 0" in src
-assert "local function stickBugStickerAvailable()" in src
-assert "local function collectStickBugLoot(fieldName, duration)" in src
-assert "local function stickBugRootGone(root)" in src
-assert "getFieldAt(root.Position) == target" in src
-assert src.count("stickBugRootGone(humanoidRootPart)") == 2
-assert "if state.platform then state.platform.Position = Vector3.new(0, 0, 0) end" in src
-assert "if not cfg.stickbug.circle or stickBugStickerAvailable() then" in src
-assert "collectStickBugLoot(lastBossLabel or label or currentFieldName, 10)" in src
-assert "state.stickBugLootUntil = math.max(state.stickBugLootUntil or 0, os.clock() + 45)" in src
-assert src.count("humanoidRootPart = findStickBugRoot()") >= 3
+# Execute the actual entry, transition and cleanup paths in tests/stickbug.py.
+# There should no longer be a parallel field watcher or a second answer loop.
+stickbug = section("STICK BUG CHALLENGE")
+assert 'threads:Add("stickbugfield"' not in src
+assert "if not state.stickBugHudShown(info) then" in stickbug
+assert "return position.X.Offset < 0" in src
+assert "getFieldAt(root.Position) == field" in stickbug
+assert "if not circle or stickBugStickerAvailable() then" in stickbug
+assert "collectStickBugLoot(run, label, 10, true)" in stickbug
 assert "local function useStickBugOil()" in src
 assert 'inventory:Use("Oil", true)' in src
 assert "useStickBugOil()" in src
 assert 'stickBugFolder.AddSwitch("Auto Oil", nil, "stickbug", "oil"' in src
 assert "\n\t\toil = false," in src
-assert 'local now, v122, optionSeen, questionSeen = os.clock(), nil, false, false' in src
-assert 'logger.warn("Stick Bug start timeout"' in src
-assert "os.clock() - now < 8" in src
-assert "os.clock() - now2 < 8" in src
+assert 'logger.warn("Stick Bug start timeout"' in stickbug
 assert "input.clickButton = function(owner, button)" in src
-assert 'rawget(_G, "atlas")' in src
-assert "atlas.Enabled = false" in src
-assert "atlas.Enabled = true" in src
+assert "atlas.Enabled =" not in src[src.index("input.clickButton ="):src.index("input.pressActivateButton =")]
 assert "owner:pressButton(yesButton, true, true)" in src
-stickbug_begin = src.index("stickBugChallenge = function()")
-stickbug = src[stickbug_begin:src.index("if exitTo ~= 1 then", stickbug_begin)]
-assert stickbug.count("input:clickButton(") == 2
-assert "input:clickButton(optionFrame.Option2)" in stickbug
-assert "input:clickButton(optionFrame2.Option2)" in stickbug
-assert "input:pressButton(option1, true, true)" in stickbug
-stale_dialog = stickbug.find("skipDialog(npc)")
-assert stale_dialog != -1 and stale_dialog < stickbug.find("input:open(npc")
-assert "handleMondoChick" not in src
-assert "\nlocal killMondo\n\nlocal function destroyTotems()" in src
+assert 'input:clickButton(paid)' in stickbug
+assert 'input:pressButton(free, true, true)' in stickbug
+assert 'input:questionBox(' not in stickbug
+assert "handleMondoChick" not in src and "killMondo(" not in stickbug
 assert "killMondo = function(v126, v127)" in src
 assert "not questHasActiveTasks(cfg.autoquest, questData)" in src
 assert "elseif rbc.RoundActive() then" in src
