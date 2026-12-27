@@ -19,7 +19,8 @@ local function spawn(name, field, level)
 	m.FindFirstChildOfClass=m.FindFirstChild
 	return m
 end
-local stick={Visible=false,Position={X={Scale=0}}}
+-- The live Stick Bug HUD reports Position.X.Scale = 1 while it is active.
+local stick={Visible=false,Position={X={Scale=1}}}
 local localPlayer={Character=spawn("me",a),Name="me",PlayerGui={ScreenGui={ChallengeInfo={SBChallengeInfo=stick}}}}
 local state={bees=35,config={},farmEpoch=1,rbcEpoch=1}
 local cfg={combat={killwindy=true,windymin=3,windymax=15,snail=true,viciousmin=1,viciousmax=12,mondochicktime=15},

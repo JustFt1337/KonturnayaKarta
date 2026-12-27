@@ -41,6 +41,10 @@ assert "function state.stickBugChallengeActive()" in src
 assert src.count('if state.stickBugChallengeActive and state.stickBugChallengeActive() then return end') == 2
 assert 'if name == "Bosses" or name == "stickbug" then return end' in src
 assert 'and (name == "Bosses" or name == "stickbug") then' in src
+assert "sbChallengeInfo.Position.X.Scale" not in src
+assert "if not sbChallengeInfo.Visible then" in src
+assert "while sbChallengeInfo.Visible and os.clock() - now < 600 do" in src
+assert "return info ~= nil and info.Visible" in src
 assert "input.clickButton = function(owner, button)" in src
 assert "owner:pressButton(yesButton, true, true)" in src
 stickbug_begin = src.index("stickBugChallenge = function()")

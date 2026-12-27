@@ -8077,7 +8077,7 @@ end
 end)
 
     return UI.Account({
-        build = "9b037955", style = launchStyle(),
+        build = "ad0b12af", style = launchStyle(),
         -- Verification is disabled for the main release; remove this flag to restore it.
         offline = true,
         vault = clientVault(),
@@ -68993,7 +68993,7 @@ do
 	stickBugChallenge = function()
 		local sbChallengeInfo = localPlayer.PlayerGui.ScreenGui.ChallengeInfo.SBChallengeInfo
 
-		if not sbChallengeInfo.Visible or not (sbChallengeInfo.Position.X.Scale < 0.9) then
+		if not sbChallengeInfo.Visible then
 			if cfg.stickbug.spawn then
 				local ok = not (not cfg.stickbug.tickets and getTimer("Stick Bug"))
 
@@ -69142,11 +69142,11 @@ do
 							if not v122 then
 								local now2 = os.clock()
 
-								while (not sbChallengeInfo.Visible or sbChallengeInfo.Position.X.Scale > 0.9) and os.clock() - now2 < 4 do
+								while not sbChallengeInfo.Visible and os.clock() - now2 < 4 do
 									RunService.Heartbeat:Wait()
 								end
 
-								if not (not sbChallengeInfo.Visible or not (sbChallengeInfo.Position.X.Scale < 0.9)) then
+								if sbChallengeInfo.Visible then
 									stickBugChallenge()
 								end
 							end
@@ -69204,7 +69204,7 @@ do
 			threads:Cancel("stickbugfield")
 
 			threads:Add("stickbugfield", function()
-				while not (not sbChallengeInfo.Visible or not (sbChallengeInfo.Position.X.Scale < 0.9) or not (os.clock() - now < 600)) do
+				while sbChallengeInfo.Visible and os.clock() - now < 600 do
 					if RunService.Heartbeat:Wait() then
 						local match = findMatch(availableFields, targetValue.Text, true)
 
@@ -70638,7 +70638,7 @@ end
 			if questHasActiveTasks(cfg.autoquest, questData) then return "AutoQuest" end
 			if cfg.stickbug.enabled then
 				local info = localPlayer.PlayerGui.ScreenGui.ChallengeInfo.SBChallengeInfo
-				if info.Visible and info.Position.X.Scale < 0.9 then return "Stick Bug" end
+				if info.Visible then return "Stick Bug" end
 			end
 			if combat.killmondochick and state.bees >= 25 and state.mondoReady(tracked.mondo) then return "Mondo" end
 			if combat.killvicious and (next(tracked.vicious) or next(tracked.giftedvicious))
@@ -70676,7 +70676,7 @@ end
 			local screen = playerGui and playerGui.ScreenGui
 			local challengeInfo = screen and screen.ChallengeInfo
 			local info = challengeInfo and challengeInfo.SBChallengeInfo
-			return info ~= nil and info.Visible and info.Position.X.Scale < 0.9
+			return info ~= nil and info.Visible
 		end
 
 		function state.sideTaskReason(settings, auras, owner, shower)
