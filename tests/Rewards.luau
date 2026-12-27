@@ -42,7 +42,7 @@ playerGui.ScreenGui,screen.RewardsPopUp,screen.QuestionBox=screen,popup,question
 local dialog,minigameLayer=node("Dialog"),node("MinigameLayer")
 screen.BeeStats,screen.BeePopUp,screen.WindShrineGui,screen.QuantityBox=node("BeeStats"),node("BeePopUp"),node("WindShrineGui"),node("QuantityBox")
 local npc=node("NPC")
-npc.NameTag=labelNode("Stick Bug")
+npc.NameTag=labelNode("Other NPC")
 local optionFrame,option2=node("OptionFrame"),node("Option2")
 option2.Text="Pay 50 Tickets to start the challenge."
 optionFrame.Option2=option2
@@ -287,7 +287,8 @@ for _, text in ipairs({"Pay 50 Tickets?","Place Petal Planter?","Spend tickets?"
 end
 -- Auto Stick Bug may be between its NPC walk and the confirmation while the
 -- player already has the ticket prompt open. It must still answer Yes.
-npc:show(true)
+npc.NameTag.Text="Stick Bug"
+npc:show(false)
 box.TextBox.Text="Pay 50 Tickets?"
 question:show(true)
 assert(not state.rewardOpen and ScreenGui.Enabled)
@@ -315,7 +316,7 @@ advance(.51)
 assert(questionBoxCalls==beforeQuestionBox,"Stopped Karta answered the ticket prompt")
 question:show(false)
 state.stop=false
-npc:show(false)
+npc.NameTag.Text="Other NPC"
 advance(.01)
 for _, text in ipairs({"Equip the new amulet?","Spend 500 billion honey to guarantee 2 passive abilities?"}) do
 	box.TextBox.Text=text

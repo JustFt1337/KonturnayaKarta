@@ -8077,7 +8077,7 @@ end
 end)
 
     return UI.Account({
-        build = "a3c9233f", style = launchStyle(),
+        build = "bbfdf0bb", style = launchStyle(),
         -- Verification is disabled for the main release; remove this flag to restore it.
         offline = true,
         vault = clientVault(),
@@ -56386,7 +56386,7 @@ do
 			local box = child(question, "Box")
 			if not box or label(box, "TextBox") ~= STICKBUG_TICKET_QUESTION then return false end
 			local npc = screen and child(screen, "NPC")
-			if not npc or not npc.Visible or label(npc, "NameTag") ~= "Stick Bug" then return false end
+			if not npc or label(npc, "NameTag") ~= "Stick Bug" then return false end
 			local optionFrame = child(npc, "OptionFrame")
 			local option2 = optionFrame and child(optionFrame, "Option2")
 			return option2 ~= nil
@@ -69021,7 +69021,10 @@ do
 							local text
 
 							while true do
-								if not npc.Visible or not (os.clock() - now < 4) then
+								-- The game hides the NPC dialog while the common
+								-- QuestionBox is open. Keep processing the ticket prompt
+								-- in that state instead of abandoning it as a closed dialog.
+								if (not npc.Visible and not questionBox.Visible) or not (os.clock() - now < 4) then
 									exitTo = 1
 									break
 								else
