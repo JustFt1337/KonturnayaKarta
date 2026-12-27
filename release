@@ -8077,7 +8077,7 @@ end
 end)
 
     return UI.Account({
-        build = "ad0b12af", style = launchStyle(),
+        build = "d329f2e8", style = launchStyle(),
         -- Verification is disabled for the main release; remove this flag to restore it.
         offline = true,
         vault = clientVault(),
@@ -68993,7 +68993,7 @@ do
 	stickBugChallenge = function()
 		local sbChallengeInfo = localPlayer.PlayerGui.ScreenGui.ChallengeInfo.SBChallengeInfo
 
-		if not sbChallengeInfo.Visible then
+		if not state.stickBugHudShown(sbChallengeInfo) then
 			if cfg.stickbug.spawn then
 				local ok = not (not cfg.stickbug.tickets and getTimer("Stick Bug"))
 
@@ -69142,11 +69142,11 @@ do
 							if not v122 then
 								local now2 = os.clock()
 
-								while not sbChallengeInfo.Visible and os.clock() - now2 < 4 do
+								while not state.stickBugHudShown(sbChallengeInfo) and os.clock() - now2 < 4 do
 									RunService.Heartbeat:Wait()
 								end
 
-								if sbChallengeInfo.Visible then
+								if state.stickBugHudShown(sbChallengeInfo) then
 									stickBugChallenge()
 								end
 							end
@@ -69204,7 +69204,7 @@ do
 			threads:Cancel("stickbugfield")
 
 			threads:Add("stickbugfield", function()
-				while sbChallengeInfo.Visible and os.clock() - now < 600 do
+				while state.stickBugHudShown(sbChallengeInfo) and os.clock() - now < 600 do
 					if RunService.Heartbeat:Wait() then
 						local match = findMatch(availableFields, targetValue.Text, true)
 
@@ -70638,7 +70638,7 @@ end
 			if questHasActiveTasks(cfg.autoquest, questData) then return "AutoQuest" end
 			if cfg.stickbug.enabled then
 				local info = localPlayer.PlayerGui.ScreenGui.ChallengeInfo.SBChallengeInfo
-				if info.Visible then return "Stick Bug" end
+				if state.stickBugHudShown(info) then return "Stick Bug" end
 			end
 			if combat.killmondochick and state.bees >= 25 and state.mondoReady(tracked.mondo) then return "Mondo" end
 			if combat.killvicious and (next(tracked.vicious) or next(tracked.giftedvicious))
@@ -70669,6 +70669,15 @@ end
 			end
 		end
 
+		function state.stickBugHudShown(info)
+			if not (info and info.Visible) then return false end
+			local position = info.Position
+			if not (position and position.X) then return false end
+			-- The live HUD rests off-screen at X offset 0 with Visible still set,
+			-- then slides in to X offset -220 while the challenge is running.
+			return (position.X.Offset or 0) < 0
+		end
+
 		function state.stickBugChallengeActive()
 			if not (cfg and cfg.stickbug and cfg.stickbug.enabled) then return false end
 			if not (cfg.vars and cfg.vars.movement == "Tween") then return false end
@@ -70676,7 +70685,7 @@ end
 			local screen = playerGui and playerGui.ScreenGui
 			local challengeInfo = screen and screen.ChallengeInfo
 			local info = challengeInfo and challengeInfo.SBChallengeInfo
-			return info ~= nil and info.Visible
+			return state.stickBugHudShown(info)
 		end
 
 		function state.sideTaskReason(settings, auras, owner, shower)

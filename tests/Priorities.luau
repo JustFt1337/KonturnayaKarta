@@ -19,8 +19,9 @@ local function spawn(name, field, level)
 	m.FindFirstChildOfClass=m.FindFirstChild
 	return m
 end
--- The live Stick Bug HUD reports Position.X.Scale = 1 while it is active.
-local stick={Visible=false,Position={X={Scale=1}}}
+-- The live HUD stays Visible at X offset 0 while idle and slides to -220 when
+-- a challenge is running. Position.X.Scale stays 1 in both states.
+local stick={Visible=false,Position={X={Scale=1,Offset=-220}}}
 local localPlayer={Character=spawn("me",a),Name="me",PlayerGui={ScreenGui={ChallengeInfo={SBChallengeInfo=stick}}}}
 local state={bees=35,config={},farmEpoch=1,rbcEpoch=1}
 local cfg={combat={killwindy=true,windymin=3,windymax=15,snail=true,viciousmin=1,viciousmax=12,mondochicktime=15},
@@ -88,6 +89,10 @@ reset()
 local windy=spawn("Windy Bee",a,8)
 tracked.windymob[windy]=true
 cfg.stickbug.enabled,stick.Visible=true,true
+stick.Position.X.Offset=0
+assert(not state.stickBugChallengeActive(),"idle HUD must not look active")
+stick.Position.X.Offset=-220
+assert(state.stickBugChallengeActive(),"slid-in HUD must look active")
 cfg.combat.killmondochick,cfg.combat.killvicious=true,true
 tracked.mondo=spawn("Mondo Chick",b,8)
 tracked.vicious[spawn("Vicious Bee (Lvl 8)",a,8)]=true

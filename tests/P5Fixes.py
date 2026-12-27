@@ -37,14 +37,15 @@ for name, first, last in (
 assert "request.tween = true" in src
 assert "request.tweenConstraints" in src
 assert "function state.alignMotion(request" in src
+assert "function state.stickBugHudShown(info)" in src
 assert "function state.stickBugChallengeActive()" in src
 assert src.count('if state.stickBugChallengeActive and state.stickBugChallengeActive() then return end') == 2
 assert 'if name == "Bosses" or name == "stickbug" then return end' in src
 assert 'and (name == "Bosses" or name == "stickbug") then' in src
 assert "sbChallengeInfo.Position.X.Scale" not in src
-assert "if not sbChallengeInfo.Visible then" in src
-assert "while sbChallengeInfo.Visible and os.clock() - now < 600 do" in src
-assert "return info ~= nil and info.Visible" in src
+assert "if not state.stickBugHudShown(sbChallengeInfo) then" in src
+assert "while state.stickBugHudShown(sbChallengeInfo) and os.clock() - now < 600 do" in src
+assert "return (position.X.Offset or 0) < 0" in src
 assert "input.clickButton = function(owner, button)" in src
 assert "owner:pressButton(yesButton, true, true)" in src
 stickbug_begin = src.index("stickBugChallenge = function()")
