@@ -30,6 +30,8 @@ local function node(name)
 	local item = {Name=name, Parent=true, Visible=false, Text="", ChildAdded=signal(), ChildRemoved=signal(), changed=signal()}
 	function item:FindFirstChild(key) return self[key] end
 	item.FindFirstChildOfClass = item.FindFirstChild
+	function item:IsA(kind) return self.ClassName==kind end
+	function item:FindFirstChildWhichIsA(kind) return self.Fallback end
 	function item:GetPropertyChangedSignal() return self.changed end
 	function item:show(v) self.Visible=v self.changed:fire() end
 	return item
@@ -225,7 +227,7 @@ do
 	-- INSERT REWARD OFFERS
 end
 -- Use the actual ChildAdded + token index and real motion wrapper.
-local items, walked, animator = {}, {}, {}
+local items, walked, animator, routes = {}, {}, {}, {}
 local slow, onMove, leaveVisible
 workspace.Collectibles = node("Collectibles")
 workspace.FindFirstChild = node("workspace").FindFirstChild
@@ -234,6 +236,7 @@ function state.tokenAnimatorMap() return animator end
 state.tokenInfo = {["1442863423"]={category="ability"},["1472135114"]={category="resource"}}
 tracked.tokenlink,tracked.tokenCollected={},{}
 -- INSERT TOKEN SOURCE
+-- INSERT PARTICLE EVENTS
 -- INSERT TOKEN INDEX
 tracked.syncTokens()
 
@@ -266,6 +269,9 @@ local function drops(center,n,radius,cached)
 end
 
 local function verifyWalk(expected,count)
+	for _,route in ipairs(routes) do
+		for _,p in ipairs(route) do assert(expected[p.item],"selected an unrelated token") end
+	end
 	assert(#walked==count,"expected "..count.." rewards, walked to "..#walked)
 	for _,item in ipairs(walked) do
 		assert(expected[item],"walked to unrelated token or repeated pickup")
@@ -295,20 +301,41 @@ function state.preciseSpeedCap() end
 -- INSERT SPEED
 char.Humanoid.Parent=char
 state.speedActor=char.Humanoid
-function char.Humanoid:MoveTo(p)
-	assert(lease and state.inStickBugLoot() and not state.admitSideTask("Field mob"))
+local moveTicks, lastTouch, motionTimes
+function char.Humanoid:Move(unit,relative)
+	assert(lease and lease.steering and state.inStickBugLoot() and not state.admitSideTask("Field mob"))
 	assert(self.WalkSpeed==state.legitWalkSpeed and not state.speedApplied,"Walk Speed bonus during loot")
-	local item=assert(items[p],"unexpected movement during reward collection")
-	table.insert(walked,item)
-	if onMove then onMove(item) end
-	if slow then return end
-	playerRoot.Position=p
-	if leaveVisible and leaveVisible(item) then return end
-	tracked.tokenCollected[item]=true
-	if item.Name==true then tracked.tokens[item]=nil
-	else
-		item.Parent=nil
-		workspace.Collectibles.ChildRemoved:fire(item)
+	assert(relative==false and math.abs(vector.magnitude(unit)-1)<1e-4)
+	moveTicks+=1
+	table.insert(motionTimes,now)
+	if slow then
+		if onMove then onMove() end
+		return
+	end
+	local from=playerRoot.Position
+	-- A walk can brush an unrelated pickup. Score only the selected
+	-- route here. verifyWalk checks membership even if it wasn't touched.
+	local selected={}
+	for _,p in ipairs(routes[#routes]) do selected[p.item]=true end
+	local to=from+unit*(self.WalkSpeed*.05)
+	playerRoot.Position=vec(to.X,currentField.Position.Y+2,to.Z)
+	for pos,item in pairs(items) do
+		if not selected[item] or tracked.tokenCollected[item] or not tracked.tokens[item] or item.Transparency>=.5 then continue end
+		local rel=vec(pos.X-from.X,0,pos.Z-from.Z)
+		local along=math.clamp(vector.dot(rel,unit),0,self.WalkSpeed*.05)
+		if vector.magnitude(rel-unit*along)>1.55 then continue end
+		if lastTouch[item] and now-lastTouch[item]<.45 then continue end
+		if item.Name==true and lastTouch[item] then continue end
+		lastTouch[item]=now
+		table.insert(walked,item)
+		if onMove then onMove(item) end
+		if leaveVisible and leaveVisible(item) then continue end
+		tracked.tokenCollected[item]=true
+		if item.Name==true then tracked.tokens[item]=nil
+		else
+			item.Parent=nil
+			workspace.Collectibles.ChildRemoved:fire(item)
+		end
 	end
 end
 -- INSERT STICK BUG CHALLENGE
@@ -366,6 +393,7 @@ local function reset()
 	cfg.stickbug={enabled=true,spawn=true,circle=true,totem=true}
 	buffs.NymphBlessing,freeEntry,timer,failure,workerError=nil,nil,nil,nil,nil
 	items, walked, animator, slow, onMove, leaveVisible = {}, {}, {}, nil, nil, nil
+	moveTicks, lastTouch, motionTimes, routes=0, {}, {}, {}
 	state.legitWalkSpeed, char.Humanoid.WalkSpeed, state.speedApplied=24,24,nil
 	cfg.vars.walkspeedenabled, cfg.vars.walkspeed, cfg.vars.walkspeedmethod=true,60,"Flat"
 	cfg.autofarm.tokenhold=2
@@ -383,7 +411,8 @@ local function reset()
 end
 local function finish()
 	showHud(false)
-	advance(90)
+	-- Reward laps keep steering until the whole circle is confirmed.
+	advance(600)
 	clean()
 	assert(worn=="Diamond Mask","mask not restored")
 	assert(state.admitSideTask("Field mob") and state.admitSideTask("Quests"))
@@ -518,8 +547,8 @@ cfg.stickbug.loot=true
 local finalDrops=drops(mountain.Position+vec(65,0,0),6,9)
 showHud(false)
 tick()
-assert(#walked==1 and state.stickBugLootUntil)
-advance(85)
+assert(moveTicks==1 and state.stickBugLootUntil)
+advance(160)
 verifyWalk(finalDrops,6)
 clean()
 assert(worn=="Diamond Mask")
@@ -641,7 +670,7 @@ onMove=function(item)
 		spawnDrop(center+vec(-8,2,-6),"2028574353")
 	end
 end
-advance(50)
+advance(118)
 verifyWalk(expected,8)
 assert(cfg.autofarm.ignorehoneytokens and cfg.autofarm.lootRanks.Treat==1)
 assert(char.Humanoid.WalkSpeed==60 and cfg.vars.walkspeedenabled and cfg.autofarm.tokenhold==2)
@@ -662,7 +691,7 @@ drops(mountain.Position+vec(38,0,0),9,7)
 spawnDrop(mountain.Position+vec(1,2,1),"1629547638")
 spawnDrop(mountain.Position+vec(2,2,1),"1472135114")
 task.delay(.4,function() expected=drops(mountain.Position,5,8,true) end)
-advance(36)
+advance(90)
 verifyWalk(expected,5)
 assert(currentField==clover and platforms==1)
 finish()
@@ -671,7 +700,7 @@ challenge()
 root.Position=vec(0,1000,0)
 distract(clover.Position)
 expected=drops(clover.Position,6,10)
-advance(22)
+advance(100)
 verifyWalk(expected,6)
 assert(not state.inStickBugLoot() and platforms==0)
 finish()
@@ -681,7 +710,8 @@ root.Position=vec(0,1000,0)
 for i=-4,4 do spawnDrop(clover.Position+vec(i*3,2,i*3),"2028574353") end
 spawnDrop(clover.Position,"1629547638")
 target.Text="Lvl 5 at Mountain Top Field"
-advance(44)
+-- The extended late-spawn scan may hold the loot lease for four seconds.
+advance(110)
 assert(#walked==0 and not state.inStickBugLoot() and platforms==0)
 finish()
 
@@ -698,7 +728,7 @@ for _,mode in {"stop","error","profile","disabled"} do
 	drops(clover.Position,5,10)
 	target.Text="Lvl 5 at Clover Field"
 	advance(10)
-	assert(state.inStickBugLoot() and lease and #walked==1)
+	assert(state.inStickBugLoot() and lease and moveTicks==10)
 	if mode=="stop" then stop(true)
 	elseif mode=="profile" then
 		failure="profile"
@@ -708,7 +738,7 @@ for _,mode in {"stop","error","profile","disabled"} do
 	elseif mode=="disabled" then
 		cfg.stickbug.loot=false
 		tick()
-		assert(not lease and not state.inStickBugLoot() and #walked==1)
+		assert(not lease and not state.inStickBugLoot() and moveTicks==10)
 		stop(true)
 	else
 		failure="move"
@@ -736,10 +766,11 @@ end
 onMove=function(item)
 	assert(batch[item])
 	if #walked==2 then state.legitWalkSpeed,char.Humanoid.WalkSpeed=32,32 end
-	assert(now-started<=.05*#walked+.001,"delayed reward hop")
+	assert(now-started<5,"delayed reward hop")
 end
 target.Text="Lvl 5 at Clover Field"
-advance(10)
+advance(110)
+for i,t in ipairs(motionTimes) do assert(math.abs(t-started-i*.05)<.001,"paused between rewards") end
 assert(#walked==9 and walked[9]==missed and not state.inStickBugLoot())
 for item in pairs(batch) do assert(tracked.tokenCollected[item]) end
 assert(char.Humanoid.WalkSpeed==48 and cfg.autofarm.tokenhold==2 and cfg.autofarm.smarttokenpriority)
@@ -750,7 +781,7 @@ challenge()
 root.Position=vec(0,1000,0)
 expected=drops(clover.Position,5,8,true)
 leaveVisible=function() return true end
-advance(12)
+advance(62)
 target.Text="Lvl 5 at Clover Field"
 advance(40)
 verifyWalk(expected,5)
@@ -766,7 +797,7 @@ local both=drops(mountain.Position,5,8)
 for item in pairs(drops(clover.Position,6,9)) do both[item]=true end
 tracked.totems[last]=nil
 showHud(false)
-advance(90)
+advance(195)
 verifyWalk(both,11)
 clean()
 
@@ -776,7 +807,8 @@ for _,x in ipairs({-12,12}) do
 	for _,z in ipairs({-1,1}) do spawnDrop(clover.Position+vec(x,2,z),"2028574353") end
 end
 showHud(false)
-advance(90)
+-- Allow a late final scan to finish its bounded reward lap.
+advance(300)
 assert(#walked==0)
 clean()
 print("Stick Bug: native speeds, no Smart Wait, retry, duplicate suppression and concurrent drops passed")
@@ -792,15 +824,6 @@ advance(3)
 playerRoot.Position=clover.Position
 expected=drops(clover.Position,12,22)
 tracked.totems[wide]=nil
-slow=true
-onMove=function(item)
-	assert(expected[item] and char.Humanoid.WalkSpeed==16)
-	local eta=distanceTo(item.Position,true)/char.Humanoid.WalkSpeed
-	task.delay(eta,function()
-		playerRoot.Position=item.Position
-		tracked.tokenCollected[item]=true
-	end)
-end
 advance(245)
 verifyWalk(expected,12)
 assert(not state.inStickBugLoot() and char.Humanoid.WalkSpeed==60)
@@ -818,8 +841,240 @@ drops(clover.Position,4,10)
 advance(43)
 assert(#walked==0)
 expected=drops(clover.Position,7,9)
-advance(20)
+advance(86)
 verifyWalk(expected,7)
 assert(currentField==clover and state.combatRun.stickbug)
 finish()
 print("Stick Bug: parked for whole level, no valid root, unchanged HUD passed")
+
+-- A real step takes time. Simulate 30 Hz motion and let the path itself
+-- collect each reward, independent of the walker's current aim or target.
+do
+	local dt = 1/30
+	local originalMove, originalMoveTo = char.Humanoid.Move, char.Humanoid.MoveTo
+	local function runArc(totem, speed)
+		challenge()
+		local center = clover.Position
+		local radius, count = if totem then 8 else 18, if totem then 20 else 18
+		state.legitWalkSpeed = speed
+		if totem then
+			local model = node("Totem")
+			model.Part = {Parent=model,Position=center}
+			tracked.totems[model] = true
+			advance(3)
+			tracked.totems[model], model.Part.Parent = nil, nil
+		else
+			root.Position = vec(0,1000,0)
+			target.Text = "Lvl 5 at Clover Field"
+		end
+		local tokens = drops(center,count,radius)
+		local start = center+vec(radius+(if totem then 3 else 30),2,0)
+		playerRoot.Position = start
+		local owner, lastMove, heading
+		local removed, picked, angle = 0,0,0
+		local function retire(item)
+			item.Parent = nil
+			workspace.Collectibles.ChildRemoved:fire(item)
+		end
+		function char.Humanoid:MoveTo()
+			error("point-to-point MoveTo during the reward lap")
+		end
+		function char.Humanoid:Move(unit,relative)
+			assert(lease and lease.steering and state.inStickBugLoot() and platforms==0)
+			owner = owner or lease
+			assert(owner==lease and not state.admitSideTask("Field mob"))
+			assert(self.WalkSpeed==speed and not state.speedApplied)
+			assert(relative==false and math.abs(unit.Y)<1e-5 and math.abs(vector.magnitude(unit)-1)<1e-4,
+				"expected uninterrupted full-speed horizontal steering")
+			assert(not lastMove or math.abs(now-lastMove-dt)<1e-6,"missed or repeated a steering tick")
+			lastMove = now
+			local a = playerRoot.Position
+			local step = unit*(self.WalkSpeed*dt)
+			local b = a+step
+			local function closest(p)
+				local t = math.clamp(vector.dot(p-a,step)/vector.dot(step,step),0,1)
+				return a+step*t
+			end
+			if picked>0 then
+				local u,v = a-center,b-center
+				local turn = math.atan2(u.X*v.Z-u.Z*v.X,u.X*v.X+u.Z*v.Z)
+				if not heading and math.abs(turn)>0.01 then heading = math.sign(turn) end
+				assert(not heading or turn*heading>=-0.001,"reversed around the ring")
+				angle += turn
+				local near = closest(center)-center
+				assert(math.sqrt(near.X^2+near.Z^2)>=radius-1.8,"cut across the ring")
+				assert(math.sqrt(v.X^2+v.Z^2)<=radius+1.8,"wandered off the ring")
+			end
+			playerRoot.Position = b
+			for item in pairs(tokens) do
+				if item.Parent and vector.magnitude(item.Position-closest(item.Position))<=1.65 then
+					tracked.tokenCollected[item] = true
+					picked += 1
+					retire(item)
+				end
+			end
+			if not totem and picked>=4 and removed==0 then
+				-- Remove five consecutive rewards opposite the entry point.
+				-- The two surviving neighbours span a 120-degree gap.
+				for item in pairs(tokens) do
+					if item.Parent and item.Position.X-center.X < -radius*0.7 then
+						removed += 1
+						retire(item)
+					end
+				end
+				assert(removed==5)
+			end
+		end
+		for _=1,360 do
+			tick(dt)
+			if owner and not state.inStickBugLoot() then break end
+			if owner then assert(lease==owner and lastMove==now,"paused during the lap") end
+		end
+		assert(owner and not lease and not state.inStickBugLoot(),"lap did not release movement")
+		assert(removed==(if totem then 0 else 5) and picked+removed==count,"missed a live reward")
+		assert(math.abs(angle)>=2*math.pi*(1-1/count)-4/radius,"lap ended too early")
+		assert(math.abs(angle)<2*math.pi+0.5,"unnecessary second lap")
+		assert(char.Humanoid.WalkSpeed==60 and cfg.autofarm.tokenhold==2)
+		char.Humanoid.Move, char.Humanoid.MoveTo = originalMove, originalMoveTo
+		finish()
+	end
+	for _,speed in ipairs({24,50}) do
+		runArc(true,speed)
+		runArc(false,speed)
+	end
+	print("Stick Bug: continuous 30 Hz totem and boss laps, disappearing rewards and cleanup passed")
+end
+
+-- Successive kills without resetting the owner. Change both the level and
+-- field, reuse the same physical bodies and mix in faster nymph drops.
+do
+	challenge()
+	local recycled = {}
+	local original = state.combatRun
+	for level=4,11 do
+		local field = if level%2==0 then clover else mountain
+		local other = if field==clover then mountain else clover
+		root.Position=field.Position
+		boss.Name="Stick Bug (Lvl "..level..")"
+		advance(4)
+		assert(original==state.combatRun and currentField==field and platforms==1)
+		items, walked, routes, lastTouch = {}, {}, {}, {}
+		local where=field.Position+vec(65,0,9)
+		local group={}
+		local function spawn()
+			for i=1,18 do
+				local a = (i+level/20)*2*math.pi/18
+				local pos=where+vec(18*math.cos(a),2,18*math.sin(a))
+				local body=recycled[i]
+				if body then
+					assert(not body.Parent)
+					body.Position,body.Parent=pos,workspace.Collectibles
+					items[pos]=body
+					workspace.Collectibles.ChildAdded:fire(body)
+				else
+					body=spawnDrop(pos,"1472135114")
+					recycled[i]=body
+				end
+				group[body]=true
+			end
+			for i=1,10 do
+				local at=field.Position+vec((i%5)*12-25,0,25*math.floor(i/6)-33)
+				drops(at,5,5)
+			end
+			spawnDrop(where,"1629547638")
+		end
+		if level==8 then task.delay(2.3,spawn) else spawn() end
+		root.Position=vec(0,1000,0)
+		target.Text="Lvl "..(level+1).." at "..other.Name
+		advance(305)
+		assert(state.combatRun==original and currentField==other and not state.inStickBugLoot())
+		assert(#routes==1,"lost boss ring or took nymph detour on level "..level.." routes="..#routes)
+		verifyWalk(group,18)
+	end
+	finish()
+	print("Stick Bug: 8 level changes, 144 recycled distant drops with 50 nymph tokens per level passed")
+end
+
+-- Some drops are snapped to the flower grid. Two tokens can occupy
+-- adjacent spots on the same flower, and the totem can have a nested part.
+do
+	local function unevenTotem(partOnly)
+		challenge()
+		local where=clover.Position+vec(10,0,10)
+		local model=node(if partOnly then "StickBugTotem" else "Stick Bug Defense Totem")
+		local part=if partOnly then model else node("OtherPart")
+		part.ClassName="BasePart"
+		if not partOnly then model.Fallback=part end
+		part.Position=where+vec(10,0,5)
+		tracked.otherParticleAdded(model,{})
+		advance(2)
+		part.Position=where
+		advance(2)
+		assert(state.combatRun.totem and state.combatRun.totem.center==where)
+		playerRoot.Position=where+vec(19,2,0)
+		local group={}
+		local function one(x,z) group[spawnDrop(where+vec(x,2,z),"2028574353")]=true end
+		one(0,8) one(0,-8) one(8,0) one(-8,0)
+		for _,x in ipairs({1,-1}) do
+			for _,z in ipairs({1,-1}) do
+				one(x*7.65,z*3.65) one(x*7.65,z*4.35)
+				one(x*4.35,z*7.65) one(x*3.65,z*7.65)
+			end
+		end
+		spawnDrop(where+vec(7,2,4),"1629547638")
+		spawnDrop(where+vec(0,2,1),"1472135114")
+		advance(3)
+		model.Parent=nil
+		tracked.otherParticleRemoved(model,{})
+		assert(state.combatRun.totem.removedAt==now)
+		tick(5) -- the ongoing farm action hands control back late
+		advance(100)
+		verifyWalk(group,20)
+		assert(not state.inStickBugLoot() and not lease)
+		finish()
+	end
+	unevenTotem(true)
+	unevenTotem(false)
+	print("Stick Bug: uneven 20-token drops from a moving BasePart and nested totem passed")
+end
+
+-- The edge of the ring overhangs the field. The model was parked
+-- long before this wave, and a nymph burst arrives first.
+do
+	challenge()
+	local old=getFieldAt
+	local where=clover.Position+vec(34,0,0)
+	getFieldAt=function(p)
+		if p.X>where.X+3 and p.X<250 then return end
+		return old(p)
+	end
+	root.Position=vec(0,1000,0)
+	drops(clover.Position+vec(-30,0,0),5,5)
+	target.Text="Lvl 5 at Mountain Top Field"
+	local group
+	task.delay(.3,function() group=drops(where,16,16) end)
+	advance(190)
+	verifyWalk(group,16)
+	getFieldAt=old
+	finish()
+	print("Stick Bug: early nymph ring and field-edge rewards passed")
+end
+
+-- Losing the worker in the middle of continuous steering must close the lease.
+for _,action in ipairs({"stop","profile"}) do
+	challenge()
+	root.Position=vec(0,1000,0)
+	local group=drops(clover.Position,16,16)
+	advance(35)
+	assert(lease and lease.steering and #walked>0 and #walked<16)
+	local moves=moveTicks
+	if action=="stop" then stop(true)
+	else
+		failure="profile"
+		switchProfile()
+	end
+	advance(4)
+	assert(moveTicks==moves)
+	clean()
+end
+print("Stick Bug: stop and switch profile during a moving lap passed")

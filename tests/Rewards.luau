@@ -183,6 +183,24 @@ for key,title in pairs({rbc="Diamond Cog Amulet", ant="Diamond Ant Amulet", kb="
 	assert(#calls==before+4 and calls[#calls]=="keep" and not popup.Visible)
 	advance(.25)
 end
+-- RBC Auto Cog policy is explicit. Missing tier/rules safely keeps the old
+-- amulet. With both switches off, the popup stays manual.
+do
+	local before=#calls
+	cfg.amulet={rbc=true,rbc2=false,cogtiers={},cogpools={}}
+	show("Diamond Cog Amulet")
+	advance(.7)
+	assert(#calls==before+1 and calls[#calls]=="keep" and not popup.Visible,
+		"missing RBC rules must Keep Old")
+	cfg.amulet={rbc=false,rbc2=false}
+	show("Diamond Cog Amulet")
+	advance(.7)
+	assert(#calls==before+1 and popup.Visible and state.rewardOpen,
+		"disabled RBC amulet must remain manual")
+	press(keep)
+	advance(.3)
+end
+
 assert(amuletMatches({P1={["+% Pollen"]={true,true,.05},["+% Capacity"]={true,false,.01}}},"Moon Amulet","+8% Capacity")==false)
 assert(amuletMatches({P2={["+ Capacity"]={true,false,1200},["x Pollen"]={true,false,1.1}}},"Moon Amulet","+1,200 Capacity\nx1.10 Pollen"))
 assert(amuletMatches({P3={["+Passive: Star Saw"]={true,true},["+Passive: Pop Star"]={true,true}}},

@@ -14,7 +14,7 @@ def between(start, end):
     return src[i:src.index(end, i)]
 
 
-for name in ("FARM OWNERS", "REWARD OFFERS", "MASK OWNERSHIP", "TOKEN SOURCE", "TOKEN INDEX", "STICK BUG CHALLENGE"):
+for name in ("FARM OWNERS", "REWARD OFFERS", "MASK OWNERSHIP", "TOKEN SOURCE", "PARTICLE EVENTS", "TOKEN INDEX", "STICK BUG CHALLENGE"):
     marker = "-- INSERT " + name
     assert spec.count(marker) == 1
     spec = spec.replace(marker, between("-- BEGIN " + name + "\n", "-- END " + name))
@@ -37,6 +37,10 @@ for name, start, end in (
     assert spec.count(marker) == 1, name
     spec = spec.replace(marker, between(start, end))
 
+# Log the actual selected group separately from incidental physical touches.
+entry = "local function walkRing(run, ring, fieldName, current)"
+assert spec.count(entry) == 1
+spec = spec.replace(entry, entry + "\n table.insert(routes,ring)")
 assert "-- INSERT " not in spec
 assert 'threads:Add("stickbugfield"' not in src
 assert "handleMondoChick" not in src
