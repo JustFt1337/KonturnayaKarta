@@ -52,6 +52,10 @@ assert "while state.stickBugHudShown(sbChallengeInfo) and os.clock() - now < 600
 assert "return (position.X.Offset or 0) < 0" in src
 assert "local function stickBugStickerAvailable()" in src
 assert "local function collectStickBugLoot(fieldName, duration)" in src
+assert "local function stickBugRootGone(root)" in src
+assert "getFieldAt(root.Position) == target" in src
+assert src.count("stickBugRootGone(humanoidRootPart)") == 2
+assert "if state.platform then state.platform.Position = Vector3.new(0, 0, 0) end" in src
 assert "if not cfg.stickbug.circle or stickBugStickerAvailable() then" in src
 assert "collectStickBugLoot(lastBossLabel or label or currentFieldName, 10)" in src
 assert "state.stickBugLootUntil = math.max(state.stickBugLootUntil or 0, os.clock() + 45)" in src
@@ -61,7 +65,14 @@ assert 'inventory:Use("Oil", true)' in src
 assert "useStickBugOil()" in src
 assert 'stickBugFolder.AddSwitch("Auto Oil", nil, "stickbug", "oil"' in src
 assert "\n\t\toil = false," in src
+assert 'local now, v122, optionSeen, questionSeen = os.clock(), nil, false, false' in src
+assert 'logger.warn("Stick Bug start timeout"' in src
+assert "os.clock() - now < 8" in src
+assert "os.clock() - now2 < 8" in src
 assert "input.clickButton = function(owner, button)" in src
+assert 'rawget(_G, "atlas")' in src
+assert "atlas.Enabled = false" in src
+assert "atlas.Enabled = true" in src
 assert "owner:pressButton(yesButton, true, true)" in src
 stickbug_begin = src.index("stickBugChallenge = function()")
 stickbug = src[stickbug_begin:src.index("if exitTo ~= 1 then", stickbug_begin)]

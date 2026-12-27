@@ -8077,7 +8077,7 @@ end
 end)
 
     return UI.Account({
-        build = "277548b6", style = launchStyle(),
+        build = "8a3fc501", style = launchStyle(),
         -- Verification is disabled for the main release; remove this flag to restore it.
         offline = true,
         vault = clientVault(),
@@ -19895,9 +19895,23 @@ input.clickButton = function(owner, button)
 	for _, hit in ipairs(localPlayer.PlayerGui:GetGuiObjectsAtPosition(center.X, center.Y)) do
 		if hit == button or hit:IsDescendantOf(button) then
 			local point = center + getService("GuiService"):GetGuiInset()
-			VirtualInputManager:SendMouseButtonEvent(point.X, point.Y, 0, true, game, 1)
-			VirtualInputManager:SendMouseButtonEvent(point.X, point.Y, 0, false, game, 1)
-			RunService.Heartbeat:Wait()
+			-- CoreGui sits above the game UI and is not visible to the
+			-- PlayerGui hit test above. Hide Karta's own ScreenGui for this
+			-- click so a reveal, window or notification cannot swallow it.
+			local atlas = type(_G) == "table" and rawget(_G, "atlas") or nil
+			local hideAtlas = false
+			if atlas then
+				local okEnabled, enabled = pcall(function() return atlas.Enabled end)
+				hideAtlas = okEnabled and enabled == true
+			end
+			if hideAtlas then pcall(function() atlas.Enabled = false end) end
+			local ok, err = pcall(function()
+				VirtualInputManager:SendMouseButtonEvent(point.X, point.Y, 0, true, game, 1)
+				VirtualInputManager:SendMouseButtonEvent(point.X, point.Y, 0, false, game, 1)
+				RunService.Heartbeat:Wait()
+			end)
+			if hideAtlas then pcall(function() atlas.Enabled = true end) end
+			if not ok then error(err, 0) end
 			return true
 		end
 		if hit.Active then break end
@@ -69140,7 +69154,7 @@ do
 							skipDialog(npc, true)
 						else
 							local questionBox = localPlayer.PlayerGui.ScreenGui.QuestionBox
-							local now, v122 = os.clock()
+							local now, v122, optionSeen, questionSeen = os.clock(), nil, false, false
 							local exitTo = nil
 							local text
 
@@ -69148,7 +69162,12 @@ do
 								-- The game hides the NPC dialog while the common
 								-- QuestionBox is open. Keep processing the ticket prompt
 								-- in that state instead of abandoning it as a closed dialog.
-								if (not npc.Visible and not questionBox.Visible) or not (os.clock() - now < 4) then
+								local closed = not npc.Visible and not questionBox.Visible
+								if closed or not (os.clock() - now < 8) then
+									if not closed then
+										logger.warn("Stick Bug start timeout", tostring(npc.Visible),
+											tostring(questionBox.Visible), tostring(optionFrame.Visible))
+									end
 									exitTo = 1
 									break
 								else
@@ -69158,6 +69177,10 @@ do
 									elseif not questionBox.Visible then
 										local optionFrame2 = npc.OptionFrame
 										local option1 = optionFrame2.Visible and optionFrame2.Option1
+										if option1 and not optionSeen then
+											optionSeen = true
+											now = os.clock()
+										end
 
 										if not option1 then
 											option1 = npc.ButtonOverlay
@@ -69221,6 +69244,10 @@ do
 											continue
 										end
 									else
+										if not questionSeen then
+											questionSeen = true
+											now = os.clock()
+										end
 										input:questionBox(cfg.stickbug.tickets, 2, true)
 										continue
 									end
@@ -69237,7 +69264,7 @@ do
 							if not v122 then
 								local now2 = os.clock()
 
-								while not state.stickBugHudShown(sbChallengeInfo) and os.clock() - now2 < 4 do
+								while not state.stickBugHudShown(sbChallengeInfo) and os.clock() - now2 < 8 do
 									RunService.Heartbeat:Wait()
 								end
 
@@ -69267,18 +69294,26 @@ do
 			local v124 = "d"
 
 			local function findStickBugRoot()
-				local fallback
+				if not label then return nil end
+				local target = workspace.FlowerZones:FindFirstChild(label)
+				if not target then return nil end
 				for k in pairs(tracked.stickbug) do
 					local root = k:FindFirstChild("HumanoidRootPart")
 					if root and string.find(k.Name, "Stick Bug", 1, true) then
-						local field = getFieldAt(root.Position)
-						if label and field and field.Name == label then
+						local humanoid = k:FindFirstChildOfClass("Humanoid")
+						if (not humanoid or humanoid.Health > 0) and getFieldAt(root.Position) == target then
 							return root
 						end
-						fallback = fallback or root
 					end
 				end
-				return fallback
+			end
+
+			local function stickBugRootGone(root)
+				if not root or root.Parent == nil then return true end
+				local humanoid = root.Parent:FindFirstChildOfClass("Humanoid")
+				if humanoid and humanoid.Health <= 0 then return true end
+				local target = label and workspace.FlowerZones:FindFirstChild(label)
+				return target ~= nil and getFieldAt(root.Position) ~= target
 			end
 
 			humanoidRootPart = findStickBugRoot()
@@ -69291,6 +69326,7 @@ do
 				end
 			end
 			if not humanoidRootPart then
+				if state.platform then state.platform.Position = Vector3.new(0, 0, 0) end
 				collectStickBugLoot(label, 3)
 				return
 			end
@@ -69364,7 +69400,7 @@ do
 								v123 = nil
 							end
 
-							if humanoidRootPart and humanoidRootPart.Parent == nil then
+							if humanoidRootPart and stickBugRootGone(humanoidRootPart) then
 								humanoidRootPart = nil
 								if cfg.stickbug.loot then v123 = true end
 							end
@@ -69386,7 +69422,7 @@ do
 					break
 				end
 
-				if humanoidRootPart and humanoidRootPart.Parent == nil then
+				if humanoidRootPart and stickBugRootGone(humanoidRootPart) then
 					humanoidRootPart = nil
 					if cfg.stickbug.loot then v123 = true end
 				end

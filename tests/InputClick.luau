@@ -12,15 +12,19 @@ local function getService(name)
 	return {GetGuiInset=function() return vec(0,36) end}
 end
 local events={}
+local atlas={Enabled=true}
+local hiddenDuringClick=false
 local VirtualInputManager={}
 function VirtualInputManager:SendMouseButtonEvent(x,y,button,down,gameObject,dt)
 	events[#events+1]={x=x,y=y,button=button,down=down,gameObject=gameObject,dt=dt}
+	if down then hiddenDuringClick=atlas.Enabled==false end
 end
 local game={}
 local RunService={Heartbeat={Wait=function() end}}
 local hits={}
 local localPlayer={PlayerGui={GetGuiObjectsAtPosition=function(_,x,y) return hits end}}
 local input={}
+local _G={atlas=atlas}
 -- INSERT CLICK
 local function makeButton()
 	local button={Visible=true,Active=true,Interactable=true,
@@ -36,6 +40,8 @@ assert(events[1].x==120 and events[1].y==146 and events[1].button==0 and events[
 	and events[1].gameObject==game and events[1].dt==1,"mouse-down at the inset-corrected center")
 assert(events[2].x==120 and events[2].y==146 and events[2].button==0 and events[2].down==false,
 	"mouse-up at the inset-corrected center")
+assert(hiddenDuringClick,"Karta UI must be hidden for the real click")
+assert(atlas.Enabled,"Karta UI must be restored after the click")
 events={}
 local blocker={Active=true,IsDescendantOf=function() return false end}
 hits={blocker,button}
