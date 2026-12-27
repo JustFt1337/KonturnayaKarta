@@ -18,11 +18,13 @@ for forbidden in ("firesignal", "getconnections", "hookfunction", "hookmetametho
 close = section("closePopups = function()", "local function claimHiveSlot")
 assert "questionBox.Box.NoButton" not in close and "state.rewardOpen" in close
 assert "isAmuletQuestion" in offers
+assert "isStickBugTicketQuestion" in offers and "canAnswerStickBugTicket" in offers
 assert "question and question.Visible or false" not in offers
 assert "AMULET_EQUIP_QUESTION" in offers and "STAR_AMULET_HONEY_QUESTION" in offers
 assert offers.count('"Equip the new amulet?"') == 1
 assert offers.count('"Spend 500 billion honey to guarantee 2 passive abilities?"') == 1
-assert '"Pay 50 Tickets?"' not in offers and '"Place Petal Planter?"' not in offers
+assert offers.count('"Pay 50 Tickets?"') == 1
+assert '"Place Petal Planter?"' not in offers
 spec = spec.replace("-- INSERT OWNERS", section("-- BEGIN FARM OWNERS", "-- END FARM OWNERS"))
 spec = spec.replace("-- INSERT OFFERS", offers)
 assert spec.count("-- INSERT CLOSE") == 1

@@ -8077,7 +8077,7 @@ end
 end)
 
     return UI.Account({
-        build = "e07fec30", style = launchStyle(),
+        build = "a3c9233f", style = launchStyle(),
         -- Verification is disabled for the main release; remove this flag to restore it.
         offline = true,
         vault = clientVault(),
@@ -56375,6 +56375,31 @@ do
 			return text == AMULET_EQUIP_QUESTION or text == STAR_AMULET_HONEY_QUESTION
 		end
 
+		-- The Stick Bug worker may be between the NPC and its ticket prompt while
+		-- the player (or a retried route) already has the confirmation open.
+		-- Answer only the exact Stick Bug ticket prompt, and only when Auto Stick
+		-- Bug is configured to pay. This is independent of rewardOpen: Karta's own
+		-- UI must stay visible for this player-owned question.
+		local STICKBUG_TICKET_QUESTION = "Pay 50 Tickets?"
+		local function isStickBugTicketQuestion(screen, question)
+			if not question or not question.Visible then return false end
+			local box = child(question, "Box")
+			if not box or label(box, "TextBox") ~= STICKBUG_TICKET_QUESTION then return false end
+			local npc = screen and child(screen, "NPC")
+			if not npc or not npc.Visible or label(npc, "NameTag") ~= "Stick Bug" then return false end
+			local optionFrame = child(npc, "OptionFrame")
+			local option2 = optionFrame and child(optionFrame, "Option2")
+			return option2 ~= nil
+				and string.find(clean(option2.Text or ""), "Pay 50 Tickets", 1, true) ~= nil
+		end
+		local function canAnswerStickBugTicket()
+			return state and not state.stop and not state.unloading and not state.disconnect
+				and not state.serverHopActive and not state.rewardOpen
+				and cfg and cfg.autofarm and cfg.autofarm.enabled
+				and cfg.stickbug and cfg.stickbug.enabled and cfg.stickbug.tickets
+				and cfg.vars and cfg.vars.movement == "Tween"
+		end
+
 		-- A popup can already be open when Karta starts. Item-only rewards clear
 		-- the descriptions, but the game leaves the last amulet title in place.
 		local function readOffer(popup)
@@ -56602,8 +56627,45 @@ do
 		local function observe()
 			local screen = child(playerGui, "ScreenGui")
 			local popup, question = child(screen, "RewardsPopUp"), child(screen, "QuestionBox")
+			local stickBugPromptVersion, stickBugPromptScheduled = 0, false
 			local function update()
 				if not state or state.unloading or child(playerGui, "ScreenGui") ~= screen then return end
+				if not isStickBugTicketQuestion(screen, question) then
+					stickBugPromptVersion += 1
+					stickBugPromptScheduled = false
+				elseif not stickBugPromptScheduled then
+					stickBugPromptScheduled = true
+					stickBugPromptVersion += 1
+					local version = stickBugPromptVersion
+					-- Give the normal Stick Bug worker the first chance to answer;
+					-- if it is between tasks, this keeps the prompt from deadlocking.
+					-- Retry briefly while a saved profile/Stop setting is still being
+					-- applied at startup, without ever clicking before the settings allow it.
+					local function attempt(remaining)
+						if version ~= stickBugPromptVersion then return end
+						if child(playerGui, "ScreenGui") ~= screen or child(screen, "QuestionBox") ~= question then return end
+						if not isStickBugTicketQuestion(screen, question) then return end
+						if not canAnswerStickBugTicket() then
+							if remaining > 0 then
+								task.delay(0.25, function() attempt(remaining - 1) end)
+							else
+								stickBugPromptScheduled = false
+							end
+							return
+						end
+						if input and input.questionBox then
+							local function active()
+								if not canAnswerStickBugTicket() or not question or not question.Visible then return false end
+								local box = child(question, "Box")
+								return box ~= nil and label(box, "TextBox") == STICKBUG_TICKET_QUESTION
+							end
+							pcall(input.questionBox, input, true, 2, active)
+						else
+							stickBugPromptScheduled = false
+						end
+					end
+					task.delay(0.5, function() attempt(20) end)
+				end
 				if popup and popup.Visible then
 					if not offer or offer.popup ~= popup then
 						offer = {screen=screen, popup=popup}

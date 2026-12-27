@@ -41,6 +41,13 @@ local popup,question,frame,box=node("RewardsPopUp"),node("QuestionBox"),node("Am
 playerGui.ScreenGui,screen.RewardsPopUp,screen.QuestionBox=screen,popup,question
 local dialog,minigameLayer=node("Dialog"),node("MinigameLayer")
 screen.BeeStats,screen.BeePopUp,screen.WindShrineGui,screen.QuantityBox=node("BeeStats"),node("BeePopUp"),node("WindShrineGui"),node("QuantityBox")
+local npc=node("NPC")
+npc.NameTag=labelNode("Stick Bug")
+local optionFrame,option2=node("OptionFrame"),node("Option2")
+option2.Text="Pay 50 Tickets to start the challenge."
+optionFrame.Option2=option2
+npc.OptionFrame=optionFrame
+screen.NPC=npc
 popup.AmuletFrame,question.Box=frame,box
 screen.Enabled=true
 frame.Title,frame.InfoNew,frame.InfoOld=labelNode("Diamond Cog Amulet"),labelNode("+8% Pollen"),labelNode("+7% Pollen")
@@ -50,7 +57,8 @@ box.YesButton,box.NoButton,box.TextBox=yes,no,labelNode("")
 local localPlayer={PlayerGui=playerGui, CoreStats={Honey={Value=9e11}}}
 local ScreenGui={Enabled=true}
 local state={farmEpoch=1, config="A",stop=true}
-local cfg={autofarm={enabled=true},amulet={rbc2=true},rbc={preset="Blue"},misc={}}
+local cfg={autofarm={enabled=true},amulet={rbc2=true},rbc={preset="Blue"},misc={},
+	vars={movement="Tween"},stickbug={enabled=true,tickets=true}}
 local connections,threads={list={}},{list={}}
 -- INSERT OWNERS
 local function getService(name)
@@ -108,6 +116,12 @@ local gameGui={ActivateButton={BackgroundColor3=1},Dialog=dialog,MinigameLayer=m
 local Color3={fromRGB=function() return 1 end}
 local workspace={Toys=setmetatable({},{__index=function(_,name) return {Name=name,Platform={Position=5}} end})}
 local input={pressActivateButton=function() return "Use" end}
+local questionBoxCalls,lastQuestionBox=0,nil
+function input:questionBox(answerYes,timeout,active)
+	questionBoxCalls+=1
+	lastQuestionBox={answerYes=answerYes,timeout=timeout,active=active}
+	return true
+end
 local buffs,memoryMatch={},{}
 local dialogSkips=0
 local function skipDialog(d) assert(d==dialog) dialogSkips+=1 d.Visible=false end
@@ -271,6 +285,38 @@ for _, text in ipairs({"Pay 50 Tickets?","Place Petal Planter?","Spend tickets?"
 	question:show(false)
 	assert(not state.rewardOpen and ScreenGui.Enabled,text)
 end
+-- Auto Stick Bug may be between its NPC walk and the confirmation while the
+-- player already has the ticket prompt open. It must still answer Yes.
+npc:show(true)
+box.TextBox.Text="Pay 50 Tickets?"
+question:show(true)
+assert(not state.rewardOpen and ScreenGui.Enabled)
+local beforeQuestionBox=questionBoxCalls
+advance(.51)
+assert(questionBoxCalls==beforeQuestionBox+1 and lastQuestionBox.answerYes
+	and lastQuestionBox.timeout==2 and type(lastQuestionBox.active)=="function","Stick Bug ticket Yes")
+assert(not state.rewardOpen and ScreenGui.Enabled)
+question:show(false)
+advance(.01)
+cfg.stickbug.tickets=false
+beforeQuestionBox=questionBoxCalls
+question:show(true)
+advance(.51)
+assert(questionBoxCalls==beforeQuestionBox,"disabled ticket purchase was answered")
+cfg.stickbug.tickets=true
+advance(.26)
+assert(questionBoxCalls==beforeQuestionBox+1 and lastQuestionBox.answerYes,
+	"ticket prompt was not answered after settings loaded")
+question:show(false)
+state.stop=true
+beforeQuestionBox=questionBoxCalls
+question:show(true)
+advance(.51)
+assert(questionBoxCalls==beforeQuestionBox,"Stopped Karta answered the ticket prompt")
+question:show(false)
+state.stop=false
+npc:show(false)
+advance(.01)
 for _, text in ipairs({"Equip the new amulet?","Spend 500 billion honey to guarantee 2 passive abilities?"}) do
 	box.TextBox.Text=text
 	question:show(true)
@@ -308,4 +354,4 @@ screen.RewardsPopUp:show(false)
 assert(not ScreenGui.Enabled)
 connections:CancelAll()
 assert(not next(connections.list))
-print("Amulets: native manual clicks, startup, seven kinds, item rewards, question filtering, Stop, confirmation, remount and cleanup passed")
+print("Amulets: native manual clicks, startup, seven kinds, item rewards, question filtering, Stick Bug tickets, Stop, confirmation, remount and cleanup passed")
