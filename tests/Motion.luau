@@ -57,6 +57,60 @@ state.preciseChase = nil
 state.restoreWalkSpeed(human)
 assert(human.WalkSpeed==20)
 
+-- Stick Bug and totem rewards temporarily release the WalkSpeed override.
+-- Restoration may only undo a value this worker still owns.
+do
+	local function beginLoot()
+		state.stickBugLootUntil=now+6
+		state.restoreWalkSpeed(human)
+		assert(not state.speedApplied and not state.speedWriting)
+	end
+	v.walkspeedmethod="Flat"
+	walk(30)
+	beginLoot()
+	assert(human.WalkSpeed==20)
+	v.walkspeed=42
+	walk(20)
+	state.stickBugLootUntil=nil
+	walk(42)
+	human.WalkSpeed=23 -- the game changed it before the property signal ran
+	beginLoot()
+	assert(human.WalkSpeed==23,"loot overwrote an external speed change")
+	state.legitWalkSpeed=23
+	v.walkspeedmethod=adaptive
+	walk(23)
+	state.stickBugLootUntil=nil
+	walk(67.5)
+
+	-- The reward window opens while the adaptive worker is reading stats.
+	local read,reads=gameApi.Cache,0
+	gameApi.Cache=function()
+		reads+=1
+		if reads==1 then coroutine.yield() end
+		return data
+	end
+	local worker=coroutine.create(state.applyWalkSpeed)
+	assert(coroutine.resume(worker,v.walkspeed))
+	assert(coroutine.status(worker)=="suspended" and reads==1)
+	beginLoot()
+	assert(human.WalkSpeed==23)
+	assert(coroutine.resume(worker))
+	assert(coroutine.status(worker)=="dead" and human.WalkSpeed==23 and not state.speedApplied,
+		"a pre-loot stat read reapplied the override")
+	v.walkspeedadaptivebonus=20
+	state.stickBugLootUntil=now -- only the reward finalizer releases ownership
+	walk(23)
+	assert(reads==1 and not state.speedApplied,"adaptive worker sampled stats during loot")
+	gameApi.Cache=read
+	state.stickBugLootUntil=nil
+	walk(54)
+	state.restoreWalkSpeed(human)
+	assert(human.WalkSpeed==23 and not state.speedApplied)
+	human.WalkSpeed,state.legitWalkSpeed=20,20
+	v.walkspeed,v.walkspeedadaptivebonus=30,50
+end
+print("Stick Bug loot: Flat and Adaptive pause, external speed, suspended stat read and current settings passed")
+
 -- A buff can change during a trip. Exercise the actual tween loop and its velocity update.
 local function position(x)
 	return setmetatable({x=x}, {__sub=function(a,b) return {Magnitude=math.abs(a.x-b.x)} end})

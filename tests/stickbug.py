@@ -14,12 +14,15 @@ def between(start, end):
     return src[i:src.index(end, i)]
 
 
-for name in ("FARM OWNERS", "REWARD OFFERS", "MASK OWNERSHIP", "STICK BUG CHALLENGE"):
+for name in ("FARM OWNERS", "REWARD OFFERS", "MASK OWNERSHIP", "TOKEN SOURCE", "TOKEN INDEX", "STICK BUG CHALLENGE"):
     marker = "-- INSERT " + name
     assert spec.count(marker) == 1
     spec = spec.replace(marker, between("-- BEGIN " + name + "\n", "-- END " + name))
 
 for name, start, end in (
+    ("SPEED", "function state.releasePreciseSpeed(", "-- END WALK SPEED OWNER"),
+    ("ADAPTIVE", "local function adaptiveSpeed(base, bonus)", "function state.tweenVelocity()"),
+    ("MOTION", "function state.withFieldMotion(fn, ...)", "threads.retire = function(worker, report)"),
     ("RETIRE", "threads.retire = function(worker, report)", "function state.walk("),
     ("FIND", "local function findMatch(list, text, byKey)", "local function formatNumber"),
     ("PASS", "function state.checkFarmPass()", "setField = function(fieldName"),

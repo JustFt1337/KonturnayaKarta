@@ -340,6 +340,43 @@ local function token(d,life)
 	tracked.tokens[t]=true
 	return t
 end
+-- Cross the platform boundary in one worker with both glider settings enabled.
+-- Use a starred pickup to exercise Smart Dash independently of Tween Cover.
+coroutine.wrap(function()
+	reset()
+	local run={stickbug=true,stickPlatform={},owner=coroutine.running()}
+	state.combatRun=run
+	local align, fieldTokens=state.alignMotion,tracked.fieldTokens
+	state.alignMotion=productionAlignMotion
+	tokenPriority.sprout["777"]=true
+	for _,onPlatform in ipairs({true,false}) do
+		if not onPlatform then run.stickPlatform=nil end
+		local destination=root.Position+point(32)
+		tick=function()
+			if onPlatform then assert(mode==modes.Physics,"platform tween entered cover flight") end
+			root.Position=destination
+		end
+		tweenTo(destination,true)
+		assert(not state.walkOwned() and table.concat(commands,",")==(onPlatform and "" or "Open,Close"),
+			"Tween Cover must be suppressed only on the Stick Bug platform")
+		local t=token(root.Position.X+28,2)
+		tracked.fieldTokens=function() return {[t]={position=t.Position}} end
+		local opts={loot=true}
+		local priority,target=chooseTokens(opts)
+		assert(priority=="Priority" and target==t)
+		tick=function() if distanceTo(t.Position)<1.5 then tracked.tokenCollected[t]=true end end
+		assert(collectToken(target,opts) and tracked.tokenCollected[t] and not t.deferred)
+		assert(not glider.active and not state.walkOwned() and not root.SteeringVelocity)
+		if onPlatform then
+			assert(not jumped and requests==0 and not opened,"platform pickup deployed Smart Dash")
+		else
+			assert(requests==2 and opened and closed,"Smart Dash stayed disabled after leaving the platform")
+		end
+		assert(cfg.vars.smartgliderdash and cfg.vars.glidertweencover)
+	end
+	state.combatRun,state.alignMotion,tracked.fieldTokens=nil,align,fieldTokens
+end)()
+print("Stick Bug: platform tween and priority pickup stay grounded, then Cover and Smart Dash resume")
 for _,case in ipairs({"ability","loot","normal","short","late","timeout","vim","throw"}) do
 	reset()
 	local t=token(case=="short" and 27.9 or 28,case=="late" and 0.749 or 2)

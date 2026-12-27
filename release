@@ -8077,7 +8077,7 @@ end
 end)
 
     return UI.Account({
-        build = "11c6db70", style = launchStyle(),
+        build = "024eb7f0", style = launchStyle(),
         -- Verification is disabled for the main release; remove this flag to restore it.
         offline = true,
         vault = clientVault(),
@@ -18763,6 +18763,12 @@ end
 					if n:IsA("Model") then tracked.tokenModels[n] = true end
 					return
 				end
+				-- Timestamp ChildAdded, not a resync snapshot or the end of a fade.
+				local run = state.combatRun
+				if snapshot == nil and run and run.stickSpawns then
+					run.lastStickSpawn = os.clock()
+					run.stickSpawns[n] = run.lastStickSpawn
+				end
 				register(n, snapshot)
 			end
 			connections:Add("collectibles",root.ChildAdded:Connect(add))
@@ -20862,8 +20868,15 @@ do
 		attempt(false)
 	end
 
+	-- The temporary floor already supports the player. Cover and dash
+	-- have independent deployment paths. Neither should lift us off it.
+	local function stickBugGrounded()
+		local run = state.combatRun
+		return run and (run.stickPlatform or state.stickBugLootUntil) and run.owner == coroutine.running()
+	end
+
 	function GliderController:Cover(request,distance)
-		if not cfg.vars.glidertweencover or state.stop or state.unloading or distance < 20
+		if stickBugGrounded() or not cfg.vars.glidertweencover or state.stop or state.unloading or distance < 20
 			or not equipped() or not request.current()
 			or request.character:FindFirstChild("Parachute") then return end
 		local remote = gameApi.Events:FindFirstChild("ParachuteCommand")
@@ -20896,7 +20909,7 @@ do
 
 	local fast = {showers="fastshowertween",coconuts="fastcoconuttween",combococonuts="fastcombococonuttween"}
 	function GliderController:Estimate(kind,d,speed,opts,remaining,from)
-		if not cfg.vars.smartgliderdash or opts.ant or opts.toyLoot or currentFieldName == HUB_FIELD_NAME
+		if stickBugGrounded() or not cfg.vars.smartgliderdash or opts.ant or opts.toyLoot or currentFieldName == HUB_FIELD_NAME
 			or state.convertRun or state.stop or state.unloading or state.serverHopActive or state.walkOwned()
 			or not (speed > 0) then return end
 		local evade = kind == "evade"
@@ -56162,7 +56175,7 @@ do
 		TokenSpawn = function(tokenData)
 			local duration = tonumber(tokenData.Dur)
 			local expires = duration and duration > 0 and duration < math.huge and os.clock()+duration or nil
-			local token = { Name = true, Position = tokenData.Pos, ExpiresAt=expires, Rainbow = tokenData.Rainbow, Icon = tokenData.Icon }
+			local token = { Name = true, Position = tokenData.Pos, SpawnedAt=os.clock(), ExpiresAt=expires, Rainbow = tokenData.Rainbow, Icon = tokenData.Icon }
 			local tokens = tokenData.Icon == "rbxassetid://1629547638" and tracked.tokenlink or tracked.tokens
 			tokens[token] = true
 			threadCount += 1
@@ -61799,10 +61812,14 @@ do
 			end
 
 			function state.applyWalkSpeed(target)
+				-- The reward walker has already released our override. Leave
+				-- changes from buffs and debuffs to the game until it finishes.
+				if state.stickBugLootUntil then return end
 				local chase, character = state.preciseChase, localPlayer.Character
 				local adaptive = cfg.vars.walkspeedmethod == "Recommended: Adaptive"
 				local base
 				if adaptive or chase then base = state.gameSpeed() or state.legitWalkSpeed end
+				if state.stickBugLootUntil then return end -- the stat read can yield
 				-- Never read our own override as the next tick's game speed.
 				local humanoid = character and character:FindFirstChild("Humanoid")
 				if not humanoid or character ~= localPlayer.Character or humanoid.Parent ~= character
@@ -69166,9 +69183,7 @@ do
 			if platform then pcall(platform.Destroy, platform) end
 		end
 
-		local function groundStep(run, fieldName, loot, totem)
-			clearPlatform(run)
-			setField(fieldName, "StickBug")
+		local function enterField(fieldName)
 			local avoid = hazards(fieldName)
 			if getFieldAt(getRootPart().Position) ~= currentField then
 				if avoid ~= tracked.avoid and isPathClear(currentField.Position, avoid, true) then
@@ -69180,13 +69195,21 @@ do
 				end
 				checkStickBug()
 			end
-			if not loot and cfg.autofarm.autosprinkler and farmState.field ~= fieldName then
+			return avoid
+		end
+
+		local function groundStep(run, fieldName, totem)
+			clearPlatform(run)
+			setField(fieldName, "StickBug")
+			local avoid = enterField(fieldName)
+			if not avoid then return end
+			if cfg.autofarm.autosprinkler and farmState.field ~= fieldName then
 				farmState:Handle()
 				checkStickBug()
 			end
 			if cfg.face.shiftlock then input:handleShiftLock(true) end
-			local opts = {avoid=avoid, skipoverlap=not loot, loot=loot, loot2=loot}
-			if not loot and not totem then
+			local opts = {avoid=avoid, skipoverlap=true}
+			if not totem then
 				for bar in pairs(tracked.stickbugtext) do
 					if bar.Parent and getFieldAt(bar.Position) == currentField then
 						opts.origin, opts.range = bar.Position, 20
@@ -69197,26 +69220,268 @@ do
 			farmStep(opts)
 		end
 
-		local function collectStickBugLoot(run, fieldName, duration, final)
-			if not cfg.stickbug.loot or not fieldName then return end
-			local deadline, quiet = os.clock() + duration, nil
-			state.stickBugLootUntil = deadline
-			clearPlatform(run)
-			setField(fieldName, "StickBug")
-			while cfg.stickbug.loot and os.clock() < deadline do
-				RunService.Heartbeat:Wait()
-				checkStickBug()
-				local active = state.stickBugChallengeActive()
-				if (final and active) or (not final and not active) then break end
-				if pickTarget({loot=true, loot2=true, avoid=hazards(fieldName)}) == "Token" then
-					quiet = nil
-					groundStep(run, fieldName, true)
-				else
-					quiet = quiet or os.clock()
-					if os.clock() - quiet >= 1.5 then break end
+		-- Physical drops have no reliable source tag. Use the same field, a
+		-- short spawn burst and a ring on the ground, never the farm priority list.
+		local function flatDistance(a,b)
+			return math.sqrt((a.X-b.X)^2 + (a.Z-b.Z)^2)
+		end
+
+		local function rewardIcon(item, index)
+			if tracked.tokenlink[item] or tracked.tokenCollected[item] then return end
+			local icon
+			if item.Name == true then
+				if not tracked.tokens[item] or item.ExpiresAt and item.ExpiresAt <= os.clock() then return end
+				icon = item.Icon
+			else
+				local live, decal = tracked.isPhysicalTokenAlive(item, index)
+				if live and decal then icon = decal.Texture end
+			end
+			local id = icon and icon:match("%d+")
+			if not id or id == "1629547638" then return end
+			local info = state.tokenInfo and state.tokenInfo[id]
+			if not info or info.category == "resource" then return id end
+		end
+
+		local function rewardPoints(run, since, anchor)
+			local items, index = tracked.fieldTokens(currentField)
+			local points, now, server = {}, os.clock(), workspace:GetServerTimeNow()
+			for item, entry in pairs(items) do
+				local pos = entry.position
+				if math.abs(pos.Y-currentField.Position.Y) > 14 then continue end
+				-- False means this run already visited the drop. The client
+				-- can retain a claimed body until its animation finishes.
+				if run.stickSpawns[item] == false then continue end
+				local born = item.Name == true and item.SpawnedAt or run.stickSpawns[item]
+				local record = index and index[item]
+				local stamp = record and tonumber(record.SpawnTime)
+				local expires = record and tonumber(record.EndTime)
+				if expires and math.abs(expires-server) < 900 and expires <= server then continue end
+				if stamp and math.abs(stamp-server) < 900 then born = now + (stamp-server) end
+				if not born or born < since or born > now + 0.25 then continue end
+				local id = rewardIcon(item, index)
+				if not id then continue end
+				local d = anchor and flatDistance(anchor,pos) or 0
+				if d > 46 then continue end
+				table.insert(points, {item=item, pos=pos, id=id, born=born, distance=d})
+			end
+			table.sort(points, function(a,b)
+				if a.born ~= b.born then return a.born > b.born end
+				return a.distance < b.distance
+			end)
+			return points
+		end
+
+		local function rewardRing(points, anchor)
+			-- The last valid root can move before despawning or be parked for
+			-- the whole level. Fit the center in X/Z instead of chasing its Y.
+			if #points < 3 then return end
+			local best, score
+			local near, slots = {}, {}
+			local function test(x,z,radius,seed)
+				if radius < 2 or radius > 32 then return end
+				local offset = anchor and math.sqrt((x-anchor.X)^2 + (z-anchor.Z)^2)
+				if offset and offset > 14 then return end
+				local minimum = if offset and offset <= 1 then 3 else 4
+				local tolerance = math.min(0.55, radius * 0.08)
+				local start = math.atan2(seed.pos.Z-z,seed.pos.X-x)
+				table.clear(near)
+				for _,p in ipairs(points) do
+					if math.abs(p.born-seed.born) > 0.7 then continue end
+					local dx,dz = p.pos.X-x, p.pos.Z-z
+					local err = math.abs(math.sqrt(dx*dx+dz*dz)-radius)
+					if err > tolerance then continue end
+					p.angle, p.radial = math.atan2(dz,dx)-start, err
+					table.insert(near,p)
+				end
+				if #near < minimum or score and #near <= score then return end
+				-- A random arc can also have the right radius. Check the spacing
+				-- around the circle, allowing missing pickups and unrelated extras.
+				for size=math.max(minimum,#near-3),#near+2 do
+					local step = 2*math.pi/size
+					local count, errorSum = 0,0
+					table.clear(slots)
+					for _,p in ipairs(near) do
+						local i = math.round(p.angle/step)
+						local delta = math.abs(p.angle-i*step)
+						if delta > 0.11*step then continue end
+						local err = math.sqrt(p.radial^2 + (radius*delta)^2)
+						if err > tolerance then continue end
+						local slot = i%size
+						local prev = slots[slot]
+						if prev and prev.err <= err then continue end
+						if not prev then count += 1 end
+						errorSum += err - (prev and prev.err or 0)
+						p.err, slots[slot] = err, p
+					end
+					if count < minimum or count < size-2 or count < size*0.75 then continue end
+					local quality = count - (size-count)*0.3 - (offset or 0)*0.12 - 2*errorSum/count
+					if not score or quality > score then
+						best,score = {radius=radius},quality
+						for i=0,size-1 do
+							local p = slots[i]
+							if p then
+								table.insert(best,p)
+							else
+								-- A decal can still be fading in. Track only missing
+								-- slots so late arrivals cannot redirect the route.
+								local angle = start+i*step
+								best.gaps = best.gaps or {}
+								table.insert(best.gaps, {X=x+radius*math.cos(angle), Z=z+radius*math.sin(angle)})
+								best.born = seed.born
+							end
+						end
+					end
 				end
 			end
+
+			-- Bound the number of hypotheses even on a busy field. Validate
+			-- against the full batch so large rings keep all of their members.
+			local count = math.min(24,#points)
+			local seeds = {}
+			for i=1,count do
+				-- Sample the entire time window, not only the latest arrivals.
+				seeds[i] = points[1+math.floor((i-1)*(#points-1)/(count-1))]
+			end
+			if anchor then
+				for _,p in ipairs(points) do
+					test(anchor.X,anchor.Z,p.distance,p)
+					if best and #best == #points then return best end
+				end
+			end
+			for i=1,count-2 do
+				local a = seeds[i]
+				for j=i+1,count-1 do
+					local b = seeds[j]
+					if a.born-b.born > 0.7 then break end
+					local u,v = b.pos.X-a.pos.X, b.pos.Z-a.pos.Z
+					for k=j+1,count do
+						local c = seeds[k]
+						if a.born-c.born > 0.7 then break end
+						local s,t = c.pos.X-a.pos.X, c.pos.Z-a.pos.Z
+						local det = 2*(u*t-v*s)
+						if math.abs(det) < 1 then continue end
+						local ab,ac = u*u+v*v, s*s+t*t
+						local x,z = (ab*t-ac*v)/det, (ac*u-ab*s)/det
+						test(a.pos.X+x, a.pos.Z+z, math.sqrt(x*x+z*z), a)
+						if best and #best == #points then return best end
+					end
+				end
+			end
+			return best
+		end
+
+		local function walkRing(run, ring, fieldName, current)
+			local function live(p, index)
+				return rewardIcon(p.item,index) == p.id and flatDistance(p.item.Position,p.pos) <= 2
+					and math.abs(p.item.Position.Y-p.pos.Y) < 5
+			end
+			-- Start moving immediately. Only fill predicted gaps in this
+			-- burst, never rerun the farm selector or hold for Smart Wait.
+			local function fillGaps()
+				if not ring.gaps or os.clock() > ring.born+0.9 then return end
+				for _,p in ipairs(rewardPoints(run,ring.born-0.7)) do
+					if p.born > ring.born+0.7 then continue end
+					for i,slot in ipairs(ring.gaps) do
+						if flatDistance(slot,p.pos) <= 0.55 then
+							table.insert(ring,p)
+							table.remove(ring.gaps,i)
+							break
+						end
+					end
+				end
+				if #ring.gaps == 0 then ring.gaps = nil end
+			end
+			state.withFieldMotion(function(request, check)
+				local retry = {}
+				while current() do
+					fillGaps()
+					local avoid = hazards(fieldName)
+					local index = tracked.tokenAnimatorIndex()
+					local best, nearest
+					for i,p in ipairs(ring) do
+						if not live(p,index) then continue end
+						local d = distanceTo(p.pos,true)
+						if (not nearest or d < nearest) and not isPathClear(p.pos,avoid,true) then
+							best,nearest = i,d
+						end
+					end
+					if not best then
+						if #retry == 0 then break end
+						ring, retry = retry, {}
+						continue
+					end
+					local p = table.remove(ring,best)
+					request.humanoid:MoveTo(p.pos)
+					local limit = os.clock() + 0.8 + nearest/math.max(request.humanoid.WalkSpeed,8)
+					while RunService.Heartbeat:Wait() do
+						check()
+						if not current() then return end
+						if not live(p) or isPathClear(p.pos,hazards(fieldName),true) then break end
+						local reached = distanceTo(p.pos,true) <= 1.25 and math.abs(request.root.Position.Y-p.pos.Y) < 5
+						if reached or os.clock() >= limit then
+							if reached then run.stickSpawns[p.item] = false end
+							-- Check unconfirmed bodies after the first pass, without
+							-- waiting on each one. A cached event has no pickup signal.
+							if not p.retried and p.item.Name ~= true then
+								p.retried = true
+								table.insert(retry,p)
+							end
+							break
+						end
+					end
+				end
+			end)
+		end
+
+		local function collectStickBugLoot(run, fieldName, duration, final, anchor, eventAt, probe)
+			if not cfg.stickbug.loot or not fieldName then return false end
+			local now = os.clock()
+			if probe and now < (run.nextRingCheck or 0) then return false end
+			run.nextRingCheck = now + 0.2
+			setField(fieldName, "StickBug")
+			-- Count back from the event, even when the HUD was debounced or
+			-- the other drop (totem/boss) was collected first.
+			local since = (eventAt or now) - 2
+			local deadline = now + duration
+			local function current()
+				checkStickBug()
+				return cfg.stickbug.loot and os.clock() < deadline and not (final and state.stickBugChallengeActive())
+			end
+			local ring
+			if probe then
+				ring = rewardRing(rewardPoints(run,since,anchor),anchor)
+				if not ring then return false end
+				-- Without a level change or a recent boss position, require
+				-- a full, distinct ring before interrupting nymph farming.
+				if not final and not anchor and (#ring < 5 or ring.gaps) then return false end
+			end
+			state.stickBugLootUntil = deadline
+			local human = run.character:FindFirstChild("Humanoid")
+			state.restoreWalkSpeed(human)
+			clearPlatform(run)
+			state.stopIdleMove()
+			while current() and os.clock() < now + 1.5 do
+				if not ring then ring = rewardRing(rewardPoints(run,since,anchor),anchor) end
+				if ring then
+					if distanceTo(ring[1].pos,true) > 55 and not enterField(fieldName) then break end
+					if not current() then break end
+					-- The old fixed timeouts could cut off a wide ring after the
+					-- bonus was released. Budget one lap, never idle to the deadline.
+					local path = distanceTo(ring[1].pos,true) + 2*math.pi*ring.radius
+					local lap = path/math.max(human.WalkSpeed,8) + 1
+					deadline = math.max(deadline, os.clock()+math.min(lap,18))
+					state.stickBugLootUntil = deadline
+					walkRing(run,ring,fieldName,current)
+					break
+				end
+				task.wait(0.1)
+			end
 			state.stickBugLootUntil = nil
+			return ring ~= nil
+		end
+
+		local function totemGone(target)
+			return not tracked.totems[target.model] or not target.part.Parent or not target.model.Parent
 		end
 
 		local function totemStep(run)
@@ -69225,19 +69490,21 @@ do
 				return false
 			end
 			local target = run.totem
-			if target and (not tracked.totems[target.model] or not target.part.Parent
-				or not target.model.Parent or os.clock() >= target.deadline) then
-				run.totem = nil
-				run.visited[target.model] = true
-				collectStickBugLoot(run, target.field, 6, false)
-				return true
+			if target then
+				local gone = totemGone(target)
+				if gone or os.clock() >= target.deadline then
+					run.totem = nil
+					run.visited[target.model] = true
+					if gone then collectStickBugLoot(run, target.field, 6, false, target.center) end
+					return true
+				end
 			end
 			if not target then
 				for model in pairs(tracked.totems) do
 					local part = model.Parent and not run.visited[model] and model:FindFirstChild("Part")
 					local field = part and getFieldAt(part.Position)
 					if field and availableFields[field.Name] then
-						target = {model=model, part=part, field=field.Name, deadline=os.clock()+180}
+						target = {model=model, part=part, center=part.Position, field=field.Name, deadline=os.clock()+180}
 						run.totem = target
 						logger.log("Breaking Stick Bug totem in " .. field.Name)
 						break
@@ -69246,7 +69513,7 @@ do
 			end
 			if not target then return false end
 			if cfg.combat.avoidmobs then getAggroMobs() end
-			groundStep(run, target.field, false, true)
+			groundStep(run, target.field, true)
 			return true
 		end
 
@@ -69268,7 +69535,7 @@ do
 				if not isPathClear(candidate, avoid, true) then point = candidate end
 			end
 			if not point then
-				groundStep(run, currentFieldName, false)
+				groundStep(run, currentFieldName)
 				return
 			end
 			state.stopIdleMove()
@@ -69298,46 +69565,76 @@ do
 		end
 
 		local function fight(run)
-			local label, missingSince, changing
+			local label, level, missingSince, changing, anchor, lostAt, finalLooted
 			run.visited = {}
 			while RunService.Heartbeat:Wait() do
 				checkStickBug()
 				local info = state.stickBugInfo()
+				local eventAt = os.clock()
+				if run.totem and totemGone(run.totem) then
+					totemStep(run)
+					checkStickBug()
+					info = state.stickBugInfo()
+				end
 				if not state.stickBugHudShown(info) then
-					missingSince = missingSince or os.clock()
+					clearPlatform(run)
+					missingSince = missingSince or eventAt
+					-- Debounce losing the HUD, not the pickup. A fresh ring
+					-- can already be present on the very first hidden frame.
+					if not finalLooted then
+						finalLooted = collectStickBugLoot(run, label, 10, true, anchor, missingSince, true)
+					end
 					if os.clock() - missingSince >= 2 then break end
 					continue
 				end
-				missingSince = nil
+				missingSince, finalLooted = nil, nil
 				local target = info:FindFirstChild("TargetValue")
+				local nextLevel = target and target.Text:match("^Lvl (%d+)")
 				local nextField = target and findMatch(availableFields, target.Text, true)
 				if nextField and availableFields[nextField] then
 					if label and nextField ~= label then
 						if not changing then
-							changing = os.clock()
+							changing = eventAt
 							clearPlatform(run)
-							collectStickBugLoot(run, label, 10, false)
+							collectStickBugLoot(run, label, 10, false, anchor, eventAt)
 							continue
 						end
 						local elapsed = os.clock() - changing
 						local trapped = localPlayer.Character:FindFirstChild("Splinter Trap")
 						if elapsed < 6 or trapped and elapsed < 34 then continue end
 					end
-					label, changing = nextField, nil
+					if label == nextField and level and nextLevel and level ~= nextLevel then
+						collectStickBugLoot(run, label, 10, false, anchor, eventAt)
+						level, anchor, lostAt = nextLevel, nil, nil
+						continue
+					end
+					if label ~= nextField or nextLevel and nextLevel ~= level then anchor, lostAt = nil, nil end
+					label, level, changing = nextField, nextLevel or level, nil
 				end
 				if totemStep(run) or not label or changing then continue end
 				if not workspace.FlowerZones:FindFirstChild(label) then continue end
 				setField(label, "StickBug")
 				local root = stickBugRoot(currentField)
 				if root then
+					anchor, lostAt = root.Position, nil
 					attack(run, root)
 				else
-					-- Keep the field and the combat owner throughout the nymph phase.
-					local loot = cfg.stickbug.loot and pickTarget({loot=true, loot2=true, avoid=hazards(label)}) == "Token"
-					groundStep(run, label, loot)
+					-- A drop can precede the level text. Leave the platform at once
+					-- and let the reward burst arrive before resuming the nymph phase.
+					clearPlatform(run)
+					lostAt = lostAt or os.clock()
+					if cfg.stickbug.loot then
+						if anchor and os.clock()-lostAt < 1.5 then
+							collectStickBugLoot(run, label, 10, false, anchor, lostAt, true)
+							continue
+						end
+						if run.lastStickSpawn and os.clock()-run.lastStickSpawn < 1
+							and collectStickBugLoot(run, label, 10, false, nil, eventAt, true) then continue end
+					end
+					groundStep(run, label)
 				end
 			end
-			collectStickBugLoot(run, label, 10, true)
+			if not finalLooted then collectStickBugLoot(run, label, 10, true, anchor, missingSince) end
 		end
 
 		local function closeDialog(run)
@@ -69371,6 +69668,7 @@ do
 			end
 			checkStickBug()
 			run.stickbug = true
+			run.stickSpawns = setmetatable({}, {__mode="k"})
 			if not state.stickBugChallengeActive() then
 				state.stickBugRetryAt = os.clock() + 30
 				reportStatus(3, nil, "Stick Bug Challenge")
