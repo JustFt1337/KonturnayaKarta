@@ -39,6 +39,8 @@ local function labelNode(text) return {Text=text} end
 local playerGui,screen=node("PlayerGui"),node("ScreenGui")
 local popup,question,frame,box=node("RewardsPopUp"),node("QuestionBox"),node("AmuletFrame"),node("Box")
 playerGui.ScreenGui,screen.RewardsPopUp,screen.QuestionBox=screen,popup,question
+local dialog,minigameLayer=node("Dialog"),node("MinigameLayer")
+screen.BeeStats,screen.BeePopUp,screen.WindShrineGui,screen.QuantityBox=node("BeeStats"),node("BeePopUp"),node("WindShrineGui"),node("QuantityBox")
 popup.AmuletFrame,question.Box=frame,box
 screen.Enabled=true
 frame.Title,frame.InfoNew,frame.InfoOld=labelNode("Diamond Cog Amulet"),labelNode("+8% Pollen"),labelNode("+7% Pollen")
@@ -102,10 +104,13 @@ end
 local handleAmuletPopup,autoStarAmulet,autoMoonAmulet
 local logger={warn=function(_,e) error(e) end}
 local closures, generatorCalls = 0,0
-local gameGui={ActivateButton={BackgroundColor3=1}}
+local gameGui={ActivateButton={BackgroundColor3=1},Dialog=dialog,MinigameLayer=minigameLayer}
 local Color3={fromRGB=function() return 1 end}
 local workspace={Toys=setmetatable({},{__index=function(_,name) return {Name=name,Platform={Position=5}} end})}
 local input={pressActivateButton=function() return "Use" end}
+local buffs,memoryMatch={},{}
+local dialogSkips=0
+local function skipDialog(d) assert(d==dialog) dialogSkips+=1 d.Visible=false end
 local function goTo() end
 local controls=setmetatable({},{__index=function() return {Set=function(on) assert(not on) closures+=1 end} end})
 local function show(title,text)
@@ -119,6 +124,8 @@ gameApi.Toys=function(_,gen)
 end
 popup.Visible=true
 -- INSERT OFFERS
+local closePopups
+-- INSERT CLOSE
 
 -- Already open on startup, Stop Everything, player can click either choice.
 advance(1)
@@ -244,6 +251,38 @@ advance(.7)
 assert(not popup.Visible)
 advance(.3)
 popup.AmuletFrame=frame
+-- Only amulet/reward questions may open the reward flow. A player-owned
+-- QuestionBox must stay interactive and must not stop closePopups.
+question:show(false)
+popup:show(false)
+advance(0)
+assert(not state.rewardOpen and ScreenGui.Enabled)
+for _, text in ipairs({"Pay 50 Tickets?","Place Petal Planter?","Spend tickets?"}) do
+	box.TextBox.Text=text
+	question:show(true)
+	assert(question.Visible and not state.rewardOpen and ScreenGui.Enabled,text)
+	dialog.Visible=true
+	local skips=dialogSkips
+	local beforeClicks, beforeNative=#calls, nativeClicks
+	closePopups()
+	assert(question.Visible,text)
+	assert(dialogSkips==skips+1 and not dialog.Visible,text)
+	assert(#calls==beforeClicks and nativeClicks==beforeNative,text)
+	question:show(false)
+	assert(not state.rewardOpen and ScreenGui.Enabled,text)
+end
+for _, text in ipairs({"Equip the new amulet?","Spend 500 billion honey to guarantee 2 passive abilities?"}) do
+	box.TextBox.Text=text
+	question:show(true)
+	assert(question.Visible and state.rewardOpen and not ScreenGui.Enabled,text)
+	dialog.Visible=true
+	local skips=dialogSkips
+	closePopups()
+	assert(dialogSkips==skips and dialog.Visible,text)
+	dialog.Visible=false
+	question:show(false)
+	assert(not state.rewardOpen and ScreenGui.Enabled,text)
+end
 -- Explicit Moon/Star workers pause Autofarm. Only decline known misses.
 -- A successful roll remains for the player's own Replace and confirmation.
 for _,star in {false,true} do
@@ -269,4 +308,4 @@ screen.RewardsPopUp:show(false)
 assert(not ScreenGui.Enabled)
 connections:CancelAll()
 assert(not next(connections.list))
-print("Amulets: native manual clicks, startup, seven kinds, item rewards, Stop, confirmation, remount and cleanup passed")
+print("Amulets: native manual clicks, startup, seven kinds, item rewards, question filtering, Stop, confirmation, remount and cleanup passed")

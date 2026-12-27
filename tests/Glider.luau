@@ -29,8 +29,9 @@ local CFrame = {lookAt=function(p,target)
 	assert(delta.Y==0 and delta.Magnitude>0,"invalid horizontal heading")
 	return {LookVector=delta*(1/delta.Magnitude)}
 end}
-local modes = {Freefall="air",Jumping="up",Landed="down",Running="run"}
-local Enum = {HumanoidStateType=modes,KeyCode={Space="Space"}}
+local modes = {Freefall="air",Jumping="up",Landed="down",Running="run",Physics="physics"}
+local Enum = {HumanoidStateType=modes,KeyCode={Space="Space"},
+	PositionAlignmentMode={OneAttachment="OneAttachment"},OrientationAlignmentMode={OneAttachment="OneAttachment"}}
 local now, pending, tick, commands, gear, keys
 local offset=0
 local os = {clock=function() return offset+now end}
@@ -47,9 +48,9 @@ local function advance(dt)
 end
 local function child(self,key) return self[key] end
 local localPlayer={CharacterRemoving=signal()}
-local char={FindFirstChild=child}
+local char={FindFirstChild=child,GetDescendants=function() return {} end}
 local human={Died=signal(),StateChanged=signal(),MoveToFinished=signal(),Parent=char}
-local root={FindFirstChild=child,Parent=char,ChildAdded=signal()}
+local root={FindFirstChild=child,Parent=char,ChildAdded=signal(),RootAttachment={Name="RootAttachment"}}
 localPlayer.Character,char.Humanoid,char.HumanoidRootPart=char,human,root
 local currentField,currentFieldName,HUB_FIELD_NAME={Name="Field"},"Field","Hub Field"
 local function getFieldAt() return currentField end
@@ -117,7 +118,12 @@ UserInputService.JumpRequest:Connect(function()
 		if not failOpen then velocity(true) end
 	end
 end)
-local threads,RunService={}, {Heartbeat={}}
+local Instance={new=function(className)
+	local item={ClassName=className}
+	function item:Destroy() item.Parent=nil end
+	return item
+end}
+local threads,RunService={}, {Heartbeat={},PreSimulation=signal()}
 function RunService.Heartbeat:Wait()
 	local dt=0.01
 	advance(dt)
@@ -178,6 +184,7 @@ state.farmCore={Registry=Registry}
 -- INSERT DISPATCH
 end
 
+-- INSERT ALIGN
 local glider=state.glider
 local function reset()
 	assert(not state.walkOwned() and not glider.active,"lease leak")
@@ -228,15 +235,51 @@ for _,outcome in ipairs({"finish","cancel","death","respawn","error","stop","unl
 		root.Position=point(d)
 	end
 	local ok=pcall(tweenTo,point(d))
-	local skip=gear~="Glider" or d<20 or outcome=="existing" or outcome=="steering" or outcome=="off"
-	assert(table.concat(commands,",")==(skip and "" or "Open,Close"),outcome)
-	assert(ok==(skip or outcome=="finish" or outcome=="unexpected") and not state.walkOwned(),outcome)
+	local cover=gear=="Glider" and d>=20 and outcome~="off"
+	local existing=outcome=="existing" or outcome=="steering"
+	assert(table.concat(commands,",")==(cover and (existing and "Close" or "Open,Close") or ""),outcome)
+	local finishes=outcome~="cancel" and outcome~="death" and outcome~="respawn" and outcome~="error" and outcome~="stop" and outcome~="unload"
+	assert(ok==finishes and not state.walkOwned(),outcome)
 	advance(0.17)
 	assert(requests==(outcome=="unexpected" and 1 or 0) and (jumped==nil)==(outcome~="unexpected"),outcome)
-	if outcome=="existing" then assert(char.Glider) end
+	if outcome=="existing" then assert(not char.Glider) end
 	assert((root.SteeringVelocity~=nil)==(outcome=="steering"),outcome)
 end
-print("Cover: 20 studs, equipment, ownership, cancellation, death, replacement, errors and unexpected velocity passed")
+for _,existingFlight in ipairs({"existing","steering"}) do
+	reset()
+	if existingFlight=="existing" then char.Glider={} else root.SteeringVelocity={} end
+	tick=function()
+		state.cancelWalk()
+		root.Position=point(20)
+	end
+	local ok=pcall(tweenTo,point(20))
+	assert(not ok and table.concat(commands,",")=="Close" and not state.walkOwned(),existingFlight.." cancellation")
+	advance(0.17)
+	assert(requests==0 and (jumped==nil),existingFlight.." cancellation request")
+	if existingFlight=="existing" then assert(not char.Glider) end
+	assert((root.SteeringVelocity~=nil)==(existingFlight=="steering"),existingFlight.." cancellation")
+end
+-- The real alignMotion replaces Physics with a short lift and Freefall.
+do
+	reset()
+	local steps=0
+	tick=function()
+		steps+=1
+		if steps==1 then
+			root.Position=point(0,1,0)
+			RunService.PreSimulation:emit()
+		else
+			root.Position=point(20,25,0)
+		end
+	end
+	local previousAlign=state.alignMotion
+	state.alignMotion=productionAlignMotion
+	local ok=pcall(tweenTo,point(20,25,0))
+	state.alignMotion=previousAlign
+	assert(ok and steps==2 and mode==modes.Freefall,"cover tween did not reach Freefall")
+	assert(table.concat(commands,",")=="Open,Close","cover tween did not close on completion")
+end
+print("Cover: 20 studs, equipment, existing flight, Freefall alignment, cancellation, death, replacement, errors and unexpected velocity passed")
 
 local function mark(id,x,seconds)
 	local item={ID=id,Name=true,Position=point(x),ExpiresAt=os.clock()+(seconds or 6)}

@@ -8077,7 +8077,7 @@ end
 end)
 
     return UI.Account({
-        build = "4ab6bd66", style = launchStyle(),
+        build = "e07fec30", style = launchStyle(),
         -- Verification is disabled for the main release; remove this flag to restore it.
         offline = true,
         vault = clientVault(),
@@ -20808,10 +20808,11 @@ do
 	function GliderController:Cover(request,distance)
 		if not cfg.vars.glidertweencover or state.stop or state.unloading or distance < 20
 			or not equipped() or not request.current()
-			or occupied(request.character,request.root) then return end
+			or request.character:FindFirstChild("Parachute") then return end
 		local remote = gameApi.Events:FindFirstChild("ParachuteCommand")
 		if not remote then return end
-		local opened, observedAt
+		local existing = request.character:FindFirstChild("Glider") or request.root:FindFirstChild("SteeringVelocity")
+		local opened, observedAt = existing ~= nil, existing ~= nil and os.clock() or nil
 		assert(request.scope.add("gliderCover", function()
 			if not opened then return end
 			pcall(remote.FireServer,remote,"Close")
@@ -20820,7 +20821,9 @@ do
 		request.watch("coverVelocity",request.root.ChildAdded,function(child)
 			if child.Name == "SteeringVelocity" then observedAt = os.clock() end
 		end)
-		opened = pcall(remote.FireServer,remote,"Open")
+		if not existing then
+			opened = pcall(remote.FireServer,remote,"Open")
+		end
 		request.gliderCover = opened
 	end
 
@@ -21103,17 +21106,42 @@ do
 		AlignOrientation.Parent = rootPart
 		local changed = {}
 		if request.tween then request.tweenChanged = changed end
+		local cover = request.gliderCover
 		local previous = humanoid:GetState()
-		assert(request.scope.add("physics", function()
-			for part in pairs(changed) do
-				if part.Parent and not part.CanCollide then part.CanCollide = true end
+		if cover then
+			-- A cover flight is valid only while the Humanoid stays in Freefall.
+			-- On a ground start, lift first so Roblox itself leaves the floor and
+			-- reports Freefall before the server attaches the Glider accessory.
+			if previous ~= Enum.HumanoidStateType.Freefall then
+				local lift = math.max(4, math.min(8, maxVelocity / math.max(responsiveness, 1)))
+				local startY = rootPart.Position.Y
+				AlignPosition.Position = Vector3.new(rootPart.Position.X, startY + lift, rootPart.Position.Z)
+				request.watch("gliderLift", RunService.PreSimulation, function()
+					if not request.current() then return end
+					if humanoid:GetState() == Enum.HumanoidStateType.Freefall then
+						if AlignPosition.Position ~= position2 then AlignPosition.Position = position2 end
+						return
+					end
+					if rootPart.Position.Y > startY + 0.15 then
+						pcall(function() humanoid:ChangeState(Enum.HumanoidStateType.Freefall) end)
+						if humanoid:GetState() == Enum.HumanoidStateType.Freefall then
+							AlignPosition.Position = position2
+						end
+					end
+				end)
 			end
-			if localPlayer.Character == character and humanoid.Parent == character and humanoid.Health > 0
-				and humanoid:GetState() == Enum.HumanoidStateType.Physics and previous ~= Enum.HumanoidStateType.Physics then
-				humanoid:ChangeState(previous)
-			end
-		end))
-		humanoid:ChangeState(Enum.HumanoidStateType.Physics)
+		else
+			assert(request.scope.add("physics", function()
+				for part in pairs(changed) do
+					if part.Parent and not part.CanCollide then part.CanCollide = true end
+				end
+				if localPlayer.Character == character and humanoid.Parent == character and humanoid.Health > 0
+					and humanoid:GetState() == Enum.HumanoidStateType.Physics and previous ~= Enum.HumanoidStateType.Physics then
+					humanoid:ChangeState(previous)
+				end
+			end))
+			humanoid:ChangeState(Enum.HumanoidStateType.Physics)
+		end
 		if not noclip then return AlignPosition end
 		request.watch("simulation", RunService.PreSimulation, function()
 			if not request.current() then return end
@@ -56334,6 +56362,19 @@ do
 			return part and clean(part.Text) or ""
 		end
 
+		-- Only these confirmations belong to an amulet/reward flow. A generic
+		-- QuestionBox (Stick Bug tickets, planters, dialogs, ...) is player-owned
+		-- UI and must not hide Karta or suspend farming.
+		local AMULET_EQUIP_QUESTION = "Equip the new amulet?"
+		local STAR_AMULET_HONEY_QUESTION = "Spend 500 billion honey to guarantee 2 passive abilities?"
+		local function isAmuletQuestion(question)
+			if not question or not question.Visible then return false end
+			local box = child(question, "Box")
+			if not box then return false end
+			local text = label(box, "TextBox")
+			return text == AMULET_EQUIP_QUESTION or text == STAR_AMULET_HONEY_QUESTION
+		end
+
 		-- A popup can already be open when Karta starts. Item-only rewards clear
 		-- the descriptions, but the game leaves the last amulet title in place.
 		local function readOffer(popup)
@@ -56547,10 +56588,10 @@ do
 			while same() and not question.Visible and os.clock() < deadline do RunService.Heartbeat:Wait() end
 			if not same() or not question.Visible then return end
 			local box = child(question, "Box")
-			if label(box, "TextBox") ~= "Equip the new amulet?" then return end
+			if label(box, "TextBox") ~= AMULET_EQUIP_QUESTION then return end
 			task.wait(0.25)
 			if same() and question.Visible and child(screen, "QuestionBox") == question
-				and label(box, "TextBox") == "Equip the new amulet?" then
+				and label(box, "TextBox") == AMULET_EQUIP_QUESTION then
 				clickReward(screen, child(box, "YesButton"))
 			end
 		end
@@ -56577,7 +56618,7 @@ do
 				else
 					offer = nil
 				end
-				local visible = offer ~= nil or question and question.Visible or false
+				local visible = offer ~= nil or isAmuletQuestion(question)
 				if visible == (state.rewardOpen == true) then return end
 				state.rewardOpen = visible
 				ScreenGui.Enabled = not visible and not state.robloxMenu
@@ -56652,7 +56693,7 @@ do
 							local box = question.Box
 							task.wait(0.25)
 							if not active() or not question.Visible or popup.Visible
-								or label(box, "TextBox") ~= "Spend 500 billion honey to guarantee 2 passive abilities?" then return end
+								or label(box, "TextBox") ~= STAR_AMULET_HONEY_QUESTION then return end
 							if not clickReward(screen, if cfg.misc.rolldouble then box.YesButton else box.NoButton) then return end
 						end
 					end
@@ -68801,6 +68842,8 @@ end
 	end
 	-- END PUFF RUN
 
+local killMondo
+
 local function destroyTotems()
 	for k in pairs(tracked.totems) do
 		local Part = k:FindFirstChild("Part")
@@ -68835,7 +68878,7 @@ local function destroyTotems()
 						if field.Name ~= "Mountain Top Field" or not tracked.mondo then
 							farmStep({ skipoverlap = true })
 						else
-							handleMondoChick(true)
+							killMondo(true, true)
 						end
 					elseif shouldConvert() then
 						convertHoney()
@@ -70120,7 +70163,7 @@ end
 		end
 		return false
 	end
-	local function killMondo(v126, v127)
+	killMondo = function(v126, v127)
 		local current = state.fightCheck()
 		local mondo = tracked.mondo
 

@@ -8,6 +8,15 @@ root = Path(__file__).resolve().parents[1]
 src = (root / "release").read_text(encoding="utf-8")
 spec = (root / "tests/Glider.luau").read_text(encoding="utf-8")
 
+align_start = src.index("function state.alignMotion(request")
+align = src[align_start:src.index("\n\ttweenTo = function(position2", align_start)]
+cover_start = align.index("if cover then")
+cover_end = align.index("\n\t\telse", cover_start)
+cover = align[cover_start:cover_end]
+assert "ChangeState(Enum.HumanoidStateType.Physics)" not in cover
+assert "HumanoidStateType.Freefall" in cover
+assert "request.gliderCover" in align
+
 for key, start, end in (
     ("REGISTRY", "local Registry = (function()", "local Lifecycle = (function()"),
     ("MOTION", "-- BEGIN FARM WALK", "-- END FARM WALK"),
@@ -33,6 +42,10 @@ for key, start, end in (
     assert spec.count(marker) == src.count(start) == 1, key
     i = src.index(start)
     spec = spec.replace(marker, src[i:src.index(end, i)] + "\n")
+
+align_function = align.replace("function state.alignMotion(request", "function productionAlignMotion(request", 1)
+assert spec.count("-- INSERT ALIGN\n") == 1
+spec = spec.replace("-- INSERT ALIGN\n", align_function + "\n")
 
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "Glider.luau"

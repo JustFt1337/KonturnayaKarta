@@ -17,8 +17,16 @@ for forbidden in ("firesignal", "getconnections", "hookfunction", "hookmetametho
     assert forbidden not in offers, forbidden
 close = section("closePopups = function()", "local function claimHiveSlot")
 assert "questionBox.Box.NoButton" not in close and "state.rewardOpen" in close
+assert "isAmuletQuestion" in offers
+assert "question and question.Visible or false" not in offers
+assert "AMULET_EQUIP_QUESTION" in offers and "STAR_AMULET_HONEY_QUESTION" in offers
+assert offers.count('"Equip the new amulet?"') == 1
+assert offers.count('"Spend 500 billion honey to guarantee 2 passive abilities?"') == 1
+assert '"Pay 50 Tickets?"' not in offers and '"Place Petal Planter?"' not in offers
 spec = spec.replace("-- INSERT OWNERS", section("-- BEGIN FARM OWNERS", "-- END FARM OWNERS"))
 spec = spec.replace("-- INSERT OFFERS", offers)
+assert spec.count("-- INSERT CLOSE") == 1
+spec = spec.replace("-- INSERT CLOSE", close)
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "Rewards.luau"
     path.write_text(spec, encoding="utf-8")

@@ -37,6 +37,9 @@ for name, first, last in (
 assert "request.tween = true" in src
 assert "request.tweenConstraints" in src
 assert "function state.alignMotion(request" in src
+assert "handleMondoChick" not in src
+assert "\nlocal killMondo\n\nlocal function destroyTotems()" in src
+assert "killMondo = function(v126, v127)" in src
 assert "not questHasActiveTasks(cfg.autoquest, questData)" in src
 assert "elseif rbc.RoundActive() then" in src
 assert "if not rbc.RoundActive() or not (os.clock() - now < 300) then" in src
@@ -87,7 +90,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for marker, start, end in (
         ("PASS", "function state.checkFarmPass()", "setField = function(fieldName"),
         ("OUTCOME", "function state.recordCombatOutcome(", "getAggroMobs = function()"),
-        ("MONDO", "function state.mondoReady(", "local function killMondo("),
+        ("MONDO", "function state.mondoReady(", "killMondo = function("),
         ("DISPATCH", "local function killStumpSnail(", "questData = {"),
         ("FIELD", "local function v134()", 'if currentFieldName ~= "Mountain Top Field" or not tracked.mondo then'),
     ):

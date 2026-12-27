@@ -20,3 +20,11 @@ with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "Motion.luau"
     path.write_text(spec, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "luau", str(path)], check=True, timeout=15)
+
+    align = (root / "tests/AlignMotion.luau").read_text(encoding="utf-8")
+    begin = src.index("function state.alignMotion(request")
+    end = src.index("\n\ttweenTo = function(position2", begin)
+    align = align.replace("-- INSERT ALIGN", src[begin:end])
+    path = Path(tmp) / "AlignMotion.luau"
+    path.write_text(align, encoding="utf-8")
+    subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "luau", str(path)], check=True, timeout=15)
