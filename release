@@ -18225,6 +18225,9 @@ end
 		tokenlink = {},
 		tokens = {},
 		tokenCollected = setmetatable({},{__mode="k"}),
+		-- Physical Collectibles can predate the first sync during a challenge.
+		-- Keep their first observed time so reward scans can still claim them.
+		tokenBorn = setmetatable({},{__mode="k"}),
 		stickbug = {},
 		stickbugtext = {},
 		giftedvicious = {},
@@ -18727,6 +18730,7 @@ end
 	end
 	-- END TOKEN LIVENESS
 	do
+		tracked.tokenBorn = tracked.tokenBorn or setmetatable({},{__mode="k"})
 		local source, stamp, pending
 		local function register(n, index)
 			local alive, decal = tracked.isPhysicalTokenAlive(n, index)
@@ -18756,6 +18760,9 @@ end
 			for _, set in ipairs({tracked.tokens,tracked.tokenlink}) do
 				for item in pairs(set) do if item.Name ~= true then set[item] = nil end end
 			end
+			for item in pairs(tracked.tokenBorn) do
+				if item.Name ~= true then tracked.tokenBorn[item] = nil end
+			end
 			if not root then return index end
 			local owner = stamp
 			local function add(n, snapshot)
@@ -18763,6 +18770,13 @@ end
 				if not n:IsA("BasePart") then
 					if n:IsA("Model") then tracked.tokenModels[n] = true end
 					return
+				end
+				-- Timestamp both live ChildAdded events and a first snapshot.
+				-- A challenge can start after the physical body already exists.
+				local born = tracked.tokenBorn[n]
+				if not born or snapshot == nil then
+					born = os.clock()
+					tracked.tokenBorn[n] = born
 				end
 				-- Timestamp ChildAdded, not a resync snapshot or the end of a fade.
 				local run = state.combatRun
@@ -18779,7 +18793,7 @@ end
 			connections:Add("collectibles2",root.ChildRemoved:Connect(function(n)
 				if not tracked or stamp ~= owner or n.Parent == root then return end
 				if tracked.tokenModels[n] then tracked.tokenModels[n] = nil return end
-				tracked.tokenlink[n],tracked.tokens[n],pending[n] = nil,nil,nil
+				tracked.tokenlink[n],tracked.tokens[n],pending[n],tracked.tokenBorn[n] = nil,nil,nil,nil
 				local decal = n:FindFirstChild("FrontDecal")
 				local icon = decal and decal.Texture
 				if icon == "rbxassetid://1472135114" then
@@ -69268,7 +69282,8 @@ do
 				-- False means this run already visited the drop. The client
 				-- can retain a claimed body until its animation finishes.
 				if run.stickSpawns[item] == false then continue end
-				local born = item.Name == true and item.SpawnedAt or run.stickSpawns[item]
+				local born = item.Name == true and item.SpawnedAt
+					or run.stickSpawns[item] or tracked.tokenBorn[item]
 				local record = index and index[item]
 				local stamp = record and tonumber(record.SpawnTime)
 				local expires = record and tonumber(record.EndTime)
