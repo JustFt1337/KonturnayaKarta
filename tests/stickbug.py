@@ -20,6 +20,7 @@ for name in ("FARM OWNERS", "REWARD OFFERS", "MASK OWNERSHIP", "TOKEN SOURCE", "
     spec = spec.replace(marker, between("-- BEGIN " + name + "\n", "-- END " + name))
 
 for name, start, end in (
+    ("GROUND PICKER", "function state.outsideLineup(", "local function nearest(opts, group)"),
     ("SPEED", "function state.releasePreciseSpeed(", "-- END WALK SPEED OWNER"),
     ("ADAPTIVE", "local function adaptiveSpeed(base, bonus)", "function state.tweenVelocity()"),
     ("MOTION", "function state.withFieldMotion(fn, ...)", "threads.retire = function(worker, report)"),

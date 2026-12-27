@@ -649,6 +649,53 @@ local function challenge()
 	advance(3)
 	assert(platforms==1 and char.Humanoid.WalkSpeed==60)
 end
+-- A parked root and ordinary spawns used to stop the current walk for
+-- four seconds at a time. Exercise the real picker against that same HUD.
+do
+	local tokenPriority, buffNames = {sprout={},autofarm={}}, {}
+	local function getHumanoid() return char.Humanoid end
+	-- INSERT GROUND PICKER
+	challenge()
+	root.Position = vec(0,1000,0)
+	local nymph,bar = node("Stick Nymph (Lvl 4)"),node("PollenHealthBar")
+	local patch = clover.Position+vec(22,0,0)
+	bar.Position = patch+vec(0,9,0)
+	nymph.HumanoidRootPart = {Parent=nymph,Position=patch+vec(-8,2,0)}
+	tracked.stickbug[nymph],tracked.stickbugtext[bar]=true,true
+	local safe = spawnDrop(patch+vec(10,2,0),"2028574353")
+	spawnDrop(patch+vec(-8,2,0),"2028574353")
+	spawnDrop(patch+vec(-22,2,0),"1629547638")
+	local before, leg = farmed, {}
+	state.idleMove = leg
+	for i=1,24 do
+		spawnDrop(mountain.Position+vec(i,2,0),"2028574353")
+		tick()
+		assert(state.idleMove==leg and not state.inStickBugLoot() and platforms==0)
+	end
+	assert(farmed-before==24 and lastOptions.origin==patch and lastOptions.range==20)
+	assert(lastOptions.avoid[nymph.HumanoidRootPart.Position] and not next(tracked.avoid))
+	local roam=lastOptions.stickRoam()
+	assert(roam and vector.magnitude(roam-patch)<=20 and not isPathClear(roam,lastOptions.avoid))
+	local cooling=tracked.cooling
+	tracked.cooling=function() return false end
+	assert(select(2,chooseTokens(lastOptions))==safe,"ignored pollen radius or nymph")
+	tracked.cooling=cooling
+	local interrupt=lastOptions.stickGround
+	nymph.HumanoidRootPart.Position=safe.Position
+	advance(3)
+	assert(interrupt(safe.Position),"did not break a walk when the nymph moved")
+	tracked.stickbugtext[bar]=nil
+	local prior=attacks
+	advance(3)
+	assert(platforms==1 and attacks==prior+3 and lastOptions.checkheight)
+	cfg.stickbug.circle=false
+	tick()
+	assert(platforms==0 and lastOptions.avoid[safe.Position])
+	tracked.stickbug[nymph]=nil
+	finish()
+	print("Stick Bug: uninterrupted digging, local token, nymph avoidance and circle passed")
+end
+
 local function distract(center)
 	spawnDrop(center,"1629547638")
 	spawnDrop(center+vec(0,2,5),"1472135114")
