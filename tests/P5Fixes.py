@@ -41,8 +41,12 @@ assert "input.clickButton = function(owner, button)" in src
 assert "owner:pressButton(yesButton, true, true)" in src
 stickbug_begin = src.index("stickBugChallenge = function()")
 stickbug = src[stickbug_begin:src.index("if exitTo ~= 1 then", stickbug_begin)]
-assert "input:pressButton(" not in stickbug
-assert stickbug.count("input:clickButton(") == 5
+assert stickbug.count("input:clickButton(") == 2
+assert "input:clickButton(optionFrame.Option2)" in stickbug
+assert "input:clickButton(optionFrame2.Option2)" in stickbug
+assert "input:pressButton(option1, true, true)" in stickbug
+stale_dialog = stickbug.find("skipDialog(npc)")
+assert stale_dialog != -1 and stale_dialog < stickbug.find("input:open(npc")
 assert "handleMondoChick" not in src
 assert "\nlocal killMondo\n\nlocal function destroyTotems()" in src
 assert "killMondo = function(v126, v127)" in src

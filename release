@@ -8077,7 +8077,7 @@ end
 end)
 
     return UI.Account({
-        build = "d16a71b7", style = launchStyle(),
+        build = "9e846f3f", style = launchStyle(),
         -- Verification is disabled for the main release; remove this flag to restore it.
         offline = true,
         vault = clientVault(),
@@ -69021,6 +69021,13 @@ do
 						local stickBug = workspace.NPCs["Stick Bug"]
 						goTo(stickBug.Platform.Position, "Stick Bug")
 						local npc = localPlayer.PlayerGui.ScreenGui.NPC
+						-- input.open does nothing while the shared NPC menu is
+						-- already visible. A cancelled Stick Bug conversation can
+						-- be left on "Cold feet? I'll wait."; close it so the next
+						-- open starts at the greeting this flow expects.
+						if npc.Visible and not string.find(npc.TextBox.Text, "Hey there") then
+							skipDialog(npc)
+						end
 						input:open(npc, "Stick Bug", "NPCs", stickBug)
 						local optionFrame = npc.OptionFrame
 
@@ -69059,11 +69066,11 @@ do
 
 										if not option1 then
 											option1 = npc.ButtonOverlay
-											input:clickButton(option1)
+											input:pressButton(option1, true, true)
 											continue
 										elseif option1.TextTransparency == 0 or not cfg.stickbug.tickets then
 											if option1.TextTransparency == 0 then
-												input:clickButton(option1)
+												input:pressButton(option1, true, true)
 												continue
 											else
 												text = optionFrame2.Option1.Text
@@ -69110,7 +69117,7 @@ do
 													setTimer("Stick Bug", now2)
 													option1 = optionFrame2.Option3
 													v122 = true
-													input:clickButton(option1)
+													input:pressButton(option1, true, true)
 													continue
 												end
 											end
