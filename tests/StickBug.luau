@@ -302,8 +302,8 @@ function state.preciseSpeedCap() end
 char.Humanoid.Parent=char
 state.speedActor=char.Humanoid
 local moveTicks, lastTouch, motionTimes
-function char.Humanoid:Move(unit,relative)
-	assert(lease and lease.steering and state.inStickBugLoot() and not state.admitSideTask("Field mob"))
+local function simulateStep(self,unit,relative)
+	assert(lease and state.inStickBugLoot() and not state.admitSideTask("Field mob"))
 	assert(self.WalkSpeed==state.legitWalkSpeed and not state.speedApplied,"Walk Speed bonus during loot")
 	assert(relative==false and math.abs(vector.magnitude(unit)-1)<1e-4)
 	moveTicks+=1
@@ -320,7 +320,7 @@ function char.Humanoid:Move(unit,relative)
 	local to=from+unit*(self.WalkSpeed*.05)
 	playerRoot.Position=vec(to.X,currentField.Position.Y+2,to.Z)
 	for pos,item in pairs(items) do
-		if not selected[item] or tracked.tokenCollected[item] or not tracked.tokens[item] or item.Transparency>=.5 then continue end
+		if not selected[item] or tracked.tokenCollected[item] or not (tracked.tokens[item] or tracked.tokenlink[item]) or item.Transparency>=.5 then continue end
 		local rel=vec(pos.X-from.X,0,pos.Z-from.Z)
 		local along=math.clamp(vector.dot(rel,unit),0,self.WalkSpeed*.05)
 		if vector.magnitude(rel-unit*along)>1.55 then continue end
@@ -337,6 +337,15 @@ function char.Humanoid:Move(unit,relative)
 			workspace.Collectibles.ChildRemoved:fire(item)
 		end
 	end
+end
+function char.Humanoid:Move(unit,relative)
+	assert(lease.steering)
+	simulateStep(self,unit,relative)
+end
+function char.Humanoid:MoveTo(point)
+	assert(not lease.steering)
+	local delta=point-playerRoot.Position
+	simulateStep(self,vector.normalize(vec(delta.X,0,delta.Z)),false)
 end
 -- INSERT STICK BUG CHALLENGE
 -- INSERT BOSSES
@@ -411,7 +420,7 @@ local function reset()
 end
 local function finish()
 	showHud(false)
-	-- Reward laps keep steering until the whole circle is confirmed.
+	-- A quiet field must release the mask and motion after the final scan.
 	advance(600)
 	clean()
 	assert(worn=="Diamond Mask","mask not restored")
@@ -702,7 +711,7 @@ distract(clover.Position)
 expected=drops(clover.Position,6,10)
 advance(100)
 verifyWalk(expected,6)
-assert(not state.inStickBugLoot() and platforms==0)
+assert(platforms==0)
 finish()
 
 challenge()
@@ -712,7 +721,7 @@ spawnDrop(clover.Position,"1629547638")
 target.Text="Lvl 5 at Mountain Top Field"
 -- The extended late-spawn scan may hold the loot lease for four seconds.
 advance(110)
-assert(#walked==0 and not state.inStickBugLoot() and platforms==0)
+assert(#walked==0 and platforms==0)
 finish()
 
 challenge()
@@ -807,7 +816,6 @@ for _,x in ipairs({-12,12}) do
 	for _,z in ipairs({-1,1}) do spawnDrop(clover.Position+vec(x,2,z),"2028574353") end
 end
 showHud(false)
--- Allow a late final scan to finish its bounded reward lap.
 advance(300)
 assert(#walked==0)
 clean()
@@ -1021,7 +1029,7 @@ do
 				one(x*4.35,z*7.65) one(x*3.65,z*7.65)
 			end
 		end
-		spawnDrop(where+vec(7,2,4),"1629547638")
+		group[spawnDrop(where+vec(7,2,4),"1629547638")]=true
 		spawnDrop(where+vec(0,2,1),"1472135114")
 		advance(3)
 		model.Parent=nil
@@ -1029,7 +1037,7 @@ do
 		assert(state.combatRun.totem.removedAt==now)
 		tick(5) -- the ongoing farm action hands control back late
 		advance(100)
-		verifyWalk(group,20)
+		verifyWalk(group,21)
 		assert(not state.inStickBugLoot() and not lease)
 		finish()
 	end

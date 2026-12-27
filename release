@@ -8077,7 +8077,7 @@ end
 end)
 
     return UI.Account({
-        build = "59d46f0f", style = launchStyle(),
+        build = "17e85342", style = launchStyle(),
         -- Verification is disabled for the main release; remove this flag to restore it.
         offline = true,
         vault = clientVault(),
@@ -18512,6 +18512,8 @@ end
 					for item in pairs(old.order) do state.effects.remove(state.effects.current(item)) end
 					for item in pairs(old.disks) do tracked.clearDisk(item) end
 					table.clear(old.disks)
+					for _, part in pairs(old.spinners or {}) do tracked.avoid[part] = nil end
+					old.spinners, old.retired = nil, true
 					table.clear(tracked.totems)
 					table.clear(tracked.stickbugtext)
 				end
@@ -19431,23 +19433,12 @@ end
 		elseif L == "Grenade" and (cfg.combat.killcommando or cfg.combat.commandohelp) then
 			tracked.grenades[n] = true
 		elseif L == "Spinner" and cfg.stickbug.enabled then
-			if n:FindFirstChild("Part") then
-				tracked.avoid[n.Part] = 20
-			else
-				local P
-
-				P = n.ChildAdded:Connect(function(l)
-					if l.Name == "Part" then
-						tracked.avoid[n.Part] = 20
-						P:Disconnect()
-					end
-				end)
-
-				task.wait(0.25)
-
-				if P then
-					P:Disconnect()
-				end
+			-- The Part can be destroyed before ChildRemoved fires on its model.
+			local part = n:FindFirstChild("Part") or n:WaitForChild("Part", 0.25)
+			if part and part.Parent == n and not owner.retired and n.Parent == owner.root then
+				owner.spinners = owner.spinners or {}
+				owner.spinners[n] = part
+				tracked.avoid[part] = 20
 			end
 		elseif L == "StickBugTotem" or L == "Stick Bug Defense Totem" then
 			tracked.totems[n] = true
@@ -19474,8 +19465,11 @@ end
 		elseif H == "Grenade" then
 			tracked.grenades[n] = nil
 		elseif H == "Spinner" then
-			local part = n:FindFirstChild("Part")
-			if part then tracked.avoid[part] = nil end
+			local part = owner.spinners and owner.spinners[n]
+			if part then
+				tracked.avoid[part] = nil
+				owner.spinners[n] = nil
+			end
 		elseif H == "StickBugTotem" or H == "Stick Bug Defense Totem" then
 			local target = state.combatRun and state.combatRun.totem
 			if target and target.model == n then target.removedAt = os.clock() end
@@ -69258,25 +69252,31 @@ do
 		end
 
 		local function rewardIcon(item, index)
-			if tracked.tokenlink[item] or tracked.tokenCollected[item] then return end
+			if tracked.tokenCollected[item] then return end
 			local icon
 			if item.Name == true then
-				if not tracked.tokens[item] or item.ExpiresAt and item.ExpiresAt <= os.clock() then return end
+				-- Stick Bug and Totem rewards deliberately bypass every normal
+				-- priority/category rule, including token-link bodies.
+				if not (tracked.tokens[item] or tracked.tokenlink[item]) then return end
+				if item.ExpiresAt and item.ExpiresAt <= os.clock() then return end
 				icon = item.Icon
 			else
 				local live, decal = tracked.isPhysicalTokenAlive(item, index)
-				if live and decal then icon = decal.Texture end
+				if not live then return end
+				if decal then icon = decal.Texture else return "physical" end
 			end
-			local id = icon and icon:match("%d+")
-			if not id or id == "1629547638" then return end
-			local info = state.tokenInfo and state.tokenInfo[id]
-			if not info or info.category == "resource" then return id end
+			local id = type(icon) == "string" and icon:match("%d+")
+			-- An icon-less physical body is still a collectible. The route is
+			-- constrained by the reward ring, so it cannot become a field sweep.
+			return id or (item.Name == true and "physical" or nil)
 		end
 
 		local function rewardPoints(run, since, anchor)
 			local index = tracked.syncTokens()
 			local points, now, server = {}, os.clock(), workspace:GetServerTimeNow()
-			for item in pairs(tracked.tokens) do
+			local seen = {}
+			for _, tokenSet in ipairs({tracked.tokens,tracked.tokenlink}) do
+			for item in pairs(tokenSet) do
 				local pos = item.Position
 				if not pos or math.abs(pos.Y-currentField.Position.Y) > 14 then continue end
 				-- False means this run already visited the drop. The client
@@ -69298,7 +69298,11 @@ do
 				-- evidence for a ring whose center is on the challenge field.
 				if not field and flatDistance(pos,currentField.Position) > 140 then continue end
 				local d = anchor and flatDistance(anchor,pos) or 0
-				table.insert(points, {item=item, pos=pos, id=id, born=born, distance=d, spawn=run.stickSpawns[item]})
+				if not seen[item] then
+					seen[item] = true
+					table.insert(points, {item=item, pos=pos, id=id, born=born, distance=d, spawn=run.stickSpawns[item]})
+				end
+			end
 			end
 			table.sort(points, function(a,b)
 				if a.born ~= b.born then return a.born > b.born end
@@ -69307,29 +69311,27 @@ do
 			return points
 		end
 
-		local function rewardRing(points, anchor)
+		-- A batch may arrive over multiple frames. Match the shape before
+		-- considering a wider time window for the remaining drops.
+		local burstWindow = 2.5
+		local function rewardRing(points, anchor, allowLoose)
 			-- The last valid root can move before despawning or be parked for
 			-- the whole level. Fit the center in X/Z instead of chasing its Y.
-			if #points < 3 then return end
-			local best, score
+			if #points < 5 then return end
+			local best, score, loose, looseScore
 			local near, slots = {}, {}
+			local minimum = if #points > 32 then 6 else 5
 			local function test(x,z,radius,seed)
 				if radius < 2 or radius > 40 then return end
 				local offset = anchor and math.sqrt((x-anchor.X)^2 + (z-anchor.Z)^2)
-				-- Last seen boss coordinates can be several seconds stale.
-				-- Require stronger evidence farther away, not a hard cutoff.
-				-- Four points can form a narrow rectangle and look concyclic.
-				-- Stick Bug boss rewards provide a larger ring, so require a
-				-- fifth member before taking ownership of the movement lease.
-				local minimum = if #points > 32 then 6 else 5
-				local tolerance = math.min(0.58, radius * 0.08)
+				local tolerance = math.min(0.75, radius * 0.08)
 				local start = math.atan2(seed.pos.Z-z,seed.pos.X-x)
 				table.clear(near)
 				for _,p in ipairs(points) do
-					if math.abs(p.born-seed.born) > 0.85 then continue end
+					if math.abs(p.born-seed.born) > burstWindow then continue end
 					local dx,dz = p.pos.X-x, p.pos.Z-z
 					local err = math.abs(math.sqrt(dx*dx+dz*dz)-radius)
-					if err > tolerance then continue end
+					if err > (allowLoose and radius >= 7 and 1.65 or tolerance) then continue end
 					p.angle, p.radial = math.atan2(dz,dx)-start, err
 					table.insert(near,p)
 				end
@@ -69338,6 +69340,23 @@ do
 				-- around the circle, allowing missing pickups and unrelated extras.
 				local center = Vector3.new(x,currentField.Position.Y,z)
 				if getFieldAt(center) ~= currentField then return end
+				-- Flowers and partial pickups can break equal spacing. Keep a
+				-- second candidate around the same fitted center. Require broad
+				-- angular coverage so neither a line nor a nymph pile can win.
+				if allowLoose and radius >= 7 and #near >= (if #points > 32 then math.clamp(#points*0.25,9,14) else 5) then
+					table.clear(slots)
+					local occupied, errorSum = 0, 0
+					for _,p in ipairs(near) do
+						local sector = math.floor(p.angle*4/math.pi)%8
+						if not slots[sector] then slots[sector] = true occupied += 1 end
+						errorSum += p.radial
+					end
+					local quality = #near + occupied - 3*errorSum/#near - math.min(offset or 0,20)*0.05
+					if occupied >= (if #near >= 8 then 5 else 4) and (not looseScore or quality > looseScore) then
+						loose, looseScore = table.clone(near), quality
+						loose.center, loose.radius, loose.burst, loose.loose = center, radius, seed.born, true
+					end
+				end
 				for size=math.max(minimum,#near-12),math.min(48,#near+math.max(2,math.floor(#near*0.6))) do
 					local step = 2*math.pi/size
 					local count, errorSum = 0,0
@@ -69356,7 +69375,6 @@ do
 						p.err, slots[slot] = err, p
 					end
 					if count < minimum or count < size*(if count >= 8 then 0.62 else 0.75) then continue end
-					if count <= 4 and errorSum/count > 0.10 then continue end
 					local quality = count - (size-count)*0.25 - math.min(offset or 0,15)*0.05 - 4*errorSum/count
 					if not score or quality > score then
 						best,score = {radius=radius,center=center},quality
@@ -69406,7 +69424,7 @@ do
 				group.count += 1
 			end
 			local n = #points
-			if anchor and n <= 40 then
+			if anchor and (n <= 40 or allowLoose) then
 				local radii = {}
 				for _,p in ipairs(points) do
 					local r = math.round(p.distance*4)
@@ -69422,7 +69440,7 @@ do
 				local a = points[1+math.floor((i-1)*n/sample)]
 				table.clear(neighbors)
 				for _,p in ipairs(points) do
-					if p == a or math.abs(a.born-p.born) > 0.85 then continue end
+					if p == a or math.abs(a.born-p.born) > burstWindow then continue end
 					p.chord = flatDistance(p.pos,a.pos)
 					if p.chord >= 1 and p.chord <= 80 then table.insert(neighbors,p) end
 				end
@@ -69439,10 +69457,11 @@ do
 			table.sort(ranked,function(a,b) return a.count > b.count end)
 			for i=1,math.min(#ranked,36) do
 				local group = ranked[i]
-				if i > 1 and group.count < 2 and n > 32 and best then break end
+				if i > 1 and group.count < 2 and n > 32 and best and not allowLoose then break end
 				test(group.x,group.z,group.radius,group.seed)
 				if best and #best == n then break end
 			end
+			if loose and (not best or #best < 6 and #loose > #best+2) then return loose end
 			return best
 		end
 
@@ -69456,7 +69475,7 @@ do
 				local group = {center=center,burst=seed.born}
 				local sectors, occupied, sum = {}, 0, 0
 				for _,p in ipairs(points) do
-					if math.abs(p.born-seed.born) > 1 or math.abs(p.distance-seed.distance) > 2.6 then continue end
+					if math.abs(p.born-seed.born) > burstWindow or math.abs(p.distance-seed.distance) > 2.6 then continue end
 					local a = math.atan2(p.pos.Z-center.Z,p.pos.X-center.X)
 					local sector = math.floor(a*4/math.pi)%8
 					if not sectors[sector] then sectors[sector] = true occupied += 1 end
@@ -69471,6 +69490,28 @@ do
 				end
 			end
 			return best
+		end
+
+		-- Atlas fallback for a staggered or uneven boss burst. Keep it local
+		-- to the last boss position and require a broad radial cluster.
+		local function rewardFallback(points, anchor)
+			if not anchor or #points < 5 then return end
+			local selected, sum, minRadius, maxRadius = {}, 0, math.huge, 0
+			for _,p in ipairs(points) do
+				local radius = flatDistance(p.pos,anchor)
+				if radius >= 6 and radius <= 34 then
+					selected[#selected+1], sum = p, sum + radius
+					minRadius, maxRadius = math.min(minRadius,radius), math.max(maxRadius,radius)
+				end
+			end
+			if #selected < 5 or maxRadius-minRadius > 5 then return end
+			local center = Vector3.new(anchor.X,currentField.Position.Y,anchor.Z)
+			if getFieldAt(center) ~= currentField then return end
+			selected.center,selected.radius,selected.loose = center,sum/#selected,true
+			table.sort(selected,function(a,b)
+				return math.atan2(a.pos.Z-center.Z,a.pos.X-center.X) < math.atan2(b.pos.Z-center.Z,b.pos.X-center.X)
+			end)
+			return selected
 		end
 
 		-- Walk one arc in the order the drops occupy on the ground. A
@@ -69505,7 +69546,7 @@ do
 			local nextScan = 0
 			local function fillGaps()
 				local born = ring.burst or ring.born
-				if not born or os.clock() > born+1.5 or os.clock() < nextScan then return end
+				if not born or os.clock() > born+burstWindow or os.clock() < nextScan then return end
 				nextScan = os.clock()+0.12
 				local changed
 				local seen
@@ -69513,15 +69554,16 @@ do
 					seen = {}
 					for _,p in ipairs(ring) do seen[p.item] = true end
 				end
-				for _,p in ipairs(rewardPoints(run,born-0.8,center)) do
+				for _,p in ipairs(rewardPoints(run,born-burstWindow,center)) do
 					if seen then
-						if not seen[p.item] and p.born <= born+0.8 and math.abs(p.distance-ring.radius) < 2.3 then
+						if not seen[p.item] and p.born <= born+burstWindow
+							and math.abs(p.distance-ring.radius) < (if ring.loose then 1.65 else 2.3) then
 							table.insert(ring,p)
 							changed = true
 						end
 						continue
 					end
-					if p.born > ring.born+0.8 then continue end
+					if p.born > ring.born+burstWindow then continue end
 					for i,slot in ipairs(ring.gaps) do
 						if flatDistance(slot,p.pos) <= 0.8 then
 							table.insert(ring,p)
@@ -69535,14 +69577,27 @@ do
 				if changed then order() end
 			end
 			return state.withFieldMotion(function(request, check)
-				request.steering = true
+				request.steering = not run.stickMoveTo
 				local human, root = request.humanoid, request.root
+				-- Some clients accept Move but produce no horizontal movement.
+				-- Switch the current request to Atlas-style MoveTo on a stall.
+				-- The target still advances every heartbeat along the same arc.
+				local lastPos, lastProgress = root.Position, os.clock()
 				local function steer(point)
 					local pos = root.Position
 					local d = flatDistance(pos,point)
-					if d < 0.001 then return false end
-					if isPathClear(point,hazards(fieldName),true) then return false end
-					human:Move(Vector3.new((point.X-pos.X)/d,0,(point.Z-pos.Z)/d),false)
+					if d < 0.001 or isPathClear(point,hazards(fieldName),true) then return false end
+					if flatDistance(lastPos,pos) >= 0.35 then lastPos, lastProgress = pos, os.clock() end
+					if request.steering and os.clock()-lastProgress >= 0.25 then
+						request.steering = false
+						run.stickMoveTo = true
+						if state.farmDecision then state.farmDecision("Stick Bug MoveTo") end
+					end
+					if request.steering then
+						human:Move(Vector3.new((point.X-pos.X)/d,0,(point.Z-pos.Z)/d),false)
+					else
+						human:MoveTo(point)
+					end
 					RunService.Heartbeat:Wait()
 					check()
 					return current()
@@ -69566,8 +69621,8 @@ do
 						local passed = remaining < -math.min(0.35,1.3/ring.radius)
 						local present = live(p,false)
 						if passed or d <= 1.35 or not present then
-							if not retry and p.item.Name ~= true and present then p.checkAgain = true end
-							if p.spawn == run.stickSpawns[p.item] and (passed or d <= 1.35) then
+							if not retry and present and (p.item.Name ~= true or d > 1.35) then p.checkAgain = true end
+							if d <= 1.35 and p.spawn == run.stickSpawns[p.item] then
 								run.stickSpawns[p.item] = false
 								p.spawn = false
 							end
@@ -69590,7 +69645,7 @@ do
 						if step > 0.001 then movedAt = os.clock() end
 						if not retry then fillGaps() end
 					end
-					return true
+					return at > #group
 				end
 				if not sweep(ring,false) then return false end
 				-- Only now revisit still-live, unconfirmed physical drops. Continue
@@ -69603,8 +69658,7 @@ do
 						table.insert(retry,p)
 					end
 				end
-				if #retry > 0 then sweep(retry,true) end
-				return true
+				return #retry == 0 or sweep(retry,true)
 			end)
 		end
 
@@ -69616,63 +69670,81 @@ do
 			setField(fieldName, "StickBug")
 			-- Count back from the event, even when the HUD was debounced or
 			-- the other drop (totem/boss) was collected first.
-			local since = (eventAt or now) - (totem and 4 or 2)
+			local event = eventAt or now
+			local since = event - (totem and 4 or 2)
 			local deadline = now + duration
-			local function current()
+			local scanUntil = now + math.min(duration, if totem then 6 else 4)
+			local function active()
 				checkStickBug()
-				return cfg.stickbug.loot and os.clock() < deadline and not (final and state.stickBugChallengeActive())
+				return cfg.stickbug.loot and not (final and state.stickBugChallengeActive())
 			end
+			local function trapped()
+				return run.character:FindFirstChild("Splinter Trap") ~= nil
+			end
+			local function current()
+				return active() and not trapped() and os.clock() < deadline
+			end
+			local candidates = 0
 			local function findDrops()
 				local points = rewardPoints(run,since,anchor)
-				if totem then return totemDrops(points,anchor,os.clock()-now >= 0.5) end
-				local found = rewardRing(points,anchor)
-				-- A small nymph burst can replicate just before the boss ring.
-				if found and #found <= 5 and found.radius <= 6.5
-					and (not anchor or flatDistance(found.center,anchor) > 2) then return end
+				candidates = math.max(candidates,#points)
+				local age = os.clock()-event
+				if totem then return totemDrops(points,anchor,age >= 0.5) end
+				local found = rewardRing(points,anchor,false)
+				if not found or #found <= 5 and found.radius <= 6.5 then
+					found = rewardFallback(points,anchor)
+				end
 				return found
 			end
+			local ring
+			if probe then
+				ring = findDrops()
+				if ring and not final and not anchor and ring.gaps and #ring < 8 then ring = nil end
+			end
+
 			local human = run.character:FindFirstChild("Humanoid")
-			local scanUntil = now + math.min(duration, if totem then 5 else 4)
-			state.stickBugLootUntil = math.max(deadline, scanUntil)
+			state.stickBugLootUntil = deadline
 			state.restoreWalkSpeed(human)
 			clearPlatform(run)
 			state.stopIdleMove()
-			local ring
-			local attempted = false
-			if probe then
-				ring = findDrops()
-				if not ring then
-					state.stickBugLootUntil = nil
-					return false
-				end
-				-- Without a level change or a recent boss position, require
-				-- a full, distinct ring before interrupting nymph farming.
-				if not final and not anchor and (#ring < 5 or ring.gaps) then
-					state.stickBugLootUntil = nil
-					return false
-				end
-			end
-			while current() and os.clock() < scanUntil do
-				if not ring then ring = findDrops() end
-				if ring then
-					if distanceTo(ring[1].pos,true) > 55 and not enterField(fieldName) then break end
-					if not current() then break end
-					-- The old fixed timeouts could cut off a wide ring after the
-					-- bonus was released. Budget one lap, never idle to the deadline.
-					local path = distanceTo(ring.center,true) + ring.radius + 2*math.pi*ring.radius
-					local lap = path/math.max(human.WalkSpeed,8) + 1
-					deadline = math.max(deadline, os.clock()+math.min(lap+2,12))
+			local completed, attempted = false, false
+			-- A trap may be applied before the first step or during a lap.
+			-- Keep the event timestamp so the original drops stay eligible.
+			while active() do
+				if trapped() then
+					local paused = os.clock()
+					while trapped() and os.clock()-event < 34 and active() do
+						state.stickBugLootUntil = os.clock()+duration
+						RunService.Heartbeat:Wait()
+					end
+					if trapped() or not active() then break end
+					scanUntil = math.max(os.clock()+0.5,scanUntil+os.clock()-paused)
+					deadline = os.clock()+duration
 					state.stickBugLootUntil = deadline
+				end
+				if os.clock() >= scanUntil then break end
+				ring = ring or findDrops()
+				if ring then
 					attempted = true
-					if walkRing(run,ring,fieldName,current) or not current() then break end
-					ring = nil
+					if enterField(fieldName) and current() then
+						local path = distanceTo(ring.center,true) + ring.radius + 2*math.pi*ring.radius
+						local budget = math.min(path/math.max(human.WalkSpeed,8) + 3, 22)
+						deadline = math.max(deadline, os.clock()+budget)
+						state.stickBugLootUntil = deadline
+						completed = walkRing(run,ring,fieldName,current)
+						if completed then break end
+					end
+					if not trapped() then ring = nil end
 				end
 				task.wait(0.1)
 			end
 			state.stickBugLootUntil = nil
-			-- A failed physical lap is still an attempted final claim. Returning
-			-- true prevents the hidden-HUD loop from restarting it every frame.
-			return ring ~= nil or attempted
+			if not probe or attempted then
+				local kind = if totem then "totem" else "boss"
+				local result = if completed then "lap finished" elseif attempted then "blocked" else "no group"
+				logger.log(("Stick Bug loot %s / %s / %s / candidates %d"):format(kind,fieldName,result,candidates))
+			end
+			return completed
 		end
 
 		local function totemPart(model)
@@ -69807,7 +69879,7 @@ do
 						end
 						-- Replication may deliver the ring after the initial search.
 						-- Keep the previous field eligible until we actually leave it.
-						if not changedLooted and run.lastStickSpawn and run.lastStickSpawn >= changing then
+						if not changedLooted and not run.character:FindFirstChild("Splinter Trap") then
 							changedLooted = collectStickBugLoot(run, label, 10, false, anchor, changing, true)
 						end
 						local elapsed = os.clock() - changing
@@ -69835,12 +69907,11 @@ do
 					clearPlatform(run)
 					lostAt = lostAt or os.clock()
 					if cfg.stickbug.loot then
-						if anchor and os.clock()-lostAt < 1.5 then
-							collectStickBugLoot(run, label, 10, false, anchor, lostAt, true)
-							continue
-						end
-						if run.lastStickSpawn and os.clock()-run.lastStickSpawn < 1
-							and collectStickBugLoot(run, label, 10, false, nil, eventAt, true) then continue end
+						if anchor and os.clock()-lostAt < 4 then
+							if collectStickBugLoot(run, label, 10, false, anchor, lostAt, true)
+								or os.clock()-lostAt < 1.5 then continue end
+						elseif run.lastStickSpawn and os.clock()-run.lastStickSpawn < 3
+							and collectStickBugLoot(run, label, 10, false, nil, run.lastStickSpawn, true) then continue end
 					end
 					groundStep(run, label)
 				end
@@ -71012,6 +71083,10 @@ end
 		end
 
 		function state.inStickBugLoot()
+			if cfg.stickbug and not cfg.stickbug.loot then
+				state.stickBugLootUntil = nil
+				return false
+			end
 			return state.stickBugLootUntil ~= nil and os.clock() < state.stickBugLootUntil
 		end
 

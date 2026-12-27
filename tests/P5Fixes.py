@@ -59,8 +59,9 @@ assert "collectStickBugLoot(run, label, 10, true, anchor, missingSince)" in stic
 assert "collectStickBugLoot(run, target.field, 6," in stickbug
 loot = stickbug[stickbug.index("local function rewardIcon("):stickbug.index("local function totemStep(")]
 assert "pickTarget(" not in loot and "farmStep(" not in loot and "tokenPriority" not in loot
-assert "state.withFieldMotion(" in loot and "request.steering = true" in loot
-assert ":Move(" in loot and ":MoveTo(" not in loot and "waitForToken(" not in loot
+assert loot.count("state.withFieldMotion(") == 1
+assert ":Move(" in loot and ":MoveTo(" in loot and "request.steering = false" in loot
+assert "MoveToFinished" not in loot and "waitForToken(" not in loot
 assert "local function useStickBugOil()" in src
 assert 'inventory:Use("Oil", true)' in src
 assert "useStickBugOil()" in src
