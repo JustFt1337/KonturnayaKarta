@@ -17,7 +17,7 @@ def section(name):
     return src.split(begin, 1)[1].split(end, 1)[0]
 
 
-for name in ("TWEEN RETIRE", "SIDE TASK PRIORITY", "SIDE TASK ADMISSION", "TOY COOLDOWN", "TOY UNAVAILABLE", "TOY LOOT", "TOKEN JUMP"):
+for name in ("TWEEN RETIRE", "SIDE TASK PRIORITY", "SIDE TASK ADMISSION", "TOY COOLDOWN", "TOY UNAVAILABLE", "TOY LOOT", "TOKEN JUMP", "STICKER ICON", "STICK BUG OIL"):
     marker = "-- INSERT " + name
     assert spec.count(marker) == 1, marker
     spec = spec.replace(marker, section(name))
@@ -39,13 +39,28 @@ assert "request.tweenConstraints" in src
 assert "function state.alignMotion(request" in src
 assert "function state.stickBugHudShown(info)" in src
 assert "function state.stickBugChallengeActive()" in src
-assert src.count('if state.stickBugChallengeActive and state.stickBugChallengeActive() then return end') == 2
+assert "function state.inStickBugLoot()" in src
+assert "function state.stickBugWindowActive()" in src
+assert "function state.isStickerIcon(icon)" in src
+assert "or (state.isStickerIcon and state.isStickerIcon(icon))" in src
+assert src.count('if state.stickBugWindowActive and state.stickBugWindowActive() then return end') == 2
 assert 'if name == "Bosses" or name == "stickbug" then return end' in src
 assert 'and (name == "Bosses" or name == "stickbug") then' in src
 assert "sbChallengeInfo.Position.X.Scale" not in src
 assert "if not state.stickBugHudShown(sbChallengeInfo) then" in src
 assert "while state.stickBugHudShown(sbChallengeInfo) and os.clock() - now < 600 do" in src
 assert "return (position.X.Offset or 0) < 0" in src
+assert "local function stickBugStickerAvailable()" in src
+assert "local function collectStickBugLoot(fieldName, duration)" in src
+assert "if not cfg.stickbug.circle or stickBugStickerAvailable() then" in src
+assert "collectStickBugLoot(lastBossLabel or label or currentFieldName, 10)" in src
+assert "state.stickBugLootUntil = math.max(state.stickBugLootUntil or 0, os.clock() + 45)" in src
+assert src.count("humanoidRootPart = findStickBugRoot()") >= 3
+assert "local function useStickBugOil()" in src
+assert 'inventory:Use("Oil", true)' in src
+assert "useStickBugOil()" in src
+assert 'stickBugFolder.AddSwitch("Auto Oil", nil, "stickbug", "oil"' in src
+assert "\n\t\toil = false," in src
 assert "input.clickButton = function(owner, button)" in src
 assert "owner:pressButton(yesButton, true, true)" in src
 stickbug_begin = src.index("stickBugChallenge = function()")

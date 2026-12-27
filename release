@@ -8077,7 +8077,7 @@ end
 end)
 
     return UI.Account({
-        build = "d329f2e8", style = launchStyle(),
+        build = "277548b6", style = launchStyle(),
         -- Verification is disabled for the main release; remove this flag to restore it.
         offline = true,
         vault = clientVault(),
@@ -8809,6 +8809,7 @@ local cfg = {
 		spawn = false,
 		tickets = false,
 		maintain = false,
+		oil = false,
 	},
 	toys = {
 		enabled = false,
@@ -18825,6 +18826,31 @@ end
 		end
 	end
 	tracked.syncTokens()
+	-- BEGIN STICKER ICON
+	local stickerIconIds
+	function state.isStickerIcon(icon)
+		if type(icon) ~= "string" then return false end
+		if not stickerIconIds then
+			stickerIconIds = {}
+			pcall(function()
+				local stickers = ReplicatedStorage:FindFirstChild("Stickers")
+				local module = stickers and stickers:FindFirstChild("StickerTypes")
+				if not module then return end
+				local types = require(module).GetTypes()
+				if type(types) ~= "table" then return end
+				for _, def in pairs(types) do
+					local image = type(def) == "table" and def.Image
+					if type(image) == "string" then
+						local id = image:match("%d+")
+						if id then stickerIconIds[id] = true end
+					end
+				end
+			end)
+		end
+		local id = icon:match("%d+")
+		return id ~= nil and stickerIconIds[id] == true
+	end
+	-- END STICKER ICON
 
 	local slotIcons = {
 		["rbxassetid://3690982763"] = "sprinkler",
@@ -61990,6 +62016,7 @@ do
 					end
 					if cfg.autofarm.ignorehoneytokens and (id=="1472135114" or id=="1952683491") then continue end
 					local special = (item.Name == true and item.Rainbow) or (item.Name ~= true and item:FindFirstChild("Spots"))
+						or (state.isStickerIcon and state.isStickerIcon(icon))
 					local urgent
 					local buff = buffNames[icon]
 					if buff and not opts.ignoreprio and not opts.loot then
@@ -68937,6 +68964,7 @@ local function destroyTotems()
 
 			if field then
 				setField(field.Name, "StickBug")
+				logger.log("Breaking Stick Bug totem in " .. field.Name)
 				local now = os.clock()
 
 				while not (not Part.Parent or not Part.Parent.Parent or not (os.clock() - now < 180)) do
@@ -68989,6 +69017,73 @@ local autofarmLoop
 
 do
 	local stickBugChallenge
+
+	local function stickBugStickerAvailable()
+		for token in pairs(tracked.tokens) do
+			local sticker = token.Name == true and token.Rainbow
+			if not sticker then
+				local decal = token.Name ~= true and token:FindFirstChild("FrontDecal")
+				sticker = decal and state.isStickerIcon and state.isStickerIcon(decal.Texture)
+			end
+			if sticker and not (tracked.cooling and tracked.cooling(token))
+				and not (tracked.tokenCollected and tracked.tokenCollected[token]) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function collectStickBugLoot(fieldName, duration)
+		if not cfg.stickbug.loot or not fieldName then return end
+		state.stickBugLootUntil = os.clock() + 45
+		local ok, err = pcall(function()
+			setField(fieldName, "StickBug")
+			goToField()
+			local deadline = os.clock() + duration
+			local quietSince
+			local logged = false
+			while os.clock() < deadline do
+				if not RunService.Heartbeat:Wait() then break end
+				local kind = pickTarget({ loot = true, loot2 = true })
+				if kind == "Token" then
+					quietSince = nil
+					if not logged then
+						logged = true
+						logger.log("Collecting Stick Bug loot")
+					end
+					if getFieldAt(getRootPart().Position) ~= currentField then
+						goToField()
+					end
+					farmStep({ loot = true, loot2 = true })
+				else
+					if not quietSince then quietSince = os.clock() end
+					if os.clock() - quietSince >= 1.5 then break end
+				end
+			end
+		end)
+		state.stickBugLootUntil = nil
+		if not ok then
+			if err == "return" then error("return", 0) end
+			logger.warn("Stick Bug loot", err)
+		end
+	end
+
+	-- BEGIN STICK BUG OIL
+	local function useStickBugOil()
+		if not cfg.stickbug.oil then return end
+		local last = cache.Materials.Oil
+		if type(last) == "table" then
+			last = last.time
+			cache.Materials.Oil = last
+		end
+		if last and os.time() - last <= 600 then return end
+		if inventory:Use("Oil", true) then
+			logger.log("Using material: Oil")
+			cache.Materials.Oil = os.time()
+			saveConfig(true)
+		end
+	end
+	-- END STICK BUG OIL
 
 	stickBugChallenge = function()
 		local sbChallengeInfo = localPlayer.PlayerGui.ScreenGui.ChallengeInfo.SBChallengeInfo
@@ -69161,6 +69256,8 @@ do
 				return
 			end
 
+			useStickBugOil()
+
 			if cfg.stickbug.totem then
 				destroyTotems()
 			end
@@ -69169,15 +69266,33 @@ do
 			local v123 = nil
 			local v124 = "d"
 
-			for k in pairs(tracked.stickbug) do
-				if not (not k:FindFirstChild("HumanoidRootPart") or not string.find(k.Name, "Stick Bug")) then
-					humanoidRootPart = k.HumanoidRootPart
-					break
+			local function findStickBugRoot()
+				local fallback
+				for k in pairs(tracked.stickbug) do
+					local root = k:FindFirstChild("HumanoidRootPart")
+					if root and string.find(k.Name, "Stick Bug", 1, true) then
+						local field = getFieldAt(root.Position)
+						if label and field and field.Name == label then
+							return root
+						end
+						fallback = fallback or root
+					end
 				end
+				return fallback
 			end
 
+			humanoidRootPart = findStickBugRoot()
 			if not humanoidRootPart then
-				error("return", 0)
+				local waitUntil = os.clock() + 2
+				while not humanoidRootPart and os.clock() < waitUntil
+					and state.stickBugHudShown(sbChallengeInfo) do
+					RunService.Heartbeat:Wait()
+					humanoidRootPart = findStickBugRoot()
+				end
+			end
+			if not humanoidRootPart then
+				collectStickBugLoot(label, 3)
+				return
 			end
 
 			if not (not cfg.combat.demonmask or not cfg.combat.dmwhitelist or not cfg.combat.dmwhitelist["Stick Bug"]) then
@@ -69203,6 +69318,8 @@ do
 
 			threads:Cancel("stickbugfield")
 
+			local lastBossLabel = label
+
 			threads:Add("stickbugfield", function()
 				while state.stickBugHudShown(sbChallengeInfo) and os.clock() - now < 600 do
 					if RunService.Heartbeat:Wait() then
@@ -69211,6 +69328,12 @@ do
 						if match then
 							if match ~= label then
 								local now2 = os.clock()
+
+								if cfg.stickbug.loot then
+									v123 = true
+									humanoidRootPart = nil
+									state.stickBugLootUntil = math.max(state.stickBugLootUntil or 0, os.clock() + 45)
+								end
 
 								while not localPlayer.Character:FindFirstChild("Splinter Trap") and os.clock() - now2 < 4 do
 									RunService.Heartbeat:Wait()
@@ -69224,14 +69347,11 @@ do
 
 								if cfg.stickbug.loot then
 									local lootOptions = { loot = true, loot2 = true }
-									v123 = true
 									local now4 = os.clock()
 
 									while not (not pickTarget(lootOptions) or not (os.clock() - now4 < 10)) do
 										RunService.Heartbeat:Wait()
 									end
-
-									v123 = nil
 								end
 
 								if not (not (os.clock() - now2 < 6) or cfg.vars.movement ~= "Tween") then
@@ -69240,15 +69360,17 @@ do
 
 								humanoidRootPart = nil
 								label = match
-
-								for k in pairs(tracked.stickbug) do
-									if not (not k:FindFirstChild("HumanoidRootPart") or not string.find(k.Name, "Stick Bug")) then
-										humanoidRootPart = k.HumanoidRootPart
-										break
-									end
-								end
+								humanoidRootPart = findStickBugRoot()
+								v123 = nil
 							end
 
+							if humanoidRootPart and humanoidRootPart.Parent == nil then
+								humanoidRootPart = nil
+								if cfg.stickbug.loot then v123 = true end
+							end
+							if not humanoidRootPart then
+								humanoidRootPart = findStickBugRoot()
+							end
 							continue
 						end
 					end
@@ -69264,11 +69386,17 @@ do
 					break
 				end
 
+				if humanoidRootPart and humanoidRootPart.Parent == nil then
+					humanoidRootPart = nil
+					if cfg.stickbug.loot then v123 = true end
+				end
+
 				if cfg.stickbug.totem then
 					destroyTotems()
 				end
 
 				if not (not label or not humanoidRootPart) then
+					lastBossLabel = label
 					reportStatus(3, nil, "Stick Bug Challenge")
 					setField(label, "StickBug")
 					local v125 = humanoidRootPart.Position.Y < 300 and getFieldAt(humanoidRootPart.Position) == currentField
@@ -69512,7 +69640,7 @@ do
 							useItems({ Skip = true, Stingers = stickBug, Starsaw = stickBug2 })
 						end
 
-						if not cfg.stickbug.circle then
+						if not cfg.stickbug.circle or stickBugStickerAvailable() then
 							farmStep({
 								origin = platform.Position,
 								loot = true,
@@ -69580,6 +69708,9 @@ do
 			end
 
 			threads:Cancel("stickbugfield")
+			if cfg.stickbug.loot then
+				collectStickBugLoot(lastBossLabel or label or currentFieldName, 10)
+			end
 		end
 	end
 
@@ -70688,6 +70819,15 @@ end
 			return state.stickBugHudShown(info)
 		end
 
+		function state.inStickBugLoot()
+			return state.stickBugLootUntil ~= nil and os.clock() < state.stickBugLootUntil
+		end
+
+		function state.stickBugWindowActive()
+			return (state.stickBugChallengeActive and state.stickBugChallengeActive())
+				or (state.inStickBugLoot and state.inStickBugLoot())
+		end
+
 		function state.sideTaskReason(settings, auras, owner, shower)
 			if owner then return owner end
 			if settings.autopopstar and auras["Pop Star Aura"] then return "Pop Star" end
@@ -70702,7 +70842,7 @@ end
 		local function protectedWindow(field, name)
 			local owner = state.reservedFarmOwner()
 			if owner then return owner end
-			if state.stickBugChallengeActive and state.stickBugChallengeActive() then
+			if state.stickBugWindowActive and state.stickBugWindowActive() then
 				if name == "Bosses" or name == "stickbug" then return end
 				return "Stick Bug"
 			end
@@ -70746,7 +70886,7 @@ end
 			-- The challenge is time-limited and owns the field while it runs.
 			-- Keep the boss dispatcher alive for it (the inside gate only admits
 			-- the Stick Bug branch), and let conversion wait for the next pass.
-			if state.stickBugChallengeActive and state.stickBugChallengeActive()
+			if state.stickBugWindowActive and state.stickBugWindowActive()
 				and (name == "Bosses" or name == "stickbug") then
 				return nil
 			end
@@ -72560,7 +72700,7 @@ end
 		end
 
 		v129 = function(options)
-			if state.stickBugChallengeActive and state.stickBugChallengeActive() then return end
+			if state.stickBugWindowActive and state.stickBugWindowActive() then return end
 			if cfg.autoquest.enabled then
 				local data = {}
 				local data2 = {}
@@ -80556,7 +80696,7 @@ end
 					state.runSideTask("Bosses", v127)
 					state.checkFarmPass()
 					if state.reservedFarmOwner() then return end
-					if state.stickBugChallengeActive and state.stickBugChallengeActive() then return end
+					if state.stickBugWindowActive and state.stickBugWindowActive() then return end
 					operation = "farm"
 					v134()
 				end)
@@ -90922,6 +91062,7 @@ from each cast and checks colour when events are missing.]],
 				stickBugFolder.AddSwitch("Tween In Circle", nil, "stickbug", "circle", { Tooltip = "This is to avoid sticknymphs launching\nup and killing you" })
 				stickBugFolder.AddSwitch("Destroy Totems", nil, "stickbug", "totem")
 				stickBugFolder.AddSwitch("Collect Loot", nil, "stickbug", "loot")
+				stickBugFolder.AddSwitch("Auto Oil", nil, "stickbug", "oil", { Tooltip = "Use Oil when a Stick Bug Challenge starts." })
 				stickBugFolder.AddSwitch("Auto Spawn", nil, "stickbug", "spawn")
 				stickBugFolder.AddSwitch("Use Tickets", nil, "stickbug", "tickets")
 				stickBugFolder.AddSwitch("Maintain Nymph Blessing", nil, "stickbug", "maintain")

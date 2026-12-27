@@ -122,6 +122,12 @@ do
 	eq(select(2,state.admitSideTask("Toys")), "Reward", "reward appeared during conversion probe")
 	state.rewardOpen,pass.toyLoot=nil,nil
 	eq(select(2,state.admitSideTask("Toys")), "Pop Star", "new toy visits wait for star")
+	state.stickBugLootUntil = math.huge
+	assert(state.inStickBugLoot(), "loot guard timestamp must be active")
+	assert(state.admitSideTask("Bosses"), "Stick Bug loot must keep the boss dispatcher alive")
+	assert(state.admitSideTask("stickbug"), "Stick Bug loot must keep the Stick Bug worker alive")
+	assert(not state.admitSideTask("Toys"), "Stick Bug loot must block optional tasks")
+	state.stickBugLootUntil = nil
 end
 
 -- Feed a real AutoQuest parse and its ordinary (non-RBC) material handler.
@@ -358,6 +364,59 @@ do
 	local ok2 = tryHighTokenJump(stuck,toy,request,function() end,function() return false end)
 	eq(ok2,false,"high token timeout")
 	assert(clock <= 5, "high token timeout bounded "..tostring(clock))
+end
+
+-- Sticker tokens use the game's sticker artwork. Cached Rainbow tokens and
+-- physical tokens with those icons must both be recognized as stickers.
+do
+	local module = { GetTypes = function()
+		return {
+			["Walking Stick Nymph"] = { Image = "rbxassetid://15460473252" },
+			["Smiley"] = { Image = "http://www.roblox.com/asset/?id=1212774" },
+		}
+	end }
+	local stickers = { FindFirstChild = function(self, name)
+		return name == "StickerTypes" and module or nil
+	end }
+	local ReplicatedStorage = { FindFirstChild = function(self, name)
+		return name == "Stickers" and stickers or nil
+	end }
+	local function require(module) return module end
+	local state = {}
+	-- INSERT STICKER ICON
+	assert(state.isStickerIcon("rbxassetid://15460473252"), "Walking Stick Nymph sticker icon")
+	assert(state.isStickerIcon("http://www.roblox.com/asset/?id=1212774"), "legacy sticker URL")
+	assert(not state.isStickerIcon("rbxassetid://1472135114"), "ordinary token icon")
+	assert(not state.isStickerIcon(nil), "missing icon")
+end
+
+-- Auto Oil is explicit per challenge, but shares the normal material cooldown.
+do
+	local now, uses, saves = 1000, 0, 0
+	local os = {time=function() return now end}
+	local cfg = {stickbug={oil=true}}
+	local cache = {Materials={}}
+	local inventory = {Use=function(self, name, active)
+		assert(name == "Oil" and active == true, "wrong Oil use")
+		uses += 1
+		return true
+	end}
+	local logger = {log=function() end}
+	local function saveConfig() saves += 1 end
+	-- INSERT STICK BUG OIL
+	useStickBugOil()
+	eq(uses, 1, "Auto Oil uses Oil once")
+	eq(cache.Materials.Oil, now, "Auto Oil records its use")
+	useStickBugOil()
+	eq(uses, 1, "Auto Oil obeys the 10 minute cooldown")
+	cache.Materials.Oil = {time=now - 601}
+	useStickBugOil()
+	eq(uses, 2, "Auto Oil reuses an expired timer")
+	eq(cache.Materials.Oil, now, "Auto Oil normalizes a table-shaped timer")
+	cfg.stickbug.oil = false
+	cache.Materials.Oil = nil
+	useStickBugOil()
+	eq(uses, 2, "Auto Oil respects the switch")
 end
 
 print("P5 fixes: tween cleanup, AutoQuest Goo, quest/snail priority, toy cooldowns, protected loot and Stockings jump passed")
