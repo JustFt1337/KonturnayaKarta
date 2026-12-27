@@ -8077,7 +8077,7 @@ end
 end)
 
     return UI.Account({
-        build = "9f3ffaa3", style = launchStyle(),
+        build = "59d46f0f", style = launchStyle(),
         -- Verification is disabled for the main release; remove this flag to restore it.
         offline = true,
         vault = clientVault(),
