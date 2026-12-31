@@ -927,9 +927,26 @@ do
 	opts.max=20
 	stopDuringWait(function() take(root,x) end)
 	assert(loot == 1)
+	-- The next model can arrive after the loot pass and before its labels.
+	-- No forecast is needed to keep the scheduler off the base field.
+	assert(state.hasPuffChain() and not state.hasPuffChain("A"))
+	local waiting=coroutine.create(farmPuffshroom)
+	aborted(waiting)
+	local nextPuff = put(root,folder("delayed"))
+	aborted(coroutine.create(farmPuffshroom))
+	fill(nextPuff,A,"Lvl 4 Mythic Puffshroom")
+	assert(findPuffshroom()==nextPuff)
+	stopDuringWait(function() take(root,nextPuff) end)
+	assert(loot==2 and state.hasPuffChain())
+	now+=7
+	assert(not state.hasPuffChain())
+	local idle=coroutine.create(farmPuffshroom)
+	run(idle)
+	assert(coroutine.status(idle)=="dead","expired Puff chain blocked normal farming")
 	put(root,x)
 	stopDuringWait(function() workspace.Happenings.Puffshrooms = folder("replacement") end)
-	assert(not next(root.ChildAdded.live) and loot == 1)
+	assert(not next(root.ChildAdded.live) and loot == 2 and not state.hasPuffChain())
+	print("Puffshrooms: retained chain across a missing model and late labels, expiry, replacement passed")
 	do
 		state.closePuffForecast()
 		local predictionRoot = folder("Puffshrooms")

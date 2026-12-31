@@ -44,6 +44,17 @@ for _,steer in ipairs({false,true}) do
     run({pickupClass="Fallback"},steer,2,0,"timeout")
     assert(probes==1,"redirected a priority token or Smart Wait")
 end
+for _,steer in ipairs({false,true}) do
+    state.mondoBlocked=function() return now>=0.1 end
+    run({mondoRoot={}},steer,8,0,"interrupt")
+    assert(now<=0.15,"pickup continued after Mondo blocked the route")
+    state.mondoBlocked=function() return now>=0.45 end
+    run({mondoRoot={}},steer,8,0,"interrupt")
+    assert(now>=0.45 and now<0.6,"Mondo did not interrupt Smart Wait")
+    state.mondoBlocked=function() return false end
+    run({mondoRoot={},nowait=true},steer,8,0,"interrupt")
+    assert(now<0.45,"Smart Wait held the character through Hide")
+end
 local body={Parent=true,Transparency=0,FindFirstChild=function() end}
 local map={first={Body=body}}
 state.tokenAnimatorMap=function() return map end
@@ -77,9 +88,11 @@ for name in ("TWEEN RETIRE", "SIDE TASK PRIORITY", "SIDE TASK ADMISSION", "TOY C
     spec = spec.replace(marker, section(name))
 
 for name, first, last in (
+    ("QUEST SETTINGS", "local function same(saved, live)", "local rules = {"),
     ("QUEST FILTER", "function planterInfo.questEnabled(", "function planterInfo.questEntries()"),
     ("AUTOQUEST", "v129 = function(options)", "\n\tend\n\n\tlocal rbc"),
     ("CHOOSE FIELD", "function state.chooseFarmField()", "-- END FARM OVERRIDES"),
+    ("MATERIAL TIME", "function state.materialTime(value)", "local function latestUse("),
     ("MATERIALS", "useItems = function(useOptions)", "-- BEGIN ANT LANES"),
     ("INVENTORY", "inventory.Use = function(owner, itemName", "local function getTimer(name)"),
 ):
@@ -129,7 +142,7 @@ assert 'input:clickButton(paid)' in stickbug
 assert 'input:pressButton(free, true, true)' in stickbug
 assert 'input:questionBox(' not in stickbug
 assert "handleMondoChick" not in src and "killMondo(" not in stickbug
-assert "killMondo = function(v126, v127)" in src
+assert "killMondo = function()" in src
 assert "not questHasActiveTasks(cfg.autoquest, questData)" in src
 assert "elseif rbc.RoundActive() then" in src
 assert "if not rbc.RoundActive() or not (os.clock() - now < 300) then" in src
@@ -158,7 +171,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for name, first, last in (
         ("TRAVEL", "goTo = function(target, label, gentleTween)", "goToField = function(roundTools)"),
         ("ROUND", "RunningSnapshot = function(expected)", "QuitRound = function(expected)"),
-        ("RECOVERY", 'threads:Add("antistuck",', 'threads:Add("Auto Glitter",'),
+        ("RECOVERY", 'threads:Add("antistuck",', "\ndo\n\tlocal pending, nextCheck = nil, 0"),
     ):
         start = src.index(first)
         hive = hive.replace("-- INSERT " + name, src[start:src.index(last, start)])
@@ -168,7 +181,7 @@ with tempfile.TemporaryDirectory() as tmp:
     priorities = (root / "tests/Priorities.luau").read_text(encoding="utf-8")
     for marker, start, end in (
         ("PASS", "function state.checkFarmPass()", "setField = function(fieldName"),
-        ("OUTCOME", "function state.recordCombatOutcome(", "getAggroMobs = function()"),
+        ("OUTCOME", "function state.recordCombatOutcome(", "getAggroMobs = function(puffAlive)"),
         ("MONDO", "function state.mondoReady(", "killMondo = function("),
         ("DISPATCH", "local function killStumpSnail(", "questData = {"),
         ("FIELD", "local function v134()", 'local mondo = currentFieldName == "Mountain Top Field" and tracked.mondo'),

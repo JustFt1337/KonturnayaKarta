@@ -16,6 +16,7 @@ ${section("-- BEGIN FARM OWNERS","-- END FARM OWNERS")}
     const run=vm.loadstring(code + `
 local cfg={rbc={enabled=true},beesmas={roboparty=false}}
 local state={rbc={RejoinSession={round=7}}}
+local rbc=state.rbc
 local tracked=setmetatable({}, {__index=function(t,k) t[k]={} return t[k] end})
 local mob={Name="Cogmower"}
 local active=0
@@ -84,7 +85,9 @@ local saved=rbcStep
 rbcStep=function() coroutine.yield() error("injected step") end
 local failed=coroutine.create(rbcAmuletCheck)
 assert(coroutine.resume(failed))
+check(rbc.controller==failed,"RBC must retain control while its step yields")
 check(not coroutine.resume(failed),"step error propagation")
+check(rbc.controller==nil,"RBC owner released on error")
 rbcStep=saved
 rbcAmuletCheck()
 check(steps==3,"recovery")

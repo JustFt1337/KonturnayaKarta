@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {LuauState} from "luau-web";
 
 const read = path => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
-const src = read("release");
+const src = read(process.argv[2] || "release");
 const views = read("KartaUI/integration/Views.luau");
 const home = read("KartaUI/src/Home.luau").trimEnd();
 assert(src.includes(views));
@@ -28,7 +28,7 @@ ${between("local function formatTime(seconds)","local deepCopy")}
 local settings = {method="Nectar",nectar={harvestaftertime=true,timetoharvest=2},rewards={}}
 local cfg = {planters=settings,autoquest={}}
 local os = {time=function() return 7200 end}
-${between("function planterInfo.goal","local pathNodes = nil")}
+${between("function planterInfo.hours(name)","local pathNodes = nil")}
 local pot = {name="Hydroponic Planter",percent={Value=1/12}}
 local function goal() return planterTimeLeft(pot,false,false,true) end
 local progress,time,label=goal()
@@ -59,11 +59,10 @@ for i,n in names do
     nectar[k],nectar[k.."min2"],nectar[k.."p"]=true,16,1
     buffs.Nectar[n]={Size={Y={Scale=({8,1,7,3,2})[i]/24}}}
 end
-local function rank()
-    local attempts=0
-    ${between("local nectarCandidates = {}","local exitTo2 = nil")}
-    return nectarCandidates
-end
+local state={nectarGridReady=function() return true end}
+${between("function state.nectarHours(label, ready)", "local pendingPlanters = {}")}
+${between("function planterInfo.rankNectars(nectar)", "function planterInfo.nextNectar(")}
+local function rank() return planterInfo.rankNectars(nectar) end
 assert(#rank()==5)
 for _,expected in {"motivating","invigorating","refreshing"} do
     assert(rank()[1].name==expected)

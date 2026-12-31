@@ -236,7 +236,16 @@ do
 	table.clear(tracked.showers)
 	table.clear(plays)
 	listener("__Batch",{{"FallingStar",{Target={},Pos=point(12)}},{"FallingStar",{Target=localPlayer}}})
-	assert(not next(tracked.showers))
+	assert(next(tracked.showers).Position.X==12 and threadCount==1)
+	timers[1]()
+	listener("BeesmasLightsFallingStar",{Pos=point(10)})
+	assert(next(tracked.showers).Position.X==10)
+	timers[2]()
+	cfg.autofarm.farmshowers=false
+	listener("FallingStar",{Pos=point(8)})
+	assert(not next(tracked.showers) and threadCount==2)
+	cfg.autofarm.farmshowers=true
+	threadCount=0
 	for i,mode in ipairs({"Walk","Tween"}) do
 		cfg.vars.movement=mode
 		listener(i==1 and "FallingStar" or "BeesmasLightsFallingStar",{Target=localPlayer,Pos=point(25)})

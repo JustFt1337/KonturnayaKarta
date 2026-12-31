@@ -60,7 +60,7 @@ screen.RewardsPopUp = node("RewardsPopUp")
 local ScreenGui, state = {Enabled=true}, {config="A", farmEpoch=1, rbcEpoch=1, bees=35}
 local _G = {atlas=ScreenGui}
 local cfg = {autofarm={enabled=true}, vars={movement="Tween"}, combat={demonmask=true,dmwhitelist={["Stick Bug"]=true}},
-	stickbug={}, autoquest={enabled=true}, rbc={}, convert={}, face={}, ant={}, sprouts={}, puffshrooms={}}
+	stickbug={}, autoquest={enabled=true}, beesmas={}, rbc={}, convert={}, face={}, ant={}, sprouts={}, puffshrooms={}}
 local function warn(...) error(table.concat({...}, " ")) end
 local logger = {log=function() end, warn=function() end}
 local connections, threads = {list={}}, {list={}}
@@ -143,6 +143,8 @@ local function farmStep(opts)
 	if failure=="farm" then error("injected farm",0) end
 end
 function state.stopIdleMove() state.idleMove=nil end
+function state.showerAvailable() return false end
+function state.clearFullBag() end
 local function stopMovement(owner) state.cancelOwnedMotion(owner) end
 
 local shown, ignored, choices, answers, openCount, menu, response, swallow, stale
@@ -235,6 +237,7 @@ function workspace.Collectibles:GetChildren() return {} end
 function state.tokenAnimatorMap() return animator end
 state.tokenInfo = {["1442863423"]={category="ability"},["1472135114"]={category="resource"}}
 tracked.tokenlink,tracked.tokenCollected={},{}
+-- INSERT COOLDOWN
 -- INSERT TOKEN SOURCE
 -- INSERT PARTICLE EVENTS
 -- INSERT TOKEN INDEX
@@ -515,6 +518,56 @@ for _,reason in {"stop","balance","replacement","spawn"} do
 end
 print("Stick Bug: blessing, cooldown, free, debounce on re-show, delayed HUD, tickets, planter and stale prompt passed")
 
+do
+	local live
+	local robot={frame={},challenge={},ChallengeSnapshot=function() return live end,
+		PreparationRound=function() return 3,false end}
+	cfg.rbc.enabled,state.rbc=true,robot
+	-- Neither a live HUD nor an automatic NPC visit may start a second
+	-- challenge during preparation, a menu, or an off-screen running round.
+	for _,mode in {"preparing","menu","running","between"} do
+		reset()
+		robot.controller=mode=="preparing" and coroutine.running() or nil
+		robot.frame.Visible=mode=="menu"
+		live=mode=="running" and {RoundState="Running"} or mode=="between" and {RoundState="Ready"} or nil
+		for _,visible in {true,false} do
+			showHud(visible)
+			assert(not state.stickBugWindowActive() and not state.admitSideTask("stickbug"),mode)
+			start()
+			advance(3)
+			assert(travel==0 and openCount==0 and farmed==0 and attacks==0,mode)
+			clean()
+		end
+	end
+	reset()
+	live=nil
+	showHud(true)
+	root.Position=clover.Position
+	start()
+	advance(5)
+	assert(attacks>0 and state.combatRun.stickbug)
+	local previous=attacks
+	failure="RBC"
+	live={RoundState="Running"}
+	advance(4)
+	assert(attacks==previous and workerError=="return" and not state.stickBugWindowActive())
+	clean()
+	reset()
+	live=nil
+	cfg.stickbug.tickets=true
+	free.TextTransparency=.5
+	start()
+	advance(11)
+	assert(question.Visible)
+	failure="RBC"
+	live={RoundState="Running"}
+	advance(25)
+	assert(answers==0 and workerError=="return","ticket clicked after RBC takeover")
+	clean()
+	cfg.rbc.enabled,state.rbc=false,nil
+end
+print("Stick Bug: RBC admission, handoff and ticket cancellation passed")
+
 reset()
 cfg.stickbug.spawn=false
 showHud(true)
@@ -662,8 +715,9 @@ do
 	bar.Position = patch+vec(0,9,0)
 	nymph.HumanoidRootPart = {Parent=nymph,Position=patch+vec(-8,2,0)}
 	tracked.stickbug[nymph],tracked.stickbugtext[bar]=true,true
-	local safe = spawnDrop(patch+vec(10,2,0),"2028574353")
-	spawnDrop(patch+vec(-8,2,0),"2028574353")
+	-- The loot picker ignores honey and 2028574353 before checking hazards.
+	local safe = spawnDrop(patch+vec(10,2,0),"1442863423")
+	spawnDrop(patch+vec(-8,2,0),"1442863423")
 	spawnDrop(patch+vec(-22,2,0),"1629547638")
 	local before, leg = farmed, {}
 	state.idleMove = leg
@@ -676,6 +730,8 @@ do
 	assert(lastOptions.avoid[nymph.HumanoidRootPart.Position] and not next(tracked.avoid))
 	local roam=lastOptions.stickRoam()
 	assert(roam and vector.magnitude(roam-patch)<=20 and not isPathClear(roam,lastOptions.avoid))
+	-- The mock has no gravity after the elevated combat platform is removed.
+	playerRoot.Position=vec(playerRoot.Position.X,clover.Position.Y+2,playerRoot.Position.Z)
 	local cooling=tracked.cooling
 	tracked.cooling=function() return false end
 	assert(select(2,chooseTokens(lastOptions))==safe,"ignored pollen radius or nymph")
@@ -1076,15 +1132,15 @@ do
 				one(x*4.35,z*7.65) one(x*3.65,z*7.65)
 			end
 		end
-		group[spawnDrop(where+vec(7,2,4),"1629547638")]=true
+		spawnDrop(where+vec(7,2,4),"1629547638") -- Token Link is excluded by rewardIcon
 		spawnDrop(where+vec(0,2,1),"1472135114")
 		advance(3)
 		model.Parent=nil
-		tracked.otherParticleRemoved(model,{})
+		tracked.otherParticleRemoved(model,{disks={}})
 		assert(state.combatRun.totem.removedAt==now)
 		tick(5) -- the ongoing farm action hands control back late
 		advance(100)
-		verifyWalk(group,21)
+		verifyWalk(group,20)
 		assert(not state.inStickBugLoot() and not lease)
 		finish()
 	end

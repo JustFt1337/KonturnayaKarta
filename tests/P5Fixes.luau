@@ -161,10 +161,12 @@ do
 	function state.checkFarmPass() end
 	local function setField(name) currentFieldName=name end
 	local v129, useItems
+	-- INSERT QUEST SETTINGS
 	-- INSERT QUEST FILTER
 	-- INSERT AUTOQUEST
 	-- INSERT CHOOSE FIELD
 	-- INSERT INVENTORY
+	-- INSERT MATERIAL TIME
 	-- INSERT MATERIALS
 	local function run(zone,color)
 		quest.Tasks[1]={Type="Collect Goo",Description="Collect 10 Goo",Zone=zone,Color=color}

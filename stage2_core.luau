@@ -1190,6 +1190,15 @@ gameApi.SetupSecureCall = function()
 	end
 end
 
+function gameApi.planterActors()
+	if not gameApi.LocalPlanters then return end
+	local ok, first, second = pcall(debug.getupvalue, gameApi.LocalPlanters, 1)
+	if not ok then return end
+	-- Some runtimes return the upvalue name before the value.
+	if type(first) == "table" then return first end
+	if type(second) == "table" then return second end
+end
+
 gameApi.Setup = function(api)
 	api.Events = ReplicatedStorage.Events
 	api.Badges = require(ReplicatedStorage.Badges)
@@ -1233,7 +1242,7 @@ gameApi.Setup = function(api)
 	api.ToysText = require(activatables.Toys).ButtonText
 	secureCall(api.LocalCollect)
 
-	if type(debug.getupvalue(api.LocalPlanters, 1)) ~= "table" then
+	if not gameApi.planterActors() then
 		error("debug.getupvalue failed")
 	end
 
@@ -11126,7 +11135,27 @@ LPH_ATTRIBUTES(VM(NONE))
 			connections:Cancel(child)
 			connections:Cancel(waiting)
 		end
-		local function trackPlanter(child)
+		-- A replicated bulb or a matching display name alone does not establish ownership.
+		function tracked.planterActor(name, field, gui, snapshot)
+			local actors = snapshot or gameApi.planterActors()
+			if not actors then return end
+			for _, actor in pairs(actors) do
+				if type(actor) ~= "table" then continue end
+				if actor.Gui and actor.Gui ~= gui
+					and not (type(actor.Gui) == "table" and actor.Gui.Bar and actor.Gui.Bar == gui:FindFirstChild("Bar")) then continue end
+				if not actor.IsMine or actor.Active == false or actor.Collected then
+					if actor.Gui then return nil, true end
+					continue
+				end
+				local kind = planterInfo.types and planterInfo.types[actor.Type]
+				local display = kind and kind.DisplayName or actor.PotModel and actor.PotModel.Name
+				if display ~= name then continue end
+				if actor.Gui then return actor end
+				local zone = actor.Pos and getFieldAt(actor.Pos)
+				if zone and zone.Name == field then return actor end
+			end
+		end
+		local function trackPlanter(child, snapshot)
 			if child.Name ~= "PlanterBulb" or child.Parent ~= workspace.Planters then return end
 			for _, planter in ipairs(tracked.planters) do
 				if planter.bulb == child then return end
@@ -11156,8 +11185,17 @@ LPH_ATTRIBUTES(VM(NONE))
 				return
 			end
 			release(child)
+			local actor, excluded = tracked.planterActor(name, field.Name, gui, snapshot)
+			if not actor then
+				-- Retry late LocalPlanters records without polling known foreign bulbs.
+				if not excluded then tracked.nextBulbCheck = tracked.nextBulbCheck or os.clock() + 5 end
+				return
+			end
+			for _, planter in ipairs(tracked.planters) do
+				if actor.ActorID and planter.actorID == actor.ActorID then return end
+			end
 			table.insert(tracked.planters, {
-				bulb = child, field = field.Name, position = child.Position,
+				bulb = child, field = field.Name, position = child.Position, gui = gui, actorID = actor.ActorID,
 				name = name, puffshrooms = spores, percent = percent, textLabel = textLabel,
 			})
 		end
@@ -11173,10 +11211,12 @@ LPH_ATTRIBUTES(VM(NONE))
 			end
 		end))
 		function tracked.refreshPlanters()
+			tracked.nextBulbCheck = nil
 			for i = #tracked.planters, 1, -1 do
 				if tracked.planters[i].bulb.Parent ~= workspace.Planters then table.remove(tracked.planters,i) end
 			end
-			for _, child in ipairs(workspace.Planters:GetChildren()) do trackPlanter(child) end
+			local actors = gameApi.planterActors() or {}
+			for _, child in ipairs(workspace.Planters:GetChildren()) do trackPlanter(child, actors) end
 		end
 		tracked.refreshPlanters()
 	end
@@ -12440,6 +12480,26 @@ mobCooldown = function(spawner, asText)
 	end
 end
 
+-- Atlas growth is measured in seconds of growth, not wall time since planting.
+-- Use the game's catalog when present and retain the bundled hours as a fallback.
+function planterInfo.loadTypes()
+	local types = secureCall(require(ReplicatedStorage.PlanterTypes).GetTypes)
+	if type(types) ~= "table" then return end
+	local hours = {}
+	for _, kind in pairs(types) do
+		if type(kind) ~= "table" then continue end
+		local seconds = kind.MaxGrowth
+		if kind.DisplayName and type(seconds) == "number" and seconds > 0 and seconds < math.huge then
+			hours[kind.DisplayName] = seconds / 3600
+		end
+	end
+	planterInfo.types, planterInfo.growthHours = types, hours
+end
+
+function planterInfo.hours(name)
+	return planterInfo.growthHours and planterInfo.growthHours[name] or planterInfo[name]
+end
+
 -- Monthly and quest harvests inherit the active mode's smoke protection.
 function planterInfo.smokeGuard(planter)
 	local settings = cfg.planters
@@ -12467,7 +12527,7 @@ function planterInfo.ready(planter, hold, options)
 end
 function planterInfo.goal(planter, hold, supplied)
 	local raw = math.clamp(planter.percent.Value, 0, 1)
-	local hours = planterInfo[planter.name]
+	local hours = planterInfo.hours(planter.name)
 	local options, started
 	local settings = cfg.planters
 	if not hold and planter.name ~= "Ticket Planter" and planter.name ~= "Sticker Planter" and planter.name ~= "Festive Planter" then
@@ -12488,7 +12548,7 @@ function planterInfo.goal(planter, hold, supplied)
 	end
 	local target = options and options.harvestatpercentage and options.harvestat or 100
 	if type(target) ~= "number" or target <= 0 or target > 100 then target = 100 end
-	local fraction = raw * 100 / target
+	local fraction = raw / (target / 100)
 	local label = target == 100 and "Full growth" or "Goal · " .. target .. "% growth"
 	local left = hours and (target / 100 - raw) * hours * 3600
 	if options and options.harvestaftertime and type(options.timetoharvest) == "number"
@@ -12530,16 +12590,19 @@ function planterInfo.monthlyKind(planter)
 		end
 	end
 end
--- Cards, the graph and the dashboard share the same harvest target.
-local function planterTimeLeft(planter, withName, natro, display)
-	if not planter then return end
+function planterInfo.holdForReward(planter)
 	local hold = planterInfo.monthlyKind(planter)
 	if not hold and cfg.autoquest.enabled and cfg.autoquest.planters then
 		for _, entry in ipairs(planterInfo.data or {}) do
 			if planterInfo.matchesQuest(entry, planter.name, planter.field) then hold = true break end
 		end
 	end
-	local fraction, remaining, label, seconds = planterInfo.goal(planter, hold)
+	return hold
+end
+-- Farm In Field, cards, the graph and the dashboard share the same harvest target.
+local function planterTimeLeft(planter, withName, natro, display)
+	if not planter then return end
+	local fraction, remaining, label, seconds = planterInfo.goal(planter, planterInfo.holdForReward(planter))
 	if display then return fraction, remaining, label, seconds end
 	local text
 	if not seconds then
@@ -48162,7 +48225,9 @@ LPH_ATTRIBUTES(VM(NONE))
 			-- FallingStar can arrive before its disk, or without one. Observe it
 			-- independently of the retired visual suppression branch.
 			if effectName == "FallingStar" or effectName == "BeesmasLightsFallingStar" then
-				if cfg.autofarm.farmshowers and effectData.Target == localPlayer and typeof(effectData.Pos) == "Vector3" then
+				-- A field star can be untargeted or belong to another player.
+				-- fastShowerQueue validates field, flight time and hazards.
+				if cfg.autofarm.farmshowers and typeof(effectData.Pos) == "Vector3" then
 					local star = {Name=true, Position=effectData.Pos}
 					tracked.showers[star],tracked.showerClock[star] = true,os.clock()
 					threadCount += 1
@@ -48689,6 +48754,9 @@ LPH_ATTRIBUTES(VM(NONE))
 			return (tonumber(tickets) or 0) >= 50
 		end
 		local function canAnswerStickBugTicket()
+			-- A prompt can mount before the round controller has initialized.
+			if cfg and cfg.rbc and cfg.rbc.enabled and (not state or not state.rbc
+				or not state.rbcReservation or state.rbcReservation(true)) then return false end
 			return state and not state.stop and not state.unloading and not state.disconnect
 				and not state.serverHopActive and not state.rewardOpen
 				and cfg and cfg.autofarm and cfg.autofarm.enabled
@@ -48698,25 +48766,42 @@ LPH_ATTRIBUTES(VM(NONE))
 
 		-- A popup can already be open when Karta starts. Item-only rewards clear
 		-- the descriptions, but the game leaves the last amulet title in place.
+		local function compactStats(popup, container)
+			local holder = child(child(child(popup, "StatsFrame"), container), "Stats")
+			if not holder then return "", true end
+			local lines, incomplete = {}, false
+			-- Compact offers can have more than four rows. Ignore layout objects
+			-- and hidden templates, not stats beyond the first visible page.
+			local rows = holder:GetChildren()
+			for _, row in ipairs(rows) do
+				if not row.Name:match("^Stat%d*$") or not row.Visible then continue end
+				local value, name = label(row, "Value"), label(row, "Title")
+				local line = clean(value.." "..name)
+				if value == "" or name == "" or line:find("...",1,true) or line:find("…",1,true) then
+					incomplete = true
+				else
+					table.insert(lines, line)
+				end
+			end
+			return table.concat(lines, "\n"), incomplete or #lines == 0
+		end
+
 		local function readOffer(popup)
-			local frame = child(popup, "AmuletFrame")
+			local frame, choose = child(popup, "AmuletFrame"), child(popup, "ChooseFrame")
+			-- Both layouts can stay mounted. Never use a hidden legacy title
+			-- or its inactive controls for a new compact offer.
+			if choose and (choose.Visible or not frame) then
+				local title = label(child(popup, "NameBG"), "TextLabel")
+				local new, partial = compactStats(popup, "NewContainer")
+				local old, oldPartial = compactStats(popup, "OldContainer")
+				local keep = child(child(choose, "KEEPBG"), "ClickButton")
+				local replace = child(child(choose, "REPLACEBG"), "ClickButton")
+				return title, new, old, keep, replace, partial or title:match("Cog Amulet$") and oldPartial
+			end
 			if frame then
 				return label(frame, "Title"), label(frame, "InfoNew"), label(frame, "InfoOld"),
 					child(popup, "NoButton"), child(popup, "YesButton")
 			end
-			local choose = child(popup, "ChooseFrame")
-			if not choose then return end
-			local function stats(container)
-				local holder = child(child(child(popup, "StatsFrame"), container), "Stats")
-				local lines = {}
-				for i=1,4 do
-					local row = child(holder, "Stat"..i)
-					if row and row.Visible then table.insert(lines, clean(label(row, "Value").." "..label(row, "Title"))) end
-				end
-				return table.concat(lines, "\n")
-			end
-			return label(child(popup, "NameBG"), "TextLabel"), stats("NewContainer"), stats("OldContainer"),
-				child(child(choose, "KEEPBG"), "ClickButton"), child(child(choose, "REPLACEBG"), "ClickButton"), true
 		end
 
 		function state.isRbcReward(popup)
@@ -48735,7 +48820,7 @@ LPH_ATTRIBUTES(VM(NONE))
 			return ok and type(data) == "table" and data[title] or nil
 		end
 
-		local function amuletMatches(rules, title, text)
+		local function amuletMatches(rules, title, text, emptyDecision)
 			local pools = poolsFor(title)
 			if not pools or type(rules) ~= "table" or text == "" then return end
 			local stats = {}
@@ -48771,7 +48856,7 @@ LPH_ATTRIBUTES(VM(NONE))
 				local limit = if type(pool.Select) == "function" then 2 else tonumber(pool.Select) or 1
 				if matched < math.min(count, limit) then return false end
 			end
-			return configured or nil
+			return configured or emptyDecision
 		end
 
 		local function cogStats(text)
@@ -48860,11 +48945,11 @@ LPH_ATTRIBUTES(VM(NONE))
 			end
 			if key ~= "kb" and tier ~= settings[key.."3"] then return false end
 			if not settings[key.."4"] then return false end
-			if partial then return end -- the compact view truncates the description
-			return amuletMatches(settings[key.."4"], title, new)
+			if partial then return false end -- never replace on a truncated stat row
+			return amuletMatches(settings[key.."4"], title, new, false)
 		end
 
-		local offer
+		local offer, offerSerial, questionSerial = nil, 0, 0
 		local function canDecide()
 			return state and not state.stop and not state.disconnect and not state.unloading and not state.serverHopActive
 				and cfg and cfg.autofarm.enabled
@@ -48875,44 +48960,82 @@ LPH_ATTRIBUTES(VM(NONE))
 			if not current or not canDecide() then return end
 			local screen, popup = current.screen, current.popup
 			local question = child(screen, "QuestionBox")
-			if not popup.Visible or not question or question.Visible then return end
+			if not popup.Visible or question and question.Visible then return end
 			local title, new, old, no, yes, partial = readOffer(popup)
 			if not title then return end
 			if current.title ~= title or current.new ~= new or current.old ~= old then
-				current = {title=title, new=new, old=old, screen=screen, popup=popup, at=os.clock()}
+				offerSerial += 1
+				current = {serial=offerSerial, title=title, new=new, old=old, screen=screen, popup=popup, at=os.clock()}
 				offer = current
 			end
 			-- RewardsPopUp ignores the first half-second, even on a reconnect.
 			if current.sent or os.clock() - current.at < 0.55 then return end
 			local settings, epoch, profile = cfg.amulet, state.farmEpoch, state.config
+			local key = kinds[title] or kinds[title:match("^%a+ (.+ Amulet)$")]
+			local auto, keep = key and settings[key], key and settings[key.."2"]
 			local replace
 			if new == "" then
 				local slot = child(child(popup, "ItemFrame"), "Slot1")
-				if old ~= "" or not slot or not slot.Visible then return end
+				if old ~= "" then return end
+				-- A hidden item container may still have a visible Slot1. Never
+				-- treat a compact choice waiting for stats as an item reward.
+				if partial then
+					if not keep then return end
+				elseif not slot or not slot.Visible then return end
 				replace = false
 			else
 				replace = rewardDecision(settings, title, new, old, partial)
 				if replace == nil then return end
 			end
-			local function same()
-				if not canDecide() or current ~= offer or not popup.Visible or settings ~= cfg.amulet
-					or epoch ~= state.farmEpoch or profile ~= state.config or screen ~= localPlayer.PlayerGui.ScreenGui then return false end
-				local t, n, o, a, b = readOffer(popup)
-				return title == t and n == new and o == old and a == no and b == yes
+			local function active()
+				return canDecide() and settings == cfg.amulet and epoch == state.farmEpoch
+					and (not key or auto == settings[key] and keep == settings[key.."2"])
+					and profile == state.config and child(localPlayer.PlayerGui, "ScreenGui") == screen
+					and child(screen, "RewardsPopUp") == popup
 			end
-			if current.sent or not same() or question.Visible then return end
+			local function same()
+				if not active() or current ~= offer or not popup.Visible then return false end
+				local t, n, o, a, b, p = readOffer(popup)
+				return title == t and n == new and o == old and a == no and b == yes and p == partial
+			end
+			question = child(screen, "QuestionBox")
+			if current.sent or not same() or question and question.Visible then return end
 			local target = if replace then yes else no
 			current.sent = clickReward(screen, target)
-			if not current.sent or not replace then return end
-			-- Only answer the new question opened by this particular Replace.
+			if not current.sent then return end
+			-- A successful input dispatch is not confirmation from the game.
+			-- Retry a missed click once, never a question or a different offer.
+			local function retry()
+				if current.retried or not same() then return end
+				local q = child(screen, "QuestionBox")
+				if q and q.Visible then return end
+				current.retried, current.sent = true, false
+				handleAmuletPopup()
+			end
+			if not replace then
+				if same() then task.delay(2, retry) end
+				return
+			end
+			-- Some layouts hide the offer before mounting the confirmation.
+			-- It must still be our screen, with no intervening offer.
+			local function confirming()
+				return active() and (same() or not popup.Visible and offer == nil and current.serial == offerSerial)
+			end
 			local deadline = os.clock() + 2
-			while same() and not question.Visible and os.clock() < deadline do RunService.Heartbeat:Wait() end
-			if not same() or not question.Visible then return end
+			while confirming() do
+				question = child(screen, "QuestionBox")
+				if question and question.Visible then break end
+				if os.clock() >= deadline then retry() return end
+				if not RunService.Heartbeat:Wait() then return end
+			end
+			if not confirming() or not question or not question.Visible then return end
 			local box = child(question, "Box")
 			if label(box, "TextBox") ~= AMULET_EQUIP_QUESTION then return end
+			local presentation = questionSerial
 			task.wait(0.25)
-			if same() and question.Visible and child(screen, "QuestionBox") == question
-				and label(box, "TextBox") == AMULET_EQUIP_QUESTION then
+			if not confirming() or rewardDecision(settings, title, new, old, partial) ~= true then return end
+			if confirming() and presentation == questionSerial and question.Visible and child(screen, "QuestionBox") == question
+				and child(question, "Box") == box and label(box, "TextBox") == AMULET_EQUIP_QUESTION then
 				clickReward(screen, child(box, "YesButton"))
 			end
 		end
@@ -48948,7 +49071,7 @@ LPH_ATTRIBUTES(VM(NONE))
 							and isStickBugTicketQuestion(screen, question)
 					end
 					local function active()
-						return same() and canAnswerStickBugTicket()
+						return canAnswerStickBugTicket() and same()
 					end
 					local function attempt(remaining)
 						if not same() then return end
@@ -48966,7 +49089,8 @@ LPH_ATTRIBUTES(VM(NONE))
 				end
 				if popup and popup.Visible then
 					if not offer or offer.popup ~= popup then
-						offer = {screen=screen, popup=popup}
+						offerSerial += 1
+					offer = {screen=screen, popup=popup, serial=offerSerial}
 						offer.title, offer.new, offer.old = readOffer(popup)
 						offer.at = os.clock()
 						-- Combat or a menu may own the farm loop for several seconds.
@@ -48994,7 +49118,10 @@ LPH_ATTRIBUTES(VM(NONE))
 			bind("rewardAdded", screen and screen.ChildAdded, changed)
 			bind("rewardRemoved", screen and screen.ChildRemoved, changed)
 			bind("rewardVisibility", popup and popup:GetPropertyChangedSignal("Visible"), update)
-			bind("rewardQuestion", question and question:GetPropertyChangedSignal("Visible"), update)
+			bind("rewardQuestion", question and question:GetPropertyChangedSignal("Visible"), function()
+				questionSerial += 1
+				update()
+			end)
 			local text = child(child(question, "Box"), "TextBox")
 			bind("rewardQuestionText", text and text:GetPropertyChangedSignal("Text"), update)
 			update(mounting)
@@ -56409,6 +56536,7 @@ LPH_ATTRIBUTES(VM(NONE))
 					if cloudMode and (buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0) >= 0.8 then return end
 					if not RunService.Heartbeat:Wait() or not request.current() then return end
 					state.checkFarmPass()
+					if not precise and options and options.mondoRoot and state.mondoBlocked(options,object.Position) then return "interrupted" end
 					if interruptForStar == true and not state.rbc.RoundActive(true) then
 						if hasId and not trackedKey then state.preciseGroupLock = nil end
 						return "interrupted"
@@ -57077,7 +57205,7 @@ LPH_ATTRIBUTES(VM(NONE))
 			return id ~= nil and tokenPriority.autofarm ~= nil and tokenPriority.autofarm[id] == true
 		end
 		local function waitForToken(token, options, request, check, interrupt)
-			if options.quickLoot then return end
+			if options.quickLoot or options.mondoRoot and options.nowait then return end
 			local seconds = math.clamp(tonumber(cfg.autofarm.tokenhold) or 0, 0, 2)
 			if seconds <= 0 or not state.tokenCollectHook or token.Name == true then return end
 			if cfg.autofarm.smarttokenpriority and options.pickupClass ~= "Priority" and not priorityToken(token) then return end
@@ -57154,6 +57282,7 @@ LPH_ATTRIBUTES(VM(NONE))
 				-- The glider can take the root above an otherwise valid target.
 				-- Recheck height on arrival, but never follow a replacement body.
 				if tracked.tokenBorn[token] ~= born then return true end
+				if options.mondoRoot and state.mondoBlocked(options,token.Position) then return true end
 				if options.stickGround then return options.stickGround(token.Position) end
 				local ant = options.ant
 				if ant and (not ant.challenge.Busy.Value or ant.session ~= state.rbcEpoch
@@ -57511,6 +57640,50 @@ LPH_ATTRIBUTES(VM(NONE))
 			return result
 		end
 
+		-- BEGIN MONDO DODGE
+		-- Recheck a moving body during a pickup, including the confirmation wait.
+		function state.mondoBlocked(options,goal)
+			local mob, root = tracked.mondo, options.mondoRoot
+			if not mob or not mob.Parent or mob:FindFirstChild("HumanoidRootPart") ~= root then return true end
+			local emote = mob:FindFirstChild("Emote")
+			if emote and emote.Value == "Hide" and not options.nowait then return true end
+			return state.segmentBlocked(getRootPart().Position,goal,{[root]=40})
+		end
+
+		-- When already inside the body radius, choose an outward route first.
+		-- At a field edge a tangent may be the only way to gain clearance.
+		function state.mondoEscape(root,avoid,landing)
+			local origin, center = landing or getRootPart().Position, root.Position
+			local dx,dz = origin.X-center.X,origin.Z-center.Z
+			local start = dx*dx+dz*dz
+			if start >= 40^2 or not landing and getFieldAt(origin) ~= currentField then return end
+			local best, score
+			for i=0,15 do
+				local angle = i*math.pi/8
+				local x = math.clamp(center.X+46*math.cos(angle),position.X-vector.X/2,position.X+vector.X/2)
+				local z = math.clamp(center.Z+46*math.sin(angle),position.Z-vector.Z/2,position.Z+vector.Z/2)
+				local ux,uz = x-origin.X,z-origin.Z
+				local clearance = (x-center.X)^2+(z-center.Z)^2
+				if clearance <= start then continue end
+				local dot, travel = ux*dx+uz*dz, ux*ux+uz*uz
+				local rank = clearance >= 43^2 and 1/(1+travel) or clearance-43^2
+				if dot < 0 then
+					-- In a corner both edges may lead slightly inward. Prefer
+					-- the one with the greatest minimum separation.
+					local nearest = start-dot*dot/travel
+					if nearest + 1e-5 < start/2 then continue end
+					rank = nearest-(clearance >= 43^2 and 2 or 3)*43^2
+				end
+				if score and rank <= score then continue end
+				local point = Vector3.new(x,origin.Y,z)
+				if getFieldAt(point)==currentField and not state.segmentBlocked(origin,point,avoid,true,true) then
+					best,score = point,rank
+				end
+			end
+			return best
+		end
+		-- END MONDO DODGE
+
 		farmStep = function(options)
 			options = table.clone(options)
 			options.stepOwned = true
@@ -57518,13 +57691,16 @@ LPH_ATTRIBUTES(VM(NONE))
 			state.checkFarmPass()
 			-- A shared field adds danger to the owner's step, without replacing
 			-- its pursuit target, lane snapshot or existing avoidance map.
-			if (options.rbc or options.party) and currentField and currentField.Name == "Mountain Top Field" then
+			if not options.ignorefield and currentField and currentField.Name == "Mountain Top Field" then
 				local mondo = tracked.mondo
 				local root = mondo and mondo.Parent and mondo:FindFirstChild("HumanoidRootPart")
-				if root then
+				if root and state.bossAlive(mondo) then
 					options.skipoverlap = true
+					options.mondoRoot = root
 					options.avoid = options.avoid or {}
-					options.avoid[root.Position] = math.max(40, options.avoid[root.Position] or 0)
+					local emote = mondo:FindFirstChild("Emote")
+					if emote and emote.Value == "Hide" then options.nowait = true end
+					if not (options.mob or options.rbc or options.party or options.loot) then options.range = nil end
 				end
 			end
 			if state.aphidHazards then
@@ -57551,13 +57727,20 @@ LPH_ATTRIBUTES(VM(NONE))
 					end
 				end
 			end
+			local dodge
+			if options.mondoRoot then
+				if not (options.mob or options.rbc or options.party or options.ignoreflower or options.stickRoam) then
+					dodge = state.mondoEscape(options.mondoRoot,options.avoid)
+				end
+				options.avoid[options.mondoRoot] = math.max(40, options.avoid[options.mondoRoot] or 0)
+			end
 			if options.mob then
 				-- The mob may already be in the hold band when combat starts.
 				-- Cancel the old roaming destination before the pursuit can hold.
 				state.stopIdleMove()
 				if state.rbc.TakeShower() or state.rbc.Pursue(options) then return end
 			end
-			if collectTarget(options) or options.mob or options.ignoreflower or state.walkOwned() then return end
+			if (not dodge and collectTarget(options)) or options.mob or options.ignoreflower or state.walkOwned() then return end
 			-- A free field leg must yield to pickups every tick. Only choose a new
 			-- destination on arrival, interruption, a blocked route or a stalled walk.
 			local human, now, leg = getHumanoid(), os.clock(), state.idleMove
@@ -57569,7 +57752,9 @@ LPH_ATTRIBUTES(VM(NONE))
 			end
 			local sameWalk = leg and leg.generation == state.motionGeneration and leg.human == human
 				and leg.field == currentField and leg.epoch == state.farmEpoch and leg.rbc == options.rbc
-			if sameWalk and now < leg.untilAt then
+			if sameWalk and now < leg.untilAt and dodge then
+				if leg.dodge and (leg.target-dodge).Magnitude < 2 and distanceTo(leg.target,true) > 2 then return end
+			elseif sameWalk and now < leg.untilAt then
 				local p = leg.target
 				if not p then return end
 				local origin = options.origin
@@ -57577,8 +57762,8 @@ LPH_ATTRIBUTES(VM(NONE))
 				if (inRange or options.stickRoam and leg.escape) and distanceTo(p,true) > 3 and allowed(p)
 					and (not options.avoid or not isPathClear(p,options.avoid,true,options.rbc)) then return end
 			end
-			local target, escape
-			if options.stickRoam then target,escape = options.stickRoam() end
+			local target, escape = dodge
+			if not target and options.stickRoam then target,escape = options.stickRoam() end
 			if not target then
 				target = randomFieldPosition(options,nil,nil,function(p) return distanceTo(p,true)>6 and allowed(p) end)
 			end
@@ -57595,7 +57780,7 @@ LPH_ATTRIBUTES(VM(NONE))
 				-- The path became unsafe and no replacement was available.
 				human:MoveTo(getRootPart().Position)
 			end
-			state.idleMove = {target=target, human=human, untilAt=now+duration, escape=escape, field=currentField, epoch=state.farmEpoch,
+			state.idleMove = {target=target, human=human, untilAt=now+duration, escape=escape, dodge=dodge, field=currentField, epoch=state.farmEpoch,
 				generation=state.motionGeneration, rbc=options.rbc}
 		end
 
@@ -58163,6 +58348,7 @@ LPH_ATTRIBUTES(VM(NONE))
 		function state.clearPlanterWork()
 			table.clear(pendingPlanters)
 			state.planterPending, state.planterDrop, state.planterFinishing = nil, nil, nil
+			state.nextPlanterScan = nil
 			planterInfo.data = nil
 		end
 		function state.countPendingPlanters(now)
@@ -58231,7 +58417,7 @@ LPH_ATTRIBUTES(VM(NONE))
 			if not next(pendingPlanters) then return end
 			tracked.refreshPlanters()
 			for name, op in pairs(pendingPlanters) do
-				if (not planterCurrent(op, true) or confirmPlanter(op) or os.clock() >= op.retry) and pendingPlanters[name] == op then
+				if (not op.sent or not planterCurrent(op, true) or confirmPlanter(op) or os.clock() >= op.retry) and pendingPlanters[name] == op then
 					if state.planterPending == op then state.planterPending = nil end
 					pendingPlanters[name] = nil
 				end
@@ -58388,27 +58574,19 @@ LPH_ATTRIBUTES(VM(NONE))
 			goToField()
 			walkTo(planterData.position, true, 5)
 			input:pressActivateButton()
-			local planterTypes = secureCall(require(ReplicatedStorage.PlanterTypes).GetTypes)
-			local actorID
-			for _, localPlanter in pairs(debug.getupvalue(gameApi.LocalPlanters, 1)) do
-				local kind = planterTypes[localPlanter.Type]
-				if localPlanter.IsMine and kind and kind.DisplayName == name then
-					actorID = localPlanter.ActorID
-					break
-				end
-			end
-			if not actorID then
-				logger.warn("Failed to find planter ID for", name)
-				error("return", 0)
-			end
 			state.checkFarmPass()
 			if not planterCurrent(op) or pendingPlanters[name] or findPlanter(name) ~= planterData
 				or planterData.bulb.Parent ~= workspace.Planters then error("return", 0) end
 			local root = getRootPart()
 			local field = root and getFieldAt(root.Position)
 			if not field or field.Name ~= op.field then error("return", 0) end
-			if not allowed(true) or not planterCurrent(op) or cfg.planters.method ~= method
+			if not allowed(true) then return false end
+			state.checkFarmPass()
+			if not planterCurrent(op) or cfg.planters.method ~= method or findPlanter(name) ~= planterData
 				or planterData.bulb.Parent ~= workspace.Planters or getFieldAt(getRootPart().Position) ~= field then return false end
+			local actor = tracked.planterActor(name, op.field, planterData.gui)
+			local actorID = actor and actor.ActorID
+			if not actorID or planterData.actorID and actorID ~= planterData.actorID then return false end
 			op.zone, op.character, op.spawned = field, localPlayer.Character, os.clock()
 			op.retry = op.spawned + 30
 			op.sent = true
@@ -58446,7 +58624,8 @@ LPH_ATTRIBUTES(VM(NONE))
 					or cfg.planters ~= settings or settings.method ~= method or not availableFields[fieldName]
 					or pendingPlanters[planterName] ~= (dispatch and op or nil) or findPlanter(planterName) then return false end
 				if quest then
-					if not source.entry or not planterInfo.liveQuest(source.entry, true)
+					if not quest.allowedplanters or not quest.allowedplanters[planterName]
+						or not source.entry or not planterInfo.liveQuest(source.entry, true)
 						or not planterInfo.matchesQuest(source.entry, planterName, fieldName) then return false end
 				elseif source.monthly then
 					if planterInfo.monthlyField(source.monthly, planterName) ~= fieldName then return false end
@@ -58459,18 +58638,9 @@ LPH_ATTRIBUTES(VM(NONE))
 					if method ~= "Manual" or not slot or settings.manual["planter" .. source.manual] ~= slot or not slot.plant
 						or slot.planter ~= planterName or planterInfo.manualField(slot) ~= fieldName then return false end
 				elseif nectar then
-					local key, count = string.lower(source.nectar), 0
-					if method ~= "Nectar" or settings.nectar ~= nectar or not nectar[key] or not (nectar.harvestatpercentage or nectar.harvestaftertime)
-						or not nectar.allowedplanters or not nectar.allowedplanters[planterName] or not table.find(planterInfo[key], fieldName)
-						or nectar.blacklistedfields and nectar.blacklistedfields[fieldName]
-						or not nectar.ignorefielddeg and nectar[key .. "lastfield"] == fieldName then return false end
-					for _, planter in ipairs(tracked.planters) do
-						if table.find(planterInfo[key], planter.field) then count += 1 end
-					end
-					if count > 0 then
-						local hours = state.nectarHours(source.nectar, state.nectarGridReady())
-						if count >= 2 or not hours or hours >= nectar[key .. "min2"] then return false end
-					end
+					if method ~= "Nectar" or settings.nectar ~= nectar or not (nectar.harvestatpercentage or nectar.harvestaftertime) then return false end
+					local best, field, label = planterInfo.nextNectar(nectar, dispatch and op)
+					if best ~= planterName or field ~= fieldName or label ~= source.nectar then return false end
 				else
 					return false
 				end
@@ -58505,7 +58675,15 @@ LPH_ATTRIBUTES(VM(NONE))
 			if not inventory:Use(planterName, nil, function()
 				tracked.refreshPlanters()
 				local currentRoot = getRootPart()
-				if not currentRoot or not available(true) or not planterCurrent(op) or cfg.planters.method ~= method
+				if not currentRoot then return false end
+				-- Inventory and live quest reads can yield to another farm owner.
+				if quest and not available(true) then return false end
+				local ok, reason = pcall(state.checkFarmPass)
+				if not ok then
+					if pendingPlanters[planterName] == op then pendingPlanters[planterName] = nil end
+					error(reason, 0)
+				end
+				if not planterCurrent(op) or cfg.planters.method ~= method or not quest and not available(true)
 					or currentRoot ~= getRootPart() or getFieldAt(currentRoot.Position) ~= field then return false end
 				op.sent = true
 				return true
@@ -58664,12 +58842,12 @@ LPH_ATTRIBUTES(VM(NONE))
 		end
 
 		-- Exclude outstanding requests as well as plants already in the field.
-		function planterInfo.nectarPair(key, allowed, settings)
+		function planterInfo.nectarPair(key, allowed, settings, reservation)
 			local occupied = {}
 			local slots = #tracked.planters
 			for _, planter in ipairs(tracked.planters) do occupied[planter.field] = true end
 			for name, op in pairs(pendingPlanters) do
-				if not op.harvest and not findPlanter(name) then
+				if op ~= reservation and not op.harvest and not findPlanter(name) then
 					-- An uncertain placement may already cover this nectar. Wait for reconciliation.
 					if table.find(planterInfo[key] or {}, op.field) then return end
 					slots += 1
@@ -58683,10 +58861,13 @@ LPH_ATTRIBUTES(VM(NONE))
 				if settings and ((not settings.ignorefielddeg and settings[key .. "lastfield"] == candidate)
 					or (settings.blacklistedfields and settings.blacklistedfields[candidate])) then continue end
 				for name, planter in pairs(planterInfo.planters) do
-					if not allowed[name] or not inventory.planters[name] or findPlanter(name) or pendingPlanters[name] then continue end
+					if not allowed[name] or not inventory.planters[name] or findPlanter(name)
+						or pendingPlanters[name] and pendingPlanters[name] ~= reservation then continue end
 					local checked = inventory.time[name]
 					if checked and os.clock() - checked <= 30 then continue end
 					local score = (planter.NectarTypes[key] or 0) + (planter.GrowthFields[candidate] or 0)
+					-- Both Atlas builds start the best score at zero. No bonus means no match.
+					if score <= 0 then continue end
 					-- Preserve field order. Resolve ties within the field without relying on pairs().
 					if not best or score > bestScore or (score == bestScore and field == candidate and name < best) then
 						best, field, bestScore = name, candidate, score
@@ -58694,6 +58875,47 @@ LPH_ATTRIBUTES(VM(NONE))
 				end
 			end
 			return best, field
+		end
+
+		function planterInfo.rankNectars(nectar)
+			local nectarCandidates = {}
+			local gridReady = state.nectarGridReady()
+			for _, nectarLabel in ipairs({ "Comforting", "Motivating", "Satisfying", "Refreshing", "Invigorating" }) do
+				local nectarKey = string.lower(nectarLabel)
+				if not nectar[nectarKey] then continue end
+				local count = 0
+				for _, planter in ipairs(tracked.planters) do
+					if table.find(planterInfo[nectarKey], planter.field) then count += 1 end
+				end
+				local hours = state.nectarHours(nectarLabel, gridReady)
+				local below = hours ~= nil and hours < nectar[nectarKey .. "min2"]
+				-- Unsettled tiles permit a first planter only.
+				if count == 0 or count == 1 and below then
+					table.insert(nectarCandidates, {
+						name = nectarKey, label = nectarLabel, nectar = hours, p = nectar[nectarKey .. "p"],
+						below = below, count = count,
+					})
+				end
+			end
+			table.sort(nectarCandidates, function(a, b)
+				if a.below ~= b.below then return a.below end
+				if (a.below or a.nectar == nil and b.nectar == nil) and a.p ~= b.p then return a.p < b.p end
+				-- At equal priority cover a missing nectar before duplicating another.
+				if a.count ~= b.count then return a.count < b.count end
+				if (a.nectar == nil) ~= (b.nectar == nil) then return a.nectar == nil end
+				if a.nectar ~= b.nectar then return a.nectar < b.nectar end
+				return a.name < b.name
+			end)
+			return nectarCandidates
+		end
+
+		-- Re-evaluate the highest eligible pair after travel and after the inventory
+		-- read. Ignore only the reservation belonging to this dispatch.
+		function planterInfo.nextNectar(nectar, reservation)
+			for _, candidate in ipairs(planterInfo.rankNectars(nectar)) do
+				local name, field = planterInfo.nectarPair(candidate.name, nectar.allowedplanters, nectar, reservation)
+				if name then return name, field, candidate.label end
+			end
 		end
 
 		-- The cached list proposes tasks. A command needs the same live NPC, task and constraints.
@@ -58711,7 +58933,7 @@ LPH_ATTRIBUTES(VM(NONE))
 					local fields = planterInfo[string.lower(live.NectarType)]
 					if type(fields) ~= "table" then return false end
 					for _, planter in ipairs(tracked.planters) do
-						if table.find(fields, planter.field) then deficit -= (planterInfo[planter.name] or 0) * 3600 end
+						if table.find(fields, planter.field) then deficit -= (planterInfo.hours(planter.name) or 0) * 3600 end
 					end
 					return deficit > 0
 				end
@@ -58739,6 +58961,12 @@ LPH_ATTRIBUTES(VM(NONE))
 		end
 		planterRewards = function()
 			state.checkFarmPass()
+			-- Continuous interrupts may run every frame. Never delay receipts, loot
+			-- or a pass explicitly unlocked by the conversion counter.
+			local now = os.clock()
+			if cfg.toys.interrupt and now < (state.nextPlanterScan or 0)
+				and not next(pendingPlanters) and not state.planterDrop then return end
+			state.nextPlanterScan = now + 1
 			tracked.refreshPlanters()
 			reconcilePlanters()
 			state.finishPlanterDrop()
@@ -58772,8 +59000,8 @@ LPH_ATTRIBUTES(VM(NONE))
 				local selectedCount = 0
 
 				if nectar.allowedplanters then
-					for k in pairs(nectar.allowedplanters) do
-						selectedCount += 1
+					for name, selected in pairs(nectar.allowedplanters) do
+						if selected and planterInfo.planters[name] then selectedCount += 1 end
 					end
 				end
 
@@ -58810,10 +59038,11 @@ LPH_ATTRIBUTES(VM(NONE))
 						return
 					end
 
-					-- Finish only after every occupied slot is eligible under the outgoing cycle.
+					-- Unrelated quest and manual pots cannot hold an outgoing cycle open.
 					local ready = not next(pendingPlanters)
 					for _, planter in ipairs(tracked.planters) do
-						if not planterInfo.ready(planter, planterInfo.monthlyKind(planter), cycleCfg) then ready = false break end
+						if planterInfo.cycleSlot(cycleCfg, planter)
+							and not planterInfo.ready(planter, planterInfo.monthlyKind(planter), cycleCfg) then ready = false break end
 					end
 					if ready or finishing then lastcycle = cycles.lastcycle % 5 + 1 end
 				end
@@ -58895,8 +59124,8 @@ LPH_ATTRIBUTES(VM(NONE))
 				local allowedCount = 0
 
 				if allowedplanters then
-					for k in pairs(allowedplanters) do
-						allowedCount += 1
+					for name, selected in pairs(allowedplanters) do
+						if selected and planterInfo.planters[name] then allowedCount += 1 end
 					end
 				end
 
@@ -58946,6 +59175,7 @@ LPH_ATTRIBUTES(VM(NONE))
 				end
 			end
 
+			if cfg.planters.method ~= methodAtStart then return end
 			if cfg.planters.enabled and cfg.planters.method == "Nectar" then
 				local nectar = cfg.planters.nectar
 
@@ -58953,7 +59183,7 @@ LPH_ATTRIBUTES(VM(NONE))
 					if cfg.planters.method ~= "Nectar" then return end
 					local currentPlanter = tracked.planters[i]
 
-					if not busyPlanters[currentPlanter.name] and planterInfo.ready(currentPlanter, false, nectar) then
+					if currentPlanter and not busyPlanters[currentPlanter.name] and planterInfo.ready(currentPlanter, false, nectar) then
 						harvestPlanter(currentPlanter)
 					end
 				end
@@ -58966,7 +59196,7 @@ LPH_ATTRIBUTES(VM(NONE))
 					if cfg.planters.method ~= "Cycles" then return end
 					local currentPlanter = tracked.planters[i]
 
-					if not busyPlanters[currentPlanter.name] and planterInfo.ready(currentPlanter, false, cycleCfg) then
+					if currentPlanter and not busyPlanters[currentPlanter.name] and planterInfo.ready(currentPlanter, false, cycleCfg) then
 						harvestPlanter(currentPlanter)
 					end
 				end
@@ -59209,50 +59439,15 @@ LPH_ATTRIBUTES(VM(NONE))
 				if not cfg.planters.enabled or cfg.planters.method ~= methodAtStart then return end
 				if cfg.planters.method == "Nectar" then
 					local nectar = cfg.planters.nectar
-					local allowedplanters = nectar.allowedplanters
 					for _ = 1, 3 do
-						if #tracked.planters >= 3 then break end
-						local nectarCandidates = {}
-						local gridReady = state.nectarGridReady()
-						for _, nectarLabel in ipairs({ "Comforting", "Motivating", "Satisfying", "Refreshing", "Invigorating" }) do
-							local nectarKey = string.lower(nectarLabel)
-							if not nectar[nectarKey] then continue end
-							local count = 0
-							for _, planter in ipairs(tracked.planters) do
-								if table.find(planterInfo[nectarKey], planter.field) then count += 1 end
-							end
-							local hours = state.nectarHours(nectarLabel, gridReady)
-							local below = hours ~= nil and hours < nectar[nectarKey .. "min2"]
-							-- Unsettled tiles permit a first planter only.
-							if count == 0 or count == 1 and below then
-								table.insert(nectarCandidates, {
-									name = nectarKey, label = nectarLabel, nectar = hours, p = nectar[nectarKey .. "p"],
-									below = below, count = count,
-								})
-							end
-						end
-						table.sort(nectarCandidates, function(a, b)
-							if a.below ~= b.below then return a.below end
-							if (a.below or a.nectar == nil and b.nectar == nil) and a.p ~= b.p then return a.p < b.p end
-							if a.count ~= b.count then return a.count < b.count end
-							if (a.nectar == nil) ~= (b.nectar == nil) then return a.nectar == nil end
-							if a.nectar ~= b.nectar then return a.nectar < b.nectar end
-							return a.name < b.name
-						end)
-						local exitTo2 = nil
-						for _, candidate in ipairs(nectarCandidates) do
-							local name, field = planterInfo.nectarPair(candidate.name, allowedplanters, nectar)
-							if name and plantMonthly(name, field, candidate.name, {nectar=candidate.label}) then
-								exitTo2 = name
-								break
-							end
-						end
-						if not exitTo2 then break end
+						if #tracked.planters >= 3 or cfg.planters.method ~= "Nectar" or cfg.planters.nectar ~= nectar then break end
+						local name, field, label = planterInfo.nextNectar(nectar)
+						if not name or not plantMonthly(name, field, label, {nectar=label}) then break end
 					end
 				end
 
 				if cfg.planters.method == "Cycles" and (lastcycle or cfg.planters.cycles.lastcycle) and #tracked.planters < 3 then
-					if next(pendingPlanters) or lastcycle and next(busyPlanters) then return end
+					if next(pendingPlanters) then return end
 					local cycles = cfg.planters.cycles
 					local cycleCfg = lastcycle and cycles["cycle" .. lastcycle] or cycles["cycle" .. cycles.lastcycle]
 
@@ -62504,18 +62699,42 @@ end
 		end
 	end
 
+	-- A pop, spore flight and the next model's labels replicate independently.
+	-- Keep the same world subscription across the outer scheduler's "return".
+	function state.hasPuffChain(quest)
+		local chain = state.puffChain
+		if not chain or chain.quest ~= quest then return false end
+		local blessing = buffs.PuffBlessing
+		if chain.epoch ~= state.farmEpoch or chain.profile ~= state.config or chain.character ~= localPlayer.Character
+			or not tracked.puffEnabled(quest) or cfg.autofarm.enabled == false or os.clock() >= chain.untilAt
+			or not quest and cfg.puffshrooms.maintain and blessing and blessing.Text.Text == "x100" and blessing.Percent.Size.Y.Scale > 0.3
+			or select(2,tracked.world("puffs")) ~= chain.session then
+			state.puffChain = nil
+			return false
+		end
+		return true
+	end
 	local function farmPuffshroom(quest)
-		local epoch = state.farmEpoch
+		local epoch, character = state.farmEpoch, localPlayer.Character
 		local puffshroom, puffRarity, puffLevel, data, session = findPuffshroom(quest)
 		if not puffshroom and cfg.puffshrooms.predict then
 			followPuffPrediction(quest)
 			-- Never fall through to the base field between forecast and spawn.
 			puffshroom,puffRarity,puffLevel,data,session=findPuffshroom(quest)
 		end
-		if not puffshroom then return end
+		if not puffshroom then
+			if state.hasPuffChain(quest) then
+				reportStatus(3,currentFieldName,"Waiting for Puffshroom")
+				error("return",0)
+			end
+			return
+		end
+		local chain = {epoch=epoch,profile=state.config,character=character,quest=quest,session=session,untilAt=os.clock()+4}
+		state.puffChain = chain
 		local position2, field = data.position, data.field
 		local function currentPuffSession()
 			return tracked and state and cfg and cfg.autofarm.enabled ~= false and epoch == state.farmEpoch
+				and character == localPlayer.Character and chain.profile == state.config
 				and tracked.puffEnabled(quest) and select(2,tracked.world("puffs")) == session
 		end
 		local function puffAlive()
@@ -62523,19 +62742,24 @@ end
 		end
 		local function check()
 			if not currentPuffSession() then error("return",0) end
+			if not chain.popped then chain.untilAt = os.clock()+4 end
 			state.checkFarmPass()
 		end
 		local options = {loot=true,rewardKind="puff",origin=position2,range=25,checkPuff=check}
 		local function popped()
 			check()
-			if cfg.puffshrooms.predict then
-				options.checkPuff = function()
-					check()
-					if pendingSpore(quest) then error("return",0) end
-				end
-				options.checkPuff()
-			end
+			chain.popped = true
 			local rare = data.rank > 2
+			chain.untilAt = os.clock() + (rare and 6 or 4)
+			local scanAt = 0
+			options.checkPuff = function()
+				check()
+				if os.clock() < scanAt then return end
+				scanAt = os.clock()+0.1
+				-- Loot must yield to a real successor even with prediction off.
+				if findPuffshroom(quest) or pendingSpore(quest) then error("return",0) end
+			end
+			options.checkPuff()
 			farmFor(options, rare and 14 or 8, rare and 6 or 2)
 			error("return",0)
 		end
@@ -62650,7 +62874,7 @@ do
 		local function checkStickBug()
 			state.checkCombat()
 			if not cfg.autofarm.enabled or not cfg.stickbug.enabled or cfg.vars.movement ~= "Tween"
-				or state.serverHopActive or state.rewardOpen then error("return", 0) end
+				or state.serverHopActive or state.rewardOpen or state.rbcReservation(true) then error("return", 0) end
 		end
 
 		local function startChallenge(run, screen)
@@ -63705,6 +63929,7 @@ LPH_ATTRIBUTES(VM(NONE))
 		end
 
 		stickBugChallenge = function()
+			if state.rbcReservation(true) then return false end
 			local run = state.combatRun
 			if not state.stickBugChallengeActive() then
 				if state.staleStickHud then return false end
@@ -64016,13 +64241,7 @@ end
 
 						farmStep({})
 					else
-						local avoidList = { [mondoRoot.Position] = 40 }
-
-						for k, avoidRadius in pairs(tracked.avoid) do
-							avoidList[k] = avoidRadius
-						end
-
-						farmStep({ avoid = avoidList, skipoverlap = true })
+						farmStep({avoid=tracked.avoid, skipoverlap=true})
 					end
 				elseif shouldConvert() then
 					convertHoney()
@@ -64499,7 +64718,8 @@ end
 				local fieldCenter = position + Vector3.new(0, 3, 0)
 				local clampedX = math.clamp(position2.X, fieldCenter.X - vector.X / 2, fieldCenter.X + vector.X / 2)
 				local clampedZ = math.clamp(position2.Z, fieldCenter.Z - vector.Z / 2, fieldCenter.Z + vector.Z / 2)
-				goTo(Vector3.new(clampedX, fieldCenter.Y, clampedZ), "Mountain Top Field")
+				local landing = Vector3.new(clampedX, fieldCenter.Y, clampedZ)
+				goTo(state.mondoEscape(root,tracked.avoid,landing) or landing, "Mountain Top Field")
 			end
 			local stinger = cfg.combat.stingers and cfg.combat.wlstingers and cfg.combat.wlstingers["Mondo Chick"]
 			local saw = cfg.combat.starsaw and cfg.combat.wlstarsaw and cfg.combat.wlstarsaw["Mondo Chick"]
@@ -64507,9 +64727,7 @@ end
 			if not state.bossAlive(mondo) then break end
 			root = mondo:FindFirstChild("HumanoidRootPart")
 			if not root then continue end
-			local avoid = table.clone(tracked.avoid)
-			avoid[root.Position] = 40
-			farmStep({avoid=avoid, skipoverlap=true})
+			farmStep({avoid=tracked.avoid, skipoverlap=true})
 		end
 		state.recordCombatOutcome("boss",mondo,not mondo.Parent)
 		if cfg.combat.lootmondo then
@@ -64768,23 +64986,31 @@ end
 -- BEGIN SIDE TASK ADMISSION
 		-- Never gate the current owner's cleanup, conversion, evasive movement
 		-- or Server Hop's selected event. Only optional launches use this gate.
-		function state.reservedFarmOwner()
-			if state.stop then return "stop" end
-			if state.serverHopActive then return "hop" end
-			if state.convertRun then return "convert" end
-			if state.rewardOpen then return "Reward" end
-			local robot = cfg.rbc.enabled and state.rbc
+		function state.rbcReservation(forStickBug)
+			local robot = cfg.rbc and cfg.rbc.enabled and state.rbc
 			if robot then
-				if robot.frame.Visible then return "RBC menu" end
-				if robot.challenge.Visible and robot.challenge.Position.X.Scale <= 0.9 then return "RBC round" end
+				-- A second challenge cannot start during RBC preparation, even
+				-- when the menu is hidden and ordinary side tasks are allowed.
+				if forStickBug and robot.controller and coroutine.status(robot.controller) ~= "dead" then return "RBC" end
+				if robot.frame and robot.frame.Visible then return "RBC menu" end
+				if robot.challenge and robot.challenge.Visible and robot.challenge.Position.X.Scale <= 0.9 then return "RBC round" end
 				-- The prompt can be hidden while a committed choice is pending.
 				local live = robot.ChallengeSnapshot()
 				if live then
 					if live.RoundState == "Running" then return "RBC round" end
+					if forStickBug then return "RBC challenge" end
 					local _, selecting = robot.PreparationRound(live)
 					if selecting then return "RBC selection" end
 				end
 			end
+		end
+
+		function state.reservedFarmOwner(forStickBug)
+			if state.stop then return "stop" end
+			if state.serverHopActive then return "hop" end
+			if state.convertRun then return "convert" end
+			if state.rewardOpen then return "Reward" end
+			return state.rbcReservation(forStickBug)
 		end
 
 		function state.stickBugInfo()
@@ -64834,9 +65060,10 @@ end
 		end
 
 		function state.stickBugWindowActive()
-			return (state.combatRun and state.combatRun.stickbug)
+			local active = (state.combatRun and state.combatRun.stickbug)
 				or (state.stickBugChallengeActive and state.stickBugChallengeActive())
 				or (state.inStickBugLoot and state.inStickBugLoot())
+			return active and not state.rbcReservation(true)
 		end
 
 		function state.sideTaskReason(settings, auras, owner, shower)
@@ -64851,7 +65078,7 @@ end
 		-- Owner > protected field > optional work. Convert retains its own
 		-- policy and spending path, only its read-only decision is sampled here.
 		local function protectedWindow(field, name)
-			local owner = state.reservedFarmOwner()
+			local owner = state.reservedFarmOwner(name == "stickbug" or state.combatRun and state.combatRun.stickbug)
 			if owner then return owner end
 			if state.stickBugWindowActive and state.stickBugWindowActive() then
 				if name == "Bosses" or name == "stickbug" then return end
@@ -64880,7 +65107,8 @@ end
 		end
 		local function taskWindow(pass, name)
 			local reason = protectedWindow(name == "Field", name)
-			if pass and (pass.toyLoot or planterGrace(name)) and (reason == "Pop Star" or reason == "Scorching Star"
+			local continuingPuff = reason and (name == "Puff" or name == "Spore") and state.hasPuffChain and state.hasPuffChain()
+			if pass and (pass.toyLoot or planterGrace(name) or continuingPuff) and (reason == "Pop Star" or reason == "Scorching Star"
 				or reason == "Gummy Star" or reason == "Tidal Surge" or reason == "Star Shower") then
 				-- Only soft field windows yield to loot. Hard owners still win.
 				return nil
@@ -65146,24 +65374,60 @@ LPH_ATTRIBUTES(VM(NONE))
 			return state.resumeBossLoot()
 		end
 
+		-- A Walk exit also kills the character. Only an interrupted fight has
+		-- a tunnel record, and only the old owner's death can resume it.
+		local function retryTunnel(run, life)
+			local fight, pass = run.tunnel, state and state.farmPass
+			if not fight or not pass or pass ~= fight.pass then return false end
+			local old = run.character:FindFirstChild("Humanoid")
+			if localPlayer.Character == run.character and old and old.Health > 0 then return false end
+			local untilAt = math.min(fight.deadline,os.clock()+15)
+			while state and cfg and not state.combatRun and not state.stop and not state.unloading and not state.disconnect
+				and state.config == run.profile and state.farmEpoch == run.epoch and state.rbcEpoch == run.session
+				and state.passOwner == run.owner and state.farmPass == pass and not pass.cancelled
+				and not state.serverHopAction and not state.serverHopActive and cfg.combat.killtunnelbear and state.bees >= 15 do
+				local spawner = monsterSpawners.TunnelBear
+				if not spawner or spawner.timer.Visible or fight.human and fight.human.Health <= 0 then return false end
+				local target = fight.bear and fight.bear.Parent and fight.bear:FindFirstChild("Target")
+				if target and target.Value and target.Value ~= localPlayer then return false end
+				if life >= 3 or os.clock() >= untilAt then
+					state.tunnelRetryAt = os.clock()+30
+					return false
+				end
+				local character = localPlayer.Character
+				local human = character and character ~= run.character and character:FindFirstChild("Humanoid")
+				if human and human.Health > 0 and character:FindFirstChild("HumanoidRootPart") then
+					return true
+				end
+				if not RunService.Heartbeat:Wait() then return false end
+			end
+			return false
+		end
+
 		function state.runBosses(crabOnly,hopTarget)
 			local previous=state.combatRun
 			if previous and coroutine.status(previous.owner)~="dead" then return end
 			if previous then finishCombat(previous,true) end
-			local run={owner=coroutine.running(),profile=state.config,epoch=state.farmEpoch,session=state.rbcEpoch,
-				character=localPlayer and localPlayer.Character,hop=state.serverHopAction,crabOnly=crabOnly,hopTarget=hopTarget}
-			run.platform,run.observed=state.platform,{}
-			state.combatRun=run
-			local ok,err=pcall(function()
-				for attempt = 1, 4 do
-					state.checkCombat()
-					if crabOnly and (run.hop or not state.admitSideTask("Bosses")) then return end
-					if not state.bossPass(crabOnly) or crabOnly or attempt == 4 then return end
-					if not RunService.Heartbeat:Wait() then return end
-				end
-			end)
-			finishCombat(run,false)
-			if not ok then error(err,0) end
+			local retry
+			for life = 1, 3 do
+				local run={owner=coroutine.running(),profile=state.config,epoch=state.farmEpoch,session=state.rbcEpoch,
+					character=localPlayer and localPlayer.Character,hop=state.serverHopAction,crabOnly=crabOnly,hopTarget=hopTarget,
+					retryTunnel=retry}
+				run.platform,run.observed=state.platform,{}
+				state.combatRun=run
+				local ok,err=pcall(function()
+					for attempt = 1, 4 do
+						state.checkCombat()
+						if crabOnly and (run.hop or not state.admitSideTask("Bosses")) then return end
+						if not state.bossPass(crabOnly) or retry or crabOnly or attempt == 4 then return end
+						if not RunService.Heartbeat:Wait() then return end
+					end
+				end)
+				finishCombat(run,false)
+				if ok then return end
+				if err ~= "return" or not retryTunnel(run,life) then error(err,0) end
+				retry = run.tunnel
+			end
 		end
 
 		-- One coroutine owns travel, attack and handoff. A nil field during flight
@@ -65247,13 +65511,8 @@ LPH_ATTRIBUTES(VM(NONE))
 				state.checkCombat()
 				if not k.Parent or not activeMob.Parent or getFieldAt(k.Position) ~= field then continue end
 				local mondo = field.Name == "Mountain Top Field" and tracked.mondo
-				local avoid = tracked.avoid
 				local body = mondo and mondo:FindFirstChild("HumanoidRootPart")
-				if body then
-					avoid = table.clone(avoid)
-					avoid[body.Position] = 40
-				end
-				farmStep({loot=true, avoid=avoid, origin=k.Position, range=body and 58 or 50})
+				farmStep({loot=true, avoid=tracked.avoid, origin=k.Position, range=body and 58 or 50})
 			end
 			state.recordCombatOutcome("windy", activeMob, not activeMob.Parent, k.Position)
 		end
@@ -65267,6 +65526,7 @@ LPH_ATTRIBUTES(VM(NONE))
 			local only = state.serverHopAction
 			if crabOnly then only = "crab" end
 			local function allowed(kind)
+				if state.combatRun.retryTunnel and kind ~= "tunnelbear" then return false end
 				if only and only ~= kind then return false end
 				-- Travel and combat time belong to this boss, not to the whole chain.
 				local pass = state.passOwner == coroutine.running() and state.farmPass
@@ -65372,7 +65632,8 @@ LPH_ATTRIBUTES(VM(NONE))
 							end
 						end)
 
-						if not ok and result ~= "return" then
+						if not ok then
+							if result == "return" then error(result,0) end
 							task.wait()
 							logger.warn(result)
 						end
@@ -65396,18 +65657,22 @@ LPH_ATTRIBUTES(VM(NONE))
 
 					state.recordCombatOutcome("boss",v131,not v131.Parent)
 					state.collectBossLoot(nil, 5, options)
+					-- Hand reward ownership back to the main loop before another boss.
+					return
 				end
 			end
 
-			if not (not combat.killtunnelbear or not (not not (bees >= 15) and (not combat.babylove or buffs.BabyLove))) and allowed("tunnelbear") then
-				local ok3 = not toyUse.time.tunnelbear
-
-				if not ok3 then
-					local tunnelbear = toyUse.time.tunnelbear
-					ok3 = not not (os.clock() - tunnelbear > 600)
+			if combat.killtunnelbear and bees >= 15 and (not combat.babylove or buffs.BabyLove or state.combatRun.retryTunnel)
+				and allowed("tunnelbear") then
+				local run, spawner = state.combatRun, monsterSpawners.TunnelBear
+				local retry, last = run.retryTunnel, toyUse.time.tunnelbear
+				local function available()
+					state.checkCombat()
+					return cfg.combat.killtunnelbear and spawner and not spawner.timer.Visible
+						and (not retry or os.clock() < retry.deadline and (not retry.human or retry.human.Health > 0))
 				end
-
-				if not (not ok3 or mobCooldown(monsterSpawners.TunnelBear)) then
+				if (not last or os.clock()-last > 600) and os.clock() >= (state.tunnelRetryAt or 0)
+					and available() and not mobCooldown(spawner) and available() then
 					if not (not cfg.combat.demonmask or not cfg.combat.dmwhitelist or not cfg.combat.dmwhitelist["Tunnel Bear"]) then
 						if state.combatMask then state.combatMask() else equipAccessory("Demon Mask",true) end
 					end
@@ -65462,86 +65727,75 @@ LPH_ATTRIBUTES(VM(NONE))
 						-- A fresh character must not inherit the previous boss owner.
 						error("return",0)
 					end
-					local vector2 = Vector3.new(403, 7, -37)
-					goTo(vector2, "Tunnel Bear")
+					if not available() then return end
+					local start = Vector3.new(403, 7, -37)
+					run.tunnel = retry
+					goTo(start, "Tunnel Bear")
+					state.checkCombat()
 					local now = os.clock()
-					local v131 = nil
-					local v132 = nil
-					local v133 = nil
-
-					while not v131 and os.clock() - now < 4 do
+					local fight = retry or {pass=state.farmPass,deadline=now+150}
+					run.tunnel = fight
+					local bear
+					while os.clock()-now < 4 and os.clock() < fight.deadline do
 						if not RunService.Heartbeat:Wait() then return end
 						state.checkCombat()
-						for k in pairs(tracked.tunnelbear) do
-							local target = k:FindFirstChild("Target")
-							local root = k:FindFirstChild("HumanoidRootPart")
-							if root and target and target.Value == localPlayer and state.bossAlive(k) then
-								v131, v132 = k, root
+						if not cfg.combat.killtunnelbear or spawner.timer.Visible then break end
+						for mob in pairs(tracked.tunnelbear) do
+							local target = mob:FindFirstChild("Target")
+							if target and target.Value == localPlayer and mob:FindFirstChild("HumanoidRootPart") and state.bossAlive(mob) then
+								bear = mob
 								break
 							end
 						end
-						if os.clock()-now >= 2 and monsterSpawners.TunnelBear.timer.Visible then break end
+						if bear then break end
 					end
-
-					if not v131 then
-						toyUse.time.tunnelbear = os.clock()
+					if not bear then
+						run.tunnel = nil
+						if not spawner.timer.Visible then state.tunnelRetryAt = os.clock()+30 end
 						leaveTunnel()
 						return true
 					end
-
-					state.observeCombat(v131)
-					while state.bossAlive(v131) and state.checkCombat() and os.clock() - now < 150 do
-						if RunService.Heartbeat:Wait() then
-							local ok, result = pcall(function()
-								if not v133 or v133 == 8 then
-									walkTo(vector2, true, 8)
-									v133 = 0
-								elseif v133 == 1 then
-									walkTo(vector2 + Vector3.new(50, 0, 0), true, 8)
-								elseif v133 == 2 then
-									walkTo(vector2 + Vector3.new(100, 0, 0), true, 8)
-								elseif v133 == 3 then
-									walkTo(vector2 + Vector3.new(150, 0, 0), true, 8)
-								elseif v133 == 4 then
-									walkTo(vector2 + Vector3.new(150, 0, -22), true, 8)
-									walkTo(vector2 + Vector3.new(100, 0, -22), true, 8)
-								elseif v133 == 5 then
-									walkTo(vector2 + Vector3.new(50, 0, -22), true, 8)
-								elseif v133 ~= 6 then
-									if v133 == 7 then
-										walkTo(vector2, true, 8)
-										walkTo(vector2 + Vector3.new(50, 0, 0), true, 8)
-										v133 = 1
-									end
-								else
-									walkTo(vector2 + Vector3.new(0, 0, -22), true, 8)
-								end
-							end)
-
-							if not ok and result ~= "return" then
-								task.wait()
-								logger.warn(result)
-							end
-
-							while state.bossAlive(v131) and state.checkCombat() and os.clock()-now < 150 and distanceTo(v132.Position, true) > 25 do
-								RunService.Heartbeat:Wait()
-							end
-
-							v133 = (v133 or 0) + 1
-							if v131.Parent then
-								continue
+					state.observeCombat(bear)
+					fight.bear, fight.human = bear, run.observed[bear]
+					local function active()
+						state.checkCombat()
+						if not cfg.combat.killtunnelbear then error("return",0) end
+						if not state.bossAlive(bear) or os.clock() >= fight.deadline then return false end
+						local target = bear:FindFirstChild("Target")
+						return target and target.Value == localPlayer and bear:FindFirstChild("HumanoidRootPart")
+					end
+					local route = {
+						start, start+Vector3.new(50,0,0), start+Vector3.new(100,0,0), start+Vector3.new(150,0,0),
+						start+Vector3.new(150,0,-22), start+Vector3.new(100,0,-22),
+						start+Vector3.new(50,0,-22), start+Vector3.new(0,0,-22),
+					}
+					local index, lap = 1, false
+					while active() and RunService.Heartbeat:Wait() do
+						if not active() then break end
+						local ok,err = pcall(walkTo,route[index],true,8,function() return not active() end)
+						if not ok and err ~= "return" then error(err,0) end
+						-- Turn both corners without waiting in the bear's lane.
+						if index ~= 5 and not (index == 1 and lap) then
+							local body = active()
+							while body and distanceTo(body.Position,true) > 25 do
+								if not RunService.Heartbeat:Wait() then return end
+								body = active()
 							end
 						end
-
-						break
+						if index == #route then lap = true end
+						index = index % #route + 1
 					end
 
-					if os.clock() - now >= 150 then
-						toyUse.time.tunnelbear = os.clock()
+					-- The bear can despawn on the very heartbeat the player dies.
+					-- Check the player before ending the fight or handing off loot.
+					state.checkCombat()
+					run.tunnel = nil
+					if state.bossAlive(bear) then
+						if os.clock() >= fight.deadline then toyUse.time.tunnelbear = os.clock()
+						else state.tunnelRetryAt = os.clock()+30 end
 						leaveTunnel()
 						return true
 					end
-
 					local options = {
 						quickLoot = true,
 						origin = Vector3.new(550, 5, -50),
@@ -65554,7 +65808,7 @@ LPH_ATTRIBUTES(VM(NONE))
 						checkheight = true,
 					}
 
-					state.recordCombatOutcome("boss",v131,not v131.Parent)
+					state.recordCombatOutcome("boss",bear,not bear.Parent)
 					state.collectBossLoot(nil, 10, options)
 					leaveTunnel()
 				end
@@ -65934,14 +66188,8 @@ LPH_ATTRIBUTES(VM(NONE))
 										range = 30,
 									})
 								else
-									local v134 = { [mondoRoot.Position] = 40 }
-
-									for k2, v135 in pairs(tracked.avoid) do
-										v134[k2] = v135
-									end
-
 									farmStep({
-										avoid = v134,
+										avoid = tracked.avoid,
 										origin = HumanoidRootPart.Position + Vector3.new(0, -15, 0),
 										skipoverlap = true,
 										range = 58,
@@ -69450,6 +69698,8 @@ LPH_ATTRIBUTES(VM(NONE))
 			return true
 		end,
 		TakeShower = function()
+			-- A fast detour without mob bounds would leave the golden target.
+			if rbc.cogFocus and rbc.cogFocus.gold then return false end
 			return state.takeFastShowers()
 		end,
 		HasPrecise = function()
@@ -70425,29 +70675,52 @@ LPH_ATTRIBUTES(VM(NONE))
 				end
 			end
 		end,
+		GoldTarget = function(round, focus)
+			if not rbc.GoldAllowed(cfg.rbc, round) then
+				focus.gold, focus.missingSince = nil, nil
+				return
+			end
+			local previous = focus.gold
+			local body, field, _, model = rbc.Mob("goldcogs", nil, nil, previous)
+			if previous and previous ~= model and previous.Parent and tracked.goldcogs and tracked.goldcogs[previous] then
+				-- A replicated body or its field can be missing briefly during a
+				-- move. Hold this model without chasing its last position.
+				local human = previous:FindFirstChild("Humanoid")
+				if not human or human.Health > 0 then
+					focus.missingSince = focus.missingSince or os.clock()
+					if os.clock() - focus.missingSince < 1.5 then return nil, nil, true end
+				end
+			end
+			focus.gold, focus.missingSince = model, nil
+			return body, field
+		end,
+		HandleGold = function(self, round, focus)
+			local body, field, waiting = self.GoldTarget(round, focus)
+			if waiting then return true end
+			if not body then return end
+			focus.model = focus.gold
+			if state.idleMove then state.stopIdleMove(true) end
+			return self:FarmCogmowers(field, "goldcogs", round, focus)
+		end,
 		HandleCogmowers = function(self, groups, round, focus)
-			local kind, body, field, model = "goldcogs"
-			if self.GoldAllowed(cfg.rbc, round) then
-				local _
-				body, field, _, model = self.Mob(kind, nil, nil, focus.model)
-			end
-			if not body then
-				-- At a border a closer mob can be on a different field. Finish
-				-- the current wave first, then widen to any valid quest field.
-				local zoneFilter = currentField and currentField.Name == focus.field and currentField or nil
-				repeat
-					local nearest = math.huge
-					for _, candidate in ipairs({"cogs", "megamech", "mech"}) do
-						local part, zone, distance, entity = self.Mob(candidate, zoneFilter, groups, focus.model)
-						if part and (entity == focus.model or distance < nearest) then
-							kind, body, field, nearest, model = candidate, part, zone, distance, entity
-							if entity == focus.model then break end
-						end
+			-- A gold spawn may have replicated during conversion or equipment changes.
+			if tracked.goldcogs and next(tracked.goldcogs) and self:HandleGold(round, focus) then return true end
+			local kind, body, field, model
+			-- At a border a closer mob can be on a different field. Finish
+			-- the current wave first, then widen to any valid quest field.
+			local zoneFilter = currentField and currentField.Name == focus.field and currentField or nil
+			repeat
+				local nearest = math.huge
+				for _, candidate in ipairs({"cogs", "megamech", "mech"}) do
+					local part, zone, distance, entity = self.Mob(candidate, zoneFilter, groups, focus.model)
+					if part and (entity == focus.model or distance < nearest) then
+						kind, body, field, nearest, model = candidate, part, zone, distance, entity
+						if entity == focus.model then break end
 					end
-					if body or not zoneFilter then break end
-					zoneFilter = nil
-				until false
-			end
+				end
+				if body or not zoneFilter then break end
+				zoneFilter = nil
+			until false
 			focus.model = model
 			if not body then return end
 			return self:FarmCogmowers(field, kind, round, focus)
@@ -70455,7 +70728,7 @@ LPH_ATTRIBUTES(VM(NONE))
 		FarmCogmowers = function(self, field, kind, round, focus)
 			local epoch, farm, profile = state.rbcEpoch, state.farmEpoch, state.config
 			local gold = kind == "goldcogs"
-			local deadline = os.clock() + (gold and 6 or 1)
+			local deadline = os.clock() + 1
 			local combatField = {Field=field.Name}
 			local function current()
 				return state and not state.stop and not state.unloading and not state.serverHopActive and not state.convertRun
@@ -70471,12 +70744,13 @@ LPH_ATTRIBUTES(VM(NONE))
 				if not active then return end
 				local groups = self.ReadTaskGroups(active, data)
 				if not groups or groups.remaining == 0 or not current() then return end
-				local seekGold = self.GoldAllowed(cfg.rbc, round)
 				if gold then
-					if not seekGold then return end
-				elseif seekGold and self.Mob("goldcogs") then
-					return
+					local body, zone = self.GoldTarget(round, focus)
+					if not body or zone.Name ~= field.Name or focus.gold ~= focus.model then return end
+					if currentField ~= zone then setField(zone.Name, "RBC") end
+					return body
 				end
+				if self.GoldAllowed(cfg.rbc, round) and self.Mob("goldcogs") then return end
 				-- Body can be replaced while its model lives. A new valid mob
 				-- on the same field can also take over after a kill.
 				local body, zone, _, model = self.Mob(kind, field, groups, focus.model)
@@ -70487,10 +70761,11 @@ LPH_ATTRIBUTES(VM(NONE))
 			end
 			setField(field.Name, "RBC")
 			reportStatus(3, nil, "RBC · " .. (kind == "mech" and "Mechsquito" or kind == "megamech" and "Mega Mechsquito" or "Cogmower"))
-			-- Give the round planner a turn even when a tracked model never despawns.
-			while os.clock() < deadline and RunService.Heartbeat:Wait() do
+			-- Ordinary quest mobs share time with the planner. Keep the same
+			-- golden target until it dies, disappears or the round changes.
+			while (gold or os.clock() < deadline) and RunService.Heartbeat:Wait() do
 				if not target() then break end
-				if self.TakeShower() then continue end
+				if not gold and self.TakeShower() then continue end
 				goToField(self)
 				if not target() then break end
 				if focus.logged ~= focus.model or focus.field ~= field.Name or focus.kind ~= kind then
@@ -70953,7 +71228,6 @@ LPH_ATTRIBUTES(VM(NONE))
 						if not activeSession() then error("return", 0) end
 						local live, data, liveRound = rbc.RunningSnapshot(currentRound)
 						if not live or liveRound ~= currentRound then error("return", 0) end
-						if rbc.TakeShower() then continue end
 						local groups = rbc.ReadTaskGroups(live, data)
 						if not groups or groups.remaining == 0 then
 							if state.idleMove then state.stopIdleMove(true) end
@@ -70962,6 +71236,9 @@ LPH_ATTRIBUTES(VM(NONE))
 						end
 						if not activeSession() or not rbc.RoundActive() then error("return", 0) end
 
+						-- A gold hunt also wins on re-entry after a lost body or field change.
+						if rbc:HandleGold(currentRound, focus) then continue end
+						if rbc.TakeShower() then continue end
 						for _, convertTask in ipairs(groups.convert) do
 							local value = localPlayer.CoreStats.Pollen.Value
 							if value >= convertTask.remaining or bagPercent() > (cfg.rbc.preset == "Blue" and 50 or 25) then
@@ -71195,7 +71472,11 @@ LPH_ATTRIBUTES(VM(NONE))
 	local function rbcAmuletCheck()
 		local epoch = state.rbcEpoch
 		while state and state.rbcEpoch == epoch and cfg and cfg.rbc.enabled do
+			local run = state.combatRun
+			if run and run.stickbug and coroutine.status(run.owner) ~= "dead" then return end
+			rbc.controller = coroutine.running()
 			local ok, again = pcall(rbcStep)
+			if rbc.controller == coroutine.running() then rbc.controller = nil end
 			-- A menu, a missing snapshot or a cancellation can bypass farmStep.
 			if state and state.rbcEpoch == epoch and state.idleMove then state.stopIdleMove(true) end
 			if not ok then error(again, 0) end
@@ -72808,8 +73089,15 @@ LPH_ATTRIBUTES(VM(NONE))
 					end
 				end
 
-				if not (not cfg.planters.enabled or cfg.planters.method ~= "Nectar" or not cfg.planters.nectar.farmfield) then
+				if cfg.planters.enabled and cfg.planters.method == "Nectar" and cfg.planters.nectar.farmfield then
+					local nectar = cfg.planters.nectar
 					for _, planter in ipairs(tracked.planters) do
+						if nectar.blacklistedfields and nectar.blacklistedfields[planter.field] then continue end
+						if nectar.allowedplanters == false then break end
+						if nectar.allowedplanters then
+							if not nectar.allowedplanters[planter.name] or not nectar[planterInfo.nectarKey(planter.field)] then continue end
+							if planterInfo.ready(planter, planterInfo.holdForReward(planter), nectar) then continue end
+						end
 						if availableFields[planter.field] and planter.percent and planter.percent.Value < 1 then
 							setField(planter.field, "Planters")
 							break
@@ -72932,6 +73220,11 @@ LPH_ATTRIBUTES(VM(NONE))
 		-- Server Hop is the exclusive owner of the main cycle while enabled.
 		-- Every Farming, Combat, Quests, Planters and Toys action lives below.
 		if state.serverHopActive then return end
+		-- Resume a live chain before optional trips. Hard owners and conversion
+		-- still use the regular admission checks.
+		if state.hasPuffChain and state.hasPuffChain() then
+			state.runSideTask("Puff", farmPuffshroom)
+		end
 		if cfg.beesmas.roboparty then
 			state.runSideTask("Robo Party", doRoboParty)
 		end
@@ -73123,9 +73416,7 @@ LPH_ATTRIBUTES(VM(NONE))
 					farmStep(options)
 				end
 			else
-				local avoid = table.clone(tracked.avoid)
-				avoid[mondoRoot.Position] = 40
-				options.avoid, options.skipoverlap = avoid, true
+				options.avoid, options.skipoverlap = tracked.avoid, true
 				if options.gooquest then useItems({Gumdrops=true, Skip=true}) end
 				if state.tryAutoGlitter then state.tryAutoGlitter() end
 				farmStep(options)
@@ -83500,6 +83791,7 @@ local Home = controls.home.AddFolder("Overview")
 			serverUptimeLabel.Text = formatTime(workspace.ServerTime.Value)
 			sessionHoneyLabel.Text = formatNumber(P)
 			honeyPerHourLabel.Text = formatNumber(H)
+			if tracked.nextBulbCheck and os.clock() >= tracked.nextBulbCheck then tracked.refreshPlanters() end
 			for i, card in ipairs(overviewPlanters) do
 				local planter = tracked.planters[i]
 				local fraction = 0
@@ -83734,6 +84026,8 @@ do
 				return
 			end
 			updateAvailableFields()
+			pcall(planterInfo.loadTypes)
+			tracked.refreshPlanters()
 			local faceFolder, Puffshrooms, followFolder, Badges, ServerHop
 			local function sproutOrder(folder)
 				folder.AddLabel("Drag to rank sprouts for World Events and Server Hop.")
@@ -83945,7 +84239,7 @@ do
 						if row.group then
 							local name=row.passive
 							local idx=table.find(stars,name)
-							visible=idx~=nil
+							visible=idx~=nil or name=="Star Shower"
 							row.group=(idx==1 and "Primary Passive  ·  " or idx==2 and "Secondary Passive  ·  " or "")..name
 							row.collapsed=not visible
 						end
@@ -83959,7 +84253,7 @@ do
 					ownOnly.SetVisible(equipped)
 					showGeneral(not equipped)
 					pos.Refresh()
-					pass.SetVisible(#stars>0)
+					pass.SetVisible(#stars>0 or groups["Star Shower"]~=nil)
 				end
 				passive("Pop Star")
 				pass.AddSwitch("Auto Pop Star", nil, "autofarm", "autopopstar")

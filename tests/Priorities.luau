@@ -8,6 +8,9 @@ local RunService={Heartbeat={Wait=function()
 	if step then step(tick) end
 	return true
 end}}
+local function connect() return {Disconnect=function() end} end
+RunService.Heartbeat.Connect=connect
+local workspace={Monsters={ChildAdded={Connect=connect},ChildRemoved={Connect=connect}}}
 local a,b,stump={Name="Rose Field"},{Name="Spider Field"},{Name="Stump Field"}
 local zones={[a.Name]=a,[b.Name]=b,[stump.Name]=stump}
 local availableFields={[a.Name]=true,[b.Name]=true,[stump.Name]=true}
@@ -32,6 +35,9 @@ local cfg={combat={killwindy=true,windymin=3,windymax=15,snail=true,viciousmin=1
 	autofarm={},convert={},beesmas={},rbc={},vars={movement="Tween"},autoquest={},stickbug={},sprouts={},puffshrooms={},
 	toys={conversions=4},planters={},ant={},face={}}
 local tracked={windy={},windymob={},avoid={},vicious={},giftedvicious={},stumpsnail={},mobs={}}
+function tracked.refreshBossHazards() end
+function state.withReward(run, options) return run(options) end
+function state.showerAvailable() return false end
 local reporting={stats={["Total Windy Kills"]=0}}
 local tokenPriority={sprout={["3030569073"]=false}}
 local logger={log=function() end}
@@ -68,7 +74,7 @@ local function mobCooldown() return false end
 local stickBugCalls=0
 local function stickBugChallenge() stickBugCalls+=1 end
 local function shouldConvert() return false end
-local monsterSpawners={StumpSnail={},MushroomBush={Name="MushroomBush",Position={field=a},MonsterType="Ladybug"}}
+local monsterSpawners={StumpSnail={},MushroomBush={instance={},timer={Visible=false},Name="MushroomBush",Position={field=a},MonsterType="Ladybug"}}
 local function getRootPart() return {Position={field=currentField}} end
 local function farmSprouts() end
 -- INSERT PASS
@@ -88,7 +94,7 @@ local function cancelled(fn)
 	assert(not ok and why=="return",tostring(why))
 end
 
--- No NPC is required for a live monster. Carry the owner through flight, late replication and level-up.
+-- No NPC is required for a live monster. Verify flight, late replication and handoff to the new model after level-up.
 reset()
 local windy=spawn("Windy Bee",a,8)
 tracked.windymob[windy]=true
@@ -114,8 +120,11 @@ step=function(n)
 		tracked.windymob[windy]=nil
 	end
 	if n==5 then windy=spawn("Windy Bee",b,9) tracked.windymob[windy]=true end
-	if n==6 then windy.Humanoid.Health=0 end
+	if n==7 then windy.Humanoid.Health=0 end
 end
+assert(fight())
+-- The dispatcher releases the previous model before the next farm pass.
+assert(tick==5 and not state.combatRun and picks==1 and not tokenPriority.sprout["3030569073"])
 assert(fight())
 assert(not state.combatRun and picks==2 and #path==2 and path[1]==a.Name and path[2]==b.Name)
 assert(not tokenPriority.sprout["3030569073"] and reporting.stats["Total Windy Kills"]==1)

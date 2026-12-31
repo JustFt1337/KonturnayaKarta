@@ -589,7 +589,8 @@ do
 	end
 	${section("local lastStars", 'passive("Pop Star")')}
 	${section('passive("Pop Star")','passive("Scorching Star")')}
-	${section('passive("Guiding Star")','passive("Star Saw")')}
+	state.syncFlightFeed=function() end
+	${section('passive("Star Shower")','passive("Star Saw")')}
 	${section('pos.Group("Guiding Star",true)','events.Group("Sprouts", true)')}
 	assert(state.hasGuidingStar and not groups["Guiding Star"].hidden and generalHeader.hidden and ownOnly.IsVisible())
 	local function visible(folder)
@@ -610,8 +611,16 @@ do
 	assert(groups["Pop Star"].collapsed)
 	description=""
 	state.refreshStars()
-	assert(pass.hidden and groups["Pop Star"].hidden)
-	for _,row in ipairs(pass.rows) do assert(row.hidden and (not row.d or row.d.hidden)) end
+	assert(not pass.hidden and groups["Pop Star"].hidden and not groups["Star Shower"].hidden)
+	local showerVisible=false
+	for _,row in ipairs(pass.rows) do
+		if row.d and row.d.name=="Farm Showers" then
+			showerVisible=not row.hidden and not row.d.hidden
+		elseif row~=groups["Star Shower"] then
+			assert(row.hidden and (not row.d or row.d.hidden))
+		end
+	end
+	assert(showerVisible,"Farm Showers must be available without any equipped passive")
 	description="Passive: Guiding Star"
 	state.refreshStars()
 	assert(not pass.hidden and groups["Pop Star"].hidden and visible(pass)==1 and visible(pos)==0)

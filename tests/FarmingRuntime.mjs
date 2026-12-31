@@ -84,8 +84,22 @@ do
  buffs.Graph.redboost.Text="x7"
  expect(nil)
  buffs.Graph.redboost.Text="x8"
- local disk={Name=true,Position=position}
- tracked.showers[disk],tracked.showerClock[disk]=true,now
+ local threadCount,timers=0,{}
+ local function typeof(item) return getmetatable(item)==mt and "Vector3" or type(item) end
+ local threads={Launch=function(_,i,seconds,fn) assert(seconds==2) timers[i]=fn end}
+ function tracked.clearDisk(item) tracked.showers[item],tracked.showerClock[item]=nil,nil end
+ local tokenFilter
+ tokenFilter={${section("LocalFX = function(owner, effectName, effectData)", "ClientCall = function(callName, callArg)")}}
+ tokenFilter:LocalFX("__Batch",{{"FallingStar",{Target={},Pos=position}},{"FallingStar",{Target=localPlayer}}})
+ assert(threadCount==1)
+ expect("Shower")
+ timers[1]()
+ af.farmshowers=false
+ tokenFilter:LocalFX("FallingStar",{Pos=position})
+ assert(not next(tracked.showers))
+ af.farmshowers=true
+ tokenFilter:LocalFX("BeesmasLightsFallingStar",{Pos=position})
+ local disk=assert(next(tracked.showers))
  expect("Shower")
  now+=2
  expect("Duped Smiley")

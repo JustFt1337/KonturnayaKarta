@@ -24,6 +24,13 @@ end
 local function node(name)
 	local item={Name=name,ChildAdded=signal(),ChildRemoved=signal(),changed=signal(),Visible=false}
 	function item:FindFirstChild(key) return self[key] end
+	function item:GetChildren()
+		local list={}
+		for key,part in pairs(self) do
+			if type(part)=="table" and part.Name==key then table.insert(list,part) end
+		end
+		return list
+	end
 	function item:GetPropertyChangedSignal(key) assert(key=="Visible" or key=="Text") return self.changed end
 	function item:show(v) self.Visible=v self.changed:fire() end
 	return item
@@ -66,7 +73,7 @@ local function getService(name)
 	assert(name=="GuiService")
 	return {GetGuiInset=function() return vector.create(0,36,0) end}
 end
-local blocked, busy, pending, stopOnAsk, ignore, foreign
+local blocked, busy, pending, stopOnAsk, ignore, foreign, hideOffer
 local byX={[20]=keep,[50]=replace,[80]=yes,[110]=no}
 function playerGui:GetGuiObjectsAtPosition(x,y)
 	assert(y==6)
@@ -84,6 +91,7 @@ local function press(b)
 		task.delay(.2,function() busy=false end)
 	elseif b==replace then
 		assert(not question.Visible)
+		if hideOffer then popup:show(false) end
 		box.TextBox.Text=foreign and "Spend tickets?" or "Equip the new amulet?"
 		question:show(true)
 		if stopOnAsk then state.stop=true end
@@ -288,6 +296,98 @@ advance(.7)
 assert(not popup.Visible)
 advance(.3)
 popup.AmuletFrame=frame
+-- New compact offers may share a mount with a stale legacy frame. Read
+-- real rows beyond Stat4 and keep manual decisions and other dialogs intact.
+do
+	local choose=popup.ChooseFrame
+	choose.Visible=true
+	choose.REPLACEBG=node("REPLACEBG")
+	choose.REPLACEBG.ClickButton=replace
+	local more=node("Stat5")
+	more.Visible,more.Title,more.Value=true,labelNode("Capacity"),labelNode("+11%")
+	group.Stats.Stat5=more
+	local name=popup.NameBG.TextLabel
+	name.Text="King Beetle Amulet"
+	local before=#calls
+	cfg.amulet={kb=false,kb2=false}
+	stat.Visible,more.Visible=false,false
+	popup:show(true)
+	advance(.7)
+	assert(popup.Visible and #calls==before, "stale item slot must not dismiss a manual choice")
+	stat.Visible,more.Visible=true,true
+	handleAmuletPopup()
+	advance(.7)
+	handleAmuletPopup()
+	press(keep)
+	advance(.3)
+	popup:show(true)
+	advance(.7)
+	assert(popup.Visible and #calls==before, "manual King Beetle must wait for the user")
+	press(keep)
+	advance(.3)
+	cfg.amulet={kb=true,kb4={P1={["+% Capacity"]={false,true,.1}}}}
+	popup:show(true)
+	advance(.7)
+	assert(not popup.Visible and calls[#calls]=="keep","Auto with all rules disabled")
+	advance(.3)
+	cfg.amulet.kb4.P1["+% Capacity"][1]=true
+	for _,disable in {true,false} do
+		popup:show(true)
+		task.delay(.8,function()
+			if disable then cfg.amulet.kb=false
+			else question:show(false) question:show(true) end
+		end)
+		advance(.7)
+		assert(question.Visible and calls[#calls]=="replace","stale Yes after switch or question change")
+		press(no)
+		press(keep)
+		advance(.3)
+		cfg.amulet.kb=true
+	end
+	hideOffer=true
+	popup:show(true)
+	advance(.7)
+	hideOffer=false
+	assert(not state.rewardOpen and calls[#calls-1]=="replace" and calls[#calls]=="yes")
+	more.Value.Text="+1%"
+	popup:show(true)
+	advance(.7)
+	assert(calls[#calls]=="keep" and not popup.Visible)
+	advance(.3)
+	cfg.amulet={kb2=true}
+	stat.Visible,more.Visible=false,false
+	popup.ItemFrame.Slot1.Visible=false
+	popup:show(true)
+	advance(.7)
+	assert(not popup.Visible and calls[#calls]=="keep","compact Keep Old without stats")
+	advance(.3)
+	stat.Visible=true
+	for key,title in pairs({sb="Diamond Stick Bug Amulet",rbc="Diamond Cog Amulet"}) do
+		name.Text=title
+		cfg.amulet={[key]=true,[key.."3"]="Diamond",[key.."4"]=rule,cogtiers={Diamond=true},cogpools={Diamond=rule}}
+		local oldStats=node("OldContainer")
+		oldStats.Stats=node("Stats")
+		oldStats.Stats.Stat1=node("Stat1")
+		local row=oldStats.Stats.Stat1
+		row.Visible,row.Title,row.Value=true,labelNode("Pollen"),labelNode("+7%")
+		popup.StatsFrame.OldContainer=oldStats
+		popup:show(true)
+		advance(.7)
+		assert(not popup.Visible and calls[#calls-1]=="replace" and calls[#calls]=="yes",key)
+	end
+	-- An input swallowed by the game gets a single delayed retry.
+	cfg.amulet={kb2=true}
+	name.Text="King Beetle Amulet"
+	ignore=true
+	popup:show(true)
+	advance(.7)
+	assert(popup.Visible)
+	ignore=false
+	advance(2.1)
+	assert(not popup.Visible and not state.rewardOpen and ScreenGui.Enabled)
+	advance(.3)
+	choose.Visible=false
+end
 -- Only amulet/reward questions may open the reward flow. A player-owned
 -- QuestionBox must stay interactive and must not stop closePopups.
 question:show(false)

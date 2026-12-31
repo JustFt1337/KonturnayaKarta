@@ -41,7 +41,7 @@ assert '["serverhop.maxfailures"] = {1, 20}' in src
 assert '["serverhop.resethistory"] = {0, 500}' in src
 
 # Both gates must precede every executable action, irrespective of comments.
-entry = between("local function v134()", "if cfg.beesmas.roboparty then")
+entry = between("local function v134()", "if state.hasPuffChain and state.hasPuffChain() then")
 guards = [line.split("--", 1)[0].strip() for line in entry.splitlines()]
 assert [line for line in guards if line] == [
     "if state.convertRun then return end",
@@ -97,7 +97,7 @@ for icon in ("Sprout", "Waxing Crescent Moon", "Tornado", "Glowing Smile"):
 # The Server Hop folder must be created beside the other Farming folders while
 # the local `farming` handle is still in scope. The later UI block only uses
 # the captured ServerHop handle.
-assert "local patternFolder, faceFolder, Puffshrooms, followFolder, Badges, ServerHop" in src
+assert "local faceFolder, Puffshrooms, followFolder, Badges, ServerHop" in src
 assert 'ServerHop = farming.AddFolder("Server Hop", true)' in src
 assert 'local ServerHop = farming.AddFolder("Server Hop", true)' not in src
 assert 'state.serverHopDiagnostics = hopDebug.AddLabel' in src
