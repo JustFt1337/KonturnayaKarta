@@ -10,6 +10,7 @@ function Core.make(class, parent, props)
 	return obj
 end
 function Core.new(themes, options, motion)
+	local appearance = options.Appearance or {}
 	local w = {
 		themes = themes,
 		theme = options.Theme or "Aurora",
@@ -20,11 +21,12 @@ function Core.new(themes, options, motion)
 		keys = {},
 		connections = {},
 		appearance = {
-			Scale = options.Scale or 1,
+			Scale = options.Scale or appearance.Scale or 1,
 			Transparency = 0.07,
 			Blur = 3,
 			Animations = true,
-			Performance = false,
+			Performance = appearance.Performance == true,
+			ReducedMotion = appearance.ReducedMotion == true,
 		},
 	}
 	w.colors = assert(themes.Palettes[w.theme], "Unknown theme")
@@ -154,9 +156,14 @@ function Core.new(themes, options, motion)
 		local fill = self:box(base, 0, 0, width, height, r, "White", 1)
 		self:gradient(fill, "Accent", "Secondary", 22)
 		local rim = self:rim(base, 0.88)
-		local thumb = self:box(base, 3, 3, height - 6, height - 6, r, "White")
+		local thumb = self:box(base, 3, 3, height - 6, height - 6, r)
+		thumb.BackgroundTransparency = 0
 		thumb.AnchorPoint = Vector2.new(0.5, 0.5)
 		local on, hot, down = false, false, false
+		local function thumbColor(t)
+			return on and t.Panel or t.Text
+		end
+		self:color(thumb, "BackgroundColor3", thumbColor)
 		local function place(t)
 			local inset = down and 2 or 0
 			local center = on and width - r - inset or r + inset
@@ -166,6 +173,7 @@ function Core.new(themes, options, motion)
 			on = not not v
 			local t = init == "initial" and 0 or "Switch"
 			self:animate(fill, { BackgroundTransparency = on and 0 or 1 }, t)
+			self:animate(thumb, { BackgroundColor3 = thumbColor(self.colors) }, t)
 			place(t)
 		end
 		local function feedback(hover, pressed)
@@ -235,6 +243,7 @@ function Core.new(themes, options, motion)
 			return
 		end
 		self.dead = true
+		if self.syncDecor then self:syncDecor() end
 		if self.shutdown then
 			self:shutdown()
 		end

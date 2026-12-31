@@ -128,7 +128,7 @@ def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
             form.Destroying:Once(function() bar:Destroy() end)
         end""")
         ui += helpers
-    ui += ("UI.InstallAccount(function(KartaUI, Core, Themes, GlassMaterial, Typography, Icons, Motion, WindowFold)\n"
+    ui += ("UI.InstallAccount(function(KartaUI, Core, Themes, GlassMaterial, Typography, Icons, Motion, WindowFold, Festive)\n"
            + ("" if preview else helpers) + view + "\nend)\n")
     if preview:
         return (

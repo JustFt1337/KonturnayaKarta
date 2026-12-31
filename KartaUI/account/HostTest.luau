@@ -7,7 +7,7 @@ local function signal()
 end
 local function make(class)
     local obj={ClassName=class, ZIndex=1, AbsoluteSize={X=390,Y=844}, AbsolutePosition={X=0,Y=0},
-        Interactable=true,Enabled=true,
+        Interactable=true,Enabled=true,Visible=true,
         GetAttribute=function(self,name) return self[name] end,
         SetAttribute=function(self,name,v) self[name]=v end,
         GetPropertyChangedSignal=signal, Destroy=function(self) self.Parent=nil end}
@@ -56,12 +56,17 @@ local http={JSONEncode=function(_,v) return v.cancel and "cancel" or "poll" end,
     JSONDecode=function(_,v) return signals[v] end}
 local player={WaitForChild=function() return {} end,UserId=1,Name="Test",DisplayName="Test"}
 local frame
+local beats={}
+local heartbeat={Connect=function(_,callback)
+    beats[callback]=true
+    return {Disconnect=function() beats[callback]=nil end}
+end}
 local render={Connect=function(_,callback)
     frame=callback
     return {Disconnect=function() if frame==callback then frame=nil end end}
 end}
 local game={GetService=function(_,name)
-    if name=="RunService" then return {RenderStepped=render} end
+    if name=="RunService" then return {RenderStepped=render,Heartbeat=heartbeat} end
     if name=="UserInputService" then return {InputChanged=signal(),InputEnded=signal(),InputBegan=signal()} end
     if name=="GuiService" then return {GetGuiInset=function() return pair(0,0) end} end
     if name=="Players" then return {LocalPlayer=player} end
@@ -74,6 +79,7 @@ local game={GetService=function(_,name)
     end} end
     return {}
 end}
+local readfile
 -- INSERT UI
 local key="kkd_"..string.rep("k",43)
 signals.begin={expires_in=600,user_code="ABCDEF2345",device_code=string.rep("x",43)}
@@ -91,6 +97,69 @@ local host={open=function(url) opened=url end,
         return {StatusCode=200,Body=body}
     end}
 local pairCopy
+-- Exercise real account pages and the same launch preferences consumed by
+-- Bridge. Colors in this harness have identity, but do not render pixels.
+do
+    local themes
+    UI.InstallAccount(function(_,_,registered) themes=registered end)
+    local function run(theme,method,still,perf)
+        local first=#objects+1
+        local function find(name)
+            for i=#objects,first,-1 do
+                local obj=objects[i]
+                if obj.Name==name or obj.Text==name then return obj end
+            end
+        end
+        waits,saved=0,nil
+        signals.prefs={theme=theme,scale=89,motion=still,perf=perf}
+        readfile=function(file) assert(file=="KK/settings.json") return "prefs" end
+        local login=table.clone(host)
+        login.style=assert(launchStyle())
+        local palette=themes.Palettes[theme]
+        local decorated=theme=="Festive" and not perf
+        onWait=function(delay)
+            if delay then
+                local page=assert(find(method=="Browser" and "BrowserConfirmation" or "DeviceCode"))
+                assert(page.ClassName=="CanvasGroup")
+                return
+            end
+            assert(find("Splash") and find("Authentication"))
+            assert(find("KARTA").TextColor3==palette.Text)
+            assert(find("KK username or email").TextColor3==palette.Text)
+            assert(find("Sign in").TextColor3==palette.Panel)
+            local layer=find("Festive")
+            assert((layer~=nil)==decorated)
+            if layer then assert(layer.ClipsDescendants and not layer.Interactable and layer.ZIndex==0) end
+            assert((next(beats)~=nil)==(decorated and not still))
+            if next(beats) then
+                local beat=next(beats)
+                local count=#objects
+                for _=1,120 do elapsed+=1/60 beat(1/60) end
+                assert(#objects==count)
+                click("Minimize")
+                assert(not next(beats) and not layer.Visible)
+                click("Restore")
+                assert(next(beats) and layer.Visible)
+            end
+            click(method)
+        end
+        local account=assert(UI.Account(login))
+        assert(find("Welcome") and UI.LaunchTheme==theme)
+        local settings=UI.LaunchAppearance
+        assert(settings.Scale==.89 and settings.Performance==perf and settings.ReducedMotion==still)
+        click("Continue")
+        local window={root={Parent={}},duration=function() return 0 end}
+        account.reveal(window)
+        assert(window.root.Parent.Visible and not next(beats))
+    end
+    for _,theme in themes.Names do
+        run(theme,"Browser",false,false)
+        run(theme,"DeviceCode",true,false)
+    end
+    run("Festive","Browser",false,true)
+    run("Festive","DeviceCode",true,true)
+    readfile,waits,saved,starts,opened=nil,0,nil,0,nil
+end
 host.copy=function(value) pairCopy=value end
 onWait=function(dt)
     if not dt then click("Browser") else

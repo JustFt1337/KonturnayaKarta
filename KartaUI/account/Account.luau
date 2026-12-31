@@ -55,7 +55,7 @@ function KartaUI.Account(host, onReady, owner)
     local function portrait(view, parent, data, size)
         local name=data.avatar_label and data.avatar_label~="" and data.avatar_label or data.username
         local first=name:sub(1,(utf8.offset(name,2) or #name+1)-1):upper()
-        local initial=view:label(parent,first,0,0,size,size,"NumericValue","White","Center")
+        local initial=view:label(parent,first,0,0,size,size,"NumericValue","Text","Center")
         local src=type(data.avatar)=="string" and data.avatar:match("^rbxassetid://%d+$")
         if not src and (host.preview or identity and data.roblox==identity.roblox) and player.UserId>0 then
             src="rbxthumb://type=AvatarHeadShot&id="..tostring(player.UserId).."&w=150&h=150"
@@ -71,7 +71,6 @@ function KartaUI.Account(host, onReady, owner)
     local style=host.style or {}
     local theme=owner and owner.theme or style.theme
     local w=Core.new(Themes,{Theme=Themes.Palettes[theme] and theme or "Amethyst"},Motion)
-    if not owner then KartaUI.LaunchTheme=w.theme end
     local appearance=owner and owner.appearance
     if appearance then
         w.appearance.Scale=appearance.Scale
@@ -83,6 +82,15 @@ function KartaUI.Account(host, onReady, owner)
         w.appearance.ReducedMotion=host.reducedMotion==true or style.motion==true
         w.appearance.Performance=style.perf==true
     end
+    -- Initialize the workspace before its first layout and animation. A later
+    -- sign-in from Profile inherits its owner, never overwriting launch defaults.
+    if not owner then
+        KartaUI.LaunchTheme=w.theme
+        KartaUI.LaunchAppearance={
+            Scale=w.appearance.Scale, ReducedMotion=w.appearance.ReducedMotion,
+            Performance=w.appearance.Performance,
+        }
+    end
     GlassMaterial(w, Core.make, {UseBlur=false})
     Typography(w)
     Icons(w, Core.make)
@@ -90,7 +98,8 @@ function KartaUI.Account(host, onReady, owner)
     local label=w.label
     local sizes={Body=19,Description=17,Caption=16,SectionTitle=21}
     function w:label(parent,text,x,y,width,height,role,ink,...)
-        if ink=="White" and self.theme=="Pearl" and parent~=self.gui then ink="Text" end
+        if ink=="White" and parent~=self.gui then ink="Text" end
+        if ink=="Muted" then ink=function(t) return t.Muted:Lerp(t.Text,.16) end end
         local l=label(self,parent,text,x,y,width,height,role,ink,...)
         if sizes[role] then l.TextSize=sizes[role] end
         if role=="Body" or role=="Description" then l.Font=Enum.Font.BuilderSansMedium end
@@ -116,6 +125,7 @@ function KartaUI.Account(host, onReady, owner)
     -- Use the same inner surfaces as the workspace to avoid a flash across sign-in.
     gradient.Color=ColorSequence.new(w.colors.Surface:Lerp(w.colors.Background,.22),w.colors.Panel:Lerp(w.colors.BackgroundEnd,.25))
     w:rim(root,.62)
+    Festive(w,Core.make,root)
     -- The outer contour extends beyond the normalized drawing area.
     local topFade=w:box(root,0,0,0,0,nil,nil,nil,"CanvasGroup")
     local upper=w:box(topFade,0,0,0,0)
@@ -173,6 +183,8 @@ function KartaUI.Account(host, onReady, owner)
         if value and conceal then conceal() end
         motion.finish()
         minimized=value
+        w.minimized=value
+        w:syncDecor()
         tile:Set(value,false,scale.Scale)
     end
     for i,icon in {"Min","Close"} do
@@ -900,7 +912,7 @@ function KartaUI.Account(host, onReady, owner)
         local function invalid(target,stroke,y)
             local id=(target:GetAttribute("Shake") or 0)+1
             target:SetAttribute("Shake",id)
-            stroke.Color=Color3.fromHex("FF8087")
+            stroke.Color=Color3.fromHex(w.theme=="Pearl" and "A32142" or "FF8087")
             w:animate(stroke,{Transparency=.12},"Fast")
             local duration=w:duration(.48)
             if duration>0 and not shaking[target] then
@@ -924,24 +936,17 @@ function KartaUI.Account(host, onReady, owner)
                 w:animate(stroke,{Transparency=.69},"Fast")
             end)
         end
-        local rail=w:box(p,351,217,49,26,13,"Inactive")
-        local on=w:box(rail,0,0,49,26,13,"White",1)
-        w:gradient(on,"Accent","Secondary")
-        local dot=w:box(rail,3,3,20,20,10,"White")
+        local _,renderRemember=w:switchTrack(p,351,217,49,26)
         w:label(p,"Remember this device",0,215,336,30,"Body","White")
         status=fitLabel(w:label(p,"Sign in to your KK Account.",0,54,400,26,"Body","Muted"),19)
-        local function update(initial)
-            w:animate(on,{BackgroundTransparency=remember and 0 or 1},initial and 0 or "Fast")
-            w:animate(dot,{Position=offset(remember and 26 or 3,3)},initial and 0 or "Spring")
-        end
         toggle=w:button(p,0,214,400,32,function()
             if busy or not device.canRemember then return end
             remember=not remember
-            update()
+            renderRemember(remember)
         end)
         if not device.canRemember then remember=false toggle.Interactable=false end
         toggle.Name="Remember"
-        update(true)
+        renderRemember(remember,"initial")
         local function submit()
             if busy or not current(n) then return end
             local missingName=not username.Text:find("%S")
@@ -1196,7 +1201,7 @@ function KartaUI.Account(host, onReady, owner)
             view:label(row,role,16,84,96,28,"NavigationLabel","Text")
             if marks~="" and width>156 then
                 local badge=view:box(row,116,85,math.min(width-132,26+8*#marks),26,10,"Active")
-                view:label(badge,marks,6,0,math.min(width-132,26+8*#marks)-12,26,"NavigationLabel","White","Center")
+                view:label(badge,marks,6,0,math.min(width-132,26+8*#marks)-12,26,"NavigationLabel","Text","Center")
             end
             return 140
         end)

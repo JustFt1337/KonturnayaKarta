@@ -58,7 +58,7 @@ UI.EntitySource.new(rows) принимает массив записей с ун
 - `page:Select()` активирует страницу. `window:Minimize(true)` сворачивает окно, false восстанавливает. `window:Destroy()` освобождает ввод, анимации и GUI.
 - `window:Find(query)` возвращает массив записей с полями Node и Path. Сопоставление по подстроке имени без учёта регистра латиницы ASCII и русских букв. `window:Reveal(node)` раскрывает путь. Enter выбирает первый результат. Визуальный список догружается порциями по 40 строк.
 - `window:SetTheme(name)` обновляет существующее окно. `tab:AddAppearance()` создаёт страницу Home и возвращает таблицу контролов Scale, Transparency, Blur, Animations и Performance. Сброс возвращает Aurora.
-- `UI:RegisterTheme(name, palette)` принимает значения Color3 или шестнадцатеричные строки. Обязательные ключи Background, BackgroundEnd, Glass, Surface, Panel, Accent, Secondary, Text и Muted. Inactive вычисляется, если пропущен. Регистрируйте темы до создания карточек. Стандартная Home показывает шесть встроенных тем. Для собственных используйте AddThemePicker.
+- `UI:RegisterTheme(name, palette)` принимает значения Color3 или шестнадцатеричные строки. Обязательные ключи Background, BackgroundEnd, Glass, Surface, Panel, Accent, Secondary, Text и Muted. Inactive вычисляется, если пропущен. Регистрируйте темы до создания карточек. В Appearance доступны все зарегистрированные темы, включая семь встроенных. У Festive статичный декор при ReducedMotion или выключенных Animations. Performance скрывает его полностью.
 
 ## Раскладка
 
@@ -90,7 +90,7 @@ UI.EntitySource.new(rows) принимает массив записей с ун
 | AddTextBox, AddNumberInput | Default, Placeholder. Ввод подтверждается при потере фокуса. Для числа действуют Min, Max и Increment |
 | AddKeybind | Default типа Enum.KeyCode. Callback получает переназначение, OnTrigger(key) выполняется по горячей клавише вне полей ввода. Escape отменяет захват |
 | AddColorPicker | Default типа Color3. Три дорожки HSV |
-| AddThemePicker | Names массив имён, Columns по умолчанию 3. Callback(name) при выборе карточки |
+| AddThemePicker | Names массив имён. Без Columns сетка подбирает от 1 до 3 колонок по доступной ширине. Callback(name) при выборе карточки |
 
 ## Временные элементы
 

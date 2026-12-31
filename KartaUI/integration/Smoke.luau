@@ -144,6 +144,16 @@ return function(api)
 	assert(#order == 2 and order[1] == names[1] and order[2] == names[2])
 	for _, size in { Vector2.new(390, 844), Vector2.new(844, 390), Vector2.new(1440, 900) } do
 		w:SetViewport(size)
+		local view = w:Show(1, R.defs.scale.section)
+		local picker = assert(view.host:FindFirstChild("ThemePicker"))
+		local festive = assert(picker:FindFirstChild("Festive"))
+		local bottom = festive.Position.Y.Offset + festive.Size.Y.Offset
+		assert(picker.ClipsDescendants and bottom < picker.CanvasSize.Y.Offset)
+		if w.mobile then
+			assert(view.rows.scale.Position.Y.Offset > bottom)
+		else
+			assert(view.rows.scale.Parent.Position.X.Offset > picker.Size.X.Offset)
+		end
 		w:Show(6, 1)
 		E.hive(api, cfg.hive, "bee")
 		task.wait(0.08)

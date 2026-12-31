@@ -346,52 +346,7 @@ local function show()
 		end
 	end)
 	add(1, "Appearance", function(w, v)
-		local p, a = content(w, v, w.mobile and 630 or 288)
-		local wide = w.mobile and a or math.floor(a * 0.53)
-		local cw = math.floor((wide - 20) / 3)
-		for i, name in w.themes.Names do
-			local t = w.themes.Palettes[name]
-			local b = w:box(p, (i - 1) % 3 * (cw + 9), math.floor((i - 1) / 3) * 144, cw, 137, 16, "White")
-			local function sw(parent, x, y, xx, yy, r, c)
-				local f = w:box(parent, x, y, xx, yy, r)
-				f.BackgroundTransparency = 0
-				f.BackgroundColor3 = t[c]
-				return f
-			end
-			local g = Instance.new("UIGradient")
-			g.Color = ColorSequence.new(t.Background, t.BackgroundEnd)
-			g.Rotation = 40
-			g.Parent = b
-			sw(b, 9, 10, cw - 18, 15, 6, "Glass")
-			sw(b, 14, 16, 21, 3, 2, "Text")
-			sw(b, 9, 30, cw - 18, 54, 9, "Panel")
-			for j = 1, 3 do
-				local y = 39 + (j - 1) * 16
-				sw(b, 16, y, cw * 0.34, 3, 2, "Muted")
-				sw(b, cw - 37, y - 3, 20, 10, 5, j == 2 and "Inactive" or "Accent")
-				sw(b, cw - (j == 2 and 35 or 26), y - 1, 6, 6, 3, "White")
-			end
-			sw(b, 9, 89, cw - 18, 14, 6, "Glass")
-			sw(b, 14, 92, 16, 8, 4, "Active")
-			for k = 1, 5 do
-				sw(b, 31 + k * (cw - 53) / 5, 94, 4, 4, 2, "Muted")
-			end
-			w:label(b, name, 0, 106, cw, 30, "Body", function()
-				return t.Text
-			end, "Center")
-			local stroke = w:rim(b)
-			w:bind(stroke, function()
-				stroke.Transparency = w.theme == name and 0.06 or 0.78
-				stroke.Thickness = w.theme == name and 2 or 1
-			end)
-			w:button(b, 0, 0, cw, 142, function()
-				w:SetTheme(name)
-			end, 15)
-		end
-		local x = w.mobile and 0 or wide + 20
-		for j, id in appearance do
-			v.rows[id] = w:Setting(p, id, x, (w.mobile and 300 or 0) + (j - 1) * 48, a - x)
-		end
+		w:AppearancePage(v, appearance)
 	end)
 	local precise = ids["Farm Precise"]
 	local timing = ids["Minimum Time Left To Farm Precise (secs)"]

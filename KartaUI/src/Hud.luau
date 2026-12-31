@@ -355,6 +355,7 @@ return function(w, make)
 			if obj.Parent == w.gui then obj.Visible = visible end
 		end
 		table.clear(hidden)
+		w:syncDecor()
 		redraw()
 		if save and w.onHudSave then
 			local data=clone(saved)
@@ -581,6 +582,7 @@ return function(w, make)
 		self:Close()
 		self.drag,self.afterDrag = nil,nil
 		draft,self.editingHud = clone(saved),true
+		self:syncDecor()
 		marked[selected]=true
 		if not bar then toolbar() end
 		for _,obj in self.gui:GetChildren() do suppress(obj) end

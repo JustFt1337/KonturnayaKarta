@@ -15,6 +15,10 @@ Connection refreshes every 120 seconds. Entitlement operations check the session
 ## Reproduction
 
 Run from the repository root with Luau and luau-web 1.5.1 installed.
+In the Studio preview, set the KartaPreview LocalScript's `Theme` attribute
+to `Festive` before Play. The Boolean attributes `ReducedMotion` and
+`Performance` freeze and hide the decoration respectively. The workspace
+uses the same settings on its first frame.
 
 ```sh
 python3 KartaUI/build.py

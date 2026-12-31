@@ -435,6 +435,7 @@ return function(w, make, o, WindowFold)
 		if self.dead or self.editingHud or (value == self.minimized and not instant) then return end
 		self:Close()
 		self.minimized = value
+		if self.syncDecor then self:syncDecor() end
 		self:animate(self.scale,{Scale=targetScale},0)
 		fold:Set(value,instant,targetScale)
 	end

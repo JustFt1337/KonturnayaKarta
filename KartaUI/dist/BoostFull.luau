@@ -16,6 +16,7 @@ local Core = (function()
 		return obj
 	end
 	function Core.new(themes, options, motion)
+		local appearance = options.Appearance or {}
 		local w = {
 			themes = themes,
 			theme = options.Theme or "Aurora",
@@ -26,11 +27,12 @@ local Core = (function()
 			keys = {},
 			connections = {},
 			appearance = {
-				Scale = options.Scale or 1,
+				Scale = options.Scale or appearance.Scale or 1,
 				Transparency = 0.07,
 				Blur = 3,
 				Animations = true,
-				Performance = false,
+				Performance = appearance.Performance == true,
+				ReducedMotion = appearance.ReducedMotion == true,
 			},
 		}
 		w.colors = assert(themes.Palettes[w.theme], "Unknown theme")
@@ -160,9 +162,14 @@ local Core = (function()
 			local fill = self:box(base, 0, 0, width, height, r, "White", 1)
 			self:gradient(fill, "Accent", "Secondary", 22)
 			local rim = self:rim(base, 0.88)
-			local thumb = self:box(base, 3, 3, height - 6, height - 6, r, "White")
+			local thumb = self:box(base, 3, 3, height - 6, height - 6, r)
+			thumb.BackgroundTransparency = 0
 			thumb.AnchorPoint = Vector2.new(0.5, 0.5)
 			local on, hot, down = false, false, false
+			local function thumbColor(t)
+				return on and t.Panel or t.Text
+			end
+			self:color(thumb, "BackgroundColor3", thumbColor)
 			local function place(t)
 				local inset = down and 2 or 0
 				local center = on and width - r - inset or r + inset
@@ -172,6 +179,7 @@ local Core = (function()
 				on = not not v
 				local t = init == "initial" and 0 or "Switch"
 				self:animate(fill, { BackgroundTransparency = on and 0 or 1 }, t)
+				self:animate(thumb, { BackgroundColor3 = thumbColor(self.colors) }, t)
 				place(t)
 			end
 			local function feedback(hover, pressed)
@@ -241,6 +249,7 @@ local Core = (function()
 				return
 			end
 			self.dead = true
+			if self.syncDecor then self:syncDecor() end
 			if self.shutdown then
 				self:shutdown()
 			end
@@ -302,6 +311,7 @@ local Themes = (function()
 	palette("Amethyst", "67527C 281D40 352742 493B59 241C35 D9B8FF EAB0D8 F5EDFF C0B1CF 645772")
 	palette("Honey", "806322 332409 413111 57421B 2B210E FFDF67 FFB934 FFF9E6 E2D2A4 806A37")
 	palette("Pearl", "C6D6D4 B3C2D6 EDF5F3 E1ECEC F4F8F8 20675E 496CA0 253D46 45606D")
+	palette("Festive", "164033 07130F 142B23 203D32 0D1E18 F6C85F FFDB87 FFF9EC B4C9C4 57796C")
 	return Themes
 end)()
 local GlassMaterial = (function()
@@ -1534,56 +1544,169 @@ local Search = (function()
 	end
 end)()
 local Appearance = (function()
+	local O = UDim2.fromOffset
+
+	-- Compare in screen pixels so UIScale cancels out.
+	local function reveal(scroll, card)
+		if not card or scroll.ClassName ~= "ScrollingFrame" then return end
+		local y = card.AbsolutePosition.Y - scroll.AbsolutePosition.Y
+		local overflow = y + card.AbsoluteSize.Y - scroll.AbsoluteSize.Y
+		local delta = y < 0 and y - 2 or overflow > 0 and overflow + 2 or 0
+		if delta ~= 0 then
+			scroll.CanvasPosition = Vector2.new(0, math.max(0, scroll.CanvasPosition.Y + delta))
+		end
+	end
+
+	-- The preview keeps its own palette throughout a window theme blend.
+	local function grid(w, make, parent, names, width, cols, compact, callback)
+		local gap = compact and 6 or 9
+		local height = compact and 84 or 137
+		local cell = math.floor((width - gap * (cols - 1)) / cols)
+		local stride = height + gap
+		for i, name in names do
+			local t = w.themes.Palettes[name]
+			local x = (i - 1) % cols * (cell + gap)
+			local y = 2 + math.floor((i - 1) / cols) * stride
+			local radius = compact and 10 or 16
+			local card = w:box(parent, x, y, cell, height, radius, "White")
+			card.Name = name
+			make("UIGradient", card, { Color = ColorSequence.new(t.Background, t.BackgroundEnd), Rotation = 40 })
+			local function tile(x, y, a, h, r, color, alpha)
+				local f = w:box(card, x, y, a, h, r)
+				f.BackgroundColor3 = color
+				f.BackgroundTransparency = alpha or 0
+			end
+
+			local pad = compact and 6 or 9
+			local head = compact and 10 or 17
+			tile(pad, head - (compact and 5 or 7), cell - 2 * pad, compact and 10 or 15, 6, t.Glass)
+			tile(pad + 5, head - 1, cell * 0.17, 3, 2, t.Text)
+			if name == "Festive" then
+				for j = 1, 3 do
+					local cx = math.floor(cell * (0.36 + j * 0.15))
+					local cy = head + (j == 2 and 2 or 0)
+					tile(cx - 4, cy - 4, 8, 8, 4, t.Accent, 0.79)
+					tile(cx - 2, cy - 2, 4, 4, 2, j == 2 and t.Text or t.Accent)
+				end
+			end
+			if compact then
+				tile(pad, 18, cell - 2 * pad, 24, 6, t.Panel)
+				tile(11, 23, cell * 0.36, 3, 2, t.Muted)
+				tile(11, 32, cell * 0.26, 3, 2, t.Muted)
+				tile(cell - 24, 22, 12, 6, 3, t.Accent)
+				tile(cell - 24, 31, 12, 6, 3, t.Inactive)
+				tile(pad, 45, cell - 2 * pad, 9, 5, t.Glass)
+				tile(cell * 0.35, 46, 12, 6, 3, t.Accent)
+			else
+				tile(9, 30, cell - 18, 54, 9, t.Panel)
+				for j = 1, 3 do
+					local cy = 39 + (j - 1) * 16
+					tile(16, cy, cell * 0.34, 3, 2, t.Muted)
+					tile(cell - 37, cy - 3, 20, 10, 5, j == 2 and t.Inactive or t.Accent)
+					tile(cell - (j == 2 and 35 or 26), cy - 1, 6, 6, 3, j == 2 and t.White or t.Panel)
+				end
+				tile(9, 89, cell - 18, 14, 6, t.Glass)
+				tile(14, 92, 16, 8, 4, t.Active)
+				for k = 1, 5 do
+					tile(31 + k * (cell - 53) / 5, 94, 4, 4, 2, t.Muted)
+				end
+			end
+			local caption = compact and 27 or 31
+			w:text(card, name, 0, height - caption, cell, caption, compact and 12 or 16, function()
+				return t.Text
+			end, true, Enum.TextXAlignment.Center)
+			local stroke = make("UIStroke", card, { BorderStrokePosition = Enum.BorderStrokePosition.Inner })
+			w:bind(stroke, function()
+				local selected = w.theme == name
+				stroke.Color = selected and t.Accent or t.Text
+				stroke.Transparency = selected and 0.04 or 0.78
+				stroke.Thickness = selected and 2 or 1
+			end)
+			w:button(card, 0, 0, cell, height, function()
+				reveal(compact and parent.Parent or parent, card)
+				w:SetTheme(name)
+				if callback then
+					callback(name)
+				end
+			end, radius)
+		end
+		return math.ceil(#names / cols) * stride + 2
+	end
+
 	return function(w, make, Node, row)
+		if not Node then
+			function w:AppearancePage(v, settings)
+				local height = v.height
+				if self.low then
+					-- Only the inner columns should scroll in landscape.
+					local outer = v.host.Parent
+					height = outer.Size.Y.Offset
+					outer.ScrollingEnabled = false
+					outer.CanvasSize = O(0, height)
+					v.host.Size = O(v.width, height)
+				end
+				local width = self.mobile and v.width or math.floor(v.width * 0.53)
+				local cols = self.mobile and width < 360 and 2 or 3
+				local themes = self:Scroll(v.host, 0, 0, width, height)
+				themes.Name = "ThemePicker"
+				themes.ClipsDescendants = true
+				local bottom = grid(self, make, themes, self.themes.Names, width - 9, cols, false)
+				local step = self.compact and 44 or 48
+				local controls = themes
+				local top = bottom
+				if not self.mobile then
+					themes.CanvasSize = O(0, bottom)
+					local x = width + 14
+					width = v.width - x
+					controls = self:Scroll(v.host, x, 0, width, height)
+					controls.ClipsDescendants = true
+					top = 0
+				end
+				-- Portrait uses one continuous scroll, with settings after the last row.
+				for j, id in settings do
+					v.rows[id] = self:Setting(controls, id, 0, top + (j - 1) * step, width - 9)
+				end
+				controls.CanvasSize = O(0, top + #settings * step + 3)
+				v.resume = function()
+					-- Run after Workspace restores the previous offsets on rotation.
+					task.defer(function()
+						if self.current == v and not v.disposed and themes.Parent then
+							reveal(themes, themes:FindFirstChild(self.theme))
+						end
+					end)
+				end
+			end
+			return
+		end
+
 		function Node:AddThemePicker(o)
 			local names = o.Names or w.themes.Names
-			local cols = o.Columns or 3
-			local n, width, frame = row(self, "ThemePicker", o, math.ceil(#names / cols) * 88)
-			local cell = math.floor(width / cols)
-			for i, name in names do
-				local theme = w.themes.Palettes[name]
-				local b = w:button(frame, (i - 1) % cols * cell, math.floor((i - 1) / cols) * 88, cell - 6, 84, function()
-					w:SetTheme(name)
-					if o.Callback then
-						o.Callback(name)
-					end
+			local n, width, frame = row(self, "ThemePicker", o, 0)
+			-- Classic already has a scrolling section with automatic canvas height.
+			local previous
+			local function layout()
+				local cols = o.Columns or math.clamp(math.floor(width * math.min(1, w.scale.Scale) / 86), 1, 3)
+				if previous == cols then return end
+				if previous then frame:ClearAllChildren() end
+				previous = cols
+				frame.Size = O(width, grid(w, make, frame, names, width, cols, true, o.Callback))
+				self:arrange()
+				task.defer(function()
+					if not n.dead and frame.Parent then reveal(self.content, frame:FindFirstChild(w.theme)) end
 				end)
-				local mini = w:box(b, 4, 4, cell - 14, 57, 9)
-				mini.BackgroundColor3 = theme.White
-				mini.BackgroundTransparency = 0
-				make(
-					"UIGradient",
-					mini,
-					{ Color = ColorSequence.new(theme.Background, theme.BackgroundEnd), Rotation = 35 }
-				)
-				local function tile(x, y, a, h, color)
-					local obj = w:box(mini, x, y, a, h, 4)
-					obj.BackgroundTransparency = 0.04
-					obj.BackgroundColor3 = color
-				end
-				local size = cell - 14
-				tile(6, 5, size - 12, 9, theme.Glass)
-				tile(6, 17, size - 12, 24, theme.Panel)
-				tile(11, 22, size * 0.4, 3, theme.Muted)
-				tile(11, 30, size * 0.3, 3, theme.Muted)
-				tile(size - 24, 21, 12, 6, theme.Accent)
-				tile(size - 24, 30, 12, 6, theme.Inactive)
-				tile(6, 44, size - 12, 8, theme.Glass)
-				tile(size * 0.35, 45, 12, 6, theme.Accent)
-				local stroke = w:rim(mini)
-				w:bind(stroke, function()
-					stroke.Transparency = w.theme == name and 0.04 or 0.86
-				end)
-				w:text(b, name, 0, 62, cell - 6, 20, 11, function(t)
-					return w.theme == name and t.Accent or t.Text
-				end, true, Enum.TextXAlignment.Center)
+			end
+			layout()
+			if not o.Columns then
+				local resize = w.scale:GetPropertyChangedSignal("Scale"):Connect(layout)
+				frame.Destroying:Once(function() resize:Disconnect() end)
 			end
 			return n
 		end
 		function Node:AddAppearance()
 			self.layout = "Split"
 			local cards = self:AddSection({ Name = "Themes" })
-			cards:AddThemePicker({ Name = "Theme", Names = table.move(w.themes.Names, 1, 6, 1, {}) })
+			cards.content.ClipsDescendants = true
+			cards:AddThemePicker({ Name = "Theme" })
 			local panel = self:AddSection({ Name = "Appearance", Column = 2 })
 			local controls = {}
 			local defaults = { Scale = 1, Transparency = 0.07, Blur = 3, Animations = true, Performance = false }
@@ -1827,6 +1950,7 @@ local Motion = (function()
 		function w:Blend(name)
 			local target = assert(self.themes.Palettes[name])
 			self.theme = name
+			if self.syncDecor then self:syncDecor() end
 			if self.blend then
 				self.blend:Destroy()
 			end
@@ -3055,6 +3179,7 @@ local Workspace = (function()
 			if self.dead or self.editingHud or (value == self.minimized and not instant) then return end
 			self:Close()
 			self.minimized = value
+			if self.syncDecor then self:syncDecor() end
 			self:animate(self.scale,{Scale=targetScale},0)
 			fold:Set(value,instant,targetScale)
 		end
@@ -3571,6 +3696,7 @@ local Hud = (function()
 				if obj.Parent == w.gui then obj.Visible = visible end
 			end
 			table.clear(hidden)
+			w:syncDecor()
 			redraw()
 			if save and w.onHudSave then
 				local data=clone(saved)
@@ -3797,6 +3923,7 @@ local Hud = (function()
 			self:Close()
 			self.drag,self.afterDrag = nil,nil
 			draft,self.editingHud = clone(saved),true
+			self:syncDecor()
 			marked[selected]=true
 			if not bar then toolbar() end
 			for _,obj in self.gui:GetChildren() do suppress(obj) end
@@ -4886,6 +5013,118 @@ local Accents = (function()
 		end
 	end
 end)()
+local Festive = (function()
+	-- Inset snow vertically and lights horizontally to clear the rounded corners.
+	local center = Vector2.new(.5, .5)
+	local interval = 1 / 24
+
+	local function build(root, make, palette)
+		local layer = make("Frame", root, {
+			Name = "Festive", Size = UDim2.fromScale(1, 1), ZIndex = 0,
+			ClipsDescendants = true, BackgroundTransparency = 1, Interactable = false,
+		})
+		local snow = make("Frame", layer, {
+			Name = "Snow", Position = UDim2.fromOffset(0, 40), Size = UDim2.new(1, 0, 1, -80),
+			ClipsDescendants = true, BackgroundTransparency = 1,
+		})
+		local function dot(parent, size, tint, alpha)
+			local node = make("Frame", parent, {
+				AnchorPoint = center, Position = UDim2.fromScale(.5, .5),
+				Size = UDim2.fromOffset(size, size), BorderSizePixel = 0,
+				BackgroundColor3 = tint, BackgroundTransparency = alpha,
+			})
+			make("UICorner", node, { CornerRadius = UDim.new(.5, 0) })
+			return node
+		end
+		local lights, flakes = {}, {}
+		for i = 0, 10 do
+			local x = i / 10
+			local halo = dot(layer, 13, palette.Accent, .91)
+			halo.Position = UDim2.new(x, 48 * (1 - 2 * x), 0, 6 + 4 * math.sin(math.pi * x))
+			local glow = dot(halo, 8, palette.Secondary, .8)
+			lights[i + 1] = dot(glow, 4, i % 3 == 1 and palette.Text or palette.Secondary, .15)
+		end
+		for i = 1, 16 do
+			local flake = dot(snow, 2 + i % 3, palette.Text, .65 + .04 * (i % 4))
+			if i % 4 == 0 then
+				for angle = 0, 120, 60 do
+					make("Frame", flake, {
+						AnchorPoint = center, Position = UDim2.fromScale(.5, .5),
+						Size = UDim2.fromOffset(8, 1), Rotation = angle,
+						BorderSizePixel = 0, BackgroundColor3 = palette.Text, BackgroundTransparency = .74,
+					})
+				end
+			end
+			flakes[i] = flake
+		end
+		local function draw(t)
+			for i, flake in flakes do
+				-- A few flakes stay in the margins of the glass workspace.
+				local edge = i <= 4
+				local x = edge and i % 2 or (i - 4.5) / 12
+				local drift = math.sin(.65 * t + i * 2.4) * (edge and 4 or 9)
+				local y = (i * .618 + t / (18 + i % 7 * 2)) % 1
+				flake.Position = UDim2.new(x, drift + (edge and 10 * (1 - 2 * x) or 0), y, 0)
+			end
+			for i, light in lights do
+				light.BackgroundTransparency = .22 + .15 * math.sin(t * 1.35 + i * 1.8)
+			end
+		end
+		return layer, draw
+	end
+
+	return function(w, make, root)
+		local container = root.Parent
+		local layer, draw, heartbeat
+		local elapsed = 0
+		local function stop()
+			if heartbeat then
+				heartbeat:Disconnect()
+				heartbeat = nil
+			end
+		end
+		local function tickDecor(dt)
+			elapsed += dt
+			if elapsed < interval then return end
+			elapsed %= interval
+			-- Keep both windows in phase during handoff.
+			draw(os.clock())
+		end
+		local function sync()
+			if w.dead or not root.Parent or w.theme ~= "Festive" or w.appearance.Performance then
+				stop()
+				if layer then
+					layer:Destroy()
+					layer, draw = nil, nil
+				end
+				return
+			end
+			if w.minimized or w.editingHud or not w.gui.Enabled or not root.Visible
+				or (container ~= w.gui and not container.Visible) then
+				stop()
+				if layer then layer.Visible = false end
+				return
+			end
+			local fresh = not layer or not layer.Visible
+			if not layer then layer, draw = build(root, make, w.themes.Palettes.Festive) end
+			if fresh then layer.Visible = true end
+			if w:duration("Normal") == 0 then
+				if fresh or heartbeat then draw(0) end
+				stop()
+			elseif not heartbeat then
+				draw(os.clock())
+				elapsed = 0
+				heartbeat = game:GetService("RunService").Heartbeat:Connect(tickDecor)
+			end
+		end
+		w.syncDecor = sync
+		w:listen(w.gui:GetPropertyChangedSignal("Enabled"), sync)
+		w:listen(root:GetPropertyChangedSignal("Visible"), sync)
+		if container ~= w.gui then w:listen(container:GetPropertyChangedSignal("Visible"), sync) end
+		root.Destroying:Once(stop)
+		w:bind(root, sync)
+	end
+end)()
 local Home = (function()
 	-- The four numbers and the stop switch use the same sources as the settings registry.
 	local O = UDim2.fromOffset
@@ -5735,10 +5974,12 @@ function KartaUI:CreateApp(o)
 	Icons(w, make)
 	Typography(w)
 	Widgets(w, make, S)
+	Appearance(w, make)
 	Accents(w, make)
 	w.SessionHome = Home
 	Collections(w)
 	Workspace(w, make, o, WindowFold)
+	Festive(w, make, w.root)
 	Hud(w, make)
 	return w
 end
@@ -5795,6 +6036,7 @@ function KartaUI:CreateWindow(options)
 	local contours = w:box(root, 0, 0, 720, 510)
 	contours.ZIndex = 0
 	w:contours(contours)
+	Festive(w, make, root)
 	local header = w:glass(root, 38, 24, 644, 65, 21, "Glass", "Glass", 0.055)
 	header.Name = "Header"
 	local title = w:text(header, options.Title or "KARTA", 21, 0, 315, 65, 24, "Text", true)
@@ -5827,6 +6069,7 @@ function KartaUI:CreateWindow(options)
 	})
 	function w:Minimize(value)
 		self.minimized = value
+		self:syncDecor()
 		contours.Visible = not value
 		self:closePopup()
 		self.search.Text = ""
@@ -5849,7 +6092,7 @@ function KartaUI:CreateWindow(options)
 end
 -- Keep the optional sign-in view on the same component and theme instances.
 function KartaUI.InstallAccount(factory)
-    factory(KartaUI, Core, Themes, GlassMaterial, Typography, Icons, Motion, WindowFold)
+    factory(KartaUI, Core, Themes, GlassMaterial, Typography, Icons, Motion, WindowFold, Festive)
 end
 return KartaUI
 

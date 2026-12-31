@@ -60,10 +60,17 @@ local function run(useBlur)
 	win:Notify({ Title = "Smoke", Text = "Lifecycle", Duration = 0.2 })
 	win:Minimize(true)
 	win:Minimize(false)
-	for _, name in { "Amethyst", "Glacier", "Pearl", "Honey", "Aurora", "Obsidian" } do
+	local appearance = win:AddTab({ Name = "Appearance" })
+	appearance:AddAppearance()
+	local themes = appearance.children[1]
+	assert(themes.content.ClipsDescendants and themes.children[1].obj:FindFirstChild("Festive"))
+	for _, name in win.themes.Names do
 		win:SetTheme(name)
 		assert(slider:Get() == 30 and menu:Get() == "Two" and win.theme == name)
+		assert((win.root:FindFirstChild("Festive") ~= nil) == (name == "Festive"))
 	end
+	win:SetTheme("Aurora")
+	assert(not win.root:FindFirstChild("Festive"))
 	local count = 0
 	for _, obj in win.gui:GetDescendants() do
 		if obj.ClassName == "UIBlur" then

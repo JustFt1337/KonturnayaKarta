@@ -39,7 +39,7 @@ function demo.request(request)
     end
     return {StatusCode=200,Body=http:JSONEncode(data)}
 end
-demo.style={theme=script:GetAttribute("Theme")}
+demo.style={theme=script:GetAttribute("Theme"),perf=script:GetAttribute("Performance")}
 demo.reducedMotion=script:GetAttribute("ReducedMotion")==true
 function demo.stage(name)
     if script:GetAttribute("Inspect")==true then
@@ -117,14 +117,13 @@ local function settings(w,v)
     end)
 end
 local assets=UI.AssetProvider.new({["button/Restore"]={id="rbxassetid://125707477959809"}})
-local window=UI:CreateApp({Theme=UI.LaunchTheme,UseBlur=false,SearchHint="Search settings…",
+local window=UI:CreateApp({Theme=UI.LaunchTheme,Appearance=UI.LaunchAppearance,UseBlur=false,SearchHint="Search settings…",
     Assets=assets,Cleanup=function() assets:Destroy() end,
     Pages={
         {name="Home",icon="Home",sections={{name="Studio",build=home}}},
         {name="KK Account",icon="Map",sections={{name="Profile",build=summary}}},
         {name="Settings",icon="Settings",sections={{name="Interface",build=settings}}},
     }})
-window.appearance.ReducedMotion=demo.reducedMotion
 gate.reveal(window)
 end
 launch()
