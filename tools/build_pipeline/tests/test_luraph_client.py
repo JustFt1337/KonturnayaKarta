@@ -85,12 +85,12 @@ class LuraphTests(unittest.TestCase):
 
     def test_nodes_and_free_preflight(self):
         self.assertEqual(self.client.get_nodes(), self.listing)
-        for profile in ("stage1", "stage2"):
+        for profile, intense in (("stage1", True), ("stage2", False)):
             plan = self.client.prepare(profile, node_id="v15")
             self.assertEqual(plan, {
                 "node": "v15", "version": "15.2", "enforceSettings": True,
                 "options": {"TARGET_VERSION": "Roblox", "STATIC_ENVIRONMENT": False,
-                            "VM_COMPRESSION": True, "INTENSE": True,
+                            "VM_COMPRESSION": True, "INTENSE": intense,
                             "USE_DEBUG_LIBRARY": False, "ENABLE_COMPATIBILITY_MODE": False,
                             "HARDCODE_GLOBALS": False, "ENABLE_FFI_LIBRARY": False,
                             "EXTRA": False, "LABEL": ""},

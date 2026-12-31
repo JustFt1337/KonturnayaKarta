@@ -66,6 +66,14 @@ class StageTests(unittest.TestCase):
         self.assertNotIn("LPH_NO_VIRTUALIZE", source)
         self.assertNotIn("LPH_ENCFUNC", source)
         self.assertGreaterEqual(self.stats["hot_loops"], 8)
+        self.assertGreaterEqual(source.count("LPH_ATTRIBUTES(VM(NONE))"), 60)
+        self.assertGreaterEqual(self.stats["stage2_hot_function_count"], 50)
+        for name in ("chooseTokens", "tracked.syncTokens", "findPath",
+                     "state.preciseRoute", "refreshTile", "kuRefreshDetails"):
+            self.assertIn(name, self.stats["stage2_hot_functions"])
+        self.assertIn("local function _kkYield()", source)
+        self.assertIn('type(task) == "table" and type(task.wait) == "function"', source)
+        self.assertGreaterEqual(self.stats["stage2_startup_yields"], 4)
 
     def test_generated_stages_compile(self):
         compile_source(self.stage1)

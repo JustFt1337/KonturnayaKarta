@@ -234,6 +234,11 @@ local function _kkCore()
     LPH_ATTRIBUTES(ENCRYPT("__KARTA_LPH_FUNC_KEY__", funcKey))
     local _kkWatermark = function() return watermarkId end
     local _kkKeepWatermark = _kkWatermark
+local function _kkYield()
+    if type(task) == "table" and type(task.wait) == "function" then
+        task.wait()
+    end
+end
 print("[DEBUG] 02: startup compatibility check")
 if not getthreadidentity or getthreadidentity()<8 then return(cloneref and cloneref(game:GetService("StarterGui")) or game:GetService("StarterGui")):SetCore("SendNotification",{Title="Warning",Text="Your executor is not supported.",Duration=10})end
 
@@ -1781,6 +1786,8 @@ local LegacyImport = (function()
 	end
 
 	local function move(t, from, to)
+LPH_ATTRIBUTES(VM(NONE))
+
 		if type(t) ~= "table" or t[from] == nil then return end
 		if t[to] == nil then t[to] = t[from] end
 		t[from] = nil
@@ -4943,7 +4950,8 @@ return function(UI, env, editors, views)
 	function api.Mount()
 		assert(not api.window)
 		views.extend(api)
-		local w = UI:CreateApp({
+		_kkYield()
+local w = UI:CreateApp({
 			Theme = UI.LaunchTheme or "Amethyst",
 			Appearance = UI.LaunchAppearance,
 			ScreenGui = env.screen,
@@ -4963,6 +4971,8 @@ return function(UI, env, editors, views)
 				R:Destroy()
 			end,
 		})
+_kkYield()
+
 		api.window = w
 		w.commands = api.commands
 		local started, reason = api.services.start()
@@ -6472,6 +6482,8 @@ function E.profiles(api,K,state,history)
 		end)
 	end
 	render=function()
+LPH_ATTRIBUTES(VM(NONE))
+
 		detail:ClearAllChildren()
 		detail.CanvasPosition=Vector2.zero
 		local name=selected
@@ -7732,6 +7744,8 @@ function V.page(api, w, v, f)
 	local segments, offsets = {}, {}
 	local function layout(animated)
 		local function move(node, props)
+LPH_ATTRIBUTES(VM(NONE))
+
 			w:animate(node,props,animated and "Normal" or 0)
 		end
 		local removed = 0
@@ -10025,6 +10039,8 @@ end
 			if snapshot then connections:Cancel("fieldBounds") end
 		end
 		function state.fieldSnapshot()
+LPH_ATTRIBUTES(VM(NONE))
+
 			local zones = cfg and cfg.autofarm and cfg.autofarm.fieldindex and not state.stop and not connections.closed
 				and workspace:FindFirstChild("FlowerZones")
 			if snapshot and (snapshot.source~=zones or snapshot.dirty) then state.clearFieldIndex() end
@@ -10100,6 +10116,8 @@ end
 	end
 
 	function state.segmentBlocked(origin, target, avoid, allowExit, ignoreTime, margin, tolerance, approach)
+LPH_ATTRIBUTES(VM(NONE))
+
 		if not avoid then return false end
 		local offset = target - origin
 		local length2 = offset:Dot(offset)
@@ -10906,6 +10924,8 @@ LPH_ATTRIBUTES(VM(NONE))
 			end
 		end
 		function tracked.syncTokens()
+LPH_ATTRIBUTES(VM(NONE))
+
 			local root = workspace:FindFirstChild("Collectibles")
 			local index, reused = tracked.tokenAnimatorIndex()
 			if root and reused then
@@ -12536,6 +12556,8 @@ local jumpLinks = nil
 local handlers = {}
 
 local function findPath(from, to, useCannon, nodes, links, avoid, budget, excluded)
+LPH_ATTRIBUTES(VM(NONE))
+
 	local nodePositions = nodes or pathNodes
 	local nodeLinks = links or pathLinks
 	if not nodePositions or not nodeLinks then return end
@@ -12875,6 +12897,8 @@ do
 		end
 	end
 	function state.walk(target, timeout, range, interrupt, routeAction)
+LPH_ATTRIBUTES(VM(NONE))
+
 		state.checkFarmPass()
 		local character = localPlayer.Character
 		local humanoid = character and character:FindFirstChild("Humanoid")
@@ -12930,6 +12954,8 @@ end
 			and math.abs(destination.X-position.X) <= vector.X/2 + 1 and math.abs(destination.Z-position.Z) <= vector.Z/2 + 1
 	end
 	function state.shortWalk(destination, timeout, range, interrupt, haltOnInterrupt)
+LPH_ATTRIBUTES(VM(NONE))
+
 		if not state.canSteer(destination) then return state.walk(destination, timeout, range, interrupt) end
 		state.checkFarmPass()
 		local field, character = currentField, localPlayer.Character
@@ -13244,6 +13270,8 @@ do
 	end
 
 	function GliderController:DashTo(target,opts)
+LPH_ATTRIBUTES(VM(NONE))
+
 		local ready,character,human,root = self:CanDash(target,opts)
 		if not ready then return false end
 		state.checkFarmPass()
@@ -46680,6 +46708,8 @@ do
 		end
 		local gridSettledAt = 0
 		local function refreshTile(child, entry)
+LPH_ATTRIBUTES(VM(NONE))
+
 			releaseTile(entry)
 			local bg = child:FindFirstChild("BG")
 			local icon = bg and bg:FindFirstChild("Icon")
@@ -51509,7 +51539,8 @@ do
 			end
 		end
 
-		farmState = {}
+		_kkYield()
+farmState = {}
 
 		local function bindCharacter(character)
 			if state.antDeathAt and os.clock()-state.antDeathAt < 25 then
@@ -53334,6 +53365,8 @@ LPH_ATTRIBUTES(VM(NONE))
 				return {stacks=stacks, remaining=remaining}
 			end
 			function state.precisionSnapshot()
+LPH_ATTRIBUTES(VM(NONE))
+
 				return precisionSnapshot()
 			end
 			-- Atlas R6 59355 checks the live Precision tile, not a local countdown.
@@ -53485,6 +53518,8 @@ LPH_ATTRIBUTES(VM(NONE))
 				state.abilityFeed = true
 			end
 			function state.precisionMaintainTarget(opts)
+LPH_ATTRIBUTES(VM(NONE))
+
 				if opts.rbc or opts.rbcPrep or opts.precisionPrep or opts.loot then return end
 				if not (cfg.autofarm.farmprecise or cfg.autofarm.farmprecisemark) then return end
 				if not state.precisionNeedsMaintain() then return end
@@ -53639,6 +53674,8 @@ LPH_ATTRIBUTES(VM(NONE))
 			end
 
 			function state.updatePreciseWorld()
+LPH_ATTRIBUTES(VM(NONE))
+
 				if not (cfg.autofarm.trackprecise and (state.preciseColor or state.flightFeed or state.localFXTarget)) then return end
 				local now = os.clock()
 				if now - lastScan < SCAN_INTERVAL and not state.preciseDirty then return end
@@ -53802,6 +53839,8 @@ LPH_ATTRIBUTES(VM(NONE))
 				end
 			end
 			function tracked.fieldTokens(field, ignore, job)
+LPH_ATTRIBUTES(VM(NONE))
+
 				local index, pending = tracked.syncTokens()
 				local now = os.clock()
 				if job and pending then
@@ -53867,6 +53906,8 @@ LPH_ATTRIBUTES(VM(NONE))
 
 				-- Reconstruct from source modifiers, never from a cached total plus tile bonuses.
 				function state.speedEstimate(data, grids, definitions, now, resolve)
+LPH_ATTRIBUTES(VM(NONE))
+
 					local speed = data.Modifiers and data.Modifiers.PlayerMovespeed
 					local raw = type(speed) == "table" and speed._
 					if type(raw) ~= "table" or type(raw.Mods) ~= "table" then return nil, "missing modifiers" end
@@ -54114,6 +54155,8 @@ LPH_ATTRIBUTES(VM(NONE))
 			end
 
 			function state.preciseRefreshSkip(opts, standing)
+LPH_ATTRIBUTES(VM(NONE))
+
 				if opts and (opts.rbc or opts.rbcPrep or opts.precisionPrep or opts.loot) then return false end
 				local af = cfg.autofarm or {}
 				if not (af.farmprecise or af.farmprecisemark) then return false end
@@ -54126,6 +54169,8 @@ LPH_ATTRIBUTES(VM(NONE))
 			end
 
 			function state.preciseInField(item,opts)
+LPH_ATTRIBUTES(VM(NONE))
+
 				if not item or not item.Position then return false end
 				if item.Name == true and (item.Gone or item.Purple
 					or item.GroupRef and (item.GroupRef.Complete or item.GroupRef.Epoch and item.GroupRef.Epoch ~= state.farmEpoch)
@@ -54421,6 +54466,8 @@ LPH_ATTRIBUTES(VM(NONE))
 			end
 
 			function state.pacePreciseTarget(target)
+LPH_ATTRIBUTES(VM(NONE))
+
 				if not (cfg.autofarm.precisemethod == PRECISE_METHOD_PACE and target and target.Position) then return end
 				local root = type(getRootPart) == "function" and getRootPart() or nil
 				local hum = type(getHumanoid) == "function" and getHumanoid() or nil
@@ -54455,6 +54502,8 @@ LPH_ATTRIBUTES(VM(NONE))
 				return field == currentField
 			end
 			local function tokenRank(id)
+LPH_ATTRIBUTES(VM(NONE))
+
 				local entry=state.tokenInfo and state.tokenInfo[id]
 				if not entry then return 999 end
 				local af=cfg.autofarm
@@ -54466,6 +54515,8 @@ LPH_ATTRIBUTES(VM(NONE))
 			-- Only an exact animator Body can provide timing for a physical token.
 			-- Wall/server times never enter the monotonic expiry comparison directly.
 			local function tokenDeadlines(set, now, index)
+LPH_ATTRIBUTES(VM(NONE))
+
 				if not index or not next(set) then return end
 				local result, server
 				for body in pairs(set) do
@@ -54491,11 +54542,15 @@ LPH_ATTRIBUTES(VM(NONE))
 				return result
 			end
 			function state.gliderTokenDeadline(item)
+LPH_ATTRIBUTES(VM(NONE))
+
 				if item.Name == true then return item.ExpiresAt end
 				local timers = tokenDeadlines({[item]=true},os.clock(),tracked.tokenAnimatorIndex())
 				return timers and timers[item]
 			end
 			local function chooseTokens(opts)
+LPH_ATTRIBUTES(VM(NONE))
+
 				local function score(id)
 					if opts.ignoreprio then return 999 end
 					return tokenRank(id)
@@ -54943,9 +54998,13 @@ LPH_ATTRIBUTES(VM(NONE))
 				if (cfg.autofarm.farmdupedtokens or opts.dupedtokensquest) and not buffs.Bear then return nearestDupe(views.bear,10,"Duped Bear") end
 			end
 			function state.dupeTarget(opts,ordinary)
+LPH_ATTRIBUTES(VM(NONE))
+
 				return stage(ordinary and "Duped" or "Smiley/Bear",function() return chooseDupe(opts,ordinary) end,opts)
 			end
 			function state.commonTarget(opts)
+LPH_ATTRIBUTES(VM(NONE))
+
 				local af = cfg.autofarm
 				state.targetStage = "Idle"
 				local mode,token = stage("Tokens",chooseTokens,opts)
@@ -55026,6 +55085,8 @@ LPH_ATTRIBUTES(VM(NONE))
 			end
 
 			local function precise(opts,continuation)
+LPH_ATTRIBUTES(VM(NONE))
+
 				local autofarm = cfg.autofarm
 				local standInPrecise = not opts.precisionPrep and state.preciseStandReady()
 				local refreshSkip = state.preciseRefreshSkip(opts, standInPrecise)
@@ -55171,6 +55232,8 @@ LPH_ATTRIBUTES(VM(NONE))
 				end
 			end
 			function state.precisionTarget(opts,continuation)
+LPH_ATTRIBUTES(VM(NONE))
+
 				state.checkFarmPass()
 				local ok, kind, item = pcall(precise, opts, continuation)
 				state.checkFarmPass()
@@ -55623,6 +55686,8 @@ LPH_ATTRIBUTES(VM(NONE))
 				return true
 			end
 			function state.collectPetal(item,opts,interrupt)
+LPH_ATTRIBUTES(VM(NONE))
+
 				if item.Name==true and item.key then return interceptPetal(item,opts,interrupt) end
 				return state.withFieldMotion(function(request, check)
 					local started=os.clock()
@@ -55668,6 +55733,8 @@ LPH_ATTRIBUTES(VM(NONE))
 				end)
 			end
 			function state.lobTarget(opts)
+LPH_ATTRIBUTES(VM(NONE))
+
 				local ant=opts.ant
 				-- Both normal dispatch and a token's opportunistic handoff come
 				-- through here. A field cast never reserves movement in Ant.
@@ -55737,6 +55804,8 @@ LPH_ATTRIBUTES(VM(NONE))
 			-- Build the same forbidden-mark map as normal selection without
 			-- committing to a Precise route ahead of a focused Lob.
 			function state.focusLobTarget(opts)
+LPH_ATTRIBUTES(VM(NONE))
+
 				local af=cfg.autofarm
 				if not af.focuslobs or not af.farmlobs or not af.enabled or opts.ant or opts.rbc or opts.rbcPrep
 					or opts.loot or opts.precisionPrep or opts.showerPrep or opts.ignorefield or opts.nowait
@@ -55791,6 +55860,8 @@ LPH_ATTRIBUTES(VM(NONE))
 				return true
 			end
 			function state.collectLob(item,opts)
+LPH_ATTRIBUTES(VM(NONE))
+
 				local watch=state.focusLobRuns and state.focusLobRuns[coroutine.running()]
 				if watch then watch.ready=false end
 				local root,humanoid=flightParts()
@@ -55869,6 +55940,8 @@ LPH_ATTRIBUTES(VM(NONE))
 					cancel()
 				end
 				local function steer(point)
+LPH_ATTRIBUTES(VM(NONE))
+
 					local distance=(point-root.Position).Magnitude
 					if distance<0.05 then hold() return end
 					if goal and (goal-point).Magnitude<0.05 and tween.PlaybackState==Enum.PlaybackState.Playing then return end
@@ -55939,6 +56012,8 @@ LPH_ATTRIBUTES(VM(NONE))
 					until not RunService.Heartbeat:Wait()
 				end
 				local function move()
+LPH_ATTRIBUTES(VM(NONE))
+
 					if fast and not ant then return fly() end
 					local limit=os.clock()+4
 					if not valid() then return end
@@ -56056,6 +56131,8 @@ LPH_ATTRIBUTES(VM(NONE))
 				return kind,item
 			end
 			function state.specialTarget(opts,short)
+LPH_ATTRIBUTES(VM(NONE))
+
 				local kind,item,mark,target
 				if not short and cfg.autofarm.focuslobs and cfg.autofarm.farmlobs and not opts.focusChecked then
 					kind,item = state.focusLobTarget(opts)
@@ -56158,6 +56235,8 @@ LPH_ATTRIBUTES(VM(NONE))
 		end
 		-- END TIDE SWEEP
 		pickTarget = function(opts)
+LPH_ATTRIBUTES(VM(NONE))
+
 			if not opts.stepOwned then
 				opts = table.clone(opts)
 				if opts.avoid then opts.avoid = table.clone(opts.avoid) end
@@ -56352,6 +56431,8 @@ LPH_ATTRIBUTES(VM(NONE))
 		end
 
 		local function buildAvoidGrid(v128)
+LPH_ATTRIBUTES(VM(NONE))
+
 			local nodePositions = {}
 			local nodeEdges = {}
 			local nextNodeId = 1
@@ -56534,6 +56615,8 @@ LPH_ATTRIBUTES(VM(NONE))
 		end
 
 		function state.preciseRoute(mark, options, records)
+LPH_ATTRIBUTES(VM(NONE))
+
 			local avoid = table.clone(options.avoid or {})
 			if records then
 				for _, item in pairs(tracked.precise2) do
@@ -56557,6 +56640,8 @@ LPH_ATTRIBUTES(VM(NONE))
 		end
 
 		local function followPreciseRoute(mark, options, records)
+LPH_ATTRIBUTES(VM(NONE))
+
 			local path, avoid = state.preciseRoute(mark, options, records)
 			if not path then
 				logger.warn("No path to precise found")
@@ -56764,6 +56849,8 @@ LPH_ATTRIBUTES(VM(NONE))
 
 		-- BEGIN TRIANGULATE ROUTE
 		local function fieldCorners(effect, options)
+LPH_ATTRIBUTES(VM(NONE))
+
 			local field, epoch, character = currentField,state.farmEpoch,localPlayer.Character
 			local origin, deadline = getRootPart().Position,os.clock()+3
 			local function live()
@@ -56827,6 +56914,8 @@ LPH_ATTRIBUTES(VM(NONE))
 		-- END TRIANGULATE ROUTE
 
 		local function walkOnto(targetObject, trackedKey, ready)
+LPH_ATTRIBUTES(VM(NONE))
+
 			return state.withFieldMotion(function(request, check)
 				if ready and not ready(targetObject) then return false end
 				if distanceTo(targetObject.Position, true) > 4 then
@@ -56960,6 +57049,8 @@ LPH_ATTRIBUTES(VM(NONE))
 		end
 		-- END TOKEN JUMP
 		local function collectToken(token,options)
+LPH_ATTRIBUTES(VM(NONE))
+
 			local born = tracked.tokenBorn[token]
 			local function reachable()
 				return tracked.tokenBorn[token] == born and tracked.tokenReachable(token.Position,options)
@@ -57115,6 +57206,8 @@ LPH_ATTRIBUTES(VM(NONE))
 		end
 		-- END PRECISE HOLD
 		local function dispatchTarget(options,measurement)
+LPH_ATTRIBUTES(VM(NONE))
+
 			local interrupt=options.rbc or (options.rbcPrep and "prep")
 			if options.rbc and state.rbc.TakeShower() then return true end
 			if interrupt and state.rbc.Escape() then return true end
@@ -57505,6 +57598,8 @@ LPH_ATTRIBUTES(VM(NONE))
 		do
 			local active, worker
 			local function target(f, origin, field)
+LPH_ATTRIBUTES(VM(NONE))
+
 				local best, distance, urgent, hold
 				local function squared(p)
 					local x,z = p.X-origin.X,p.Z-origin.Z
@@ -59303,6 +59398,8 @@ LPH_ATTRIBUTES(VM(NONE))
 		-- Rebuild the same loot map and its time-aware counterpart from one
 		-- observation. The shallow copy made by pickTarget shares the Ant run.
 		function state.antScan(opts)
+LPH_ATTRIBUTES(VM(NONE))
+
 			local ant, now = opts.ant, os.clock()
 			local avoid, hazards = {}, {}
 			state.antLanes(ant.lanes,ant.challenge:FindFirstChild("Walls"),now,avoid,hazards)
@@ -59333,6 +59430,8 @@ LPH_ATTRIBUTES(VM(NONE))
 			local entities = runtime and runtime:FindFirstChild("Entities")
 			local mowers = workspace:FindFirstChild("AntChallengeMowers") or entities and entities:FindFirstChild("AntChallengeMowers")
 			local function scan(folder)
+LPH_ATTRIBUTES(VM(NONE))
+
 				if not folder then return end
 				for _,mower in ipairs(folder:GetChildren()) do
 					local body = mower:IsA("BasePart") and mower or mower:FindFirstChild("HitBox")
@@ -59400,6 +59499,8 @@ LPH_ATTRIBUTES(VM(NONE))
 		-- A mower can enter the lane after selection, even with Fast Lob off.
 		-- Retire the token lease before the challenge loop issues the dodge.
 		function state.antTokenThreat(opts)
+LPH_ATTRIBUTES(VM(NONE))
+
 			local origin = getRootPart().Position
 			return not antClear(state.antScan(opts),origin,origin,0,0.25)
 		end
@@ -60629,6 +60730,8 @@ LPH_ATTRIBUTES(VM(NONE))
 							and profile.bqbuy and not toyUse.bundlePending
 					end
 					local function scan()
+LPH_ATTRIBUTES(VM(NONE))
+
 						if not profile.bqbuyconf or not next(profile.bqbuyconf) then
 							controls["Auto Beequips"].Set(false)
 							ui.Notify("Auto Beequips", "No beequips selected")
@@ -62972,6 +63075,8 @@ do
 		-- Walk one arc in the order the drops occupy on the ground. A
 		-- disappearing token is not a reason to turn around or cross the center.
 		local function walkRing(run, ring, fieldName, current)
+LPH_ATTRIBUTES(VM(NONE))
+
 			local center = ring.center
 			local function angle(pos)
 				return math.atan2(pos.Z-center.Z,pos.X-center.X)
@@ -63044,6 +63149,8 @@ do
 				-- Switch the current request to Atlas-style MoveTo on a stall.
 				-- The target still advances every heartbeat along the same arc.
 				local function steer(point,progressAt)
+LPH_ATTRIBUTES(VM(NONE))
+
 					local pos = root.Position
 					local d = flatDistance(pos,point)
 					if d < 0.001 then return fail("zero step") end
@@ -64900,6 +65007,8 @@ end
 		end
 
 		function state.collectBossLoot(field, seconds, options, approach)
+LPH_ATTRIBUTES(VM(NONE))
+
 			local run, now = state.combatRun, os.clock()
 			if not run or run.owner ~= coroutine.running() or state.passOwner ~= run.owner then return end
 			local origin = options.origin or currentField.Position
@@ -70225,6 +70334,8 @@ LPH_ATTRIBUTES(VM(NONE))
 					and currentField and currentField.Name == field.Name and availableFields[field.Name]
 			end
 			local function target()
+LPH_ATTRIBUTES(VM(NONE))
+
 				if not current() then return end
 				local active, data = self.RunningSnapshot(round)
 				if not active then return end
@@ -72430,6 +72541,8 @@ LPH_ATTRIBUTES(VM(NONE))
 		end
 
 		function state.chooseFarmField()
+LPH_ATTRIBUTES(VM(NONE))
+
 			local autofarm, toys = cfg.autofarm, cfg.toys
 			local now = os.clock()
 			local placed = farmState.field or (farmState.sprinklerBusy and farmState:sprinklerBusy(now))
@@ -74044,6 +74157,8 @@ LPH_ATTRIBUTES(VM(NONE))
 
 	local hubOriginalWalkTo = walkTo
 	walkTo = function(target, ...)
+LPH_ATTRIBUTES(VM(NONE))
+
 		if hubActive() then
 			hubUseManual(target)
 			return
@@ -75871,6 +75986,8 @@ end
 -- its swaps. Partial overlaps are not treated as targets. Protected and
 -- active-combo cells remain excluded from both paths.
 local function analyzeTokenCombo(combo, opts, snapshot)
+LPH_ATTRIBUTES(VM(NONE))
+
 	local ctx = buildContext(opts, snapshot)
 	local selected = {}
 	local selectedKeys = {}
@@ -76486,6 +76603,8 @@ end
 -- each missing slot receives one selected bee, which is rolled in place at its
 -- new target cell. Only selected bees are ever rolled.
 local function executeTokenPlan(plan, combo, opts, shouldStop)
+LPH_ATTRIBUTES(VM(NONE))
+
 	captureOriginalRollSettings()
 	clearRollSettings()
 	requireOwner()
@@ -76620,6 +76739,8 @@ end
 
 -- Execute a plan. shouldStop() may return true between operations.
 function Core.executePlan(plan, combo, opts, shouldStop)
+LPH_ATTRIBUTES(VM(NONE))
+
 	if not plan or not plan.feasible then return false, "Plan cannot be executed" end
 	if plan.tokenMode then
 		return executeTokenPlan(plan, combo, opts, shouldStop)
@@ -76970,6 +77091,8 @@ local function tweenTo(position2, gentle, skipCaveCheck, approach, shouldStop)
 end
 
 local function walkTo(target, shouldStop, timeout, range)
+LPH_ATTRIBUTES(VM(NONE))
+
 	if typeof(target) ~= "Vector3" then return false end
 	local character = getCharacter()
 	local root = getRoot()
@@ -79732,6 +79855,8 @@ local function kuSyncDiscovered()
 end
 
 local function kuApplyFilter(autoSelectFirst)
+LPH_ATTRIBUTES(VM(NONE))
+
 	local page = KUState.ui.combos
 	if not page or not kuAlive(page.host) then return end
 	local q = tostring(KUState.search or ""):lower()
@@ -79791,6 +79916,8 @@ local function kuApplyFilter(autoSelectFirst)
 end
 
 local function kuRefreshDetails(resetScroll)
+LPH_ATTRIBUTES(VM(NONE))
+
 	local page = KUState.ui.combos
 	if not page or not kuAlive(page.host) then return end
 	local w = KUState.app
@@ -80047,6 +80174,8 @@ end
 KUState.onOptionsChanged = kuOnOptionsChanged
 
 local function kuAutoSelect()
+LPH_ATTRIBUTES(VM(NONE))
+
 	if KUState.running then return end
 	if KUState.analysisStale or next(KUState.selected) ~= nil then
 		kuRecomputeAnalysis(true)
@@ -80748,6 +80877,8 @@ local function kuBuildCombosSection(w, view)
 		for i = 1, cols do columnY[i] = settingsY end
 		local maxY = settingsY
 		local function renderCard(card, x, y)
+LPH_ATTRIBUTES(VM(NONE))
+
 			local h = kuCardHeight(card)
 			w:box(sc, x, y, cardW, h, 14, "Panel", 0.18)
 			w:label(sc, card.title, x + 12, y + 4, cardW - 24, 24, "SectionTitle", "Text")
@@ -80896,6 +81027,8 @@ local function kuBuildHiveGrid(w, parent, leftW, leftH, page, onCell)
 end
 
 local function kuRefreshHive()
+LPH_ATTRIBUTES(VM(NONE))
+
 	local page = KUState.ui.hive
 	if not page or not kuAlive(page.host) then return end
 	local w = KUState.app
@@ -81351,6 +81484,8 @@ local function kuBuildAutoJellyHiveView(w, host, W, H, page, view)
 	y += 42
 
 	local function updateAutoInfo()
+LPH_ATTRIBUTES(VM(NONE))
+
 		if not kuAlive(previewLabel) then return end
 		local key = kuSelectedCellKey()
 		local bee, cellKey = nil, key
@@ -81575,6 +81710,8 @@ local function kuBuildHiveSection(w, view)
 	end
 	local bar,body
 	local function render()
+LPH_ATTRIBUTES(VM(NONE))
+
 		if body then body:Destroy() else view.host:ClearAllChildren() end
 		local W, H = view.width, view.height
 		local mode = KUState.hiveMode
@@ -83420,6 +83557,7 @@ local function validateProgressionRoute(route)
 end
 K.validateRoute = validateProgressionRoute
 K.start(ui.Notify)
+_kkYield()
 kk.stage(3)
 planterInfo.timers = K.timers
 
@@ -87095,6 +87233,8 @@ from each cast and checks colour when events are missing.]],
 						local function watch(root, key, path)
 							if not root then return end
 							local function scan()
+LPH_ATTRIBUTES(VM(NONE))
+
 								if closed then return end
 								for _, obj in ipairs(root:GetChildren()) do
 									local ref, label = obj:FindFirstChild(key), obj
@@ -87613,6 +87753,8 @@ Are you sure you want to enable it?]])
 					end
 					-- Subscribe first and finish the initial scan in one pass. Keep no snapshots.
 					scan = function(s,root,container,recheck)
+LPH_ATTRIBUTES(VM(NONE))
+
 						local started = os.clock()
 						visit(s,root,container,recheck)
 						if active[s.key] ~= s then return end
@@ -88364,6 +88506,8 @@ return function(api, env)
 		return (v>0 and "+" or "")..api.env.format(v)
 	end
 	local function render()
+LPH_ATTRIBUTES(VM(NONE))
+
 		if not panels then return end
 		local show=options.enabled and options.tracker
 		if panels.scorch.visible~=show then panels.scorch:SetVisible(show) end
@@ -88519,6 +88663,8 @@ return function(api, env)
 		if name and options["bloom"..name] then return name end
 	end
 	local function scan()
+LPH_ATTRIBUTES(VM(NONE))
+
 		local lobs=options.lobs
 		if not (lobs or options.pink) then
 			if particles or folder then clearPink() end
@@ -90304,6 +90450,8 @@ function Extra.warningEditor(w,p,width,o,set,instance,index)
 	w:label(p,"Grid position",2,orderY,width-180,38,"Description","Text")
 	position=w:label(p,"",width-128,orderY,82,38,"Description","Text","Center")
 	local function move(delta)
+LPH_ATTRIBUTES(VM(NONE))
+
 		local old=o[key("order")]
 		local target=math.clamp(old+delta,1,#buffs)
 		if target==old then return end
@@ -92910,6 +93058,7 @@ end
 -- END W2 STATISTICS
 end
 -- END LIVE BOOST HELPER
+_kkYield()
 kk.stage(4)
 kk.attach(ui)
 ui.Mount()

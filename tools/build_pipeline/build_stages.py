@@ -29,6 +29,22 @@ PLACEHOLDER = "__KARTA_LPH_FUNC_KEY__"
 STAGE1 = "stage1_loader.luau"
 STAGE2 = "stage2_core.luau"
 CONNECT_RECEIVERS = frozenset({"Heartbeat", "RenderStepped", "Stepped", "heartbeat"})
+HOT_FUNCTIONS = frozenset("""
+    tracked.syncTokens tracked.fieldTokens
+    tokenRank tokenDeadlines chooseTokens pickTarget target
+    dispatchTarget collectToken state.fieldSnapshot state.chooseFarmField
+    state.walk state.shortWalk state.preciseRoute state.preciseRefreshSkip
+    state.preciseInField state.precisionTarget state.precisionSnapshot
+    state.precisionMaintainTarget state.pacePreciseTarget state.gliderTokenDeadline
+    state.segmentBlocked state.specialTarget state.commonTarget state.dupeTarget
+    state.lobTarget state.focusLobTarget state.speedEstimate state.updatePreciseWorld
+    findPath buildAvoidGrid followPreciseRoute fieldCorners GliderController.DashTo
+    walkTo walkRing walkOnto move precise steer
+    state.antScan state.antTokenThreat state.collectLob state.collectPetal
+    state.collectBossLoot analyzeTokenCombo executeTokenPlan Core.executePlan
+    scan render refreshTile kuApplyFilter kuRefreshDetails kuAutoSelect
+    kuRefreshHive renderCard updateAutoInfo
+""".split())
 
 # Official Luraph Macro SDK (MIT, Copyright (c) 2024 CorruptedMemes LLC):
 # https://github.com/Luraph/macrosdk. It provides the exact v15 global shims.
@@ -484,10 +500,154 @@ def _wrap_hot_loops(source: str) -> tuple[str, int]:
     return source, len(positions)
 
 
-def _stage2(release: str) -> tuple[str, int]:
+def _ast_name(node) -> str:
+    if not isinstance(node, dict):
+        return ""
+    kind = node.get("type")
+    if kind == "AstExprLocal":
+        return node.get("local", {}).get("name", "")
+    if kind == "AstExprGlobal":
+        return node.get("global", "")
+    if kind == "AstExprIndexName":
+        return _ast_name(node.get("expr")) + "." + str(node.get("index"))
+    return ""
+
+
+def _named_functions(root):
+    named = []
+    for node in _walk_ast(root):
+        kind = node.get("type")
+        if kind == "AstStatLocalFunction":
+            name = node.get("name", {}).get("name")
+            if name and node.get("func"):
+                named.append((name, node["func"]))
+        elif kind == "AstStatFunction":
+            name = _ast_name(node.get("name"))
+            if name and node.get("func"):
+                named.append((name, node["func"]))
+        elif kind in ("AstStatLocal", "AstStatAssign"):
+            for variable, value in zip(node.get("vars", []), node.get("values", [])):
+                if value.get("type") != "AstExprFunction":
+                    continue
+                name = (variable.get("name") if kind == "AstStatLocal"
+                        else _ast_name(variable))
+                if name:
+                    named.append((name, value))
+    return named
+
+
+def _already_vm_none(function) -> bool:
+    body = function.get("body", {}).get("body", [])
+    if not body:
+        return False
+    first = body[0]
+    if first.get("type") != "AstStatExpr":
+        return False
+    expression = first.get("expr", {})
+    if expression.get("type") != "AstExprCall":
+        return False
+    func = expression.get("func", {})
+    return (func.get("global") or func.get("local", {}).get("name")) == "LPH_ATTRIBUTES"
+
+
+def _mark_stage2_hot_functions(source: str) -> tuple[str, list[str]]:
+    """Keep VM off the token, routing, periodic scan and UI list hot paths."""
+    root = parse_source(source)
+    offsets = _Offsets(source)
+    positions, matched, seen = set(), set(), set()
+    for name, function in _named_functions(root):
+        if name not in HOT_FUNCTIONS:
+            continue
+        matched.add(name)
+        location = function.get("location")
+        if location in seen:
+            continue
+        seen.add(location)
+        if _already_vm_none(function):
+            continue
+        body = function.get("body", {}).get("location")
+        if not isinstance(body, str):
+            raise ValueError(f"Hot function {name} has no body location")
+        positions.add(offsets.point(body.split(" - ")[0]))
+    missing = HOT_FUNCTIONS - matched
+    if missing:
+        raise ValueError("Stage 2 hot function set changed: " + ", ".join(sorted(missing)))
+    for position in sorted(positions, reverse=True):
+        source = source[:position] + "\nLPH_ATTRIBUTES(VM(NONE))\n" + source[position:]
+    return source, sorted(matched)
+
+
+def _walk_statements(node, depth: int = 0):
+    if isinstance(node, list):
+        for item in node:
+            yield from _walk_statements(item, depth)
+    elif isinstance(node, dict):
+        if node.get("type") == "AstExprFunction":
+            depth += 1
+        yield node, depth
+        for key, child in node.items():
+            if key != "local":
+                yield from _walk_statements(child, depth)
+
+
+def _insert_startup_yields(source: str) -> tuple[str, int]:
+    """Yield between Stage 2 startup phases without breaking CLI hosts."""
+    root = parse_source(source)
+    offsets = _Offsets(source)
+    edits, create_app, farm_assignments, stage_calls = [], [], [], {}
+    for node, depth in _walk_statements(root):
+        kind = node.get("type")
+        if kind == "AstStatLocal":
+            for value in node.get("values", []):
+                if (isinstance(value, dict) and value.get("type") == "AstExprCall"
+                        and _ast_name(value.get("func", {})) == "UI.CreateApp"):
+                    create_app.append((node, value))
+        elif kind == "AstStatAssign" and depth == 0:
+            if (any(_ast_name(var) == "farmState" for var in node.get("vars", []))
+                    and any(value.get("type") == "AstExprTable" for value in node.get("values", []))):
+                farm_assignments.append(node)
+        elif kind == "AstStatExpr" and depth == 0:
+            expression = node.get("expr", {})
+            if (isinstance(expression, dict) and expression.get("type") == "AstExprCall"
+                    and _ast_name(expression.get("func", {})) == "kk.stage"):
+                arguments = expression.get("args", [])
+                if (arguments and isinstance(arguments[0], dict)
+                        and arguments[0].get("type") == "AstExprConstantNumber"):
+                    stage_calls[arguments[0].get("value")] = node
+    if len(create_app) != 1:
+        raise ValueError("Expected one KartaUI CreateApp startup call")
+    if len(farm_assignments) != 1:
+        raise ValueError("Expected one top-level farmState startup assignment")
+    for stage in (3, 4):
+        if stage not in stage_calls:
+            raise ValueError(f"Missing Stage 2 startup boundary kk.stage({stage})")
+    statement, call = create_app[0]
+    edits.append((offsets.point(statement["location"].split(" - ")[0]), "_kkYield()\n"))
+    edits.append((offsets.point(call["location"].split(" - ")[1]), "\n_kkYield()\n"))
+    edits.append((offsets.point(farm_assignments[0]["location"].split(" - ")[0]), "_kkYield()\n"))
+    for stage in (3, 4):
+        edits.append((offsets.point(stage_calls[stage]["location"].split(" - ")[0]), "_kkYield()\n"))
+    by_position = {}
+    for position, text in edits:
+        by_position[position] = by_position.get(position, "") + text
+    for position in sorted(by_position, reverse=True):
+        source = source[:position] + by_position[position] + source[position:]
+    helper = (
+        "local function _kkYield()\n"
+        "    if type(task) == \"table\" and type(task.wait) == \"function\" then\n"
+        "        task.wait()\n"
+        "    end\n"
+        "end\n"
+    )
+    return helper + source, len(edits)
+
+
+def _stage2(release: str) -> tuple[str, int, list[str], int]:
     core = release.split(END_ACCOUNT, 1)[1].lstrip("\n")
     core = _replace_catalogs(core)
     core, wrapped = _wrap_hot_loops(core)
+    core, hot_names = _mark_stage2_hot_functions(core)
+    core, startup_yields = _insert_startup_yields(core)
     server_data = _read(REPO / "KartaConfig/ServerData.luau").rstrip()
     header = f"""-- Stage 2 core. Generated from the repository release by build_stages.py.
 local kk, serverData, funcKey, watermarkId = ...
@@ -518,18 +678,21 @@ _kkCore()
 """
     if header.count(PLACEHOLDER) != 1:
         raise ValueError("Stage 2 must contain one LPH_ATTRIBUTES ENCRYPT key placeholder")
-    return header, wrapped
+    return header, wrapped, hot_names, startup_yields
 
 
 def build(release: str | None = None) -> tuple[str, str, dict]:
     if release is None:
         release = _read(REPO / "release")
     stage1 = _stage1(release)
-    stage2, wrapped = _stage2(release)
+    stage2, wrapped, hot_names, startup_yields = _stage2(release)
     stats = {
         "stage1_bytes": len(stage1.encode()),
         "stage2_bytes": len(stage2.encode()),
         "hot_loops": wrapped,
+        "stage2_hot_functions": hot_names,
+        "stage2_hot_function_count": len(hot_names),
+        "stage2_startup_yields": startup_yields,
         "stage1_macros": stage1.count("LPH_ATTRIBUTES(VM(NONE))"),
         "stage2_macros": stage2.count("LPH_ATTRIBUTES(VM(NONE))"),
     }
@@ -560,7 +723,9 @@ def main(argv=None):
         (args.output_dir / name).write_bytes(content.encode("utf-8"))
     print(
         f"Stage 1: {stats['stage1_bytes']} bytes; Stage 2: {stats['stage2_bytes']} bytes; "
-        f"VM(NONE) blocks: Stage 1 {stats['stage1_macros']}, Stage 2 {stats['hot_loops']}"
+        f"VM(NONE) blocks: Stage 1 {stats['stage1_macros']}, Stage 2 {stats['stage2_macros']} "
+        f"({stats['hot_loops']} frame loops, {stats['stage2_hot_function_count']} hot names); "
+        f"startup yields: {stats['stage2_startup_yields']}"
     )
     return 0
 
