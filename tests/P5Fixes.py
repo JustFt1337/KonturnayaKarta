@@ -6,7 +6,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 src = (root / "release").read_text(encoding="utf-8")
-spec = (root / "tests/P5Fixes.luau").read_text(encoding="utf-8")
 
 
 def section(name):
@@ -17,6 +16,61 @@ def section(name):
     return src.split(begin, 1)[1].split(end, 1)[0]
 
 
+def run_token_pickup():
+    pickup = (root / "tests/TokenPickup.luau").read_text(encoding="utf-8")
+    pickup = pickup.replace("-- INSERT FARM WALK", section("FARM WALK"))
+    # The source initializes tokenBorn immediately after the liveness section.
+    born = src.index("tracked.tokenBorn = tracked.tokenBorn or setmetatable(")
+    pickup = pickup.replace("-- INSERT LIVENESS", section("TOKEN LIVENESS") + src[born:src.index("\n", born)])
+    for name, first, last in (
+        ("REGISTRY", "local Registry = (function()", "local Lifecycle = (function()"),
+        ("PICKUP", "local function tokenIconId(", "-- BEGIN PRECISE HOLD"),
+        ("FARM STEP", "\t\tfarmStep = function(options)", "\t\tfarmFor = function("),
+    ):
+        start = src.index(first)
+        pickup = pickup.replace("-- INSERT " + name, src[start:src.index(last, start)])
+    pickup += """
+run({},false,60,0,"stuck")
+assert(now<=0.4, "a stalled long pickup held the field walk")
+run({},false,8,0,"timeout")
+assert(root.AssemblyLinearVelocity.X~=0, "Smart Wait braked the next field walk")
+for _,steer in ipairs({false,true}) do
+    local probes=0
+    state.urgentFieldTarget=function() probes+=1 return true end
+    run({pickupClass="Fallback"},steer,8,0,"interrupt")
+    assert(now<=0.15 and probes==1 and root.AssemblyLinearVelocity.X~=0,"late or braking retarget")
+    run({pickupClass="Priority"},steer,8,0,"timeout")
+    run({pickupClass="Link"},steer,8,0,"timeout")
+    run({pickupClass="Fallback"},steer,2,0,"timeout")
+    assert(probes==1,"redirected a priority token or Smart Wait")
+end
+local body={Parent=true,Transparency=0,FindFirstChild=function() end}
+local map={first={Body=body}}
+state.tokenAnimatorMap=function() return map end
+tracked.tokenAnimatorIndex()
+assert(tokenStillPresent(body))
+map.first.Transparency=0.7
+assert(not tokenStillPresent(body),"missed animator fade")
+map.first.Body={}
+assert(tokenStillPresent(body),"reused animator ID hid a live token")
+map.second={Body=body,Transparency=0.7}
+tracked.tokenAnimatorIndex()
+assert(not tokenStillPresent(body),"new animator ID missing after sync")
+print("Token stall detection, retarget, motion handoff and animator reuse passed")
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "TokenPickup.luau"
+        path.write_text(pickup, encoding="utf-8")
+        cli = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] != "--token-pickup" else "luau"
+        subprocess.run([cli, str(path)], check=True, timeout=15)
+
+
+if sys.argv[-1] == "--token-pickup":
+    run_token_pickup()
+    raise SystemExit(0)
+
+
+spec = (root / "tests/P5Fixes.luau").read_text(encoding="utf-8")
 for name in ("TWEEN RETIRE", "SIDE TASK PRIORITY", "SIDE TASK ADMISSION", "TOY COOLDOWN", "TOY UNAVAILABLE", "TOY LOOT", "TOKEN JUMP", "STICKER ICON", "STICK BUG OIL"):
     marker = "-- INSERT " + name
     assert spec.count(marker) == 1, marker
@@ -97,18 +151,7 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text(spec, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "luau", str(path)], check=True, timeout=30)
 
-    pickup = (root / "tests/TokenPickup.luau").read_text(encoding="utf-8")
-    pickup = pickup.replace("-- INSERT FARM WALK", section("FARM WALK"))
-    pickup = pickup.replace("-- INSERT LIVENESS", section("TOKEN LIVENESS"))
-    for name, first, last in (
-        ("REGISTRY", "local Registry = (function()", "local Lifecycle = (function()"),
-        ("PICKUP", "local function tokenIconId(", "-- BEGIN PRECISE HOLD"),
-        ("FARM STEP", "\t\tfarmStep = function(options)", "\t\twalkPattern = function("),
-    ):
-        start = src.index(first)
-        pickup = pickup.replace("-- INSERT " + name, src[start:src.index(last, start)])
-    path.write_text(pickup, encoding="utf-8")
-    subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "luau", str(path)], check=True, timeout=15)
+    run_token_pickup()
 
     hive = (root / "tests/HiveTrips.luau").read_text(encoding="utf-8")
     hive = hive.replace("-- INSERT CONVERT", section("CONVERT"))
@@ -128,7 +171,7 @@ with tempfile.TemporaryDirectory() as tmp:
         ("OUTCOME", "function state.recordCombatOutcome(", "getAggroMobs = function()"),
         ("MONDO", "function state.mondoReady(", "killMondo = function("),
         ("DISPATCH", "local function killStumpSnail(", "questData = {"),
-        ("FIELD", "local function v134()", 'if currentFieldName ~= "Mountain Top Field" or not tracked.mondo then'),
+        ("FIELD", "local function v134()", 'local mondo = currentFieldName == "Mountain Top Field" and tracked.mondo'),
     ):
         begin = src.index(start)
         priorities = priorities.replace("-- INSERT " + marker, src[begin:src.index(end, begin)])

@@ -19261,14 +19261,17 @@ end
 		end
 		-- Share one Body index across a whole selection pass. No map is not
 		-- evidence that a collectible has disappeared or been reused.
-		function tracked.tokenAnimatorIndex()
-			local map = animatorMap()
+		local animatorIds = setmetatable({}, {__mode="k"})
+		local animatorSource
+		local function buildAnimatorIndex(map)
+			table.clear(animatorIds)
+			animatorSource = map and state.tokenAnimatorMap
 			if not map then return false end
 			local index, reused = {}, nil
 			for id, entry in pairs(map) do
 				if type(entry) ~= "table" or not entry.Body then continue end
 				local body = entry.Body
-				index[body] = entry
+				index[body], animatorIds[body] = entry, id
 				local claimed = tracked.tokenCollected[body]
 				if type(claimed) == "table" and claimed.id ~= tostring(id) then
 					-- An old animator record may overlap a new one for a frame.
@@ -19281,6 +19284,20 @@ end
 			end
 			return index, reused
 		end
+		function tracked.tokenAnimatorIndex()
+			return buildAnimatorIndex(animatorMap())
+		end
+		local function liveAnimatorEntry(body)
+			-- A missing ID (e.g. toy loot) stays a miss until the next sync.
+			local id = animatorIds[body]
+			if id == nil and animatorSource == state.tokenAnimatorMap then return end
+			local map = animatorMap()
+			local entry = map and id ~= nil and map[id]
+			if type(entry) == "table" and entry.Body == body then return entry end
+			-- The source changed or the ID was retired or assigned to another body.
+			local index = buildAnimatorIndex(map)
+			return index and index[body]
+		end
 		function tracked.isPhysicalTokenAlive(body, index)
 			if not body.Parent or tracked.tokenCollected[body] or not (body.Transparency < 0.5) then return false end
 			-- Hide Tokens only modifies LocalTransparencyModifier. The game's
@@ -19288,17 +19305,9 @@ end
 			local decal = body:FindFirstChild("FrontDecal")
 			if decal and not (decal.Transparency < 0.5) then return false end
 			local entry = index and index[body]
-			if index == nil then
-				-- One active pickup between heartbeats, outside any selection pass.
-				local map = animatorMap()
-				if map then
-					for _, record in pairs(map) do
-						if type(record) == "table" and record.Body == body then entry = record break end
-					end
-				end
-			end
+			if index == nil then entry = liveAnimatorEntry(body) end
 			if entry and type(entry.Transparency) == "number" and not (entry.Transparency < 0.5) then return false end
-			return true, decal
+			return true, decal, entry
 		end
 	end
 	-- END TOKEN LIVENESS
@@ -62873,10 +62882,11 @@ do
 				local entry=state.tokenInfo and state.tokenInfo[id]
 				if not entry then return 999 end
 				local af=cfg.autofarm
-				if entry.category=="resource" then
-					return af.equalLoot and 999 or (af.lootRanks or {})[entry.name] or 999
-				end
-				return af.equalAbilities and 999 or (af.abilityRanks or {})[entry.name] or 999
+				local loot=entry.category=="resource"
+				local order=if loot then af.lootRanks else af.abilityRanks
+				local automatic=if loot then state.autoLootOrder else state.autoAbilityOrder
+				if not order or order==automatic or (if loot then af.equalLoot else af.equalAbilities) then return 999 end
+				return order[entry.name] or 999
 			end
 			-- Only an exact animator Body can provide timing for a physical token.
 			-- Wall/server times never enter the monotonic expiry comparison directly.
@@ -62910,12 +62920,21 @@ do
 				local timers = tokenDeadlines({[item]=true},os.clock(),tracked.tokenAnimatorIndex())
 				return timers and timers[item]
 			end
-			local function chooseTokens(opts)
+			local function chooseTokens(opts,stageName)
 				local function score(id)
 					if opts.ignoreprio then return 999 end
 					return tokenRank(id)
 				end
-				local set, index = tracked.fieldTokens(currentField,opts.ignorefield,opts.rewardJob)
+				local linksOnly = stageName == "Link"
+				local set, index
+				if linksOnly then
+					-- Between selections inspect only Link bodies. Reuse the normal
+					-- reachability and expiry gates without refreshing field buckets.
+					if not tokenPriority.autofarm["1629547638"] then return end
+					set = tracked.tokenlink
+				else
+					set, index = tracked.fieldTokens(currentField,opts.ignorefield,opts.rewardJob)
+				end
 				local rules = opts.loot and tokenPriority.sprout or tokenPriority.autofarm
 				local link, reward, priority, fallback, timers
 				local now, speed = os.clock(), nil
@@ -62928,10 +62947,16 @@ do
 				for item, entry in pairs(set) do
 					local cached = item.Name == true
 					if tracked.cooling(item) or (cached and tracked.tokenCollected[item]) then continue end
-					local alive, decal
+					local alive, decal, record
 					if not cached then
-						alive, decal = tracked.isPhysicalTokenAlive(item, index)
+						alive, decal, record = tracked.isPhysicalTokenAlive(item, index)
 						if not alive then continue end
+					end
+					if linksOnly then
+						local pos = item.Position
+						if getFieldAt(pos) ~= currentField then continue end
+						entry = {position=pos,key=currentField}
+						if record then deadlines = tokenDeadlines({[item]=true},now,{[item]=record}) end
 					end
 					local pos, icon = entry.position, cached and item.Icon or (decal and decal.Texture)
 					if not icon or icon == "" then continue end
@@ -62945,6 +62970,7 @@ do
 					-- Only a same-field Link can override a local reward radius. Apply
 					-- hard limits before ranks, stickers, rainbow tokens and temporary stars.
 					local isLink = id == "1629547638" or (cached and tracked.tokenlink[item])
+					if linksOnly and not isLink then continue end
 					if isLink and (blockLink or fieldReward and entry.key ~= currentField) then continue end
 					if opts.range == 0 then continue end
 					if opts.loot and opts.range and not (fieldReward and isLink) then
@@ -62992,10 +63018,11 @@ do
 					local rank=score(id)
 					if isLink then
 						if fieldReward or opts.ignoreprio or tokenPriority.autofarm["1629547638"] then
+							if linksOnly then return true end
 							if not link or d < link.d then link = {v=item,d=d,rank=rank} end
 							continue
 						end
-						if rank==999 then continue end
+						if not opts.loot or rank==999 then continue end
 					end
 					-- A same-field Link can sweep the wave before our next selection.
 					-- Only a reachable fresh drop can end the wait for the first wave.
@@ -63052,7 +63079,8 @@ do
 						fallback={v=item,d=d,rank=rank}
 					end
 				end
-				if fieldReward and link then return "Link",link.v end
+				if linksOnly then return end
+				if link and (fieldReward or not opts.loot) then return "Link",link.v end
 				if reward then return "Priority",reward.v end
 				if link and (not priority or link.rank<priority.rank or link.rank==priority.rank and link.d<priority.d) then
 					link.kind="Link"
@@ -63061,12 +63089,17 @@ do
 				local candidate=opts.rankedPickup
 				if candidate then
 					local best=if candidate.star then priority else fallback
-					if not best or candidate.rank<best.rank or candidate.rank==best.rank and candidate.d<best.d then
+					-- An allowed dupe outranks unranked ordinary drops, never a star.
+					local urgent = not candidate.star and candidate.rank==999
+					if not best or candidate.rank<best.rank or candidate.rank==best.rank and (urgent or candidate.d<best.d) then
 						if candidate.star then priority=candidate else fallback=candidate end
 					end
 				end
 				if priority then return priority.kind or "Priority",priority.v end
-				if fallback then return fallback.kind or "Fallback",fallback.v end
+				if fallback then
+					opts.pickupRank=fallback.rank
+					return fallback.kind or "Fallback",fallback.v
+				end
 			end
 			function state.fieldEffectAllowed(item, group, opts)
 				if not item or not item.Parent or tracked.cooling(item) or touchedMarks[item] then return false end
@@ -63319,6 +63352,7 @@ do
 					local best, distance, bestRank, bestKind, extend
 					for key, entry in pairs(set) do
 						local item = type(entry) == "table" and entry.Name == true and entry or key
+						if item.Name == true and tracked.cooling(item) then continue end
 						local born = item.Name == true and item.Start or (ordinary and entry.time or entry)
 						local rank, kind = 1000, name
 						local id="5877939956"
@@ -63341,7 +63375,7 @@ do
 						local pos = item.Position-Vector3.new(0,10,0)
 						if allowed(opts,pos,opts.xflame) then
 							local d = distanceTo(pos,true)
-							if opts.rankPickups and (tokenRank(id)<999 or tokenPriority.autofarm[id]) then
+							if opts.rankPickups and (ordinary or state.tokenInfo and state.tokenInfo[id] or tokenPriority.autofarm[id]) then
 								queue(kind,item,tokenRank(id),d,tokenPriority.autofarm[id]==true)
 							elseif not best or rank<bestRank or rank==bestRank and d<distance then
 								best,distance,bestRank,bestKind=item,d,rank,kind
@@ -63357,6 +63391,18 @@ do
 				end
 				if (cfg.autofarm.farmdupedtokens or opts.dupedtokensquest) and not buffs.Bear then return nearestDupe(views.bear,10,"Duped Bear") end
 			end
+			function state.urgentDupe(opts)
+				local dupes = cfg.autofarm.farmdupedtokens or opts.dupedtokensquest
+				local probe = table.clone(opts)
+				probe.dupeViews,probe.rankedPickup = nil,nil
+				if chooseDupe(probe,false) or dupes and chooseDupe(probe,true) then return true end
+				local candidate = probe.rankedPickup
+				-- An equal manual rank is not a reason to redirect a walk already in progress.
+				return candidate and (candidate.star or candidate.rank < opts.pickupRank or opts.pickupRank == 999)
+			end
+			function state.urgentLink(opts)
+				return chooseTokens(opts,"Link")
+			end
 			function state.dupeTarget(opts,ordinary)
 				return stage(ordinary and "Duped" or "Smiley/Bear",function() return chooseDupe(opts,ordinary) end,opts)
 			end
@@ -63370,6 +63416,10 @@ do
 				if mode and mode~="Fallback" and (not dupe or token~=dupe.v) then return "Token",token end
 				if not opts.loot then
 					local kind,item
+					if state.puppyTarget then
+						kind,item = stage("Puppy",state.puppyTarget,opts)
+						if kind then return kind,item end
+					end
 					if af.farmclouds and (buffs.Cloud and buffs.Cloud.Size.Y.Scale or 0) < 0.25 then
 						kind,item = stage("Cloud",nearest,opts)
 						if kind then return kind,item end
@@ -64433,14 +64483,16 @@ do
 					end
 				end
 			end
+			state.puppyTarget = puppy
 			local function coconuts(opts)
 				if (opts.nowait or not cfg.autofarm.farmcoconuts) and (not cfg.convert.coconut
 					or cfg.convert.coconutAt > localPlayer.CoreStats.Pollen.Value / localPlayer.CoreStats.Capacity.Value * 100) then return end
 				local speed = cfg.detected and cfg.detected.fastcoconuttween and 400 or getHumanoid().WalkSpeed
 				local best, least
+				local window = (opts.rbc or opts.rbcPrep or opts.loot) and 0.20 or 0.65
 				for item in pairs(tracked.coconuts) do
 					local slack = tracked.coconutSlack(item,"coconuts",speed,2,opts)
-					if slack and slack <= 0.20 and (not least or slack < least) and eligible(opts,item.Position) then
+					if slack and slack <= window and (not least or slack < least) and eligible(opts,item.Position) then
 						best,least = item,slack
 					end
 				end
@@ -64469,6 +64521,17 @@ do
 					return
 				end
 				return kind,item
+			end
+			function state.urgentFieldTarget(opts)
+				-- Only probe the interrupting classes. Never run a full token scan or mutate
+				-- the current step's selected pickup, ability bounds or dupe snapshot.
+				local af = cfg.autofarm
+				return af.farmcombococonuts and next(tracked.combococonuts) and decide("Combo",combo,opts)
+					or af.farmshowers and next(tracked.showers) and decide("Shower",showers,opts)
+					or (af.farmblooms or af.farmpetals or opts.petals) and decide("Petal",petals,opts)
+					or next(tracked.coconuts) and decide("Coconut",coconuts,opts)
+					or (af.farmdupedtokens or af.farmsmiley or opts.dupedtokensquest) and decide("Dupe",state.urgentDupe,opts)
+					or next(tracked.tokenlink) and decide("Link",state.urgentLink,opts)
 			end
 			function state.specialTarget(opts,short)
 				local kind,item,mark,target
@@ -64501,8 +64564,6 @@ do
 						kind,item = decide("Petal",petals,opts)
 						if kind then return kind,item end
 						if ordinaryKind then return ordinaryKind,ordinaryItem end
-						kind,item = decide("Puppy",puppy,opts)
-						if kind then return kind,item end
 						kind,item = decide("Coconut",coconuts,opts)
 						if kind then return kind,item end
 						decide("Bloom",bloom,opts)
@@ -65243,48 +65304,74 @@ do
 
 		local function walkOnto(targetObject, trackedKey, ready)
 			return state.withFieldMotion(function(request, check)
-				if ready and not ready(targetObject) then return false end
-				if distanceTo(targetObject.Position, true) > 4 then
-					request.humanoid:MoveTo(targetObject.Position)
+				local cached = targetObject.Name == true
+				local function present()
+					if cached then return tracked[trackedKey][targetObject.ID] == targetObject end
+					return targetObject.Parent ~= nil
 				end
+				local function step(reached)
+					local alive = RunService.Heartbeat:Wait()
+					check()
+					if not alive then return false end
+					if not present() then
+						request.completed = reached
+						return true
+					end
+					if ready and not ready(targetObject) then return false end
+				end
+				local function timeout()
+					if state.farmTrace then state.farmCount("Dupe timeout") end
+					tracked.deferTarget(targetObject)
+					return true
+				end
+				if not present() or ready and not ready(targetObject) then return false end
 
-				local now = os.clock()
-
-				while true do
-					if not RunService.Heartbeat:Wait() then
-						return
-					else
-						check()
-						if ready and not ready(targetObject) then return false end
-						if targetObject.Name ~= true then
-							local attach = targetObject:FindFirstChild("Attachment")
-							local back = attach and attach:FindFirstChild("BillboardGuiBack")
-							local circle = back and back:FindFirstChild("FrontCircle1")
-							if not circle or circle.Rotation < 90 then break end
-						end
-						if os.clock()-now > 6 then
-							if state.farmTrace then state.farmCount("Dupe timeout") end
-							break
-						end
-						if not targetObject.Parent and targetObject.Name ~= true
-							or targetObject.Name == true and tracked[trackedKey][targetObject.ID] ~= targetObject then
-							break
-						end
-
-						if targetObject.Name ~= true or not targetObject.ChargeStart then
-							continue
-						end
-						local chargeStart = targetObject.ChargeStart
-						if os.clock() - chargeStart > 1 then
-							break
-						end
+				-- Approach without spending the charge window on travel.
+				local best = distanceTo(targetObject.Position, true)
+				if best > 4 then
+					local progress = os.clock()
+					local deadline = progress + math.min(4, 1 + best / math.max(1, request.humanoid.WalkSpeed or 16))
+					request.humanoid:MoveTo(targetObject.Position)
+					while true do
+						local result = step(false)
+						if result ~= nil then return result end
+						local distance = distanceTo(targetObject.Position, true)
+						if distance <= 4 then break end
+						local now = os.clock()
+						if distance <= best - 0.5 then best, progress = distance, now end
+						if now >= deadline or now - progress >= 0.5 then return timeout() end
 					end
 				end
 
-				if targetObject.Name == true then
-					local records = tracked[trackedKey]
-					if records[targetObject.ID] == targetObject then records[targetObject.ID] = nil end
-				else tracked.deferTarget(targetObject) end
+				-- Count any charge already in progress. Never restart the wait on a reset.
+				local arrived, chargeStart = os.clock(), nil
+				while true do
+					local now = os.clock()
+					if cached then
+						if chargeStart and targetObject.ChargeStart ~= chargeStart then break end
+						chargeStart = targetObject.ChargeStart
+						if chargeStart and now - chargeStart >= 1 then
+							local records = tracked[trackedKey]
+							if records[targetObject.ID] == targetObject then records[targetObject.ID] = nil end
+							request.completed = true
+							return true
+						end
+					else
+						local attach = targetObject:FindFirstChild("Attachment")
+						local back = attach and attach:FindFirstChild("BillboardGuiBack")
+						local circle = back and back:FindFirstChild("FrontCircle1")
+						if not circle or circle.Rotation < 90 then break end
+					end
+					-- Allow a few frames for the start event, without extending a stale GUI.
+					if now - arrived >= (chargeStart and 1.15 or 1) then
+						request.completed = true
+						return timeout()
+					end
+					local result = step(true)
+					if result ~= nil then return result end
+				end
+				request.completed = true
+				tracked.deferTarget(targetObject)
 				return true
 			end)
 		end
@@ -65382,7 +65469,12 @@ do
 			if not reachable() then return end
 			-- Let the current walk release its own lease before handing off.
 			local lob
-			local function interrupt()
+			local fieldWalk = not (options.loot or options.quickLoot or options.toyLoot or options.ant or options.rbc
+				or options.rbcPrep or options.showerPrep or options.precisionPrep or options.stickGround
+				or options.snailPath or options.mob or options.nowait or options.ignoreprio or options.ignorefield)
+			local canRedirect = fieldWalk and options.pickupClass == "Fallback"
+			local nextProbe, redirect = os.clock()+0.08, false
+			local function interrupt(approaching)
 				-- The glider can take the root above an otherwise valid target.
 				-- Recheck height on arrival, but never follow a replacement body.
 				if tracked.tokenBorn[token] ~= born then return true end
@@ -65393,7 +65485,14 @@ do
 				if options.rbc and not state.rbc.RoundActive(true) then return true end
 				if cfg.autofarm.farmlobs then
 					lob=select(2,state.lobTarget(options))
-					return lob~=nil
+					if lob~=nil then return true end
+				end
+				if approaching and canRedirect and os.clock() >= nextProbe then
+					nextProbe = os.clock()+0.08
+					if state.urgentFieldTarget(options) then
+						redirect = true
+						return true
+					end
 				end
 				return false
 			end
@@ -65425,7 +65524,7 @@ do
 			if state.canSteer and not (options.rbc or options.rbcPrep or options.showerPrep) and state.canSteer(token.Position) then
 				local done, reason = state.shortWalk(token.Position,true,pickupRadius,function()
 					if options.checkPuff then options.checkPuff() end
-					return interrupt() or not tokenStillPresent(token) or options.snailPath and not options.snailPath(token,token.Position)
+					return interrupt(canRedirect and not inRange()) or not tokenStillPresent(token) or options.snailPath and not options.snailPath(token,token.Position)
 				end, options.ant ~= nil)
 				if lob then return state.collectLob(lob,options) end
 				if not tokenStillPresent(token) then return true end
@@ -65438,8 +65537,9 @@ do
 			local done = state.withFieldMotion(function(request, check)
 				if not reached then
 					request.humanoid:MoveTo(token.Position)
-					local deadline = os.clock() + 1 + distanceTo(token.Position, true) / math.max(1,request.humanoid.WalkSpeed)
-					local now = os.clock()
+					local best = distanceTo(token.Position,true)
+					local progressAt = os.clock()
+					local deadline = progressAt + math.min(4,1 + best / math.max(1,request.humanoid.WalkSpeed))
 
 					while true do
 						if options.rbc and state.rbc.TakeShower() then return true end
@@ -65448,22 +65548,34 @@ do
 						local alive = RunService.Heartbeat:Wait()
 						check()
 						if options.checkPuff then options.checkPuff() check() end
-						if interrupt() then return true end
+						local distance = distanceTo(token.Position,true)
+						if interrupt(distance > pickupRadius) then
+							if redirect then request.completed = true end
+							return true
+						end
 						if not alive then return end
 						if not tokenStillPresent(token) then
 							request.completed = true
 							return true
 						end
-						if distanceTo(token.Position,true) > 200 then return end
+						if distance > 200 then return end
 						if options.snailPath and not options.snailPath(token,token.Position) then
 							check()
 							return true
 						end
-						if inRange() then
+						if distance <= pickupRadius and reachable() then
 							reached = true
 							break
 						end
-						if deadline < os.clock() or os.clock() - now > 4 then break end
+						local now = os.clock()
+						if now >= deadline then break end
+						if fieldWalk then
+							if distance <= best-0.25 then
+								best,progressAt = distance,now
+							elseif now-progressAt >= 0.30 then
+								break
+							end
+						end
 					end
 				end
 
@@ -65471,6 +65583,9 @@ do
 					local hold = waitForToken(token, options, request, check, interrupt)
 					if hold == "gone" then request.completed = true return true end
 					if hold == "abort" then return true end
+					-- Arrival ends this motion even if confirmation timed out. The existing
+					-- delayed idle brake is invalidated as soon as the next walk starts.
+					if fieldWalk then request.completed = true end
 					if not tokenStillPresent(token) then return true end
 				end
 				-- Stockings and toy loot spawn a few studs above the standing
@@ -72196,7 +72311,9 @@ end
 					if findSprout(sprout) ~= sprout then error("return", 0) end
 					check()
 
-					if sproutField.Name ~= "Mountain Top Field" or not tracked.mondo then
+					local mondo = sproutField.Name == "Mountain Top Field" and tracked.mondo
+					local mondoRoot = mondo and mondo.Parent and mondo:FindFirstChild("HumanoidRootPart")
+					if not mondoRoot then
 						if cfg.combat.avoidmobs then
 							getAggroMobs()
 						end
@@ -72207,7 +72324,7 @@ end
 
 						farmStep({})
 					else
-						local avoidList = { [tracked.mondo.HumanoidRootPart.Position] = 40 }
+						local avoidList = { [mondoRoot.Position] = 40 }
 
 						for k, avoidRadius in pairs(tracked.avoid) do
 							avoidList[k] = avoidRadius
@@ -72696,6 +72813,8 @@ end
 			local saw = cfg.combat.starsaw and cfg.combat.wlstarsaw and cfg.combat.wlstarsaw["Mondo Chick"]
 			if stinger or saw then useItems({Skip=true, Stingers=stinger, Starsaw=saw}) end
 			if not state.bossAlive(mondo) then break end
+			root = mondo:FindFirstChild("HumanoidRootPart")
+			if not root then continue end
 			local avoid = table.clone(tracked.avoid)
 			avoid[root.Position] = 40
 			farmStep({avoid=avoid, skipoverlap=true})
@@ -72777,23 +72896,32 @@ end
 			end
 		end
 
+		local previousField, previousReason = currentFieldName, state.fieldReason
 		setField("Stump Field", "Combat")
 		goToField()
 
-		if not state.stumpsnail or not state.stumpsnail.Parent or not state.stumpsnail.Parent.Parent then
-			state.stumpsnail = nil
-			for k in pairs(tracked.stumpsnail) do
-				local Target = k:FindFirstChild("Target")
-				if not (not Target or not Target.Value or Target.Value.Name ~= localPlayer.Name) then
-					state.stumpsnail = k.HumanoidRootPart
-					break
-				end
+		local function targetRoot(mob)
+			if not mob or not mob.Parent or not tracked.stumpsnail[mob] then return end
+			local target = mob:FindFirstChild("Target")
+			if target and target.Value and target.Value.Name == localPlayer.Name then
+				return mob:FindFirstChild("HumanoidRootPart")
 			end
 		end
-
-		if not state.stumpsnail then
-			error("return", 0)
+		local snail
+		for mob in pairs(tracked.stumpsnail) do
+			snail = targetRoot(mob)
+			if snail then break end
 		end
+		state.stumpsnail = snail
+		local function stillTargeted()
+			if snail and state.stumpsnail == snail and targetRoot(snail.Parent) == snail then return true end
+			if state.stumpsnail == snail then state.stumpsnail = nil end
+			if currentFieldName == "Stump Field" and previousField and previousField ~= "None" then
+				setField(previousField, previousReason)
+			end
+			return false
+		end
+		if not stillTargeted() then return end
 
 		if not (not cfg.autofarm.autosprinkler or farmState.field == "Stump Field") then
 			farmState:Handle()
@@ -72810,14 +72938,14 @@ end
 			input:handleShiftLock(true)
 		end
 
-		local snail = state.stumpsnail
+		if not stillTargeted() then return end
 		if not state.escapeSnail(snail) then
 			state.checkFarmPass()
-			if state.stumpsnail ~= snail or not snail.Parent or not snail.Parent.Parent then error("return",0) end
+			if not stillTargeted() then return end
 			farmStep({avoid={[snail.Position]=25},skipoverlap=true,
 				snailPath=function(item,point) return state.snailPath(snail,item,point) end})
 		end
-		error("return", 0)
+		if stillTargeted() then error("return", 0) end
 	end
 
 	-- BEGIN SIDE TASK PRIORITY
@@ -74102,7 +74230,9 @@ end
 									walkTo(WaitingThorn.Position + Vector3.new(0, 0, 5), true, 6)
 								end
 
-								if field.Name ~= "Mountain Top Field" or not tracked.mondo then
+								local mondo = field.Name == "Mountain Top Field" and tracked.mondo
+								local mondoRoot = mondo and mondo.Parent and mondo:FindFirstChild("HumanoidRootPart")
+								if not mondoRoot then
 									farmStep({
 										avoid = tracked.avoid,
 										origin = HumanoidRootPart.Position + Vector3.new(0, -15, 0),
@@ -74110,7 +74240,7 @@ end
 										range = 30,
 									})
 								else
-									local v134 = { [tracked.mondo.HumanoidRootPart.Position] = 40 }
+									local v134 = { [mondoRoot.Position] = 40 }
 
 									for k2, v135 in pairs(tracked.avoid) do
 										v134[k2] = v135
@@ -81194,12 +81324,13 @@ end
 			end
 
 			-- chooseFarmField refreshed AutoQuest and dispatched its side work.
+			local triedSnail = false
 			if cfg.combat.snail and state.bees >= 15 and not questHasActiveTasks(cfg.autoquest, questData) then
-				state.runSideTask("Snail", killStumpSnail)
+				triedSnail = state.runSideTask("Snail", killStumpSnail)
 			end
 
 			-- Stump selected as the actual farm field still requires the Snail safety route.
-			if currentFieldName == "Stump Field" then
+			if not triedSnail and currentFieldName == "Stump Field" then
 				killStumpSnail(true)
 			end
 
@@ -81207,7 +81338,9 @@ end
 			state.checkFarmPass()
 			goToField()
 
-			if currentFieldName ~= "Mountain Top Field" or not tracked.mondo then
+			local mondo = currentFieldName == "Mountain Top Field" and tracked.mondo
+			local mondoRoot = mondo and mondo.Parent and mondo:FindFirstChild("HumanoidRootPart")
+			if not mondoRoot then
 				if cfg.combat.avoidmobs then
 					getAggroMobs()
 				end
@@ -81290,13 +81423,9 @@ end
 					farmStep(options)
 				end
 			else
-				local v136 = { [tracked.mondo.HumanoidRootPart.Position] = 40 }
-
-				for k, v137 in pairs(tracked.avoid) do
-					v136[k] = v137
-				end
-
-				options.avoid, options.skipoverlap = v136, true
+				local avoid = table.clone(tracked.avoid)
+				avoid[mondoRoot.Position] = 40
+				options.avoid, options.skipoverlap = avoid, true
 				if options.gooquest then useItems({Gumdrops=true, Skip=true}) end
 				if state.tryAutoGlitter then state.tryAutoGlitter() end
 				farmStep(options)
@@ -92339,9 +92468,19 @@ from each cast and checks colour when events are missing.]],
 					end
 				end
 				local function projectRanks()
+					local function automaticOrder(names,order)
+						if not names or not order then return nil end
+						-- Older profiles saved the editor's initial alphabetical rows as numeric ranks.
+						for i,name in ipairs(names) do
+							if order[name]~=math.min(256,i) then return nil end
+						end
+						return order
+					end
 					local af=cfg.autofarm
 					af.prioritytokens=af.prioritytokens or {}
 					af.lootTokens=af.lootTokens or {}
+					state.autoAbilityOrder=automaticOrder(abilityNames,af.abilityRanks)
+					state.autoLootOrder=automaticOrder(lootNames,af.lootRanks)
 					applyAbilities(af.prioritytokens)
 					applyLoot(af.lootTokens)
 				end
@@ -92355,6 +92494,7 @@ from each cast and checks colour when events are missing.]],
 				local function prepareRanks()
 					local af=cfg.autofarm
 					af.prioritytokens=af.prioritytokens or {}
+					if af.prioritytokens.Link==nil then af.prioritytokens.Link=true end
 					af.dupedtokens=af.dupedtokens or {}
 					for name in pairs(state.morphIds) do
 						local old=af.abilityRanks[name]

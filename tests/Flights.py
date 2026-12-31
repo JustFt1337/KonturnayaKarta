@@ -41,7 +41,7 @@ if len(sys.argv) > 1:
         "PASS": block("function state.checkFarmPass()", "setField = function(fieldName, reason)"),
         "SHOWERS": block("local function showers(opts)", "local petalReach = 2"),
         "PICK": block("pickTarget = function(opts)", "collectObject = function(object,"),
-        "DISPATCH": block("local function dispatchTarget(options,measurement)", "walkPattern = function()"),
+        "DISPATCH": block("local function dispatchTarget(options,measurement)", "farmFor = function("),
     }.items():
         spec = spec.replace("-- INSERT " + marker, code)
     with tempfile.TemporaryDirectory() as tmp:

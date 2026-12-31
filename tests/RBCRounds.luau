@@ -55,15 +55,6 @@ local randomFieldPosition
 local nextMoveTime
 local farmStep = function(options) -- INSERT STEP
 
-local patterns = {TestSnake={0,0,5,5,"2E","1S","2W"}}
-local path={}
-local function walkTo(point) table.insert(path,point) end
-local walkPattern = function() -- INSERT PATTERN
-cfg.autofarm.pattern,cfg.autofarm.patternstart="TestSnake","Top Left"
-walkPattern()
-assert(#path==4 and path[1].X==-45 and path[2].X==-25 and path[3].Z==-25 and path[4].X==-45,
-	"the configured field pattern must retain its start corner, turns and strides")
-
 local function spawn(x, alive)
 	local part={Position=Vector3.new(x,10,0),Parent=true}
 	local model={Parent=true}
@@ -99,6 +90,10 @@ state.motionGeneration=20
 cfg.autofarm.farmmarks=true
 for _=1,20 do farmStep({}) end
 assert(moves==1 and goal.X==15 and state.motionGeneration~=20, "idle MoveTo lost to overlap or stale brake")
+assert(attempts==4 and goal.Z==15 and selected==20,
+	"reject the first sample, then keep the safe destination while checking pickups every tick")
+assert(state.idleMove.target==goal and state.idleMove.field==currentField and state.idleMove.untilAt>now,
+	"remember the current field route until arrival or timeout")
 cfg.autofarm.farmmarks=false
 now+=0.1
 for _=1,20 do farmStep({rbc=true}) end

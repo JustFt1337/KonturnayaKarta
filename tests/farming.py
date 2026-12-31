@@ -73,6 +73,10 @@ for key in ("smileyboosts", "smileymorph", "smileylove", "smileyfocus", "smileyr
     assert f'"autofarm", "{key}"' in src and f'{key} = ' in src
 spec = spec.replace("-- INSERT EXPIRY", section("PRECISE EXPIRY"))
 spec = spec.replace("-- INSERT FAST SWITCHES", between("local function fastSwitch(title,key,tooltip)", "detectedFolder.Toggle(true, true)"))
+# The isolated spawn fixture uses a separate tracker from the field loop.
+spawn_tracker = "local tracked = {tokens={},tokenlink={}}"
+assert spec.count(spawn_tracker) == 1
+spec = spec.replace(spawn_tracker, spawn_tracker + "\n" + section("TOKEN LIVENESS"))
 spec = spec.replace("-- INSERT TOKEN SPAWN", between("TokenSpawn = function(tokenData)", "DupedTokenSpawn = function(owner, tokenData)"))
 spec = spec.replace("-- INSERT DUPED FILTER", between('farmFolder.AddDropdown("Allowed Duped Tokens", dupedTokenIconIds, true, ', ', "autofarm", "dupedtokens", { Multiple = true, ItemIcons = catalog })'))
 spec = spec.replace("-- INSERT LOOT PRIORITY", between("local applyLoot=", "local function projectRanks()"))
@@ -94,17 +98,13 @@ spec = spec.replace("-- INSERT TOGGLE", between('sproutFolder.AddSwitch("Farm Sp
 diag = (root / "KartaCore/src/Diagnostics.luau").read_text(encoding="utf-8")
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "farming.luau"
-    path.write_text("local Profiles = {Diagnostics=(function()\n" + diag + "\nend)()}\n" + spec, encoding="utf-8")
-    subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
-
     rounds = (root / "tests/RBCRounds.luau").read_text(encoding="utf-8")
     for marker, start, end in (
         ("VELOCITY", "Velocity = function(key,p,v,now,ordinary)", "Sweep = function(body,"),
         ("BODY", "MobBody = function(model)", "FieldSpecies = {"),
         ("MOB", "Mob = function(kind, targetField, groups, preferred)", "DefaultMask = function("),
         ("PURSUE", "Pursue = function(options)", "FieldOptions = function("),
-        ("STEP", "\n\t\tfarmStep = function(options)", "\n\t\twalkPattern = function("),
-        ("PATTERN", "\n\t\twalkPattern = function()", "\n\t\tfarmFor = function("),
+        ("STEP", "\n\t\tfarmStep = function(options)", "\n\t\tfarmFor = function("),
     ):
         rounds = rounds.replace("-- INSERT " + marker, between(start, end))
     rounds = rounds.replace("-- INSERT STOP IDLE", "function state.stopIdleMove(" + between(
@@ -115,6 +115,9 @@ with tempfile.TemporaryDirectory() as tmp:
         "randomFieldPosition = function(", "updateAvailableFields = function("))
     path.write_text(rounds, encoding="utf-8")
     subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=10)
+
+    path.write_text("local Profiles = {Diagnostics=(function()\n" + diag + "\nend)()}\n" + spec, encoding="utf-8")
+    subprocess.run([sys.argv[1] if len(sys.argv)>1 else "luau", str(path)], check=True, timeout=30)
 
     analytics = (root / "tests/ScorchAnalytics.luau").read_text(encoding="utf-8")
     path.write_text(analytics.replace("-- INSERT ANALYTICS", section("SCORCH ANALYTICS")), encoding="utf-8")

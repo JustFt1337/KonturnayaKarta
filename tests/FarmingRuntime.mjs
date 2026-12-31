@@ -10,14 +10,20 @@ do
  local localPlayer={Character={},CoreStats={Pollen={Value=0},Capacity={Value=100}}}
  function localPlayer:FindFirstChild(name) return self[name] end
  localPlayer.CoreStats.FindFirstChild=localPlayer.FindFirstChild
- local currentField=true
- local function getFieldAt() return true end
+ local currentField={Name="Test"}
+ local function getFieldAt() return currentField end
  local function distanceTo(p) return p.X end
  local function getHumanoid() return {WalkSpeed=20} end
  local Vector3={}
  local mt={__sub=function(a,b) return Vector3.new(a.X-b.X,0,a.Z-b.Z) end}
  function Vector3.new(x,y,z) return setmetatable({X=x,Y=y,Z=z,magnitude=math.sqrt(x*x+z*z)},mt) end
  local position, vector=Vector3.new(0,0,0),Vector3.new(6,0,6)
+ local function getRootPart() return {Position=position} end
+ localPlayer.Character.FindFirstChild=localPlayer.FindFirstChild
+ localPlayer.Character.HumanoidRootPart=getRootPart()
+ localPlayer.Character.Humanoid={WalkSpeed=20,Health=100}
+ state.rbc={HazardSnapshot=function() return {} end,TargetBlocked=function() return false end}
+ state.pingLead=function() return 0 end
  local function tile(id,value)
   local bg={Visible=true,Icon={Image=id,ImageTransparency=0,Visible=true},Text={Text=value,Visible=true}}
   local function child(self,key) return self[key] end
@@ -34,6 +40,7 @@ do
   cooling=function() return false end,world=function() return {} end,
   fireView=function() return {sample={Position=position,Size=2}} end,
   showers={},showerClock={},combococonuts={},coconuts={},puppyball={},leaves={}}
+ ${section("-- BEGIN TOKEN LIVENESS","-- END TOKEN LIVENESS")}
  local tokenPriority={autofarm={},sprout={},duped={}}
  local touchedMarks={}
  local gameApi={BuffTile=true}
@@ -57,7 +64,7 @@ do
  local heartbeat
  local RunService={Heartbeat={Wait=function() now+=0.1 if heartbeat then heartbeat() end return true end}}
  ${section("local function walkOnto(targetObject", "local function collectToken(token,options)")}
- ${section("local function dispatchTarget(options,measurement)", "walkPattern = function()")}
+ ${section("local function dispatchTarget(options,measurement)", "farmFor = function(")}
  local function expect(kind,opts)
   state.targetFailure=nil
   local actual=pickTarget(opts or {})
@@ -91,10 +98,9 @@ do
  -- Enter through the actual Farm Near Position branch and drive a complete pass.
  local function positionPass(side)
   local autofarm,options=af,{ignoreflower=true}
-  local function getRootPart() return {Position=position} end
   af.farmposenabled,af.farmposition=true,side
   walked=nil
-  ${section("if not autofarm.farmposenabled then","\n\t\t\t\telse\n\t\t\t\t\twalkPattern()")}
+  ${section("if not autofarm.farmposenabled then","\n\t\t\telse\n")}
   return options
  end
  tracked.dupedsmiley=views.smiley
@@ -192,8 +198,8 @@ do
  tracked.tokenlink={}
  tracked.fieldTokens=function() return drops end
  local function drop(id,x)
-  local item={Name=true,Icon="rbxassetid://"..id}
-  drops[item]={position=Vector3.new(x,0,0)}
+  local item={Name=true,Icon="rbxassetid://"..id,IconId=id,Position=Vector3.new(x,0,0)}
+  drops[item]={position=item.Position}
   return item
  end
  local link=drop("1629547638",31)
@@ -212,6 +218,93 @@ do
   local kind,item=pickTarget({})
   assert(kind=="Token" and item==sample[2] and reads==1,"buff timer arbitration")
  end
+
+ -- Use the production rank projection, including persisted automatic rows.
+ local abilityNames,lootNames,petals={"Alpha","Beta","Link"},{"Seed","Treat"},{}
+ local farmFolder,events={Refresh=function() end},{Refresh=function() end}
+ state.morphIds={}
+ state.tokenInfo={["11"]={name="Alpha"},["12"]={name="Beta"},["1629547638"]={name="Link"},
+  ["13"]={name="Seed",category="resource"},["14"]={name="Treat",category="resource"}}
+ ${section("local applyAbilities=",'farmFolder.AddDropdown("Allowed Duped Tokens"')}
+ ${section("local function prepareRanks()", "table.insert(K.refresh,prepareRanks)")}
+ af.abilityRanks,af.lootRanks,af.prioritytokens,af.lootTokens={},{},{},{}
+ af.equalAbilities,af.equalLoot=false,false
+ prepareRanks()
+ table.clear(drops)
+ local alpha,beta=drop("11",8),drop("12",4)
+ local treat,seed=drop("14",1),drop("13",7)
+ local function chosen(expected)
+  local kind,item=pickTarget({})
+  assert(kind=="Token" and item==expected,"incorrect token priority")
+ end
+ chosen(treat)
+ drops[treat],drops[seed]=nil,nil
+ prepareRanks()
+ chosen(beta)
+ af.abilityRanks.Alpha,af.abilityRanks.Beta=1,1
+ projectRanks()
+ chosen(beta)
+ af.abilityRanks.Alpha,af.abilityRanks.Beta,af.abilityRanks.Link=1,3,2
+ projectRanks()
+ chosen(alpha)
+ af.abilityRanks.Alpha,af.abilityRanks.Beta,af.abilityRanks.Link=3,1,2
+ af.prioritytokens.Beta=true
+ projectRanks()
+ local ball={Position=position,Parent=true}
+ af.farmpuppyball=true
+ tracked.puppyball[ball]=true
+ chosen(beta)
+ local sweep=drop("1629547638",20) -- farther and ranked below the starred Beta
+ tracked.tokenlink[sweep]=true
+ chosen(sweep)
+ af.prioritytokens.Link=false
+ prepareRanks()
+ chosen(beta)
+ assert(not state.urgentLink({}))
+ af.prioritytokens.Beta=false
+ af.abilityRanks.Alpha,af.abilityRanks.Beta=1,3
+ projectRanks()
+ expect("Puppy Ball")
+ tracked.puppyball[ball]=nil
+
+ -- Probe each class with the same selectors used by pickTarget.
+ tracked.fieldTokens=function() error("interrupt must not scan all tokens") end
+ local probe={rankPickups=true,pickupRank=999}
+ af.prioritytokens.Link=true
+ projectRanks()
+ sweep.ExpiresAt=now+0.01
+ assert(not state.urgentFieldTarget(probe),"expired Link interrupted")
+ sweep.ExpiresAt=nil
+ assert(state.urgentFieldTarget(probe),"missed Link")
+ tracked.tokenlink[sweep]=nil
+ tracked.showerClock[disk]=now
+ assert(state.urgentFieldTarget(probe)=="Shower")
+ tracked.showers[disk]=nil
+ ${section("function tracked.coconutRemaining(", "function tracked.comboSnapshot()")}
+ local fruit={Name=true,Position=position,End=now+0.5}
+ af.farmcoconuts,af.farmcombococonuts,af.comboamount=true,true,0
+ tracked.comboLimitReached=function() return false end
+ tracked.combococonuts[fruit]=true
+ assert(state.urgentFieldTarget(probe)=="Combo Coconut")
+ tracked.combococonuts[fruit],tracked.coconuts[fruit]=nil,true
+ assert(state.urgentFieldTarget(probe)=="Coconut")
+ fruit.End=now+1
+ assert(not state.urgentFieldTarget(probe))
+ tracked.coconuts[fruit]=nil
+ af.farmpetals,af.petalforecast=true,false
+ state.petalGoals={}
+ local petal={Position=Vector3.new(10,0,0)}
+ tracked.particles=function(group) return group=="petals" and {[petal]=true} or {} end
+ assert(state.urgentFieldTarget(probe)=="Petal")
+ af.farmpetals,af.farmblooms=false,false
+ af.farmdupedtokens=true
+ tokenPriority.duped["11"]=true
+ views.tokens[1]={Name=true,Icon="rbxassetid://11",Start=now-3,Position=position}
+ assert(state.urgentFieldTarget(probe) and not probe.rankedPickup and not probe.dupeViews)
+ probe.pickupRank=1
+ assert(not state.urgentFieldTarget(probe),"equal manual rank redirected the walk")
+ assert(not state.targetFailure,state.targetFailure)
+ print("Farm ranks, stars, Link, Puppy and field interrupts passed")
 end
 `;
 }
