@@ -14,6 +14,7 @@ return function(deps)
     local channel = deps.channel or "release"
     local taskLib = deps.task
     local self = {}
+    local licenseNotice = "Proprietary commercial software (Karta / getkarta.store). Protected by license DRM. Unauthorized deobfuscation, reverse engineering, or bypassing license checks is prohibited. Session watermark: "
 
     local function show(text)
         if type(kk.status) == "function" then pcall(kk.status, text) end
@@ -106,11 +107,24 @@ return function(deps)
             return "delivery"
         end
 
+        local licenseText = licenseNotice .. watermarkId
+        local function licenseValid()
+            return type(licenseText) == "string"
+                and #licenseText > #licenseNotice
+                and licenseText:sub(1, #licenseNotice) == licenseNotice
+                and licenseNotice:sub(1, 31) == "Proprietary commercial software"
+        end
+        if not licenseValid() then
+            fail("Connection problem · try again")
+            return "license"
+        end
+
         local reported = {}
         for _, signal in ipairs(scan.signals) do reported[signal.code] = true end
         local function tick()
             if type(taskLib) ~= "table" or type(taskLib.delay) ~= "function" then return end
             taskLib.delay(180, function()
+                if not licenseValid() then return end
                 local ok, latest = pcall(autoTamper.detect, readEnvironment())
                 if ok and type(latest) == "table" then
                     local fresh = {}

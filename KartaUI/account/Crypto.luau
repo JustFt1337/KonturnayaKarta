@@ -96,6 +96,7 @@ function M.base64Decode(text)
     if outputLength < 0 then error("base64 padding") end
     local out = buffer.create(outputLength)
     local position = 0
+    local nextYield = 512 * 1024
     for i = 1, n, 4 do
         local a, b, c, d = text:byte(i), text:byte(i + 1), text:byte(i + 2), text:byte(i + 3)
         if a == 61 or b == 61 then error("base64 padding") end
@@ -130,6 +131,12 @@ function M.base64Decode(text)
         if position < outputLength then
             buffer.writeu8(out, position, b3)
             position += 1
+        end
+        if position >= nextYield then
+            if type(task) == "table" and type(task.wait) == "function" then
+                task.wait()
+            end
+            nextYield += 512 * 1024
         end
     end
     return out
@@ -291,6 +298,7 @@ function M.chacha20Xor(input, key, nonce, initialCounter)
     local length = buffer.len(inputBuffer)
     local out = buffer.create(length)
     local counter = initialCounter
+    local nextYield = 512 * 1024
     for offset = 0, length - 1, 64 do
         base[13] = band(counter, MASK)
         counter = band(counter + 1, MASK)
@@ -314,6 +322,12 @@ function M.chacha20Xor(input, key, nonce, initialCounter)
                 local streamByte = band(rshift(word, j * 8), 0xff)
                 buffer.writeu8(out, index, bxor(buffer.readu8(inputBuffer, index), streamByte))
             end
+        end
+        if offset + 64 >= nextYield then
+            if type(task) == "table" and type(task.wait) == "function" then
+                task.wait()
+            end
+            nextYield += 512 * 1024
         end
     end
     if inputOwned then buffer.fill(inputBuffer, 0, 0) end

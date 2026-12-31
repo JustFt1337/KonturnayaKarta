@@ -224,10 +224,13 @@ def _module(name: str) -> str:
     return source
 
 
-def _wrapped(name: str, module_name: str) -> str:
+def _wrapped(name: str, module_name: str, transform=None) -> str:
+    source = _module(module_name)
+    if transform is not None:
+        source = transform(source)
     return (
         f"local {name} = (function()\n"
-        + _module(module_name).rstrip()
+        + source.rstrip()
         + "\nend)()\n"
     )
 
@@ -237,7 +240,7 @@ def _stage1(release: str) -> str:
     entry = _account_entry().rstrip() + "\n"
     entry, _ = _wrap_hot_loops(entry)
     modules = (
-        _wrapped("_KKCrypto", "Crypto.luau")
+        _wrapped("_KKCrypto", "Crypto.luau", _mark_crypto_functions)
         + _wrapped("_KKAutoTamper", "AntiTamper.luau")
         + _wrapped("_KKLoaderModule", "Loader.luau")
         + _wrapped("_KKLoaderFlow", "LoaderFlow.luau")
@@ -359,6 +362,42 @@ def _walk_ast(node):
         for key, child in node.items():
             if key != "local" and isinstance(child, (dict, list)):
                 yield from _walk_ast(child)
+
+
+def _mark_crypto_functions(source: str) -> str:
+    """Keep Luraph v15 VM off the pure-Luau crypto hot paths."""
+    names = {
+        "sha256Raw", "compress", "base64Decode", "chacha20Xor",
+        "quarterRound", "bytesToHex", "hexToBytes",
+    }
+    root = parse_source(source)
+    offsets = _Offsets(source)
+    positions = set()
+    for node in _walk_ast(root):
+        kind = node.get("type")
+        if kind == "AstStatLocalFunction":
+            if node.get("name", {}).get("name") in names and node.get("func"):
+                location = node["func"].get("body", {}).get("location")
+                if isinstance(location, str):
+                    positions.add(offsets.point(location.split(" - ")[0]))
+        elif kind == "AstStatFunction":
+            if node.get("name", {}).get("index") in names and node.get("func"):
+                location = node["func"].get("body", {}).get("location")
+                if isinstance(location, str):
+                    positions.add(offsets.point(location.split(" - ")[0]))
+        elif kind == "AstStatAssign":
+            for variable, value in zip(node.get("vars", []), node.get("values", [])):
+                if (value.get("type") == "AstExprFunction"
+                        and variable.get("type") == "AstExprIndexName"
+                        and variable.get("index") in names):
+                    location = value.get("body", {}).get("location")
+                    if isinstance(location, str):
+                        positions.add(offsets.point(location.split(" - ")[0]))
+    if len(positions) != len(names):
+        raise ValueError("Crypto function set changed before LPH_ATTRIBUTES")
+    for position in sorted(positions, reverse=True):
+        source = source[:position] + "\nLPH_ATTRIBUTES(VM(NONE))\n" + source[position:]
+    return source
 
 
 def _function_definitions(root):

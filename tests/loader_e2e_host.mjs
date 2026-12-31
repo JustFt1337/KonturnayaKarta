@@ -127,8 +127,20 @@ host.loadstring = source => state.loadstring(source === "" ? "return nil" : sour
     "karta-e2e", false);
 state = await LuauState.createAsync(host);
 const scenario = readFileSync(new URL("./loader_e2e_scenario.luau", import.meta.url), "utf8");
+// The extracted modules retain Luraph v15 attribute calls; mirror the SDK shims.
+const attributes = `local __attribute = function() end
+LPH_ATTRIBUTES = __attribute
+ENCRYPT = __attribute
+VM = __attribute
+NONE = __attribute
+PRESET = __attribute
+FAST = __attribute
+ERROR_HANDLING = __attribute
+OPTIMIZE = __attribute
+TRANSFORM = __attribute
+`;
 // Shadow os.clock for this deterministic harness only.
-const source = "local os = { clock = function() return 0 end }\n" + modules + "\n" + scenario;
+const source = "local os = { clock = function() return 0 end }\n" + attributes + modules + "\n" + scenario;
 const run = state.loadstring(source, "karta-e2e-harness", true);
 let result;
 try {

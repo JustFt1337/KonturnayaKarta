@@ -201,6 +201,8 @@ end
 local HEX = "0123456789abcdef"
 
 function M.bytesToHex(value)
+LPH_ATTRIBUTES(VM(NONE))
+
     local buf = toBuffer(value)
     if not buf then error("hex input") end
     local parts = table.create(buffer.len(buf) * 2)
@@ -216,6 +218,8 @@ function M.bytesToHex(value)
 end
 
 function M.hexToBytes(hex)
+LPH_ATTRIBUTES(VM(NONE))
+
     if type(hex) ~= "string" or #hex % 2 ~= 0 then error("hex string") end
     local out = buffer.create(#hex // 2)
     for i = 1, #hex, 2 do
@@ -231,6 +235,8 @@ local BASE64_VALUE = {}
 for i = 1, #BASE64 do BASE64_VALUE[BASE64:byte(i)] = i - 1 end
 
 function M.base64Decode(text)
+LPH_ATTRIBUTES(VM(NONE))
+
     if type(text) ~= "string" or #text % 4 ~= 0 then error("base64 length") end
     local n = #text
     local padding = 0
@@ -241,6 +247,7 @@ function M.base64Decode(text)
     if outputLength < 0 then error("base64 padding") end
     local out = buffer.create(outputLength)
     local position = 0
+    local nextYield = 512 * 1024
     for i = 1, n, 4 do
         local a, b, c, d = text:byte(i), text:byte(i + 1), text:byte(i + 2), text:byte(i + 3)
         if a == 61 or b == 61 then error("base64 padding") end
@@ -276,6 +283,12 @@ function M.base64Decode(text)
             buffer.writeu8(out, position, b3)
             position += 1
         end
+        if position >= nextYield then
+            if type(task) == "table" and type(task.wait) == "function" then
+                task.wait()
+            end
+            nextYield += 512 * 1024
+        end
     end
     return out
 end
@@ -294,6 +307,8 @@ local K = {
 local H0 = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 }
 
 local function sha256Raw(value)
+LPH_ATTRIBUTES(VM(NONE))
+
     local message, owned = toBuffer(value)
     if not message then error("sha256 input") end
     local h = {
@@ -301,6 +316,8 @@ local function sha256Raw(value)
     }
     local w = table.create(64)
     local function compress(buf, offset)
+LPH_ATTRIBUTES(VM(NONE))
+
         for i = 1, 16 do w[i] = readU32BE(buf, offset + (i - 1) * 4) end
         for i = 17, 64 do
             local x, y = w[i - 15], w[i - 2]
@@ -404,6 +421,8 @@ local SIGMA = "expand 32-byte k"
 local SIGMA_BUFFER = buffer.fromstring(SIGMA)
 
 local function quarterRound(state, a, b, c, d)
+LPH_ATTRIBUTES(VM(NONE))
+
     local xa, xb, xc, xd = state[a], state[b], state[c], state[d]
     xa = band(xa + xb, MASK); xd = lrotate(bxor(xd, xa), 16)
     xc = band(xc + xd, MASK); xb = lrotate(bxor(xb, xc), 12)
@@ -413,6 +432,8 @@ local function quarterRound(state, a, b, c, d)
 end
 
 function M.chacha20Xor(input, key, nonce, initialCounter)
+LPH_ATTRIBUTES(VM(NONE))
+
     local inputBuffer, inputOwned = toBuffer(input)
     local keyBuffer, keyOwned = toBuffer(key)
     local nonceBuffer, nonceOwned = toBuffer(nonce)
@@ -436,6 +457,7 @@ function M.chacha20Xor(input, key, nonce, initialCounter)
     local length = buffer.len(inputBuffer)
     local out = buffer.create(length)
     local counter = initialCounter
+    local nextYield = 512 * 1024
     for offset = 0, length - 1, 64 do
         base[13] = band(counter, MASK)
         counter = band(counter + 1, MASK)
@@ -459,6 +481,12 @@ function M.chacha20Xor(input, key, nonce, initialCounter)
                 local streamByte = band(rshift(word, j * 8), 0xff)
                 buffer.writeu8(out, index, bxor(buffer.readu8(inputBuffer, index), streamByte))
             end
+        end
+        if offset + 64 >= nextYield then
+            if type(task) == "table" and type(task.wait) == "function" then
+                task.wait()
+            end
+            nextYield += 512 * 1024
         end
     end
     if inputOwned then buffer.fill(inputBuffer, 0, 0) end
@@ -801,6 +829,7 @@ return function(deps)
     local channel = deps.channel or "release"
     local taskLib = deps.task
     local self = {}
+    local licenseNotice = "Proprietary commercial software (Karta / getkarta.store). Protected by license DRM. Unauthorized deobfuscation, reverse engineering, or bypassing license checks is prohibited. Session watermark: "
 
     local function show(text)
         if type(kk.status) == "function" then pcall(kk.status, text) end
@@ -893,11 +922,24 @@ return function(deps)
             return "delivery"
         end
 
+        local licenseText = licenseNotice .. watermarkId
+        local function licenseValid()
+            return type(licenseText) == "string"
+                and #licenseText > #licenseNotice
+                and licenseText:sub(1, #licenseNotice) == licenseNotice
+                and licenseNotice:sub(1, 31) == "Proprietary commercial software"
+        end
+        if not licenseValid() then
+            fail("Connection problem · try again")
+            return "license"
+        end
+
         local reported = {}
         for _, signal in ipairs(scan.signals) do reported[signal.code] = true end
         local function tick()
             if type(taskLib) ~= "table" or type(taskLib.delay) ~= "function" then return end
             taskLib.delay(180, function()
+                if not licenseValid() then return end
                 local ok, latest = pcall(autoTamper.detect, readEnvironment())
                 if ok and type(latest) == "table" then
                     local fresh = {}
