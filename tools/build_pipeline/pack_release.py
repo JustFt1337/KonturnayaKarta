@@ -22,6 +22,7 @@ from .luraph_client import LuraphClient, LuraphError
 from .mangler import mangle
 from .server_data import encode_server_data, extract_server_data
 
+REPO = Path(__file__).resolve().parents[2]
 MANIFEST = "build_manifest.json"
 PREPARED = "prepared.luau"
 DOWNLOAD = "download.luau"
@@ -141,6 +142,26 @@ def _print_plan(client, args, key=None):
     return plan
 
 
+def _catalogs(args, source, tokens):
+    """Stage 2 catalogs may live in the source or in the repository release.
+
+    A hydrated core intentionally has no catalog literals. In that case use the
+    explicit catalog input, or the repository release that produced it.
+    """
+    if args.catalog_input:
+        return extract_server_data(args.catalog_input.read_bytes().decode("utf-8-sig"))
+    hydrated = ("local planterInfo = _kkHydrated.planterInfo" in source
+                and "local locations = _kkHydrated.locations" in source)
+    if not hydrated:
+        data = extract_server_data(source, tokens=tokens)
+        if "planterInfo" in data or "locations" in data or "Profiles" in data:
+            return data
+    fallback = REPO / "release"
+    if fallback.is_file():
+        return extract_server_data(fallback.read_bytes().decode("utf-8-sig"))
+    return {"schemaVersion": 1}
+
+
 def _build(args):
     directory = args.out_dir
     key = _key(args.func_key)
@@ -158,7 +179,7 @@ def _build(args):
     _check(PLACEHOLDER not in result.source, "Unresolved LPH_ENCFUNC placeholder")
     data = b""
     if args.stage == 2:
-        data = _public(encode_server_data(extract_server_data(source, tokens=tokens)), key)
+        data = _public(encode_server_data(_catalogs(args, source, tokens)), key)
     # No HTTP request (even for nodes) is made before this gate.
     compile_source(result.source, args.compiler)
     prepared = result.source.encode()
@@ -198,6 +219,8 @@ def _build(args):
 def _parse(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--input", type=Path)
+    parser.add_argument("--catalog-input", type=Path,
+                        help="Stage 2 source with catalog literals (default: input, then repository release)")
     parser.add_argument("--stage", type=int, choices=(1, 2))
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--version")
@@ -219,7 +242,8 @@ def _parse(argv):
                         help="Pay with Luraph Now tokens even with a subscription (default on)")
     args = parser.parse_args(argv)
     if args.resume:
-        if not args.out_dir or args.input or args.stage or args.func_key is not None:
+        if (not args.out_dir or args.input or args.stage or args.func_key is not None
+                or args.catalog_input):
             parser.error("--resume requires only the existing --out-dir")
     elif not args.list_luraph_options:
         if not args.stage:

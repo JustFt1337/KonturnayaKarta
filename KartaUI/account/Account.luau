@@ -46,6 +46,7 @@ function KartaUI.Account(host, onReady, owner)
         device.signIn = function() return nil, "Account verification is disabled" end
         device.request = function() return nil, "unauthorized" end
         device.telemetry = function() return nil, "unauthorized" end
+        device.loader = function() return nil, "unauthorized", 401 end
     end
     local roleNames={owner="Owner",admin="Admin",moderator="Moderator",user="Member"}
     local function roleName(value)
@@ -1052,6 +1053,18 @@ function KartaUI.Account(host, onReady, owner)
             if not ok then stopStatistics() end
         end
     end
+    -- Licensed delivery only. The device adapter keeps the bearer private.
+    function api.loader(op, data)
+        if closed or not available or os.clock()>=untilTime or type(device.loader)~="function" then
+            return nil,"disconnected",0
+        end
+        local revision=generation
+        local result, reason, status = device.loader(op, data)
+        if revision~=generation or closed or not available or os.clock()>=untilTime then
+            return nil,"disconnected",0
+        end
+        return result, reason, status
+    end
     -- The diagnostic build uses only the signed-in owner's current profile.
     function api.farmDirectory()
         if closed or not available or not account or account.role~="owner"
@@ -1095,6 +1108,11 @@ function KartaUI.Account(host, onReady, owner)
     })
     if host.preview then api.previewData = account end
     api.stage=stage
+    function api.status(text)
+        if type(text)=="string" and #text>0 and #text<=80 and readyLabel and not w.dead then
+            readyLabel.Text=text
+        end
+    end
     function api.reveal(window)
         if w.dead then return end
         if window.dead then w:Destroy() return end

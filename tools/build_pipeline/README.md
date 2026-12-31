@@ -2,6 +2,18 @@
 
 Запускайте команды из корня репозитория. Нужен Python 3.12+ без пакетов pip и комплект [Luau CLI](https://github.com/luau-lang/luau/releases/tag/0.750) в `PATH`. Для анализа обязателен **`luau-ast`**. Для проверки компиляции нужен `luau-compile` либо `luau` с `loadstring`. Можно передать пути через `--ast-cli` и `--compiler`. Пайплайн не исполняет входной скрипт.
 
+## 0. Две стадии загрузчика
+
+```sh
+python tools/build_pipeline/build_stages.py
+python tools/build_pipeline/pack_release.py --input stage1_loader.luau --stage 1 --out-dir build_out/stage1
+python tools/build_pipeline/pack_release.py --input stage2_core.luau --stage 2 --func-key - --out-dir build_out/stage2
+```
+
+`build_stages.py` заново собирает `stage1_loader.luau` из `KartaUI/account/build.py` и `release`, а `stage2_core.luau` — из игрового ядра `release`. Ручного копирования KartaUI нет. Stage 1 получает `localFirst = false`, анти-тампер, крипто-модуль, протокол загрузчика и вызов `chunk(kk, serverData, funcKey, watermarkId)`. Stage 2 гидрирует `planterInfo`, `locations` и пять списков `Profiles` из переданного `serverData`; справочники-литералы в нём отсутствуют. Критический блок ядра обёрнут в `LPH_ENCFUNC(..., "__KARTA_LPH_FUNC_KEY__", funcKey)`, а покадровые `Heartbeat`/`RenderStepped` соединения — в `LPH_NO_VIRTUALIZE`. Макросы имеют dev-заглушки для локального запуска. Проверка синхронности: `python tools/build_pipeline/build_stages.py --check`.
+
+`pack_release.py --stage 2` по-прежнему сам создаёт `server_data.json` со `schemaVersion = 1`. Если входной Stage 2 уже гидрирован (нет литералов), источником каталогов служит `--catalog-input PATH`, а без него — корневой `release`, из которого собрана стадия. Это позволяет получить готовый пакет одной командой.
+
 ## 1. Локальная проверка без сети
 
 ```sh
@@ -67,3 +79,14 @@ python tools/build_pipeline/pack_release.py --resume --out-dir build_out/core-2.
 После ручной обфускации выбирайте скачанный результат в поле Build file. При локальной проверке без Luraph `obfuscated=false`. Если подставлен ключ, локальная проверка оставляет только приватную подготовленную копию скрипта.
 
 **Приватные файлы.** Храните `build_out/` на закрытом диске. Не публикуйте папку целиком, манифест, `private_sourcemap.json`, `*.secret.txt`, исходник `prepared.luau` или кеш `download.luau`. В подготовленной копии возможен открытый ключ. Не передавайте API-ключ в Administration. Проверьте `git status --short` перед коммитом. Правила `.gitignore` не защищают от принудительного добавления и загрузки файлов в публичные артефакты.
+
+## 5. Сквозная проверка загрузчика
+
+Из корня репозитория с установленными `luau-web`, Node, OpenSSL и зависимостями KKartaBot (ветка `feat/loader-releases-stage1`, коммит `dba575e`):
+
+```sh
+luau tests/LoaderCrypto.luau tests/AntiTamper.luau tests/LoaderProtocol.luau tests/LoaderFlow.luau
+KK_BOT_PATH=../KKartaBot python tests/loader_e2e.py
+```
+
+E2E сам собирает обе стадии, загружает их через `/kk/v1/admin/releases/upload/*` в локальный KKartaBot с `KK_LOADER_ENABLED=1` и проходит реальный цикл Stage 1: `GET /release` → SHA-256 → challenge → proof → payload → ChaCha20 → запуск Stage 2. Проверяются ретрай с новым challenge, `409 update_required`, Level 1-блокировки, Level 2-алерты, фоновый report и поиск по `watermarkId`. Тестовый сервер слушает loopback с временной БД и самоподписанным сертификатом.

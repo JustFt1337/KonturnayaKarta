@@ -53,3 +53,12 @@ python3 tests/w2_https.py
 ```
 
 The tracked release uses CRLF. Native font metrics, clipboard integration, transfer behavior, live game signals and rendering require a game host.
+
+## Loader modules
+
+`Crypto.luau`, `AntiTamper.luau`, `Loader.luau` and `LoaderFlow.luau` are embedded into `stage1_loader.luau` by `tools/build_pipeline/build_stages.py`; they are not part of the single-script `release`. `Device.loader` keeps the device bearer private and selects only `loader/challenge`, `loader/payload` and `loader/report`. The loader uses pure Luau SHA-256, HMAC-SHA256, Base64, hex and RFC 8439 ChaCha20. Level 1 (`loadstring_lclosure`) stops Stage 2; levels 2 and 3 are reported without blocking.
+
+```sh
+luau tests/LoaderCrypto.luau tests/AntiTamper.luau tests/LoaderProtocol.luau tests/LoaderFlow.luau
+python tools/build_pipeline/build_stages.py --check
+```

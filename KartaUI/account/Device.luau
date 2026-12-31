@@ -312,5 +312,44 @@ return function(host, http, identity)
         local result, message, code = self.revoke(token)
         return result, message, code, cleared
     end
+    -- Loader traffic uses the same device grant. The bearer never leaves this
+    -- adapter, and every operation selects one fixed server route by name.
+    local loaderRoutes = {challenge="loader/challenge", payload="loader/payload", report="loader/report"}
+    function self.loader(op, data)
+        local grant = bearer
+        local route = loaderRoutes[op]
+        if not grant then return nil, "unauthorized", 401 end
+        if not route then return nil, "unsupported", 0 end
+        if not host.request then return nil, messages.transport, 0 end
+        local headers = {["Content-Type"]="application/json", Authorization="Bearer " .. grant}
+        local ok, response = pcall(host.request, {
+            Url = site .. "/kk/v1/" .. route, Method = "POST", Headers = headers,
+            Body = http:JSONEncode(data or {}), Redirect = false, Timeout = 15,
+        })
+        if not ok or type(response) ~= "table" then return nil, messages.network, 0 end
+        local status = tonumber(response.StatusCode) or 0
+        local body
+        if type(response.Body) == "string" and #response.Body > 0
+            and #response.Body <= 16 * 1024 * 1024 then
+            local parsed, result = pcall(http.JSONDecode, http, response.Body)
+            if parsed and type(result) == "table" then body = result end
+        end
+        if grant ~= bearer then return nil, "disconnected", status end
+        if status >= 200 and status <= 299 then
+            if type(body) == "table" then return body, nil, status end
+            return nil, messages.invalid, status
+        end
+        local reason = type(body) == "table" and body.error or nil
+        if status == 409 and reason == "update_required" then return nil, "update_required", status end
+        if status == 403 then
+            if reason == "session_expired" then return nil, "session_expired", status end
+            return nil, "denied", status
+        end
+        if status == 401 then return nil, "unauthorized", status end
+        if status == 404 then return nil, "missing", status end
+        if status == 429 then return nil, "rate", status end
+        if status == 0 or status >= 500 then return nil, "server", status end
+        return nil, "invalid", status
+    end
     return self
 end

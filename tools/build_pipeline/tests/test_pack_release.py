@@ -101,6 +101,17 @@ class PackTests(unittest.TestCase):
             if path.is_file():
                 self.assertFalse(self.key.encode() in path.read_bytes())
 
+    def test_hydrated_stage2_uses_catalog_input(self):
+        self.source.write_text(
+            "local planterInfo = _kkHydrated.planterInfo\n"
+            "local locations = _kkHydrated.locations\n"
+            "return true\n", encoding="utf-8")
+        catalog = self.root / "catalog.luau"
+        catalog.write_text('local planterInfo = { name = "Test" }\n', encoding="utf-8")
+        self.invoke([*self.args, "--catalog-input", str(catalog)])
+        data = json.loads((self.output / "server_data.json").read_bytes())
+        self.assertEqual(data, {"schemaVersion": 1, "planterInfo": {"name": "Test"}})
+
     def test_reject_invalid_key_placeholder_and_oversized_data(self):
         self.invoke(self.paid, expected=1, stdin="g" * 64)
         self.source.write_text('return "__KARTA_LPH_FUNC_KEY__"', encoding="utf-8")

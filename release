@@ -6665,6 +6665,45 @@ return function(host, http, identity)
         local result, message, code = self.revoke(token)
         return result, message, code, cleared
     end
+    -- Loader traffic uses the same device grant. The bearer never leaves this
+    -- adapter, and every operation selects one fixed server route by name.
+    local loaderRoutes = {challenge="loader/challenge", payload="loader/payload", report="loader/report"}
+    function self.loader(op, data)
+        local grant = bearer
+        local route = loaderRoutes[op]
+        if not grant then return nil, "unauthorized", 401 end
+        if not route then return nil, "unsupported", 0 end
+        if not host.request then return nil, messages.transport, 0 end
+        local headers = {["Content-Type"]="application/json", Authorization="Bearer " .. grant}
+        local ok, response = pcall(host.request, {
+            Url = site .. "/kk/v1/" .. route, Method = "POST", Headers = headers,
+            Body = http:JSONEncode(data or {}), Redirect = false, Timeout = 15,
+        })
+        if not ok or type(response) ~= "table" then return nil, messages.network, 0 end
+        local status = tonumber(response.StatusCode) or 0
+        local body
+        if type(response.Body) == "string" and #response.Body > 0
+            and #response.Body <= 16 * 1024 * 1024 then
+            local parsed, result = pcall(http.JSONDecode, http, response.Body)
+            if parsed and type(result) == "table" then body = result end
+        end
+        if grant ~= bearer then return nil, "disconnected", status end
+        if status >= 200 and status <= 299 then
+            if type(body) == "table" then return body, nil, status end
+            return nil, messages.invalid, status
+        end
+        local reason = type(body) == "table" and body.error or nil
+        if status == 409 and reason == "update_required" then return nil, "update_required", status end
+        if status == 403 then
+            if reason == "session_expired" then return nil, "session_expired", status end
+            return nil, "denied", status
+        end
+        if status == 401 then return nil, "unauthorized", status end
+        if status == 404 then return nil, "missing", status end
+        if status == 429 then return nil, "rate", status end
+        if status == 0 or status >= 500 then return nil, "server", status end
+        return nil, "invalid", status
+    end
     return self
 end
 
@@ -7072,6 +7111,7 @@ function KartaUI.Account(host, onReady, owner)
         device.signIn = function() return nil, "Account verification is disabled" end
         device.request = function() return nil, "unauthorized" end
         device.telemetry = function() return nil, "unauthorized" end
+        device.loader = function() return nil, "unauthorized", 401 end
     end
     local roleNames={owner="Owner",admin="Admin",moderator="Moderator",user="Member"}
     local function roleName(value)
@@ -8071,6 +8111,18 @@ function KartaUI.Account(host, onReady, owner)
             if not ok then stopStatistics() end
         end
     end
+    -- Licensed delivery only. The device adapter keeps the bearer private.
+    function api.loader(op, data)
+        if closed or not available or os.clock()>=untilTime or type(device.loader)~="function" then
+            return nil,"disconnected",0
+        end
+        local revision=generation
+        local result, reason, status = device.loader(op, data)
+        if revision~=generation or closed or not available or os.clock()>=untilTime then
+            return nil,"disconnected",0
+        end
+        return result, reason, status
+    end
     -- The diagnostic build uses only the signed-in owner's current profile.
     function api.farmDirectory()
         if closed or not available or not account or account.role~="owner"
@@ -8114,6 +8166,11 @@ function KartaUI.Account(host, onReady, owner)
     })
     if host.preview then api.previewData = account end
     api.stage=stage
+    function api.status(text)
+        if type(text)=="string" and #text>0 and #text<=80 and readyLabel and not w.dead then
+            readyLabel.Text=text
+        end
+    end
     function api.reveal(window)
         if w.dead then return end
         if window.dead then w:Destroy() return end
@@ -8410,7 +8467,7 @@ end
 end)
 
     return UI.Account({
-        build = "d06a13a1", style = launchStyle(),
+        build = "9bd83082", style = launchStyle(),
         -- Keep a local first launch and offer optional device pairing from Profile.
         localFirst = true,
         vault = clientVault(),
