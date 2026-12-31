@@ -1,0 +1,12 @@
+{
+  "stage1": {
+    "Target Version": "Luau",
+    "Intense VM Structure": true,
+    "VM Compression": true
+  },
+  "stage2": {
+    "Target Version": "Luau",
+    "Intense VM Structure": true,
+    "VM Compression": true
+  }
+}

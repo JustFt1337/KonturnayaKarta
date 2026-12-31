@@ -1,0 +1,46 @@
+{
+  "tables": [
+    "state",
+    "reporting",
+    "toyUse",
+    "inventory",
+    "cache",
+    "threads",
+    "connections",
+    "gameGui",
+    "Profiles",
+    "LegacyImport",
+    "questTasks",
+    "input",
+    "logger",
+    "monsterSpawners",
+    "gameApi",
+    "handlers"
+  ],
+  "preserve": [
+    "cfg",
+    "Profiles",
+    "ui",
+    "uiParts",
+    "KartaUI",
+    "kk",
+    "K",
+    "serverData",
+    "planterInfo",
+    "locations",
+    "W2",
+    "sources",
+    "Readings",
+    "Stars",
+    "Snapshots",
+    "Telemetry"
+  ],
+  "private_globals": [],
+  "preserve_globals": [
+    "loading",
+    "atlas",
+    "weburl",
+    "disablehive",
+    "hive"
+  ]
+}
