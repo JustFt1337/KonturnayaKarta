@@ -19,9 +19,9 @@ function KartaUI.Account(host, onReady, owner)
     if not identity and not host.preview then
         device.canRemember, device.rememberDefault = false, false
     end
-    if host.offline then
-        -- Account verification is disabled for this build. Use a local session
-        -- and never call the account server for sign-in or license checks.
+    -- A new install remains usable offline. Only verified bindings may start W2.
+    local localSession = host.localFirst and not onReady and not device.saved()
+    if host.offline or localSession then
         local username = identity and identity.username or "Local"
         local display = identity and identity.display or username
         local now = os.time()
@@ -46,6 +46,7 @@ function KartaUI.Account(host, onReady, owner)
         device.signIn = function() return nil, "Account verification is disabled" end
         device.request = function() return nil, "unauthorized" end
         device.telemetry = function() return nil, "unauthorized" end
+        device.loader = function() return nil, "unauthorized", 401 end
     end
     local roleNames={owner="Owner",admin="Admin",moderator="Moderator",user="Member"}
     local function roleName(value)
@@ -55,7 +56,7 @@ function KartaUI.Account(host, onReady, owner)
     local function portrait(view, parent, data, size)
         local name=data.avatar_label and data.avatar_label~="" and data.avatar_label or data.username
         local first=name:sub(1,(utf8.offset(name,2) or #name+1)-1):upper()
-        local initial=view:label(parent,first,0,0,size,size,"NumericValue","White","Center")
+        local initial=view:label(parent,first,0,0,size,size,"NumericValue","Text","Center")
         local src=type(data.avatar)=="string" and data.avatar:match("^rbxassetid://%d+$")
         if not src and (host.preview or identity and data.roblox==identity.roblox) and player.UserId>0 then
             src="rbxthumb://type=AvatarHeadShot&id="..tostring(player.UserId).."&w=150&h=150"
@@ -71,7 +72,6 @@ function KartaUI.Account(host, onReady, owner)
     local style=host.style or {}
     local theme=owner and owner.theme or style.theme
     local w=Core.new(Themes,{Theme=Themes.Palettes[theme] and theme or "Amethyst"},Motion)
-    if not owner then KartaUI.LaunchTheme=w.theme end
     local appearance=owner and owner.appearance
     if appearance then
         w.appearance.Scale=appearance.Scale
@@ -83,6 +83,15 @@ function KartaUI.Account(host, onReady, owner)
         w.appearance.ReducedMotion=host.reducedMotion==true or style.motion==true
         w.appearance.Performance=style.perf==true
     end
+    -- Initialize the workspace before its first layout and animation. A later
+    -- sign-in from Profile inherits its owner, never overwriting launch defaults.
+    if not owner then
+        KartaUI.LaunchTheme=w.theme
+        KartaUI.LaunchAppearance={
+            Scale=w.appearance.Scale, ReducedMotion=w.appearance.ReducedMotion,
+            Performance=w.appearance.Performance,
+        }
+    end
     GlassMaterial(w, Core.make, {UseBlur=false})
     Typography(w)
     Icons(w, Core.make)
@@ -90,7 +99,8 @@ function KartaUI.Account(host, onReady, owner)
     local label=w.label
     local sizes={Body=19,Description=17,Caption=16,SectionTitle=21}
     function w:label(parent,text,x,y,width,height,role,ink,...)
-        if ink=="White" and self.theme=="Pearl" and parent~=self.gui then ink="Text" end
+        if ink=="White" and parent~=self.gui then ink="Text" end
+        if ink=="Muted" then ink=function(t) return t.Muted:Lerp(t.Text,.16) end end
         local l=label(self,parent,text,x,y,width,height,role,ink,...)
         if sizes[role] then l.TextSize=sizes[role] end
         if role=="Body" or role=="Description" then l.Font=Enum.Font.BuilderSansMedium end
@@ -116,6 +126,7 @@ function KartaUI.Account(host, onReady, owner)
     -- Use the same inner surfaces as the workspace to avoid a flash across sign-in.
     gradient.Color=ColorSequence.new(w.colors.Surface:Lerp(w.colors.Background,.22),w.colors.Panel:Lerp(w.colors.BackgroundEnd,.25))
     w:rim(root,.62)
+    Festive(w,Core.make,root)
     -- The outer contour extends beyond the normalized drawing area.
     local topFade=w:box(root,0,0,0,0,nil,nil,nil,"CanvasGroup")
     local upper=w:box(topFade,0,0,0,0)
@@ -173,6 +184,8 @@ function KartaUI.Account(host, onReady, owner)
         if value and conceal then conceal() end
         motion.finish()
         minimized=value
+        w.minimized=value
+        w:syncDecor()
         tile:Set(value,false,scale.Scale)
     end
     for i,icon in {"Min","Close"} do
@@ -900,7 +913,7 @@ function KartaUI.Account(host, onReady, owner)
         local function invalid(target,stroke,y)
             local id=(target:GetAttribute("Shake") or 0)+1
             target:SetAttribute("Shake",id)
-            stroke.Color=Color3.fromHex("FF8087")
+            stroke.Color=Color3.fromHex(w.theme=="Pearl" and "A32142" or "FF8087")
             w:animate(stroke,{Transparency=.12},"Fast")
             local duration=w:duration(.48)
             if duration>0 and not shaking[target] then
@@ -924,24 +937,17 @@ function KartaUI.Account(host, onReady, owner)
                 w:animate(stroke,{Transparency=.69},"Fast")
             end)
         end
-        local rail=w:box(p,351,217,49,26,13,"Inactive")
-        local on=w:box(rail,0,0,49,26,13,"White",1)
-        w:gradient(on,"Accent","Secondary")
-        local dot=w:box(rail,3,3,20,20,10,"White")
+        local _,renderRemember=w:switchTrack(p,351,217,49,26)
         w:label(p,"Remember this device",0,215,336,30,"Body","White")
         status=fitLabel(w:label(p,"Sign in to your KK Account.",0,54,400,26,"Body","Muted"),19)
-        local function update(initial)
-            w:animate(on,{BackgroundTransparency=remember and 0 or 1},initial and 0 or "Fast")
-            w:animate(dot,{Position=offset(remember and 26 or 3,3)},initial and 0 or "Spring")
-        end
         toggle=w:button(p,0,214,400,32,function()
             if busy or not device.canRemember then return end
             remember=not remember
-            update()
+            renderRemember(remember)
         end)
         if not device.canRemember then remember=false toggle.Interactable=false end
         toggle.Name="Remember"
-        update(true)
+        renderRemember(remember,"initial")
         local function submit()
             if busy or not current(n) then return end
             local missingName=not username.Text:find("%S")
@@ -1016,6 +1022,49 @@ function KartaUI.Account(host, onReady, owner)
     local untilTime = deadlineFor(account)
     local generation = 0
     local closed = false
+    local startStatistics, stream
+    local function stopStatistics()
+        if stream then
+            stream:abort()
+            stream=nil
+        end
+    end
+    local function syncStatistics()
+        if localSession or host.offline or host.preview or not startStatistics or not available
+            or closed or not account or not table.find(account.license.features,"stats") then
+            stopStatistics()
+            return
+        end
+        if stream then return end
+        local session, ticket, pid = device, generation, account.profile_id
+        stream = startStatistics(session, function()
+            return session == device and ticket == generation and available and not closed
+                and account and account.profile_id == pid and os.clock() < untilTime
+        end)
+    end
+    function api.bindStatistics(start)
+        if startStatistics or closed then return end
+        startStatistics = start
+        syncStatistics()
+    end
+    function api.finishStatistics()
+        if stream and not stream:stopped() then
+            local ok = pcall(stream.finish,stream)
+            if not ok then stopStatistics() end
+        end
+    end
+    -- Licensed delivery only. The device adapter keeps the bearer private.
+    function api.loader(op, data)
+        if closed or not available or os.clock()>=untilTime or type(device.loader)~="function" then
+            return nil,"disconnected",0
+        end
+        local revision=generation
+        local result, reason, status = device.loader(op, data)
+        if revision~=generation or closed or not available or os.clock()>=untilTime then
+            return nil,"disconnected",0
+        end
+        return result, reason, status
+    end
     -- The diagnostic build uses only the signed-in owner's current profile.
     function api.farmDirectory()
         if closed or not available or not account or account.role~="owner"
@@ -1059,15 +1108,32 @@ function KartaUI.Account(host, onReady, owner)
     })
     if host.preview then api.previewData = account end
     api.stage=stage
+    function api.status(text)
+        if type(text)=="string" and #text>0 and #text<=80 and readyLabel and not w.dead then
+            readyLabel.Text=text
+        end
+    end
     function api.reveal(window)
         if w.dead then return end
         if window.dead then w:Destroy() return end
         if not onReady then
             local shutdown=window.shutdown
             function window:shutdown()
-                closed,available=true,false
-                generation+=1
-                device.release()
+                api.finishStatistics()
+                local draining, session = stream, device
+                local function release()
+                    closed,available=true,false
+                    generation+=1
+                    stopStatistics()
+                    session.release()
+                end
+                if draining and not draining:stopped() then
+                    task.spawn(function()
+                        local untilAt = os.clock()+16
+                        while not draining:stopped() and os.clock()<untilAt do task.wait(.1) end
+                        release()
+                    end)
+                else release() end
                 if shutdown then shutdown(self) end
             end
         end
@@ -1153,7 +1219,7 @@ function KartaUI.Account(host, onReady, owner)
             view:label(row,role,16,84,96,28,"NavigationLabel","Text")
             if marks~="" and width>156 then
                 local badge=view:box(row,116,85,math.min(width-132,26+8*#marks),26,10,"Active")
-                view:label(badge,marks,6,0,math.min(width-132,26+8*#marks)-12,26,"NavigationLabel","White","Center")
+                view:label(badge,marks,6,0,math.min(width-132,26+8*#marks)-12,26,"NavigationLabel","Text","Center")
             end
             return 140
         end)
@@ -1181,6 +1247,7 @@ function KartaUI.Account(host, onReady, owner)
                 if session~=device or closed or disconnected then return end
                 attempt+=1
                 generation+=1
+                stopStatistics()
                 disconnected,available,busy=true,false,false
                 account=nil
                 for _,label in labels do label.Text="" end
@@ -1191,13 +1258,14 @@ function KartaUI.Account(host, onReady, owner)
             end
         end
         watch(device)
-        local function run(logout)
+        local function run(logout, manual)
             if disconnected or closed or (busy and not logout) then return end
             busy = true
             attempt += 1
             local ticket = attempt
             local session = device
             if logout then
+                stopStatistics()
                 generation += 1
                 available = false
                 disconnected = true
@@ -1215,6 +1283,7 @@ function KartaUI.Account(host, onReady, owner)
                 if code=="license_expired" or code=="license_revoked" or code=="no_license"
                     or code=="account_suspended" or code=="profile" then denied=true end
                 available = not logout and result~=nil
+                if not available then stopStatistics() end
                 if logout or denied then
                     generation += 1
                     disconnected = true
@@ -1227,6 +1296,8 @@ function KartaUI.Account(host, onReady, owner)
                 elseif result then
                     account = result
                     untilTime=deadlineFor(account)
+                    if manual and stream and stream:stopped() then stream=nil end
+                    syncStatistics()
                     if remembered and temporary and os.clock()>=renewAt and session.renew() then
                         renewAt=os.clock()+600
                     end
@@ -1255,18 +1326,15 @@ function KartaUI.Account(host, onReady, owner)
             end)
         end
         local function heartbeat()
-            if closed or not ui.window or ui.window.dead then
-                closed, available = true, false
-                return
-            end
+            if closed or not ui.window or ui.window.dead then return end
             run(false)
             task.delay(120,heartbeat)
         end
         task.delay(120,heartbeat)
-        f.AddButton("Refresh connection", function() run(false) end)
+        f.AddButton("Refresh connection", function() run(false,true) end)
         local function signIn()
             if busy or closed then return end
-            if not disconnected then
+            if not disconnected and not localSession then
                 ui.Notify("Sign out of this device before switching accounts.")
                 return
             end
@@ -1287,16 +1355,19 @@ function KartaUI.Account(host, onReady, owner)
                 return
             end
             generation+=1
+            stopStatistics()
+            localSession=false
             device,account=fresh,identity
             watch(device)
             untilTime=deadlineFor(account)
             disconnected,available=false,true
+            syncStatistics()
             refresh()
             f.Refresh()
             profile.Refresh()
             loginView.reveal(ui.window)
         end
-        f.AddButton("Sign in again",signIn)
+        f.AddButton(localSession and "Connect KK Account" or "Sign in again",signIn)
         local function visit(title,route)
             local view = ui.window
             local width = math.min(view.W-18, 412)
@@ -1311,14 +1382,18 @@ function KartaUI.Account(host, onReady, owner)
             f.AddButton(item[1],function() visit(item[1],item[2]) end)
         end
         local function signOut()
+            if localSession then
+                signIn()
+                return
+            end
             ui.window:Modal({Title="Disconnect device?", Message="You can sign in again here. Other devices stay connected.",
                 Confirm="Disconnect", Callback=function(ok) if ok then run(true) end end})
         end
         f.AddButton("Sign out of this device",signOut)
         profile.build=function(view,v)
-            if disconnected or not account then
-                view:label(v.host,labels.Device.Text,0,0,v.width,38,"Body")
-                view:Action(v.host,"Sign in again",0,46,math.min(v.width,240),signIn,true)
+            if disconnected or not account or localSession then
+                view:label(v.host,localSession and "Offline · Statistics are off" or labels.Device.Text,0,0,v.width,38,"Body")
+                view:Action(v.host,localSession and "Connect KK Account" or "Sign in again",0,46,math.min(v.width :: number,240),signIn,true)
                 return
             end
             local a=table.clone(account)

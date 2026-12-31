@@ -1,0 +1,13 @@
+# Local release builds, recovery files and private diagnostics
+dist/
+build_out/
+private_sourcemap.json
+*.secret.txt
+prepared.luau
+build_manifest.json
+.env
+.env.*
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/

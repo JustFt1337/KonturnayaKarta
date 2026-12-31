@@ -3,6 +3,7 @@
 -- the grant expires or the device is revoked on the website. Neither share
 -- alone is a credential; only the original HTTPS endpoint validates the pair.
 return function(io, origin, scope)
+    if origin~="https://getkarta.store" then return end
     if type(scope)~="string" or not scope:match("^%d+_%d+$") then return end
     for _,name in ipairs({"read","write","delete","get","set","random","time","guid"}) do
         if type(io[name])~="function" then return end

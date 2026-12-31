@@ -124,7 +124,7 @@ import subprocess, sys, tempfile
 path = Path("release")
 def build(dst):
     subprocess.run([sys.executable, "KartaUI/account/build.py", str(dst),
-                    "--origin", "https://kk.michaelswarm.site", "--bot", "KKarta_app"], check=True)
+                    "--origin", "https://getkarta.store", "--bot", "KKarta_app"], check=True)
     return dst.read_text(encoding="utf-8").replace("\n", "\r\n").encode("utf-8")
 
 with tempfile.TemporaryDirectory() as tmp:

@@ -666,6 +666,7 @@ return function(UI, env, editors, views)
 		views.extend(api)
 		local w = UI:CreateApp({
 			Theme = UI.LaunchTheme or "Amethyst",
+			Appearance = UI.LaunchAppearance,
 			ScreenGui = env.screen,
 			Registry = R,
 			Assets = api.assets,

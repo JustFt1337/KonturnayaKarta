@@ -198,6 +198,7 @@ return function(w)
 	function w:Blend(name)
 		local target = assert(self.themes.Palettes[name])
 		self.theme = name
+		if self.syncDecor then self:syncDecor() end
 		if self.blend then
 			self.blend:Destroy()
 		end

@@ -1,0 +1,18 @@
+{
+  "stage1": {
+    "Target Version": "Roblox",
+    "Intense VM Structure": true,
+    "VM Compression": true,
+    "Use Debug Library": false,
+    "Enable Compatibility Mode": false,
+    "Hardcode Globals": false
+  },
+  "stage2": {
+    "Target Version": "Roblox",
+    "Intense VM Structure": true,
+    "VM Compression": true,
+    "Use Debug Library": false,
+    "Enable Compatibility Mode": false,
+    "Hardcode Globals": false
+  }
+}

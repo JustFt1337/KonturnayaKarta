@@ -16,6 +16,7 @@ local Workspace = require(script.Workspace)
 local Hud = require(script.Hud)
 local Widgets = require(script.Widgets)
 local Accents = require(script.Accents)
+local Festive = require(script.Festive)
 local Home = require(script.Home)
 local Collections = require(script.Collections)
 local Source, Model = require(script.Entities)(S)
@@ -70,10 +71,12 @@ function KartaUI:CreateApp(o)
 	Icons(w, make)
 	Typography(w)
 	Widgets(w, make, S)
+	Appearance(w, make)
 	Accents(w, make)
 	w.SessionHome = Home
 	Collections(w)
 	Workspace(w, make, o, WindowFold)
+	Festive(w, make, w.root)
 	Hud(w, make)
 	return w
 end
@@ -130,6 +133,7 @@ function KartaUI:CreateWindow(options)
 	local contours = w:box(root, 0, 0, 720, 510)
 	contours.ZIndex = 0
 	w:contours(contours)
+	Festive(w, make, root)
 	local header = w:glass(root, 38, 24, 644, 65, 21, "Glass", "Glass", 0.055)
 	header.Name = "Header"
 	local title = w:text(header, options.Title or "KARTA", 21, 0, 315, 65, 24, "Text", true)
@@ -162,6 +166,7 @@ function KartaUI:CreateWindow(options)
 	})
 	function w:Minimize(value)
 		self.minimized = value
+		self:syncDecor()
 		contours.Visible = not value
 		self:closePopup()
 		self.search.Text = ""
@@ -184,6 +189,6 @@ function KartaUI:CreateWindow(options)
 end
 -- Keep the optional sign-in view on the same component and theme instances.
 function KartaUI.InstallAccount(factory)
-    factory(KartaUI, Core, Themes, GlassMaterial, Typography, Icons, Motion, WindowFold)
+    factory(KartaUI, Core, Themes, GlassMaterial, Typography, Icons, Motion, WindowFold, Festive)
 end
 return KartaUI

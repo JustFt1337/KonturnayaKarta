@@ -10,8 +10,8 @@ local function renderProfile(w,v,a,show,signOut,sessionName,connected)
     local left=narrow and width or math.floor(width*.46)
     local right=narrow and width or width-left-12
     local identity=w:glass(host,0,0,left,146,18,"Glass","Panel",.05,false)
-    local monogram=w:box(identity,16,16,52,52,26,"Accent",.44)
-    w:label(monogram,string.upper(string.sub(a.username,1,(utf8.offset(a.username,2) or #a.username+1)-1)),0,0,52,52,"NumericValue","White","Center")
+    local monogram=w:box(identity,16,16,52,52,26,"Accent")
+    w:label(monogram,string.upper(string.sub(a.username,1,(utf8.offset(a.username,2) or #a.username+1)-1)),0,0,52,52,"NumericValue","Panel","Center")
     if type(a.avatar)=="string" and a.avatar:match("^rbxassetid://%d+$") then
         local image=w:box(monogram,0,0,52,52,26,nil,nil,"ImageLabel")
         image.Image=a.avatar

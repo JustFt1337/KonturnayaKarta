@@ -14,10 +14,12 @@ try {
     const src = readFileSync(bundle, "utf8");
     // Check release byte parity after normalizing checkout line endings.
     const native=join(directory,"native");
-    execFileSync(python,["KartaUI/account/build.py",native,"--origin","https://kk.michaelswarm.site","--bot","KKarta_app"]);
+    execFileSync(python,["KartaUI/account/build.py",native,"--origin","https://getkarta.store","--bot","KKarta_app"]);
     const live=readFileSync("release","utf8").replaceAll("\r\n","\n");
     assert.ok(live===readFileSync(native,"utf8"),"Regenerate native KK Account");
     const block=live.split("-- BEGIN NATIVE KK ACCOUNT")[1].split("-- END NATIVE KK ACCOUNT")[0];
+    assert.ok(block.includes('local accountOrigin = "https://getkarta.store"'));
+    assert.ok(block.includes('local site = "https://getkarta.store"'));
     assert.doesNotMatch(block.split("local Device = (function()")[1],/writefile|readfile|makefolder|WebSocket|_G\.(?!loading)|getgenv|print\(|warn\(|return bearer|vault\s*=\s*\{/);
     assert.ok(!live.includes("Approve demo") && !live.includes("local demo = {preview=true"));
     state.loadstring(live,"native",true);
@@ -110,6 +112,8 @@ end`);
     const startup=state.loadstring(harness.replace("-- INSERT UI",()=>ui),"startup",true);
     assert.deepEqual(await startup(),[true]);
     const nativeUI=live.split("local kk = (function()\n")[1].split("\n    return UI.Account({")[0];
+    const nativeStartup=state.loadstring(harness.replace("-- INSERT UI",()=>nativeUI),"native-startup",true);
+    assert.deepEqual(await nativeStartup(),[true]);
     const directHarness=harness.split('local pairCopy')[0]+`
 local password
 host.request=function(req)
@@ -145,6 +149,17 @@ return true`;
     const configured=readFileSync(custom,"utf8");
     assert.ok(configured.includes('local site = "https://stage.example.org"'));
     assert.ok(configured.includes("https://t.me/KKdemo_bot"));
+    assert.ok(!configured.includes("vault = clientVault(),"));
+    const customDevice=configured.split("local Device = (function()\n")[1].split("\nend)()")[0];
+    const customLogin=state.loadstring(`
+local Device=(function()
+${customDevice}
+end)()
+local calls=0
+local d=Device({request=function() calls+=1 end},{})
+assert(not d.signIn("test","dummy") and calls==0)
+return true`, "custom-origin",true);
+    assert.deepEqual(await customLogin(),[true]);
     assert.ok(!src.includes("https://t.me/KKarta_app"));
     const device = readFileSync("KartaUI/account/Device.luau", "utf8");
     const test = state.loadstring(`
@@ -179,7 +194,7 @@ local host = {
     request=function(req)
         calls += 1
         assert(req.Method == "POST" and req.Redirect == false)
-        local route = assert(req.Url:match("^https://kk%.michaelswarm%.site/kk/v1/(.+)$"))
+        local route = assert(req.Url:match("^https://getkarta%.store/kk/v1/(.+)$"))
         local body
         if route == "pair" or route == "pair/poll" then
             assert(not req.Headers.Authorization)
@@ -199,7 +214,7 @@ local host = {
 }
 local identity={roblox="123",username="Bee",display="Bee",kind="Desktop",name="KARTA Desktop"}
 local direct=Device({request=function(req)
-    assert(req.Redirect==false and req.Url=="https://kk.michaelswarm.site/kk/v1/pair" and req.Body=="native")
+    assert(req.Redirect==false and req.Url=="https://getkarta.store/kk/v1/pair" and req.Body=="native")
     return {StatusCode=200,Body="approve"}
 end},{JSONDecode=http.JSONDecode,JSONEncode=function(_,v)
     assert(v.mode=="device_login" and v.login=="test" and v.password=="demo" and v.approve)
@@ -220,10 +235,18 @@ assert(not wrongProfile and wrongProfileCode=="profile" and wrongProfileDenied)
 data.account.roblox=nil
 local d=Device(host,http)
 assert(d.rememberDefault and not Device({},http).rememberDefault)
-assert(d.link("pair","ABCDEF3425")=="https://kk.michaelswarm.site/pair#ABCDEF3425")
+assert(d.link("pair","ABCDEF3425")=="https://getkarta.store/pair#ABCDEF3425")
+for _,route in {"account","activate","profiles","devices","register","stats","license"} do
+    assert(d.link(route)=="https://getkarta.store/"..route)
+end
+for _,old in {token, "https://previous.invalid|"..token, "https://getkarta.store.invalid|"..token} do
+    vault=old
+    assert(not d.saved() and calls==0)
+end
+vault=nil
 assert(not pcall(d.link,"pair",secret))
 assert(not d.saved() and not Device({},http).canRemember)
-assert(d.visit("recover")=="Copied" and copied=="https://kk.michaelswarm.site/recover")
+assert(d.visit("recover")=="Copied" and copied=="https://getkarta.store/recover")
 assert(not pcall(d.visit, "https://example.org"))
 local challenge=assert(d.begin())
 assert(d.poll(challenge.device_code)==false)
@@ -269,6 +292,46 @@ for _,error in {"account_suspended","limit","profile","license_revoked","feature
     host.request=function() return {StatusCode=error=="device_expired" and 401 or 403,Body="problem"} end
     local response,message,kind=d.check(token)
     assert(not response and kind==error and #message>0)
+end
+-- Owner reports keep their original schema and error mapping.
+local reports=Device(host,{JSONDecode=http.JSONDecode,JSONEncode=function(_,body)
+    if body.schema==1 then return "diag" end
+    assert(body.schema==2 and body.index==1 and body.count==1 and body.farm=="part")
+    return "incident"
+end})
+reports.accept(token,false)
+data.revision={error="revision"}
+data.diag={diagnostics=true,rev=2}
+host.request=function(req)
+    assert(req.Headers.Authorization=="Bearer "..token and req.Redirect==false)
+    if req.Url:match("/kk/v2/diagnostic%-permissions$") and req.Body=="diag" then
+        return {StatusCode=200,Body="diag"}
+    end
+    assert(req.Url:match("/kk/v2/incidents$") and req.Body=="incident")
+    return {StatusCode=409,Body="revision"}
+end
+assert(reports.telemetry("diagnostic-permissions",{schema=1}).diagnostics)
+local incident,issue=reports.telemetry("incidents",{schema=2,index=1,count=1,farm="part",rev=1,id=string.rep("a",32)})
+assert(not incident and issue=="restart")
+assert(not reports.statistics("incidents","incident"))
+-- An old server can reject this route in several ways. Access errors must
+-- never silently downgrade a consented user.
+local testDevice=Device(host,{JSONDecode=http.JSONDecode,JSONEncode=function(_,body)
+    assert(body.schema==1)
+    return "caps"
+end})
+testDevice.accept(token,false)
+for _,status in {404,405,501,400,422,403,401,503} do
+    data.unsupported={error="not supported"}
+    host.request=function(req)
+        assert(req.Url:match("/kk/v2/capabilities$") and req.Body=="caps")
+        assert(req.Headers.Authorization=="Bearer "..token and req.Redirect==false)
+        return {StatusCode=status,Body="unsupported"}
+    end
+    local caps,_,actual=testDevice.capabilities()
+    assert(actual==status)
+    if status==401 or status==403 or status==503 then assert(not caps)
+    else assert(caps.legacy and #caps.schemas==1 and caps.schemas[1]==1) end
 end
 data.account.badges={false}
 host.request=function() return {StatusCode=200,Body="account"} end

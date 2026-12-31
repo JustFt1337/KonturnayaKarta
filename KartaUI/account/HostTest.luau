@@ -7,7 +7,7 @@ local function signal()
 end
 local function make(class)
     local obj={ClassName=class, ZIndex=1, AbsoluteSize={X=390,Y=844}, AbsolutePosition={X=0,Y=0},
-        Interactable=true,Enabled=true,
+        Interactable=true,Enabled=true,Visible=true,
         GetAttribute=function(self,name) return self[name] end,
         SetAttribute=function(self,name,v) self[name]=v end,
         GetPropertyChangedSignal=signal, Destroy=function(self) self.Parent=nil end}
@@ -56,12 +56,17 @@ local http={JSONEncode=function(_,v) return v.cancel and "cancel" or "poll" end,
     JSONDecode=function(_,v) return signals[v] end}
 local player={WaitForChild=function() return {} end,UserId=1,Name="Test",DisplayName="Test"}
 local frame
+local beats={}
+local heartbeat={Connect=function(_,callback)
+    beats[callback]=true
+    return {Disconnect=function() beats[callback]=nil end}
+end}
 local render={Connect=function(_,callback)
     frame=callback
     return {Disconnect=function() if frame==callback then frame=nil end end}
 end}
 local game={GetService=function(_,name)
-    if name=="RunService" then return {RenderStepped=render} end
+    if name=="RunService" then return {RenderStepped=render,Heartbeat=heartbeat} end
     if name=="UserInputService" then return {InputChanged=signal(),InputEnded=signal(),InputBegan=signal()} end
     if name=="GuiService" then return {GetGuiInset=function() return pair(0,0) end} end
     if name=="Players" then return {LocalPlayer=player} end
@@ -74,6 +79,7 @@ local game={GetService=function(_,name)
     end} end
     return {}
 end}
+local readfile
 -- INSERT UI
 local key="kkd_"..string.rep("k",43)
 signals.begin={expires_in=600,user_code="ABCDEF2345",device_code=string.rep("x",43)}
@@ -91,6 +97,70 @@ local host={open=function(url) opened=url end,
         return {StatusCode=200,Body=body}
     end}
 local pairCopy
+-- Exercise real account pages and the same launch preferences consumed by
+-- Bridge. Colors in this harness have identity, but do not render pixels.
+do
+    local themes
+    UI.InstallAccount(function(_,_,registered) themes=registered end)
+    local function run(theme,method,still,perf)
+        local first=#objects+1
+        local function find(name)
+            for i=#objects,first,-1 do
+                local obj=objects[i]
+                if obj.Name==name or obj.Text==name then return obj end
+            end
+        end
+        waits,saved=0,nil
+        signals.prefs={theme=theme,scale=89,motion=still,perf=perf}
+        readfile=function(file) assert(file=="KK/settings.json") return "prefs" end
+        local login=table.clone(host)
+        login.style=assert(launchStyle())
+        local palette=themes.Palettes[theme]
+        local decorated=theme=="Festive" and not perf
+        onWait=function(delay)
+            if delay then
+                local page=assert(find(method=="Browser" and "BrowserConfirmation" or "DeviceCode"))
+                assert(page.ClassName=="CanvasGroup")
+                assert(find((accountOrigin:gsub("^https://","")).."/pair"))
+                return
+            end
+            assert(find("Splash") and find("Authentication"))
+            assert(find("KARTA").TextColor3==palette.Text)
+            assert(find("KK username or email").TextColor3==palette.Text)
+            assert(find("Sign in").TextColor3==palette.Panel)
+            local layer=find("Festive")
+            assert((layer~=nil)==decorated)
+            if layer then assert(layer.ClipsDescendants and not layer.Interactable and layer.ZIndex==0) end
+            assert((next(beats)~=nil)==(decorated and not still))
+            if next(beats) then
+                local beat=next(beats)
+                local count=#objects
+                for _=1,120 do elapsed+=1/60 beat(1/60) end
+                assert(#objects==count)
+                click("Minimize")
+                assert(not next(beats) and not layer.Visible)
+                click("Restore")
+                assert(next(beats) and layer.Visible)
+            end
+            click(method)
+        end
+        local account=assert(UI.Account(login))
+        assert(find("Welcome") and UI.LaunchTheme==theme)
+        local settings=UI.LaunchAppearance
+        assert(settings.Scale==.89 and settings.Performance==perf and settings.ReducedMotion==still)
+        click("Continue")
+        local window={root={Parent={}},duration=function() return 0 end}
+        account.reveal(window)
+        assert(window.root.Parent.Visible and not next(beats))
+    end
+    for _,theme in themes.Names do
+        run(theme,"Browser",false,false)
+        run(theme,"DeviceCode",true,false)
+    end
+    run("Festive","Browser",false,true)
+    run("Festive","DeviceCode",true,true)
+    readfile,waits,saved,starts,opened=nil,0,nil,0,nil
+end
 host.copy=function(value) pairCopy=value end
 onWait=function(dt)
     if not dt then click("Browser") else
@@ -101,7 +171,7 @@ onWait=function(dt)
         assert(#objects==count,"missing clipboard must not create a link field")
     end
 end
-assert(UI.Account(host) and saved and starts==1 and opened:match("/pair#ABCDEF2345$"))
+assert(UI.Account(host) and saved and starts==1 and opened==accountOrigin.."/pair#ABCDEF2345")
 assert(pairCopy==opened)
 host.copy=function(value) pairCopy=value end
 onWait=function() error("valid saved session showed login") end
@@ -170,9 +240,9 @@ onWait=function(dt)
     end
 end
 assert(not UI.Account(host) and not saved and cancels==1)
--- Reconstruct the client twice; keep only the host's teleport and file state.
-do
-    local site="https://review.invalid"
+-- Only the production origin may open the persistent rejoin vault.
+if accountOrigin=="https://getkarta.store" then
+    local site=accountOrigin
     local settings,files={},{}
     local clock,serial=100,0
     local io={
@@ -190,6 +260,12 @@ do
         end,
     }
     local function fresh() return makeRejoinVault(io,site,"11_22") end
+    for _,other in {"https://review.invalid", "https://getkarta.store.example.org",
+                    "http://getkarta.store", site.."/", site..":443"} do
+        assert(not makeRejoinVault(io,other,"11_22"))
+        assert(not pcall(fresh().read,other))
+        assert(not pcall(fresh().save,other.."|"..key,site))
+    end
     local original=host.request
     local savedVault=host.vault
     local before=starts
@@ -239,6 +315,62 @@ do
     assert(not fresh())
     host.request,host.vault,starts,waits=original,savedVault,before,0
 end
+-- The release starts locally until the user actually pairs. A saved grant is
+-- checked again at launch. Neither a visible profile nor an owner role is required.
+do
+    waits = 0
+    local network = host.request
+    local noAccount = table.clone(host)
+    noAccount.localFirst = true
+    noAccount.vault = nil
+    noAccount.request = function() error("local boot attempted network") end
+    onWait = function(dt) if not dt then click("Continue") end end
+    local api = assert(UI.Account(noAccount))
+    local bound, cleared, authorized = 0, 0, nil
+    api.bindStatistics(function(session, valid)
+        assert(valid() and session.statistics)
+        bound += 1
+        authorized = valid
+        return {abort=function() cleared += 1 end, stopped=function() return false end}
+    end)
+    assert(bound == 0)
+    local callbacks = {}
+    local folder = {Inline=function() end, Refresh=function() end,
+        AddLabel=function() return {} end,
+        AddButton=function(name, fn) callbacks[name] = fn end}
+    local tab = {AddFolder=function() return folder end}
+    local window = {root={Parent={Visible=true}}, duration=function() return 0 end,
+        Modal=function(_,dialog) dialog.Callback(true) end}
+    api.attach({window=window,controls={config=tab,debug=tab}})
+    api.reveal(window)
+    noAccount.request = network
+    local stage = 0
+    onWait = function(dt)
+        if not dt then
+            stage += 1
+            click(stage == 1 and "Browser" or "Continue")
+        end
+    end
+    callbacks["Connect KK Account"]()
+    assert(bound == 1 and authorized())
+    window.root.Parent.Visible = false
+    timers[120]()
+    assert(bound == 1 and authorized() and cleared == 0)
+    callbacks["Sign out of this device"]()
+    assert(not authorized() and cleared == 1)
+    window:shutdown()
+    local savedHost = table.clone(host)
+    savedHost.localFirst = true
+    savedHost.vault = {read=function() return accountOrigin.."|"..key end,
+        save=function() return true end,clear=function() end}
+    onWait = function(dt) if not dt then click("Continue") end end
+    local restored = assert(UI.Account(savedHost))
+    restored.bindStatistics(function(_, valid)
+        assert(valid())
+        bound += 1
+    end)
+    assert(bound == 2)
+end
 -- Exercise the mounted controller in Session Only mode. No game code runs.
 waits=0
 host.vault=nil
@@ -284,7 +416,7 @@ assert(not request("Statistics","https://invalid.example"))
 assert(labels[4].Text:find("1 free") and not saved)
 host.request=function(req)
     if req.Method=="GET" then
-        assert(req.Url=="https://review.invalid/kk/stats/preferences" and req.Body==nil)
+        assert(req.Url==accountOrigin.."/kk/stats/preferences" and req.Body==nil)
         assert(req.Headers.Authorization=="Bearer "..key and req.Redirect==false)
         signals.prefs={upload=false}
         return {StatusCode=200,Body="prefs"}
@@ -351,7 +483,7 @@ host.request=function(req)
     assert(req.Url:match("/device$"))
     return {StatusCode=403,Body="no_license"}
 end
-saved,opened="https://review.invalid|"..key,nil
+saved,opened=accountOrigin.."|"..key,nil
 phase=0
 onWait=function()
     phase+=1
@@ -362,7 +494,7 @@ onWait=function()
         click("Cancel")
     end
 end
-assert(not UI.Account(host) and saved=="https://review.invalid|"..key and phase==2 and opened:match("/activate$"))
+assert(not UI.Account(host) and saved==accountOrigin.."|"..key and phase==2 and opened==accountOrigin.."/activate")
 saved,opened,waits=nil,nil,0
 local copied
 host.copy=function(url) copied=url end
@@ -394,7 +526,7 @@ onWait=function()
     for id,route in {Register="register",Activate="activate",Recover="recover"} do
         local count=#objects
         click(id)
-        assert(not opened and copied=="https://review.invalid/"..route and #objects==count)
+        assert(not opened and copied==accountOrigin.."/"..route and #objects==count)
     end
     click("Cancel")
 end

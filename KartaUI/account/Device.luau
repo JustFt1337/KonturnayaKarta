@@ -2,7 +2,7 @@
 return function(host, http, identity)
     local self = {}
     local bearer
-    local site = "https://kk.michaelswarm.site"
+    local site = "https://getkarta.store"
     local routes = {pair="/pair", register="/register", recover="/recover",
         account="/account", license="/license", activate="/activate",
         profiles="/profiles", devices="/devices", stats="/stats",
@@ -38,6 +38,7 @@ return function(host, http, identity)
             and value:match("^[a-z0-9_]+$") ~= nil then
             return value
         end
+        return nil
     end
     local function explain(code, status)
         if code and messages[code] then return messages[code] end
@@ -68,14 +69,15 @@ return function(host, http, identity)
         end
         return "Select link to copy", true
     end
-    local function post(path, data, token, live)
+    local function post(path, data, token, live, wire)
         local preferences = path == "stats/preferences"
         if not host.request then return nil, messages.transport, "transport", false end
         local headers = {["Content-Type"]="application/json"}
         if token then headers.Authorization = "Bearer " .. token end
         local ok, response = pcall(host.request, {
             Url=site .. (live and "/kk/v2/" or preferences and "/kk/" or "/kk/v1/") .. path, Method=preferences and "GET" or "POST", Headers=headers,
-            Body=not preferences and (data and http:JSONEncode(data) or "{}") or nil, Redirect=false,
+            Body=wire or (not preferences and (data and http:JSONEncode(data) or "{}") or nil), Redirect=false,
+            Timeout=wire and 12 or nil,
         })
         if not ok or type(response) ~= "table" then
             return nil, messages.network, "network", false
@@ -87,11 +89,15 @@ return function(host, http, identity)
             local parsed, result = pcall(http.JSONDecode, http, response.Body)
             if parsed and type(result) == "table" then body = result end
         end
+        if path=="capabilities" and (status==400 or status==422 or status==200) and body
+            and (body.error=="not supported" or body.error=="not_supported" or body.error=="unsupported") then
+            return nil, messages.server, "not_supported", false, status
+        end
         if status == 409 and path=="pair" then return nil,messages.select_profile,"select_profile" end
-        if status == 204 then return {} end
+        if status == 204 then return {},nil,nil,false,status end
         if status == 401 then
             local code = errorCode(body and body.error) or "device"
-            return nil, explain(code, status), code, true
+            return nil, explain(code, status), code, true, status
         end
         if status < 200 or status > 299 then
             local code = (status==403 or status==429 or status==410) and errorCode(body and body.error)
@@ -105,10 +111,10 @@ return function(host, http, identity)
                 elseif status==409 then code="restart"
                 elseif status~=403 or not messages[code] then code="rejected" end
             end
-            return nil, explain(code, status), code, false
+            return nil, explain(code, status), code, false, status, errorCode(body and body.error)
         end
-        if type(body) == "table" then return body end
-        return nil, messages.invalid, "invalid", false
+        if type(body) == "table" then return body,nil,nil,false,status end
+        return nil, messages.invalid, "invalid", false, status
     end
     local vault = host.vault
     self.canRemember = type(vault)=="table" and type(vault.read)=="function"
@@ -128,12 +134,12 @@ return function(host, http, identity)
                 local token=value:sub(#site+2)
                 if valid(token) then return token end
             end
-            -- Legacy A5 vault records were issued only for this exact origin.
-            if site=="https://kk.michaelswarm.site" and valid(value) then return value end
+            -- Unbound legacy records belong to the previous origin. Require fresh pairing.
         end
+        return nil
     end
     function self.signIn(login,password)
-        if site~="https://kk.michaelswarm.site" then return nil,messages.transport end
+        if site~="https://getkarta.store" then return nil,messages.transport end
         local request={mode="device_login",login=login,password=password,approve=true}
         if identity then
             for _,key in ipairs({"roblox","username","display","kind","name"}) do
@@ -244,6 +250,32 @@ return function(host, http, identity)
         end
         return result,code
     end
+    -- W2 statistics has a private transport. Diagnostics retains the original
+    -- code mapping above. An uncertain retry reuses the already encoded bytes.
+    local statistics={permissions=true,capabilities=true,sessions=true,batches=true,["end"]=true}
+    function self.encode(data)
+        return http:JSONEncode(data)
+    end
+    function self.statistics(op, wire)
+        local grant=bearer
+        if not grant or not statistics[op] then return nil,"unauthorized",401 end
+        local result,message,code,denied,status,reason=post(op,nil,grant,true,wire)
+        if grant~=bearer then return nil,"disconnected",401 end
+        if denied or code=="account_suspended" or code=="license_expired" or code=="license_revoked"
+            or code=="no_license" or code=="profile" or reason=="device_revoked" then
+            if self.onDenied then self.onDenied(message or messages.device) end
+            return nil,"unauthorized",status
+        end
+        return result,reason or code,status or 0
+    end
+    function self.capabilities()
+        local result,code,status=self.statistics("capabilities",self.encode({schema=1}))
+        if status==404 or status==405 or status==501 or
+            code=="not_supported" then
+            return {schemas={1},legacy=true},nil,status
+        end
+        return result,code,status
+    end
     function self.accept(token, persist)
         assert(valid(token))
         bearer = token
@@ -279,6 +311,45 @@ return function(host, http, identity)
         local cleared = self.forget()
         local result, message, code = self.revoke(token)
         return result, message, code, cleared
+    end
+    -- Loader traffic uses the same device grant. The bearer never leaves this
+    -- adapter, and every operation selects one fixed server route by name.
+    local loaderRoutes = {challenge="loader/challenge", payload="loader/payload", report="loader/report"}
+    function self.loader(op, data)
+        local grant = bearer
+        local route = loaderRoutes[op]
+        if not grant then return nil, "unauthorized", 401 end
+        if not route then return nil, "unsupported", 0 end
+        if not host.request then return nil, messages.transport, 0 end
+        local headers = {["Content-Type"]="application/json", Authorization="Bearer " .. grant}
+        local ok, response = pcall(host.request, {
+            Url = site .. "/kk/v1/" .. route, Method = "POST", Headers = headers,
+            Body = http:JSONEncode(data or {}), Redirect = false, Timeout = 15,
+        })
+        if not ok or type(response) ~= "table" then return nil, messages.network, 0 end
+        local status = tonumber(response.StatusCode) or 0
+        local body
+        if type(response.Body) == "string" and #response.Body > 0
+            and #response.Body <= 16 * 1024 * 1024 then
+            local parsed, result = pcall(http.JSONDecode, http, response.Body)
+            if parsed and type(result) == "table" then body = result end
+        end
+        if grant ~= bearer then return nil, "disconnected", status end
+        if status >= 200 and status <= 299 then
+            if type(body) == "table" then return body, nil, status end
+            return nil, messages.invalid, status
+        end
+        local reason = type(body) == "table" and body.error or nil
+        if status == 409 and reason == "update_required" then return nil, "update_required", status end
+        if status == 403 then
+            if reason == "session_expired" then return nil, "session_expired", status end
+            return nil, "denied", status
+        end
+        if status == 401 then return nil, "unauthorized", status end
+        if status == 404 then return nil, "missing", status end
+        if status == 429 then return nil, "rate", status end
+        if status == 0 or status >= 500 then return nil, "server", status end
+        return nil, "invalid", status
     end
     return self
 end
