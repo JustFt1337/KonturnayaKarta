@@ -590,7 +590,8 @@ do
 	${section("local lastStars", 'passive("Pop Star")')}
 	${section('passive("Pop Star")','passive("Scorching Star")')}
 	state.syncFlightFeed=function() end
-	${section('passive("Star Shower")','passive("Star Saw")')}
+	local shower=${section('farmFolder.AddSwitch("Farm Showers"', 'farmFolder.AddSwitch("Farm Bubbles"')}
+	${section('passive("Guiding Star")','passive("Star Saw")')}
 	${section('pos.Group("Guiding Star",true)','events.Group("Sprouts", true)')}
 	assert(state.hasGuidingStar and not groups["Guiding Star"].hidden and generalHeader.hidden and ownOnly.IsVisible())
 	local function visible(folder)
@@ -611,16 +612,13 @@ do
 	assert(groups["Pop Star"].collapsed)
 	description=""
 	state.refreshStars()
-	assert(not pass.hidden and groups["Pop Star"].hidden and not groups["Star Shower"].hidden)
-	local showerVisible=false
-	for _,row in ipairs(pass.rows) do
-		if row.d and row.d.name=="Farm Showers" then
-			showerVisible=not row.hidden and not row.d.hidden
-		elseif row~=groups["Star Shower"] then
-			assert(row.hidden and (not row.d or row.d.hidden))
-		end
+	assert(pass.hidden and groups["Pop Star"].hidden)
+	assert(${source.split('AddSwitch("Farm Showers"').length-1}==1,"one shared Farm Showers switch")
+	for _,value in ipairs({"","Passive: Star Shower","Passive: Pop Star"}) do
+		description=value
+		state.refreshStars()
+		assert(shower.IsVisible() and not farmFolder.hidden,"Farm Showers depends on the equipped passive")
 	end
-	assert(showerVisible,"Farm Showers must be available without any equipped passive")
 	description="Passive: Guiding Star"
 	state.refreshStars()
 	assert(not pass.hidden and groups["Pop Star"].hidden and visible(pass)==1 and visible(pos)==0)

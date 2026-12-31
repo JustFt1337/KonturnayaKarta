@@ -125,6 +125,15 @@ selected=0
 local opts={rbc=true,mob=body}
 farmStep(opts)
 assert(math.abs(destination.X-11)<0.01 and math.abs(destination.Z)<0.01 and selected==0)
+farmStep({rbc=true,mob=body,megaTarget=true})
+assert(math.abs(destination.X-7)<0.01, "Mega approach entered its own avoidance radius")
+local oldPosition=root.Position
+root.Position=Vector3.new(11,0,0)
+destination=nil
+farmStep({rbc=true,mob=body,megaTarget=true})
+assert(destination and math.abs(destination.X-7)<0.01, "Mega pursuit held at unsafe distance")
+root.Position=oldPosition
+farmStep(opts)
 body.Position=Vector3.new(34,12,0)
 assert(stale(), "replan after the monster moves")
 body.Position=Vector3.new(26,12,0)

@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "release").read_text(encoding="utf-8")
+source = (Path(sys.argv[2]) if len(sys.argv)>2 else root / "release").read_text(encoding="utf-8")
 luau = sys.argv[1] if len(sys.argv) > 1 else "luau"
 
 start = source.index("\t\tLocalFX = function(owner, effectName, effectData)")

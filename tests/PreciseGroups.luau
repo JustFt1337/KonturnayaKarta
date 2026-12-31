@@ -63,7 +63,7 @@ local collect = collectObject
 collectObject = function(record, key, reach, ...)
 	assert(reach==3)
 	local done,reason=collect(record,key,reach,...)
-	if done and not reason then table.insert(visits,record.ID) end
+	if done and reason=="arrived" then table.insert(visits,record.ID) end
 	return done,reason
 end
 local function waitConvertMark(record)
@@ -104,6 +104,56 @@ local function count()
 	return n
 end
 
+-- Starting at -8 minimizes the full route (28 studs vs 32), but skips
+-- the closest pickup at +5. Arrival order inside one frame must not matter.
+do
+	for _,mode in {"walk","rbc","stand","air","no clock"} do
+		reset()
+		beam("Make",2,100,-8)
+		advance(0.01)
+		beam("Make",3,100,12)
+		beam("Make",1,100,5)
+		local opts={stepOwned=true,rbc=mode=="rbc"}
+		if mode=="no clock" then
+			for _,record in pairs(tracked.precise2) do record.ExpiresAt=nil end
+		elseif mode=="air" then
+			state.glider={CanPlanCast=function() return true end,
+				PlanCast=function(_,order) return order[1].ID==2 and 0.6 or 0.8 end}
+		elseif mode=="stand" then
+			state.preciseStandReady=function() return true end
+		end
+		local kind,first=pickTarget(opts)
+		assert(kind==(mode=="stand" and "Precise2Convert" or "Precise2"),mode)
+		assert(first.ID==1 and opts.preciseChain[1]==first,"wrong starting mark: "..mode)
+		if mode=="walk" or mode=="rbc" then
+			for _=1,3 do dispatchTarget(opts) end
+			assert(visits[1]==1 and visits[2]==3 and visits[3]==2,"wrong order: "..mode)
+		end
+		state.preciseStandReady,state.glider=skip,nil
+	end
+	reset()
+	for i,v in ipairs({-20,4,10}) do beam("Make",i,100,v) end
+	tracked.precise2[1].ExpiresAt=2
+	assert(select(2,precise({})).ID==1,"earlier deadline must outrank the nearest start")
+	state.segmentBlocked=function(from,to) return from.X==0 and to.X==-20 end
+	assert(select(2,precise({avoid={}})).ID==2,"blocked start must yield to a safe route")
+	state.segmentBlocked=skip
+	-- A missing third leg must not discard a reachable, almost expired first.
+	tracked.precise2[1].ExpiresAt=0.1
+	tracked.precise2[2].ExpiresAt=0.09
+	assert(select(2,precise({})).ID==2,"only the pickup edge was reachable")
+	tracked.precise2[1].Gone=true
+	tracked.precise2[2].ExpiresAt=3
+	assert(select(2,precise({})).ID==2,"late scan lost the two surviving targets")
+	reset()
+	cfg.autofarm.trackprecise=false
+	local a,b=cross(10,1),cross(-10,2)
+	a.BrickColor,b.BrickColor={Name="Red"},{Name="Red"}
+	assert(select(2,precise({}))==a,"physical tie ignored spawn order")
+	cfg.autofarm.trackprecise=true
+	print("Precise: nearest feasible start, timer, partial route, physical tie and mixed flight passed")
+end
+
 -- A live, due Lob must wait even while the selector is between two beams.
 -- Probe the production gate from inside collectObject and followMarks.
 do
@@ -114,12 +164,16 @@ do
 	local wait = RunService.Heartbeat.Wait
 	local begin, finish = state.startPreciseChase, state.finishPreciseChase
 	function state.startPreciseChase()
+		-- A due Lob wins an idle field. Make it live during the chase
+		-- so this scenario exercises interruption and the group lock.
+		state.lobs.live={ball}
 		state.preciseChase={character=localPlayer.Character,epoch=state.farmEpoch}
 		return state.preciseChase
 	end
 	function state.finishPreciseChase() state.preciseChase=nil end
 	for _,stand in {false,true} do
 		reset()
+		state.lobs.live={}
 		for i=1,3 do beam("Make",i,100,i*10) end
 		state.preciseStandReady = function() return stand end
 		local ticks = 0

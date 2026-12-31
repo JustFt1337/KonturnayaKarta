@@ -1,6 +1,11 @@
 -- Production boss dispatch, farm admission and v134 through field entry.
 local clock, tick, step = 0, 0
-local os={clock=function() return clock end}
+local os={clock=function() return clock end,time=function() return math.floor(clock) end}
+local dataPing=0
+local game={GetService=function(_,key)
+	assert(key=="Stats")
+	return {Network={ServerStatsItem={["Data Ping"]={GetValue=function() return dataPing end}}}}
+end}
 local RunService={Heartbeat={Wait=function()
 	tick+=1
 	assert(tick<20,"stalled priority loop")
@@ -36,9 +41,14 @@ local cfg={combat={killwindy=true,windymin=3,windymax=15,snail=true,viciousmin=1
 	toys={conversions=4},planters={},ant={},face={}}
 local tracked={windy={},windymob={},avoid={},vicious={},giftedvicious={},stumpsnail={},mobs={}}
 function tracked.refreshBossHazards() end
-function state.withReward(run, options) return run(options) end
+function state.stopIdleMove() end
+function state.restoreWalkSpeed() end
+local function disableJumpRequests() end
+local function tokenStillPresent() return false end
+local retry
+local function setTimer(name,t) retry=t end
 function state.showerAvailable() return false end
-local reporting={stats={["Total Windy Kills"]=0}}
+local reporting={stats={["Total Windy Kills"]=0,["Total Bug Kills"]=0}}
 local tokenPriority={sprout={["3030569073"]=false}}
 local logger={log=function() end}
 local buffs, questData = {}, {}
@@ -49,8 +59,19 @@ local function setField(name)
 	table.insert(path,name)
 end
 local function goToField() state.checkFarmPass() end
+local sweepAt
 local function farmStep(opts)
 	state.checkFarmPass()
+	if opts.rewardJob then
+		local job=opts.rewardJob
+		assert(job.kind=="mob" and state.rewardOwner.job==job and state.mobBusy())
+		assert(not state.admitSideTask("Toys") and not state.admitSideTask("Clock"))
+		if clock-job.started>=4 and not job.wave then
+			sweepAt=clock
+			job.wave=true
+			job.pending[{}]=true
+		end
+	end
 	if state.combatRun then
 		assert(opts.origin.field==currentField)
 		if opts.ignoreflower then
@@ -78,6 +99,8 @@ local monsterSpawners={StumpSnail={},MushroomBush={instance={},timer={Visible=fa
 local function getRootPart() return {Position={field=currentField}} end
 local function farmSprouts() end
 -- INSERT PASS
+-- INSERT PING
+-- INSERT LOOT
 -- INSERT OUTCOME
 -- INSERT MONDO
 -- INSERT DISPATCH
@@ -112,7 +135,11 @@ assert(not state.admitSideTask("Quests"))
 assert(fight() and stickBugCalls==1 and picks==0 and #path==0 and not state.combatRun)
 stick.Visible=false
 reset()
+local windyOwner
 step=function(n)
+	windyOwner=windyOwner or state.combatRun
+	assert(windyOwner and state.combatRun==windyOwner and windyOwner.windy)
+	assert(not state.admitSideTask("Toys") and not state.admitSideTask("Clock"))
 	if n==2 then windy.HumanoidRootPart.Position={field=nil} end
 	if n==3 then
 		assert(tokenPriority.sprout["3030569073"])
@@ -120,12 +147,11 @@ step=function(n)
 		tracked.windymob[windy]=nil
 	end
 	if n==5 then windy=spawn("Windy Bee",b,9) tracked.windymob[windy]=true end
-	if n==7 then windy.Humanoid.Health=0 end
+	if n==6 then windy.Humanoid.Health=0 end
 end
 assert(fight())
--- The dispatcher releases the previous model before the next farm pass.
-assert(tick==5 and not state.combatRun and picks==1 and not tokenPriority.sprout["3030569073"])
-assert(fight())
+-- The new level stays in this pass. A final disappearance still times out.
+assert(tick==11 and not state.combatRun)
 assert(not state.combatRun and picks==2 and #path==2 and path[1]==a.Name and path[2]==b.Name)
 assert(not tokenPriority.sprout["3030569073"] and reporting.stats["Total Windy Kills"]==1)
 assert(not state.serverHopScanWindy())
@@ -230,3 +256,58 @@ step=function(n) if n==2 then windy.Parent=nil end end
 assert(fight())
 assert(tick<10 and state.admitSideTask("Snail") and reporting.stats["Total Windy Kills"]==1)
 print("Priorities: Stick Bug ownership, Windy flight and handoff, ordinary combat cancellation, RBC, Snail and refreshed AutoQuest passed")
+
+-- High ping: timer, fields of the owned model, health and rewards can
+-- arrive separately. Hold control through both update gaps.
+reset()
+cfg.combat.killwindy=false
+local source=monsterSpawners.MushroomBush
+dataPing=5000
+for _=1,30 do clock+=0.25 state.pingLead() end
+assert(state.pingLead()==0.25 and state.mobGrace()>1.3 and state.mobGrace()<=1.5)
+local bug=spawn("Ladybug",a)
+bug.Target,bug.Home={Value=localPlayer},{Value=source.instance}
+step=function(n)
+	assert(state.fieldMobWatch and state.mobBusy())
+	assert(not state.admitSideTask("Clock") and not state.admitSideTask("Toys"))
+	if n==1 then source.timer.Visible=true end
+	if n==4 then tracked.mobs[bug]=true end
+	if n==5 then bug.Target.Value,bug.Home.Value=nil,nil end
+	if n==6 then bug.Humanoid.Health=0 end
+end
+assert(state.runSideTask("Combat",v128))
+assert(sweepAt and clock-sweepAt>=1.9 and reporting.stats["Total Bug Kills"]==1 and not retry)
+assert(not state.rewardOwner and not state.fieldMobWatch and state.admitSideTask("Toys"))
+-- A positive owner change must discard the previous claim.
+reset()
+source.timer.Visible=false
+sweepAt=nil
+local foreign=spawn("Ladybug",a)
+foreign.Target,foreign.Home={Value=localPlayer},{Value=source.instance}
+tracked.mobs={[foreign]=true}
+step=function(n)
+	if n==1 then foreign.Target.Value={} foreign.Humanoid.Health=0 end
+end
+assert(state.runSideTask("Combat",v128))
+assert(retry==os.time()+60 and not sweepAt and reporting.stats["Total Bug Kills"]==1)
+-- A live attacker blocks toys before its first field step, but a foreign
+-- target, another field, unhandled species or expired lease must not.
+cfg.combat.avoidmobs=true
+foreign.Humanoid.Health=100
+assert(state.admitSideTask("Toys"))
+foreign.Target.Value=localPlayer
+assert(not state.admitSideTask("Clock"))
+foreign.Name="Unrelated"
+assert(state.admitSideTask("Clock"))
+cfg.combat.avoidmobs,cfg.combat.killAphid=false,true
+local aphid=spawn("Aphid",b)
+tracked.aphids={[aphid]=true}
+assert(state.admitSideTask("Toys"))
+aphid.HumanoidRootPart.Position={field=a}
+assert(not state.admitSideTask("Toys"))
+state.aphidHazards={[aphid]=true}
+assert(state.admitSideTask("Clock"))
+dataPing=0
+for _=1,30 do clock+=0.25 state.pingLead() end
+assert(state.mobGrace()==0)
+print("Mob visits: high-ping spawn, delayed death and drops, ownership handoff, Toys and Clock protection passed")

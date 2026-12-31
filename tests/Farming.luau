@@ -1306,10 +1306,16 @@ do
 		cfg.detected.fastshowertween = false
 		body.Position = beforeShower
 		human.WalkSpeed=0
+		-- Inside the pickup disk we can wait without walking. Outside
+		-- it a stationary player still cannot make the approach.
+		assert(select(2,pickTarget({}))==disk)
+		disk.Position=point(body.Position.X+10,A)
 		assert(pickTarget({})=="Precise")
 		human.WalkSpeed=16
 		tracked.showerClock[disk]=now-1.72
 		assert(pickTarget({})=="Precise")
+		disk.Position=point(body.Position.X+7,A)
+		assert(select(2,pickTarget({}))==disk)
 		tracked.showerClock[disk]=now
 		now += 2
 		assert(pickTarget({}) == "Precise")

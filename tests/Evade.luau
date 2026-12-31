@@ -35,6 +35,7 @@ local tracked,flights,owner={},{}
 local ReplicatedStorage={LocalFlyingEntity={}}
 local function require(module) return module end
 local function getupvalue() return flights end
+local debug={getupvalue=function() return "FlyingEntities",flights end}
 local RunService={Heartbeat={Wait=function() now+=0.03 return true end}}
 function human:MoveTo(target) self.target=target end
 function state.checkFarmPass() end
@@ -357,6 +358,114 @@ do
 	human.WalkSpeed=20
 	rbc.ResetHazards()
 	print("Evade real saw ETA, ground / Freefall dashes, close walking, field limits and interruption passed")
+end
+
+-- Normal Mechsquitos target the player's previous position. The
+-- fallback is necessary even with movement prediction switched off.
+do
+	local originalRead=getupvalue
+	getupvalue=nil -- debug.getupvalue may return the name before the value
+	local oldTick=RunService.Heartbeat.Wait
+	local oldField=getFieldAt
+	local active=true
+	rbc.RoundActive=function(requireRunning) assert(requireRunning) return active end
+	rbc.controller=coroutine.running()
+	tracked={avoid={}}
+	root.Position,root.AssemblyLinearVelocity=position,point(0)
+	human.target=nil
+	local shooter={Alive=true,Pos=point(-28)}
+	local mega={Alive=true,Pos=point(-33),Moving=true,PosNext=point(22)}
+	flights={Mechsquito={[shooter]=true},Cogmower={{Alive=true,Pos=position}},
+		["Mega Mechsquito"]={{Alive=true,Pos=position,ClientParams={Party=true}}}}
+	rbc.ResetHazards()
+	local opts=rbc.RoundOptions(currentField.Name,false)
+	assert(#opts.hazardLanes==1 and not cfg.rbc.trackmobs)
+	assert(isPathClear(point(8),opts.avoid),"missed player-centred exclusion")
+	assert(not isPathClear(point(14),opts.avoid),"could not leave the targeted position")
+	-- No interruption of a player already moving away.
+	for i=1,5 do
+		now+=0.1
+		root.Position=point(3*i)
+		assert(not rbc.Escape() and not human.target)
+	end
+	human.WalkSpeed=6
+	for i=1,5 do
+		now+=0.1
+		root.Position=point(15+i*0.6)
+		assert(not rbc.Escape() and not human.target,"slow walk lost to a needless strafe")
+	end
+	human.WalkSpeed=20
+	-- A stationary player can dodge without going over the field edge.
+	root.Position=point(0,47)
+	now+=0.1
+	assert(not rbc.Escape())
+	now+=0.25
+	owner="foreign"
+	assert(not rbc.Escape() and owner=="foreign")
+	owner=coroutine.running()
+	local at=root.Position
+	local beats=0
+	RunService.Heartbeat.Wait=function()
+		beats+=1
+		assert(beats<=8,"stalled dodge")
+		now+=0.1
+		root.Position=at:Lerp(human.target,math.min(1,beats/6))
+		return true
+	end
+	now+=0.1
+	assert(rbc.Escape() and not owner and (root.Position-at).Magnitude>=10)
+	assert(math.abs(human.target.Z)<=50 and math.abs(human.target.X)<=50)
+	-- A newly spawned threat must take over mid-step.
+	now+=0.1
+	assert(not rbc.Escape())
+	now+=0.25
+	beats=0
+	RunService.Heartbeat.Wait=function()
+		beats+=1
+		now+=0.06
+		tracked.cogs={[model({Body={Position=root.Position}})]=true}
+		return true
+	end
+	assert(rbc.Escape() and beats==1 and not owner)
+	tracked.cogs=nil
+	RunService.Heartbeat.Wait=oldTick
+	-- No stale dodges after a round change or when the shooter leaves.
+	human.target=nil
+	for _,mode in ipairs({"hidden","dead","foreign","offfield","gone"}) do
+		rbc.ResetHazards()
+		active=mode~="hidden"
+		shooter.Alive=mode~="dead"
+		shooter.ClientParams={Party=mode=="foreign"}
+		getFieldAt=function(p)
+			if p==shooter.Pos and mode=="offfield" then return {Name="Other"} end
+			return currentField
+		end
+		if mode=="gone" then flights.Mechsquito={} end
+		assert(not rbc.Escape())
+		now+=0.25
+		assert(not rbc.Escape() and not human.target,mode)
+	end
+	-- A Mega covers both its body and the announced corridor despite
+	-- zero velocity in the first replicated sample.
+	getFieldAt=oldField
+	root.Position=position
+	flights={["Mega Mechsquito"]={[mega]=true}}
+	now+=0.1
+	opts=rbc.RoundOptions(currentField.Name,false)
+	assert(#opts.hazardLanes==1 and opts.hazardLanes[1][4]==15)
+	assert(safe(opts.hazardLanes)~=position and isPathClear(point(22),opts.avoid))
+	mega.Part={AssemblyLinearVelocity=point(16)}
+	now+=0.1
+	opts=rbc.RoundOptions(currentField.Name,false)
+	assert(isPathClear(point(18),opts.avoid),"ignored moving Mega destination")
+	assert(not isPathClear(point(0,26),opts.avoid),"could not exit Mega corridor")
+	mega.Moving=false
+	now+=0.1
+	assert(not isPathClear(point(18),rbc.RoundOptions(currentField.Name,false).avoid))
+	rbc.controller,rbc.RoundActive=nil,nil
+	flights,tracked,getupvalue={},{},originalRead
+	rbc.ResetHazards()
+	print("Evade: ranged Mechsquito strafe, active movement, borders, new danger, cleanup and Mega corridor passed")
 end
 
 -- An ordinary round may start in the centre, more than 16 studs from every corner.

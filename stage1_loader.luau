@@ -9453,7 +9453,7 @@ end
 end)
 
     return UI.Account({
-        build = "c018083c", style = launchStyle(),
+        build = "2ebfa31b", style = launchStyle(),
         -- Keep a local first launch and offer optional device pairing from Profile.
         localFirst = false,
         vault = clientVault(),

@@ -181,6 +181,8 @@ with tempfile.TemporaryDirectory() as tmp:
     priorities = (root / "tests/Priorities.luau").read_text(encoding="utf-8")
     for marker, start, end in (
         ("PASS", "function state.checkFarmPass()", "setField = function(fieldName"),
+        ("PING", "local pingEMA, nextSample = nil, 0", "-- Flight selection must never wait for a respawn."),
+        ("LOOT", "-- BEGIN REWARD WINDOW", "-- END REWARD WINDOW"),
         ("OUTCOME", "function state.recordCombatOutcome(", "getAggroMobs = function(puffAlive)"),
         ("MONDO", "function state.mondoReady(", "killMondo = function("),
         ("DISPATCH", "local function killStumpSnail(", "questData = {"),

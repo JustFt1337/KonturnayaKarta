@@ -62,7 +62,7 @@ local function distanceTo(target,flat)
 end
 local function noop() end
 local cfg={vars={},autofarm={preciselimitenabled=true,enabled=true},detected={},rbc={enabled=true}}
-local tracked={cooling=noop,deferTarget=function(item) item.deferred=true end,comboLimitReached=noop,confirmCombo=noop}
+local tracked={tokenBorn={},cooling=noop,deferTarget=function(item) item.deferred=true end,comboLimitReached=noop,confirmCombo=noop}
 local touchedMarks, tokenPriority={}, {autofarm={},sprout={}}
 local state={checkFarmPass=noop, farmEpoch=1,rbcEpoch=4, outsideLineup=noop,pacePreciseTarget=noop,
 	startPreciseChase=noop,finishPreciseChase=noop,releaseFace=noop,tokenCollectHook=true}
@@ -90,6 +90,7 @@ local VirtualInputManager={SendKeyEvent=function(_,down,key)
 	if down then emit(UserInputService.JumpRequest) end
 end}
 local mode,goal,jumped,fallAt,opened,closed,requests,failOpen,heading,steerAt
+local launches,landings
 local function velocity(on)
 	root.SteeringVelocity=on and {Name="SteeringVelocity"} or nil
 	char.Glider=on and {} or nil
@@ -99,11 +100,20 @@ local function transition(m)
 	local old=mode
 	mode=m
 	if mode==modes.Freefall then fallAt=now end
-	if mode==modes.Running then velocity(false) end
+	if mode==modes.Running then
+		if root.SteeringVelocity then landings+=1 end
+		velocity(false)
+	end
 	human.StateChanged.emit(old,m)
 end
 function human:GetState() return mode end
-function human:MoveTo(p) goal=p end
+local steering
+function human:MoveTo(p) steering,goal=nil,p end
+function human:Move(dir,relative)
+	assert(not relative and (dir.Magnitude==0 or math.abs(dir.Magnitude-1)<1e-5))
+	steering=dir
+	goal=root.Position + dir*10
+end
 function human:ChangeState(m) transition(m) end
 UserInputService.JumpRequest:Connect(function()
 	requests+=1
@@ -115,6 +125,7 @@ UserInputService.JumpRequest:Connect(function()
 	else
 		assert(jumped,"no first jump")
 		opened=now
+		launches+=1
 		if not failOpen then velocity(true) end
 	end
 end)
@@ -129,7 +140,11 @@ function RunService.Heartbeat:Wait()
 	advance(dt)
 	assert(now<12,"unbounded motion")
 	if human.Jump then
-		human.Jump=false
+		if state.glider.active then
+			assert(mode~=modes.Jumping,"Jump remained pressed after takeoff")
+		else
+			human.Jump=false
+		end
 		jumped,opened,steerAt=now,nil,nil
 		transition(modes.Jumping)
 	end
@@ -137,7 +152,7 @@ function RunService.Heartbeat:Wait()
 	if root.SteeringVelocity then
 		if not steerAt or now-steerAt>=0.1 then
 			steerAt=now
-			heading=root.CFrame.LookVector
+			heading=steering or root.CFrame.LookVector
 		end
 		root.Position+=heading*(70*dt)-point(0,24*dt)
 	elseif goal then
@@ -195,6 +210,8 @@ local function reset()
 	root.Position,root.Anchored,root.CFrame=point(0),false,CFrame.lookAt(point(0),point(1))
 	velocity(false)
 	human.Jump,human.WalkSpeed,human.Health=false,40,100
+	steering=nil
+	launches,landings=0,0
 	mode,goal,jumped,fallAt,opened,closed,requests,failOpen,heading,steerAt=modes.Running,nil,nil,nil,nil,nil,0,false,nil,nil
 	cfg.vars={smartgliderdash=true,glidertweencover=true}
 	cfg.detected={}
@@ -299,7 +316,7 @@ end
 reset()
 local a,b,c=mark(1,43),mark(2,86),mark(3,129)
 assert(followMarks(a,{})==c and touchedMarks[a] and touchedMarks[b] and touchedMarks[c])
-assert(requests==6 and now<4 and mode==modes.Running and distanceTo(c.Position)<5,"all three legs should glide")
+assert(launches==3 and requests+landings==6 and now<4 and mode==modes.Running and distanceTo(c.Position)<5,"all three legs should glide")
 reset()
 local distant=mark(3,55,1.22)
 cfg.vars.smartgliderdash=false
@@ -326,7 +343,7 @@ occupied.close(true)
 currentFieldName=HUB_FIELD_NAME
 assert(not glider:DashTo(point(32),{kind="precise"}))
 currentFieldName="Field"
-assert(not glider:DashTo(point(21.99),{kind="precise"}))
+assert(not glider:DashTo(point(16),{kind="precise"}))
 gear="Parachute"
 assert(not glider:DashTo(point(28),{kind="precise"}))
 gear="Glider"
@@ -334,6 +351,43 @@ human.WalkSpeed=65
 assert(not glider:DashTo(point(28),{kind="precise"}))
 assert(not jumped and requests==0)
 print("Precise: real DashTo, 3D arrival, Stand, third-leg deadline, speed limit, ownership, Ant, Hub, blocked path passed")
+
+-- A short leg at low MS is worth a jump. The ETA includes ground movement.
+for _,kind in ipairs({"token","precise","showers","coconuts","combococonuts"}) do
+	reset()
+	human.WalkSpeed=8
+	local eta=glider:Estimate(kind,12,8,{},1)
+	assert(eta and math.abs(eta-(.28+(12-8*.28)/70))<1e-6,kind)
+	assert(not glider:CanDash(point(9.9),{kind=kind,deadline=os.clock()+1}))
+	assert(not glider:CanDash(point(12),{kind=kind,deadline=os.clock()+.33}))
+	assert(glider:DashTo(point(12),{kind=kind,deadline=os.clock()+1}) and launches==1,kind)
+	assert(distanceTo(point(12))<3 and not human.Jump and not state.walkOwned(),kind)
+end
+reset()
+human.WalkSpeed=0
+assert(not glider:CanDash(point(28),{kind="precise"}))
+reset()
+tick=function() if jumped then state.cancelWalk() end end
+assert(not pcall(function() glider:DashTo(point(25),{kind="precise"}) end))
+assert(not human.Jump and requests==0 and not glider.active)
+
+-- Turn after a valid first touch near the ground. Only part of the second
+-- leg fits in the remaining flight. Controls must receive a new heading.
+reset()
+human.WalkSpeed=15
+local firstMark,secondMark=mark(1,37),mark(2,37)
+secondMark.Position=point(37,0,20)
+local turned=false
+tick=function()
+	if steering and steering.Z>.8 and root.SteeringVelocity then
+		assert(touchedMarks[firstMark] and not touchedMarks[secondMark])
+		turned=true
+	end
+end
+local nextMark,attempt=state.glideCast(firstMark,{},true,os.clock()+4)
+assert(turned and nextMark==secondMark and not attempt and not touchedMarks[secondMark])
+assert(mode==modes.Running and not state.walkOwned() and not human.Jump)
+print("Glider: short low-MS dashes, remaining ETA, jump release, airborne turn and grounded handoff passed")
 
 local function token(d,life)
 	local t={Name=true,Icon="rbxassetid://777",Position=point(d),ExpiresAt=os.clock()+life}
@@ -379,7 +433,7 @@ end)()
 print("Stick Bug: platform tween and priority pickup stay grounded, then Cover and Smart Dash resume")
 for _,case in ipairs({"ability","loot","normal","short","late","timeout","vim","throw"}) do
 	reset()
-	local t=token(case=="short" and 27.9 or 28,case=="late" and 0.749 or 2)
+	local t=token(case=="short" and 16 or 28,case=="late" and 0.42 or 2)
 	local loot=case=="loot"
 	if case~="normal" then (loot and tokenPriority.sprout or tokenPriority.autofarm)["777"]=true end
 	if case=="timeout" then failOpen=true end
@@ -438,10 +492,15 @@ for _,row in ipairs({{"showers","fastshowertween",showers},{"coconuts","fastcoco
 	assert(opened and distanceTo(item.Position)<5 and not state.walkOwned(),key)
 	reset()
 	cfg.detected[flag]=true
-	assert(not glider:DashTo(point(32),{kind=key,deadline=os.clock()+2}) and not jumped and requests==0)
+	-- Fast Shower can only hop within 22 studs. A longer leg can still glide.
+	if key=="showers" then
+		assert(glider:CanDash(point(32),{kind=key,deadline=os.clock()+2}))
+	else
+		assert(not glider:DashTo(point(32),{kind=key,deadline=os.clock()+2}) and not jumped and requests==0)
+	end
 	cfg.detected[flag]=false
-	assert(not glider:CanDash(point(32),{kind=key,deadline=os.clock()+0.749}))
-	assert(glider:CanDash(point(28),{kind=key,deadline=os.clock()+0.75}))
+	assert(not glider:CanDash(point(32),{kind=key,deadline=os.clock()+0.52}))
+	assert(glider:CanDash(point(28),{kind=key,deadline=os.clock()+0.55}))
 end
 print("Star Shower, Coconut and Combo: selectors, dispatch, fast-mode exclusion and deadlines passed")
 

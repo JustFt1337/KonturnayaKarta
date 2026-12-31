@@ -21487,7 +21487,7 @@ do
 	local GliderController = {}
 	state.glider = GliderController
 	local SPEED, STARTUP, THROTTLE = 70, 0.28, 0.15
-	local MIN_GAIN, SINK, STEER, CLEARANCE = 0.25, 24, 0.1, 2.5
+	local MIN_GAIN, SINK, STEER, CLEARANCE = 0.05, 24, 0.1, 2.5
 	local freefall, jumping = Enum.HumanoidStateType.Freefall, Enum.HumanoidStateType.Jumping
 	local lastToggle = -math.huge
 	local function flat(a,b)
@@ -21602,14 +21602,12 @@ do
 			or kind ~= "lob" and kind ~= "showers" and state.walkOwned()
 			or not (speed > 0) then return end
 		local evade = kind == "evade"
-		if kind == "showers" then
-			if not remaining then return end
-		elseif kind == "precise" or kind == "lob" then
-			if d < 22 or kind == "lob" and not remaining then return end
-		elseif evade then
-			if d <= 5.5 then return end
-		elseif d < 28 or not remaining or not (remaining >= 0.75)
-			or kind ~= "token" and (not fast[kind] or cfg.detected[fast[kind]]) then return end
+		if kind == "lob" then
+			if d < 22 or not remaining then return end
+		elseif not evade and kind ~= "precise" then
+			if not remaining or remaining <= 0 then return end
+			if kind ~= "token" and kind ~= "showers" and (not fast[kind] or cfg.detected[fast[kind]]) then return end
+		end
 		local character = localPlayer.Character
 		local human = character and character:FindFirstChild("Humanoid")
 		local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -21622,18 +21620,18 @@ do
 		if not air and (speed >= 65 or not from and (human:GetState() == freefall or human:GetState() == jumping)
 			or evade and (d < 20 or not opts.impact or opts.impact < 0.55)) then return end
 		local startup = air and 0 or STARTUP
-		if d-speed*startup <= 5.5 then return end
-		local eta = startup + d/SPEED
-		if kind == "token" or kind == "precise" or kind == "lob" then
-			if d/speed - eta < MIN_GAIN or kind == "lob" and eta > remaining then return end
-		elseif kind == "showers" then
-			if eta >= d/speed or eta > remaining then return end
-		elseif not evade then
-			-- MoveTo continues during takeoff. Compare to the same closing radius,
-			-- keeping the conservative full ETA for timed effects and deadlines.
-			local leg = d - 5.5
-			local glide = startup + (leg - speed*startup)/SPEED
-			if leg/speed - glide < 0.05 then return end
+		-- The character keeps moving throughout takeoff. Charge the launch
+		-- delay once, then fly only the remaining horizontal distance.
+		local left = d - speed*startup
+		if left <= 5.5 or not air and not evade and d < 10 then return end
+		local eta = startup + left/SPEED
+		if kind == "lob" or evade then
+			-- Preserve the separate timing budgets for Lob and emergency dodges.
+			eta = startup + d/SPEED
+			if kind == "lob" and (d/speed - eta < 0.25 or eta > remaining) then return end
+		else
+			if d/speed - eta < MIN_GAIN then return end
+			if remaining and kind ~= "precise" and eta > remaining then return end
 		end
 		if eta > 2.5 or evade and eta >= d/speed or not equipped() or occupied(character,root) then return end
 		return eta
@@ -21699,7 +21697,7 @@ do
 					turns += STEER
 				end
 				distance += d
-				local eta = delay + distance/SPEED + turns
+				local eta = delay + (distance-speed*delay)/SPEED + turns
 				if not timely(j,elapsed+eta) then break end
 				if j > i and height - target.Y - CLEARANCE < SINK*((distance-speed*delay)/SPEED + turns) then break end
 				if distance/speed - eta >= MIN_GAIN and eta <= 2.5
@@ -21741,8 +21739,14 @@ do
 		local field,epoch = currentField,state.rbcEpoch
 		local request = state.beginMotion(character,human,root)
 		local start = os.clock()
-		local sent, velocity, openedAt
+		local sent, velocity, openedAt, jumpPulse
+		local function releaseJump()
+			if not jumpPulse then return end
+			jumpPulse = false
+			if localPlayer.Character == character and human.Parent == character then human.Jump = false end
+		end
 		local function cleanup()
+			releaseJump()
 			if self.active == request then self.active = nil end
 			if velocity then
 				closeVelocity(request,velocity,openedAt)
@@ -21801,7 +21805,10 @@ do
 							local v = root.AssemblyLinearVelocity
 							local turn = v and p + Vector3.new(v.X,0,v.Z)*STEER or p
 							travel = math.max(travel, STEER + flat(turn,point)/SPEED)
-							if (p.Y-floor)/SINK > travel and travel < slack and travel < d/human.WalkSpeed
+							-- The first touch occurs within five studs of the ground, so
+							-- the next leg rarely fits entirely above it. Steer through
+							-- touchdown and let the normal approach finish the leg on foot.
+							if p.Y > floor and travel < slack and travel < d/human.WalkSpeed
 								and not blocked(p,point,opts,STEER)
 								and (not v or not blocked(p,turn,opts,0) and not blocked(turn,point,opts,STEER)) then
 								target = point
@@ -21831,12 +21838,20 @@ do
 				end
 				if d > 0.01 and not landing then
 					root.CFrame = CFrame.lookAt(p,Vector3.new(target.X,p.Y,target.Z))
+					-- Rotating the root can cancel MoveTo. Supply the live world-space
+					-- heading every tick, including after a turn in a Precise cast.
+					human:Move(Vector3.new((target.X-p.X)/d,0,(target.Z-p.Z)/d),false)
+					request.steering = true
+				elseif request.steering then
+					human:MoveTo(target)
+					request.steering = false
 				end
 				if not launched then
 					launched = true
-					human:MoveTo(target)
-					-- The first jump counts in Controls. Do not send an extra Space.
-					if not instant then human.Jump = true end
+					if not instant then
+						jumpPulse = true
+						human.Jump = true
+					end
 				end
 				falling = mode == freefall and (falling or now) or nil
 				if not velocity then
@@ -21851,6 +21866,7 @@ do
 					end
 				end
 				if not RunService.Heartbeat:Wait() then return false end
+				releaseJump()
 			end
 		end
 		local ok, flew, reason = pcall(run)
@@ -62695,8 +62711,20 @@ do
 				-- the pickup radius, not the centre plus 150 ms, is the deadline.
 				local reach = #candidates == 1 and finishReach
 				local now, best, cost = os.clock()
+				-- The earliest live beam gets the first leg. A batch can take a
+				-- few milliseconds to decode, so treat one frame as simultaneous
+				-- and use the nearest start then. Keep a fixed cutoff for sorting.
+				local earliest = math.huge
+				for _,mark in ipairs(candidates) do
+					earliest = math.min(earliest,mark.ExpiresAt or math.huge)
+				end
 				local function less(a,b)
+					local ta,tb = a.ExpiresAt or math.huge,b.ExpiresAt or math.huge
+					if ta ~= tb and math.max(ta,tb) > earliest + 1/30 then return ta < tb end
 					local p,q=a.Position,b.Position
+					local da,db=distanceTo(p,true),distanceTo(q,true)
+					if da~=db then return da<db end
+					if ta~=tb then return ta<tb end
 					if p.X~=q.X then return p.X<q.X end
 					if p.Z~=q.Z then return p.Z<q.Z end
 					return tostring(a.ID)<tostring(b.ID)
@@ -62716,6 +62744,9 @@ do
 						return
 					end
 					for i,mark in ipairs(candidates) do
+						-- Minimize total travel only among feasible routes with
+						-- the same first mark, including mixed glider routes.
+						if not from and best then break end
 						if used[i] then continue end
 						local p=mark.Position
 						local d=from and math.sqrt((p.X-from.X)^2+(p.Z-from.Z)^2) or distanceTo(p,true)
@@ -62735,6 +62766,14 @@ do
 					end
 				end
 				visit(nil,0)
+				if not best and #candidates > 1 and earliest < math.huge then
+					-- An expiring cast may have no complete route. Take a safe
+					-- reachable beam now and replan the rest from its pickup.
+					for _,mark in ipairs(candidates) do
+						best,cost = state.preciseOrder({mark},options,speed,budget,finishReach or (budget and 6 or 3))
+						if best then break end
+					end
+				end
 				return best,cost
 			end
 
@@ -62820,13 +62859,19 @@ do
 				local _,reason,attempted = glider:DashTo(first.Position,dash)
 				if not attempted then return first end
 				if reason or not valid(order[cast.index]) then return nil,true end
-				-- The approach was already paid for. Finish a short landing on foot.
+				local landing = order[cast.index]
 				if cast.walk and not (options.rbc or options.rbcPrep or options.hazardLanes)
 					and valid(cast.walk) and not touched(cast.walk)
 					and not state.segmentBlocked(getRootPart().Position,cast.walk.Position,options.avoid) then
-					return cast.walk,true
+					landing = cast.walk
 				end
-				return order[cast.index],true
+				-- A turn can run out of altitude well before the next mark.
+				-- Re-evaluate that leg on the ground, never retry a failed launch.
+				if landing ~= first and not touchedMarks[landing] and not touched(landing) then
+					dash.cast, dash.deadline = nil, math.min(deadline,cast.expires(landing))
+					if glider:CanDash(landing.Position,dash) then return landing,false end
+				end
+				return landing,true
 			end
 
 			function state.releasePreciseSpeed(chase)
@@ -63655,7 +63700,7 @@ do
 					if useRecords and state.updatePreciseWorld then state.updatePreciseWorld() end
 					if not useRecords then
 						if continuation then return end
-						local marks = tracked.particles("precise")
+						local marks, slot = tracked.particles("precise")
 						if purple then
 							for item in pairs(marks) do
 								if not state.preciseInField(item,opts) then continue end
@@ -63674,10 +63719,11 @@ do
 							if color == "Flint" or touchedMarks[item] or purple and color ~= "Alder" then continue end
 							if eligiblePrecise(opts,item,purple,false) then
 								local distance = distanceTo(item.Position,true)
-								if not bestPrecise or distance < bestPrecise.d then
+								local serial = slot and slot.order and slot.order[item] or math.huge
+								if not bestPrecise or distance < bestPrecise.d or distance == bestPrecise.d and serial < bestPrecise.serial then
 									local kind = standInPrecise and "Precise Convert" or purple and "Precise Purple" or "Precise"
 									if refreshSkip and kind == "Precise" then continue end
-									bestPrecise = {name=kind,d=distance,v=item}
+									bestPrecise = {name=kind,d=distance,v=item,serial=serial}
 								end
 							end
 						end
@@ -63746,7 +63792,8 @@ do
 					local kind = standInPrecise and "Precise2Convert" or purple and "Precise2All" or "Precise2"
 					for _, route in pairs(routes) do
 						if route.blocked then continue end
-						if route.members < 3 and not lock and (standInPrecise or lockable and route.ref and not route.started) then continue end
+						if route.members < 3 and not lock and (standInPrecise or lockable and route.ref
+							and route.ref.Count ~= 3 and not route.started) then continue end
 						local reach = lock and lock.Collect and (standInPrecise and 6 or 3)
 						local order,cost = state.preciseOrder(route,opts,speed,standInPrecise and 4 or nil,reach)
 						if not order then continue end
@@ -63813,18 +63860,34 @@ do
 
 			-- A warning disk and its LocalFX message are one impact, unlike two
 			-- distinct drops whose four-stud pickup circles happen to overlap.
-			local HOP, RADIUS, LAND = 22, 4, 0.08
+			local HOP, RADIUS = 22, 4
 			local function horizontal(a,b)
 				return math.sqrt((a.X-b.X)^2+(a.Z-b.Z)^2)
 			end
-			local function showerLeg(from,to,speed,fast)
+			local function showerLeg(from,to,speed,fast,reach)
 				local d = horizontal(from,to)
 				local length = math.sqrt(d*d+(from.Y-to.Y)^2)
 				if fast and length <= HOP then return length/400,"hop" end
-				return (if speed>0 then d/speed else math.huge),"walk"
+				-- The pickup is a disk. A shared landing has less room to spare.
+				local gap = math.max(0,d-reach)
+				local walk = if gap==0 then 0 elseif speed>0 then gap/speed else math.huge
+				if fast and speed>0 and math.abs(from.Y-to.Y)<HOP then
+					local approach = (d-math.sqrt(HOP^2-(from.Y-to.Y)^2))/speed
+					local total = approach + HOP/400
+					if total < walk then return total,"approach",approach end
+				end
+				return walk,"walk"
 			end
-			local function safeLeg(from,to,lanes,now,delay,travel,lead)
+			local function safeLeg(from,to,lanes,now,delay,travel,lead,approach)
 				if not lanes[1] then return true end
+				if approach then
+					-- The two legs have different speeds. Check each at its own time.
+					local d = horizontal(from,to)
+					local t = 1-math.sqrt(HOP^2-(from.Y-to.Y)^2)/d
+					local split = Vector3.new(from.X+(to.X-from.X)*t,from.Y,from.Z+(to.Z-from.Z)*t)
+					return safeLeg(from,split,lanes,now,delay,approach,lead)
+						and safeLeg(split,to,lanes,now,delay+approach,travel-approach,lead)
+				end
 				local rbc = state.rbc
 				for _,lane in ipairs(lanes) do
 					local age = (lane.time and math.max(0,now-lane.time) or 0)+delay
@@ -63869,20 +63932,23 @@ do
 				-- each drop. Waiting for the second impact can cost another star.
 				local stops = {}
 				local function add(a,b,pos)
-					local travel,mode = showerLeg(origin,pos,speed,fast)
-					local slack = lead + (mode=="hop" and 0 or LAND)
-					local remaining = a.deadline-now-slack
+					local reach = math.max(0,RADIUS-horizontal(a.pos,pos))
+					local travel,mode,approach = showerLeg(origin,pos,speed,fast,reach)
+					local distance = horizontal(origin,pos)
+					-- The disk is already visible locally. Bound the delivery margin
+					-- independently from the full network lead used for hazards.
+					local remaining = a.deadline-now-math.min(lead,0.06)
 					if mode~="hop" and remaining>0 and state.glider and cfg.vars.smartgliderdash then
-						local eta = state.glider:Estimate("showers",horizontal(origin,pos),speed,opts,remaining)
-						if eta and eta<travel then travel,mode=eta,"glide" end
+						local eta = state.glider:Estimate("showers",distance,speed,opts,remaining)
+						if eta and eta<travel then travel,mode,approach=eta,"glide",nil end
 					end
 					local stop = {star=a.star,pair=a.pair,first=a,second=b,pos=pos,deadline=a.deadline,
-						finish=(b or a).deadline,travel=travel,mode=mode,count=b and 2 or 1}
+						finish=(b or a).deadline,travel=travel,mode=mode,count=b and 2 or 1,distance=distance,reach=reach}
 					table.insert(stops,stop)
-					if travel>=remaining or opts.avoid and (isPathClear(pos,opts.avoid)
+					if distance>reach and travel>remaining or opts.avoid and (isPathClear(pos,opts.avoid)
 						or state.segmentBlocked(origin,pos,opts.avoid)) then return end
 					if not probe and not b and mode=="hop" and rbc.TargetBlocked(a.star,pos,lanes,400) then return end
-					if safeLeg(origin,pos,lanes,now,0,travel,lead) then table.insert(queue,stop) end
+					if safeLeg(origin,pos,lanes,now,0,travel,lead,approach) then table.insert(queue,stop) end
 				end
 				for i,a in ipairs(drops) do
 					add(a,nil,a.pos)
@@ -63908,14 +63974,21 @@ do
 					for j=i+1,#stops do
 						local b=stops[j]
 						if b.deadline<=a.finish or b.count<=best or horizontal(a.pos,b.pos)>HOP then continue end
-						local t,mode=showerLeg(a.pos,b.pos,speed,fast)
-						if a.finish+t+lead+(mode=="hop" and 0 or LAND)>=b.deadline then continue end
+						local t=showerLeg(a.pos,b.pos,speed,fast,b.reach)
+						if a.finish+t+math.min(lead,0.06)>b.deadline then continue end
 						if opts.avoid and (isPathClear(b.pos,opts.avoid) or state.segmentBlocked(a.pos,b.pos,opts.avoid)) then continue end
 						if safeLeg(a.pos,b.pos,lanes,now,a.finish-now,t,lead) then best=b.count end
 					end
 					a.count+=best
 				end
+				-- Compare chains only inside the nearest pickup neighbourhood.
+				-- Use a fixed boundary so the comparator stays transitive.
+				local nearest=math.huge
+				for _,stop in ipairs(queue) do nearest=math.min(nearest,stop.distance) end
 				table.sort(queue,function(a,b)
+					local closeA,closeB=a.distance<=nearest+RADIUS,b.distance<=nearest+RADIUS
+					if closeA~=closeB then return closeA end
+					if not closeA and a.distance~=b.distance then return a.distance<b.distance end
 					if a.count~=b.count then return a.count>b.count end
 					if a.deadline==b.deadline and (not a.second)~=(not b.second) then return a.second~=nil end
 					if a.deadline~=b.deadline then return a.deadline<b.deadline end
@@ -63978,7 +64051,7 @@ do
 					if not live() then break end
 					if mode=="glide" then
 						local dash=table.clone(opts)
-						dash.kind,dash.live,dash.deadline="showers",live,entry.deadline-state.pingLead()-LAND
+						dash.kind,dash.live,dash.deadline="showers",live,entry.deadline-math.min(state.pingLead(),0.06)
 						dash.hazardLanes=state.rbc.HazardSnapshot(tracked)
 						local _,why,attempted=state.glider:DashTo(pos,dash)
 						moved=moved or attempted==true
@@ -63987,16 +64060,15 @@ do
 					end
 					local function feasible()
 						local now,lead=os.clock(),state.pingLead()
-						local remain=entry.deadline-now
+						local remain=(if entry.second and not liveDrop(entry.first) then entry.finish else entry.deadline)-now
 						local d=horizontal(root.Position,pos)
-						local travel,how=showerLeg(root.Position,pos,human.WalkSpeed,mode=="hop")
-						if how~=mode or getFieldAt(root.Position)~=field or opts.avoid and (isPathClear(pos,opts.avoid)
+						local travel,how,approach=showerLeg(root.Position,pos,human.WalkSpeed,mode~="walk",entry.reach)
+						if how~=mode and not (mode=="approach" and how=="hop") or getFieldAt(root.Position)~=field or opts.avoid and (isPathClear(pos,opts.avoid)
 							or state.segmentBlocked(root.Position,pos,opts.avoid)) then return false end
-						if d>RADIUS and travel+lead>=remain then return false end
-						if d<=RADIUS and mode=="walk" and human.WalkSpeed<=0 then travel=0 end
+						if d>entry.reach and travel+math.min(lead,0.06)>remain then return false end
 						local lanes=state.rbc.HazardSnapshot(tracked,now)
-						if mode=="hop" and state.rbc.TargetBlocked(entry.star,pos,lanes,400) then return false end
-						return safeLeg(root.Position,pos,lanes,now,0,travel,lead)
+						if how=="hop" and state.rbc.TargetBlocked(entry.star,pos,lanes,400) then return false end
+						return safeLeg(root.Position,pos,lanes,now,0,travel,lead,approach)
 					end
 					if not feasible() then
 						if entry.mode=="glide" then tracked.deferTarget(entry.star,0.2) end
@@ -64005,17 +64077,17 @@ do
 					local request=state.beginMotion(character,human,root)
 					local ok,again=pcall(function()
 						if not request.current() or not live() then return end
-						if mode=="hop" then
+						local function hop()
 							local length=(root.Position-pos).Magnitude
 							if length>HOP then return end
 							local tween=TweenService:Create(root,TweenInfo.new(length/400,Enum.EasingStyle.Linear),{CFrame=CFrame.new(pos)*root.CFrame.Rotation})
 							assert(request.scope.add("tween",function() tween:Cancel() end))
 							tween:Play()
-						else
-							human:MoveTo(pos)
 						end
+						if mode=="hop" then hop() else human:MoveTo(pos) end
 						moved=true
-						local refresh=os.clock()+0.1
+						-- Hold this landing until pickup, expiry or loss of a safe route.
+						-- A fresh effect cannot redirect an in-flight walk or tween.
 						while RunService.Heartbeat:Wait() and request.current() and active() do
 							state.checkFarmPass()
 							if opts.checkPuff then opts.checkPuff() end
@@ -64023,19 +64095,14 @@ do
 							if (opts.rbc or opts.rbcPrep) and state.rbc.Escape() then return end
 							if not request.current() or not active() then return end
 							if not live() or not feasible() then return true end
-							-- Reconsider a new group while waiting for an isolated impact.
-							-- Preserve the shared pickup point until both impacts resolve.
-							if not entry.second and os.clock()>=refresh and os.clock()+0.1<entry.deadline then
-								refresh=os.clock()+0.1
-								local head=state.fastShowerQueue(root,field,opts)[1]
-								if head and (head.star~=entry.star or head.second)
-									and (head.count>entry.count or head.count==entry.count and head.deadline<entry.deadline) then
-									return true
-								end
+							if mode=="approach" and (root.Position-pos).Magnitude<=HOP then
+								human:MoveTo(root.Position)
+								mode="hop"
+								hop()
 							end
 						end
 					end)
-					request.close(mode=="walk")
+					request.close(mode~="hop")
 					if not ok then error(again,0) end
 					if not again then break end
 				end
@@ -66179,7 +66246,8 @@ do
 
 			local function sweep(options)
 				local job, owner = options.rewardJob, state.rewardOwner
-				local firstWave = job.started + (job.kind == "planter" and 6 or 3)
+				local grace = job.grace or 0
+				local firstWave = job.started + (job.kind == "planter" and 6 or 3) + grace
 				job.pending = job.pending or {}
 				while os.clock() < job.deadline do
 					if not RunService.Heartbeat:Wait() or state.rewardOwner ~= owner then error("return",0) end
@@ -66194,7 +66262,7 @@ do
 							job.last = now
 						end
 					end
-					if not next(job.pending) and (job.wave or now >= firstWave) and (not job.last or now-job.last >= 1.25) then
+					if not next(job.pending) and (job.wave or now >= firstWave) and (not job.last or now-job.last >= 1.25 + grace/2) then
 						return true
 					end
 				end
@@ -66210,8 +66278,9 @@ do
 			function state.collectMobReward(origin, finishedAt, puffAlive)
 				local now = os.clock()
 				-- The death signal and the first drops can replicate in either order.
+				local grace = state.mobGrace()
 				return state.collectReward({kind="mob",origin=origin,field=currentFieldName,zone=currentField,
-					spawned=(finishedAt or now)-0.5,started=now,deadline=now+8,puffAlive=puffAlive})
+					spawned=(finishedAt or now)-0.5-grace,started=now,deadline=now+8+grace,grace=grace,puffAlive=puffAlive})
 			end
 		end
 		-- END REWARD WINDOW
@@ -66561,6 +66630,13 @@ do
 					return true
 			end
 		end
+		-- pingLead is the smoothed one-way lead (seconds, capped at 250 ms).
+		-- Allow up to three round trips for model, kill and drop replication.
+		function state.mobGrace()
+			local lead = state.pingLead and state.pingLead() or 0
+			return math.clamp(6 * (lead - 0.02), 0, 1.5)
+		end
+
 		function state.fightCheck()
 			local epoch, session, character = state.farmEpoch, state.rbcEpoch, localPlayer.Character
 			return function()
@@ -66585,17 +66661,24 @@ do
 			local field = root and getFieldAt(root.Position)
 			if not mob.Parent or not field or not human or human.Health <= 0 or field ~= currentField
 				or not aphid and not target or target and target.Value ~= localPlayer then return end
+			local pass = state.farmPass
+			if pass then pass.mob = mob end
 			local point, deadline = root.Position, os.clock()+30
 			local function status()
 				current()
 				if puffAlive and not puffAlive() then return "lost" end
 				if field ~= currentField or getFieldAt(getRootPart().Position) ~= field
-					or aphid and not cfg.combat.killAphid or target and target.Value ~= localPlayer then return "lost" end
+					or aphid and not cfg.combat.killAphid then return "lost" end
+				local liveTarget = mob:FindFirstChild("Target")
+				local owner = liveTarget and liveTarget.Value or target and target.Value
+				if owner and owner ~= localPlayer then return "lost" end
+				if human.Health <= 0 then return "dead" end
 				if not mob.Parent then return "gone" end
-				if mob:FindFirstChild("Target") ~= target or mob:FindFirstChildOfClass("Humanoid") ~= human then return "lost" end
+				if target and (not liveTarget or not liveTarget.Value) or not mob:FindFirstChildOfClass("Humanoid")
+					or not mob:FindFirstChild("HumanoidRootPart") then return "pending" end
+				if liveTarget ~= target or mob:FindFirstChildOfClass("Humanoid") ~= human then return "lost" end
 				if root ~= mob:FindFirstChild("HumanoidRootPart") or getFieldAt(root.Position) ~= field then return "lost" end
 				point = root.Position
-				if human.Health <= 0 then return "dead" end
 				if os.clock() >= deadline then return "timeout" end
 			end
 			local nextStep, side = 0, 0
@@ -66615,6 +66698,12 @@ do
 			end
 			state.stopIdleMove()
 			local outcome = status()
+			if outcome == "gone" or outcome == "pending" then
+				local settle = os.clock()+0.35+state.mobGrace()
+				while (outcome == "gone" or outcome == "pending") and os.clock()<settle and RunService.Heartbeat:Wait() do
+					outcome = status()
+				end
+			end
 			if outcome == "timeout" and aphid then
 				state.aphidHazards = state.aphidHazards or setmetatable({}, {__mode="k"})
 				state.aphidHazards[mob] = true
@@ -66623,13 +66712,16 @@ do
 					state.collectMobReward(point, nil, puffAlive)
 				end
 			end
+			if pass and pass.mob == mob then pass.mob = nil end
 		end
 
+		function state.fieldMobKind(name)
+			return name:find("Ladybug") or name:find("Rhino") or name:find("Spider")
+				or name:find("Mantis") or name:find("Scorpion") or name:find("Werewolf")
+		end
 		getAggroMobs = function(puffAlive)
 			for mob in pairs(tracked.mobs) do
-				local name = mob.Name
-				if name:find("Ladybug") or name:find("Rhino") or name:find("Spider")
-					or name:find("Mantis") or name:find("Scorpion") or name:find("Werewolf") then
+				if state.fieldMobKind(mob.Name) then
 					if puffAlive and not puffAlive() then break end
 					state.fieldFight(mob, false, puffAlive)
 				end
@@ -69113,11 +69205,13 @@ do
 			-- END TOY LOOT
 
 			toyUse.Do = function(self, name, probe, stillValid, activateToy, canActivate)
+				local optional = not probe and not stillValid and (name=="Wealth Clock" or name:find("Dispenser",1,true))
 				if not stillValid and name:find("Field Booster",1,true) and not toyUse.Outside("boosters") then return end
 				local epoch,character = state.farmEpoch,localPlayer.Character
 				local function current()
 					return state and not state.stop and not state.unloading and state.farmEpoch==epoch
 						and character==localPlayer.Character and (not stillValid or stillValid())
+						and not (optional and state.mobBusy and state.mobBusy())
 				end
 				if not current() then return end
 				local paid = name=="Ant Pass Dispenser" or name=="Robo Pass Dispenser"
@@ -73194,8 +73288,8 @@ end
 		end
 
 		-- A confirmed monster outranks the visual NPC. Its field can be nil in flight.
-		local function liveWindy()
-			local observed
+		local function liveWindy(preferred)
+			local observed, fallback, body, zone
 			for mob in pairs(tracked.windymob) do
 				if not mob.Parent then continue end
 				local root = mob:FindFirstChild("HumanoidRootPart")
@@ -73206,8 +73300,13 @@ end
 				observed = false
 				if human and human.Health <= 0 or value < cfg.combat.windymin or value > cfg.combat.windymax then continue end
 				local field = getFieldAt(root.Position)
-				if not field or windyFieldAllowed(field) then return true, mob, root, field end
+				if not field and waitingForRetry(mob) then continue end
+				if not field or windyFieldAllowed(field) then
+					if field and (not preferred or mob == preferred) then return true, mob, root, field end
+					if not fallback or not zone then fallback, body, zone = mob, root, field end
+				end
 			end
+			if fallback then return true, fallback, body, zone end
 			return observed
 		end
 
@@ -73385,6 +73484,37 @@ end
 
 		-- Owner > protected field > optional work. Convert retains its own
 		-- policy and spending path, only its read-only decision is sampled here.
+		-- A toy check can run before the field step has attached to a newly
+		-- spawned attacker. Only count aggro that the field step can handle.
+		function state.mobBusy()
+			local reward = state.rewardOwner and state.rewardOwner.job
+			if state.fieldMobWatch or state.bossDrop or state.combatRun or state.farmPass and state.farmPass.mob
+				or reward and reward.kind == "mob" then return true end
+			if not currentField or not tracked or not (cfg.combat.avoidmobs or cfg.combat.killAphid) then return false end
+			local character = localPlayer.Character
+			local playerRoot = character and character:FindFirstChild("HumanoidRootPart")
+			if not playerRoot or getFieldAt(playerRoot.Position) ~= currentField then return false end
+			local function active(mob, aphid)
+				if not mob.Parent then return false end
+				local target = mob:FindFirstChild("Target")
+				if not aphid and not target or target and target.Value ~= localPlayer then return false end
+				local root = mob:FindFirstChild("HumanoidRootPart")
+				local human = mob:FindFirstChildOfClass("Humanoid")
+				return root and human and human.Health > 0 and getFieldAt(root.Position) == currentField
+			end
+			if cfg.combat.avoidmobs then
+				for mob in pairs(tracked.mobs) do
+					if state.fieldMobKind(mob.Name) and active(mob,false) then return true end
+				end
+			end
+			if cfg.combat.killAphid then
+				for mob in pairs(tracked.aphids) do
+					if not (state.aphidHazards and state.aphidHazards[mob]) and active(mob,true) then return true end
+				end
+			end
+			return false
+		end
+
 		local function protectedWindow(field, name)
 			local owner = state.reservedFarmOwner(name == "stickbug" or state.combatRun and state.combatRun.stickbug)
 			if owner then return owner end
@@ -73401,6 +73531,7 @@ end
 				if name == "windy" or name == "Bosses" and (not run or not run.checkedWindy) then return end
 				return "Windy Bee"
 			end
+			if (name == "Clock" or name == "Toys" or name == "Booster") and state.mobBusy() then return "Mob combat or loot" end
 			if name == "Snail" then
 				local reason = snailBlocker()
 				if reason then return reason end
@@ -73415,8 +73546,10 @@ end
 		end
 		local function taskWindow(pass, name)
 			local reason = protectedWindow(name == "Field", name)
+			local reward = state.rewardOwner and state.rewardOwner.job
+			local fighting = state.fieldMobWatch or pass and pass.mob or reward and reward.kind == "mob"
 			local continuingPuff = reason and (name == "Puff" or name == "Spore") and state.hasPuffChain and state.hasPuffChain()
-			if pass and (pass.toyLoot or planterGrace(name) or continuingPuff) and (reason == "Pop Star" or reason == "Scorching Star"
+			if pass and (pass.toyLoot or fighting or planterGrace(name) or continuingPuff) and (reason == "Pop Star" or reason == "Scorching Star"
 				or reason == "Gummy Star" or reason == "Tidal Surge" or reason == "Star Shower") then
 				-- Only soft field windows yield to loot. Hard owners still win.
 				return nil
@@ -73676,7 +73809,7 @@ end
 			local origin = options.origin or currentField.Position
 			state.bossDrop = {owner=run.owner, character=run.character, profile=run.profile, epoch=run.epoch,
 				session=run.session, hop=run.hop, crabOnly=run.crabOnly, field=field, origin=origin,
-				started=now, deadline=now+seconds, options=options, approach=approach}
+				started=now, deadline=now+seconds+state.mobGrace(), options=options, approach=approach}
 			return state.resumeBossLoot()
 		end
 
@@ -73743,7 +73876,7 @@ end
 			local activeMob, k = target.mob, target.target
 			if not activeMob and waitingForRetry(k) then return end
 			local field2 = getFieldAt(k.Position)
-			if not field2 then return end
+			if not field2 and not activeMob then return end
 			run.windy = true
 			reportStatus(3, nil, "Windy Bee")
 			if not activeMob then
@@ -73770,23 +73903,38 @@ end
 					end
 					if not RunService.Heartbeat:Wait() then return end
 				end
+				-- The cloud can disappear before the monster is replicated.
+				while not activeMob and (combat.killwindy or only == "windy") and os.clock()<deadline do
+					if not RunService.Heartbeat:Wait() then return end
+					state.checkCombat()
+					local live, mob, root = liveWindy()
+					if live then activeMob, k = mob, root end
+				end
 				if not activeMob then retryAt[k] = os.clock() + 3 return end
 			end
 			state.observeCombat(activeMob)
-			while combat.killwindy or only == "windy" do
-				local deadline = os.clock() + 5
+			local flightUntil
+			while (combat.killwindy or only == "windy") and RunService.Heartbeat:Wait() do
+				state.checkCombat()
+				if not (combat.killwindy or only == "windy") then return end
+				local live, mob, root, field = liveWindy(activeMob)
 				local human = run.observed[activeMob]
-				local live, mob, root, field
-				repeat
-					if not RunService.Heartbeat:Wait() then break end
-					state.checkCombat()
-					if human and human.Health <= 0 or not (combat.killwindy or only == "windy") then break end
-					live, mob, root, field = liveWindy()
-				until live ~= nil or os.clock() >= deadline
-				if not live then break end
-				if mob ~= activeMob then return end
-				k = root
+				if live and mob ~= activeMob then
+					-- The level-up uses a new model. Keep the same combat owner,
+					-- even when the previous body disappeared before the kill signal.
+					state.recordCombatOutcome("windy",activeMob,not activeMob.Parent,k.Position,human)
+					activeMob = mob
+					state.observeCombat(mob)
+				elseif live == false and activeMob.Parent and human and human.Health > 0 then
+					break -- level limit or inaccessible field
+				end
+				if live then k = root end
 				if not field then
+					flightUntil = flightUntil or os.clock()+5+state.mobGrace()
+					if os.clock() >= flightUntil then
+						if live then retryAt[mob] = os.clock()+3 end
+						break
+					end
 					if not run.vialUntil then
 						run.vialUntil = os.clock() + 3
 						run.vialOrigin = getRootPart().Position
@@ -73794,7 +73942,7 @@ end
 						run.cloudVial = run.priority["3030569073"]
 						run.priority["3030569073"] = true
 					end
-					if os.clock() < run.vialUntil and currentField == field2 then
+					if os.clock() < run.vialUntil and field2 and currentField == field2 and getFieldAt(getRootPart().Position) == field2 then
 						state.withReward(farmStep,{loot=true, quickLoot=true, loot2=true, ignoreflower=true,
 							avoid=tracked.avoid, origin=run.vialOrigin, range=18})
 					elseif run.priority then
@@ -73807,7 +73955,7 @@ end
 					run.priority["3030569073"] = run.cloudVial
 					run.priority = nil
 				end
-				run.vialUntil, run.vialOrigin = nil, nil
+				run.vialUntil, run.vialOrigin, flightUntil = nil, nil, nil
 				if field ~= field2 or currentField ~= field then
 					field2 = field
 					logger.log("Windy Bee: Found in", field.Name)
@@ -73851,7 +73999,11 @@ end
 					return
 				end
 				-- The first observation may itself occur between fields.
-				if liveWindy() then return end
+				local live, mob, root = liveWindy()
+				if live then
+					killWindyBee({mob=mob,target=root}, combat, only)
+					return
+				end
 			end
 			state.combatRun.checkedWindy = true
 
@@ -74555,7 +74707,7 @@ end
 				if not state or state.fieldMobWatch ~= watch then return end
 				local target, home = mob:FindFirstChild("Target"), mob:FindFirstChild("Home")
 				local rec = home and records[sourceOf(home)]
-				if not rec or rec.done or not target or target.Value ~= localPlayer then return end
+				if not rec or rec.done or rec.finishedAt or not target or target.Value ~= localPlayer then return end
 				local root = mob:FindFirstChild("HumanoidRootPart")
 				local human = mob:FindFirstChildOfClass("Humanoid")
 				if not root or getFieldAt(root.Position) ~= field or not mob.Name:find(rec.source.MonsterType, 1, true) then return end
@@ -74567,22 +74719,28 @@ end
 				if not state or state.fieldMobWatch ~= watch then return end
 				for source, rec in pairs(records) do
 					local mob = rec.mob
-					if not mob or rec.done then continue end
-					if rec.target.Value ~= localPlayer or sourceOf(rec.home) ~= source
-						or mob.Parent and (mob:FindFirstChild("Target") ~= rec.target or mob:FindFirstChild("Home") ~= rec.home) then
+					if not mob or rec.done or rec.finishedAt then continue end
+					-- An observed owner can be cleared before Health or the timer
+					-- arrives. A positive handoff to another player is final.
+					local target = mob:FindFirstChild("Target") or rec.target
+					local home = mob:FindFirstChild("Home") or rec.home
+					if target.Value and target.Value ~= localPlayer or home.Value and sourceOf(home) ~= source then
 						records[source] = {source=rec.source}
-					elseif not rec.finishedAt and (rec.human and rec.human.Health <= 0 or not mob.Parent and rec.source.timer.Visible) then
-						-- The other spawn's reward sweep may still be running.
-						rec.finishedAt = os.clock()
+					elseif rec.human and rec.human.Health <= 0 or not mob.Parent and rec.source.timer.Visible then
+						rec.finishedAt = rec.finishedAt or os.clock()
+					elseif not mob.Parent or not target.Value or not home.Value then
+						rec.lostAt = rec.lostAt or os.clock()
+						if os.clock()-rec.lostAt >= 0.75+state.mobGrace() then
+							records[source] = {source=rec.source}
+						end
+					else
+						rec.lostAt = nil
 					end
 				end
 				for mob in pairs(tracked.mobs) do observe(mob) end
 			end
 			local function finished(rec)
-				return rec.mob and not rec.done and records[rec.source.instance] == rec
-					and rec.target.Value == localPlayer and sourceOf(rec.home) == rec.source.instance
-					and (rec.human and rec.human.Health <= 0
-					or not rec.mob.Parent and rec.source.timer.Visible)
+				return rec.finishedAt and not rec.done and records[rec.source.instance] == rec
 			end
 			function watch.close()
 				if state and state.fieldMobWatch == watch then state.fieldMobWatch = nil end
@@ -74607,6 +74765,8 @@ end
 					goToField()
 				end
 				local arrived, nextJump, side, success = os.clock(), 0, -1, false
+				-- A timer can replicate ahead of the model on the arrival frame.
+				local spawnBy = arrived + 3.5 + state.mobGrace()
 				local function step()
 					current()
 					if currentField ~= field or getFieldAt(getRootPart().Position) ~= field then error("return", 0) end
@@ -74630,9 +74790,9 @@ end
 								if rec.source.MonsterType == spawner.MonsterType then success = true end
 								step()
 							end
-						elseif not rec.mob and (rec.source.timer.Visible or os.clock()-arrived >= 2) then
+						elseif not rec.mob and os.clock() >= spawnBy then
 							rec.done = true
-							if not rec.source.timer.Visible then setTimer(rec.source.Name, os.time()+300) end
+							if not rec.source.timer.Visible then setTimer(rec.source.Name, os.time()+60) end
 						else
 							pending = true
 							alive = alive or rec.mob and rec.mob.Parent
@@ -77352,7 +77512,7 @@ end
 		Motion = setmetatable({},{__mode="k"}),
 		ResetHazards = function()
 			table.clear(rbc.Motion)
-			rbc.hazardFrame,rbc.fieldScan=nil,nil
+			rbc.hazardFrame,rbc.fieldScan,rbc.mechRest=nil,nil,nil
 		end,
 		-- Sample both replicated velocities and anchored bodies. Do not extrapolate
 		-- teleports, stale samples, or measurements taken in another round.
@@ -77406,9 +77566,13 @@ end
 				local reach=(dest.X-p.X)*vx+(dest.Z-p.Z)*vz
 				horizon=math.clamp(reach/(speed*speed),0,horizon)
 			end
-			local radius=jump and 9 or ordinary and 7 or kind=="mech" and 4 or 6
+			local radius=jump and 9 or ordinary and 7 or kind=="mech" and 4 or kind=="megamech" and 15 or 6
 			local lane={p,vx*horizon,vz*horizon,radius,vx=vx,vz=vz,time=now}
-			if kind~="cogturrets" then
+			if kind=="megamech" and dest and speed<=1 then
+				-- The first anchored sample can precede a measured speed. Keep
+				-- the announced sweep until the next sample, without guessing ETA.
+				lane[2],lane[3],lane.vx,lane.vz,lane.horizon=dest.X-p.X,dest.Z-p.Z,0,0,0
+			elseif kind~="cogturrets" then
 				lane.horizon=horizon
 			elseif dest then
 				lane[2],lane[3]=dest.X-p.X,dest.Z-p.Z
@@ -77498,8 +77662,10 @@ end
 				local lane=rbc.Sweep(body,now,kind,flying)
 				table.insert(lanes,lane)
 				if frame then
-					local dest=flying and kind=="cogturrets" and body.Moving and body.PosNext
-					table.insert(frame.zones,{kind=kind,pos=p,dest=dest,field=getFieldAt(p),lane=lane})
+					local dest=flying and (kind=="cogturrets" or kind=="megamech") and body.Moving and body.PosNext
+					local field=getFieldAt(p)
+					if kind=="mech" and field and field==frame.field then frame.mech=true end
+					table.insert(frame.zones,{kind=kind,pos=p,dest=dest,field=field,lane=lane})
 				end
 			end
 			-- A partial flight feed supplements the replicated models. Suppress only
@@ -77553,19 +77719,26 @@ end
 			local frame=rbc.hazardFrame
 			local epoch=state and state.rbcEpoch
 			local tracking=cfg and cfg.rbc and cfg.rbc.trackmobs==true
+			-- A ranged attack can arrive before the monster's world model.
+			-- Read only the mosquito groups during RBC when prediction is off.
+			local mosquitoes=cfg and cfg.rbc and cfg.rbc.enabled and rbc.controller~=nil
 			local skipField=cfg and cfg.combat and cfg.combat.avoidmobs==false
 			local farm=state and state.farmEpoch
 			if frame and frame.source==entities and frame.epoch==epoch and frame.farm==farm and frame.field==currentField
-				and frame.tracking==tracking and frame.skipField==skipField and now>=frame.time and now<frame.validUntil then
+				and frame.tracking==tracking and frame.mosquitoes==mosquitoes and frame.skipField==skipField and now>=frame.time and now<frame.validUntil then
 				return frame.lanes,frame
 			end
 			frame={time=now,validUntil=now+0.05,epoch=epoch,farm=farm,source=entities,field=currentField,
-				tracking=tracking,skipField=skipField,zones={}}
-			if tracking then
-				local ok,groups=pcall(function()
-					return getupvalue(require(ReplicatedStorage.LocalFlyingEntity).Destroy,3)
+				tracking=tracking,mosquitoes=mosquitoes,skipField=skipField,zones={}}
+			if tracking or mosquitoes then
+				local ok,first,second=pcall(function()
+					local read=getupvalue or debug.getupvalue
+					return read(require(ReplicatedStorage.LocalFlyingEntity).Destroy,3)
 				end)
-				if ok and type(groups)=="table" then frame.flying=groups end
+				local groups=type(first)=="table" and first or second
+				if ok and type(groups)=="table" then
+					frame.flying=tracking and groups or {Mechsquito=groups.Mechsquito,["Mega Mechsquito"]=groups["Mega Mechsquito"]}
+				end
 			end
 			frame.lanes=rbc.Hazards(entities,frame)
 			rbc.hazardFrame=frame
@@ -77574,12 +77747,25 @@ end
 		RoundOptions = function(field,cogMode,body)
 			local lanes,frame=rbc.HazardSnapshot(tracked)
 			local avoid={}
+			-- R6 excludes the targeted player position, not just the ranged
+			-- attacker. This is a destination constraint, never a body collision.
+			if frame.mech and not cogMode then
+				local root=getRootPart()
+				if root and getFieldAt(root.Position)==frame.field then
+					avoid[{hazardLane={root.Position,0,0,10,horizon=0}}]=10
+				end
+			end
 			for _,zone in ipairs(frame.zones) do
 				if zone.kind=="saw" then
 					if rbc.Moving(zone.lane) then avoid[{hazardLane=zone.lane}]=15
 					else rbc.Avoid(avoid,zone.pos,zone.dest,10) end
 				elseif zone.field and zone.field.Name==field then
 					local radius=if zone.kind=="cogturrets" then (cogMode and 20 or 15) else zone.lane[4]+2
+					if zone.kind=="megamech" and zone.dest and rbc.Moving(zone.lane) then
+						-- Continuous XZ equivalent of R6's 15-stud disks every 10 studs.
+						local delta=zone.dest-zone.pos
+						avoid[{hazardLane={zone.pos,delta.X,delta.Z,15,horizon=0}}]=15
+					end
 					if zone.lane.horizon or rbc.Moving(zone.lane) then
 						avoid[{hazardLane=zone.lane}]=radius
 					else
@@ -77942,6 +78128,37 @@ end
 			if not live() then return false end
 			return state.glider:DashTo(goal,{kind="evade",field=frame.field,rbc=true,impact=impact,live=live})
 		end,
+		-- An ordinary Mechsquito attacks a resting player from outside the
+		-- contact radius. Sidestep only if a hold or pickup actually stalls.
+		MechStrafe = function(p,lanes,frame,human,now)
+			if not frame.mech or human.WalkSpeed<=0 then rbc.mechRest=nil return end
+			local rest=rbc.mechRest
+			local stride=math.clamp(0.12*human.WalkSpeed,0.5,3)
+			if not rest or rest.field~=frame.field or rest.epoch~=frame.epoch or rest.farm~=frame.farm
+				or rest.human~=human or now-rest.last>0.6 or (p.X-rest.p.X)^2+(p.Z-rest.p.Z)^2>=stride^2 then
+				rbc.mechRest={p=p,at=now,last=now,human=human,field=frame.field,epoch=frame.epoch,farm=frame.farm}
+				return
+			end
+			rest.last=now
+			if now-rest.at<0.20 or not rbc.RoundActive(true) then return end
+			local nearest,angle=math.huge,0
+			for _,zone in ipairs(frame.zones) do
+				if zone.kind~="mech" or zone.field~=frame.field then continue end
+				local x,z=p.X-zone.pos.X,p.Z-zone.pos.Z
+				local d=x*x+z*z
+				if d<nearest then nearest,angle=d,math.atan2(z,x) end
+			end
+			local age,travel=now-frame.time,12/human.WalkSpeed
+			for _,turn in ipairs({3,-3,2,-2,4,-4,1,-1,0,5,-5,6}) do
+				local theta=angle+turn*math.pi/6
+				local x,z=p.X+12*math.cos(theta),p.Z+12*math.sin(theta)
+				if math.abs(x-position.X)>vector.X/2 or math.abs(z-position.Z)>vector.Z/2 then continue end
+				local dest=Vector3.new(x,p.Y,z)
+				if getFieldAt(dest)~=frame.field or state.segmentBlocked(p,dest,tracked.avoid,true,true) then continue end
+				local gap=rbc.EdgeScore(p,dest,lanes,12,0,human.WalkSpeed,age)
+				if gap and gap>=0 and rbc.Refuge(dest,lanes,age+travel) then return dest end
+			end
+		end,
 		Escape = function()
 			if not position or not vector or not cfg or not cfg.rbc.enabled or state.stop
 				or state.convertRun or state.serverHopActive or state.unloading then return false end
@@ -77956,6 +78173,11 @@ end
 			local p=root.Position
 			local velocity=root.AssemblyLinearVelocity
 			local target,hold=rbc.SafePoint(p,position,vector,lanes,true,velocity,now-frame.time)
+			local strafe
+			if target==p and not hold then
+				strafe=rbc.MechStrafe(p,lanes,frame,human,now)
+				if strafe then target=strafe end
+			end
 			if state.farmTrace and state.farmTiming then state.farmTiming(state.farmTrace,"RBC escape",now) end
 			if target==p and not hold then return false end
 			-- Interrupt only our own pickup. A foreign worker's tween/lease wins.
@@ -77965,7 +78187,7 @@ end
 				or localPlayer.Character~=character or human.Parent~=character or root.Parent~=character
 				or human.Health<=0 or currentField~=frame.field or os.clock()>=frame.validUntil then return false end
 			if state.walkOwned() and not state.cancelOwnedMotion(coroutine.running()) then return false end
-			if not hold and state.glider and cfg.vars and cfg.vars.smartgliderdash
+			if not hold and not strafe and state.glider and cfg.vars and cfg.vars.smartgliderdash
 				and (human.WalkSpeed<65 or state.glider:ReadyInAir(human)) and rbc.RoundActive(true) then
 				local done,reason=rbc.GlideEscape(p,target,velocity,human,lanes,frame)
 				if done then return true end
@@ -77991,10 +78213,27 @@ end
 				if not request.current() then return end
 				human:MoveTo(target)
 				local deadline=now+math.min(0.12,6/math.max(human.WalkSpeed,1))
+				if strafe then
+					rbc.mechRest=nil
+					deadline=now+math.min(0.85,12/math.max(human.WalkSpeed,1)+0.05)
+				end
 				while request.current() and os.clock()<deadline and currentField==frame.field
 					and state.rbcEpoch==frame.epoch and cfg.rbc.enabled and not state.stop do
 					if not RunService.Heartbeat:Wait() then break end
 					state.checkFarmPass()
+					if strafe then
+						if not state or state.convertRun or state.stop or state.serverHopActive or state.unloading
+							or not cfg or not cfg.rbc.enabled or state.rbcEpoch~=frame.epoch or state.farmEpoch~=frame.farm
+							or not request.current() then break end
+						local at=root.Position
+						if (at.X-p.X)^2+(at.Z-p.Z)^2>=10^2 or getFieldAt(at)~=frame.field then break end
+						local stamp=os.clock()
+						if stamp<frame.validUntil then continue end
+						local live,updated=rbc.HazardSnapshot(tracked,stamp)
+						if not updated.mech or updated.field~=frame.field or not rbc.RoundActive(true)
+							or rbc.Threatened(at,live,stamp-updated.time,root.AssemblyLinearVelocity) then break end
+						frame=updated
+					end
 				end
 			end)
 			request.close(true)
@@ -78385,7 +78624,8 @@ end
 			local p, mob = root.Position, body.Position
 			local dx, dz = p.X - mob.X, p.Z - mob.Z
 			local distance = math.sqrt(dx*dx + dz*dz)
-			if distance >= 10 and distance <= 20 then return false end
+			local band=options.megaTarget and 19 or 15
+			if distance >= (options.megaTarget and 17 or 10) and distance <= 20 then return false end
 			local x, z = mob.X, mob.Z
 			if cfg.rbc.trackmobs then
 				local vx, _, vz = rbc.Velocity(body, mob, body.AssemblyLinearVelocity, os.clock(), false)
@@ -78396,7 +78636,7 @@ end
 			local point
 			for _, offset in ipairs({0, 1, -1, 2, -2, 3}) do
 				local theta = angle + offset * math.pi/3
-				local at = Vector3.new(x + 15*math.cos(theta), p.Y, z + 15*math.sin(theta))
+				local at = Vector3.new(x + band*math.cos(theta), p.Y, z + band*math.sin(theta))
 				if math.abs(at.X-position.X) > vector.X/2 or math.abs(at.Z-position.Z) > vector.Z/2 then continue end
 				if getFieldAt(at) == currentField and not state.segmentBlocked(p, at, options.avoid, true, true) then
 					point = at
@@ -79083,6 +79323,7 @@ end
 				if not body then break end
 				local options = self.RoundOptions(field.Name, true, body)
 				if gold then options.goldenCog = true end
+				if kind=="megamech" then options.megaTarget = true end
 				farmStep(options)
 			end
 			return true
@@ -92508,7 +92749,7 @@ do
 						if row.group then
 							local name=row.passive
 							local idx=table.find(stars,name)
-							visible=idx~=nil or name=="Star Shower"
+							visible=idx~=nil
 							row.group=(idx==1 and "Primary Passive  ·  " or idx==2 and "Secondary Passive  ·  " or "")..name
 							row.collapsed=not visible
 						end
@@ -92522,7 +92763,7 @@ do
 					ownOnly.SetVisible(equipped)
 					showGeneral(not equipped)
 					pos.Refresh()
-					pass.SetVisible(#stars>0 or groups["Star Shower"]~=nil)
+					pass.SetVisible(#stars>0 and (#stars>1 or stars[1]~="Star Shower"))
 				end
 				passive("Pop Star")
 				pass.AddSwitch("Auto Pop Star", nil, "autofarm", "autopopstar")
@@ -92592,6 +92833,7 @@ do
 				end
 
 				farmFolder.Group("Field abilities")
+				farmFolder.AddSwitch("Farm Showers", function(on) state.syncFlightFeed(on) end, "autofarm", "farmshowers")
 				farmFolder.AddSwitch("Farm Bubbles", nil, "autofarm", "farmbubbles")
 				farmFolder.AddSwitch("Fast field bounds", function(on)
 					if not on then state.clearFieldIndex() end
@@ -92696,8 +92938,6 @@ from each cast and checks colour when events are missing.]],
 
 				farmFolder.AddSlider("Minimum Time Left To Farm Precise (secs)", nil, 0, 60, "autofarm", "precisemin", { Left = true })
 
-				passive("Star Shower")
-				pass.AddSwitch("Farm Showers", function(on) state.syncFlightFeed(on) end, "autofarm", "farmshowers")
 				passive("Guiding Star")
 				showPassive=guidingControls(pass)
 				ownOnly=pass.AddSwitch("Only My Guiding Star",nil,"autofarm","guidingOwnOnly",

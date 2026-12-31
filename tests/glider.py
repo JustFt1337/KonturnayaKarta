@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-src = (root / "release").read_text(encoding="utf-8")
+src = (Path(sys.argv[2]) if len(sys.argv)>2 else root / "release").read_text(encoding="utf-8")
 spec = (root / "tests/Glider.luau").read_text(encoding="utf-8")
 
 align_start = src.index("function state.alignMotion(request")
@@ -27,7 +27,7 @@ for key, start, end in (
     ("MOVING", "Moving = function(lane)", "FieldAvoid = function(avoid,lanes,height)"),
     ("ESCAPE", "LaneDistance = function(pos,lane,arrival)", "TakeShower = function()"),
     ("COCONUT", "function tracked.coconutRemaining(", "function tracked.comboSnapshot()"),
-    ("AGE", "function state.showerAge(", "function state.fastShowerQueue("),
+    ("AGE", "-- BEGIN FLIGHT TIMING", "-- END FLIGHT TIMING"),
     ("LIVENESS", "-- BEGIN TOKEN LIVENESS", "-- END TOKEN LIVENESS"),
     ("DEADLINES", "local function tokenDeadlines(", "local function nearest(opts, group)"),
     ("TOKEN", "local function tokenIconId(", "-- BEGIN PRECISE HOLD"),
