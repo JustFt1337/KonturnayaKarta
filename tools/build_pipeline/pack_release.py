@@ -135,11 +135,25 @@ def _resume(directory):
 
 
 def _print_plan(client, args, key=None):
-    plan = client.prepare(args.luraph_profile or f"stage{args.stage}", args.luraph_option)
+    plan = client.prepare(args.luraph_profile or f"stage{args.stage}", args.luraph_option,
+                          node_id=args.luraph_node)
     output = _public(_json(dict(plan, useTokens=args.use_tokens)), key)
     if args.luraph_dry_run:
         print(output.decode(), end="")
     return plan
+
+
+def _require_v15_for_attributes(plan, prepared):
+    """Refuse to submit v15 LPH_ATTRIBUTES syntax to a pre-v15 node."""
+    if not re.search(rb"LPH_ATTRIBUTES\s*\(", prepared):
+        return
+    version = plan.get("version")
+    match = re.match(r"\s*(\d+)(?:\.|$)", version) if isinstance(version, str) else None
+    major = int(match.group(1)) if match else None
+    if major is None or major < 15:
+        raise ValueError(
+            f"Luraph node {plan.get('node')!r} version {version!r} does not support "
+            "LPH_ATTRIBUTES; use --luraph-node v15")
 
 
 def _catalogs(args, source, tokens):
@@ -205,6 +219,7 @@ def _build(args):
     if args.obfuscate_luraph or args.luraph_dry_run:
         client = LuraphClient()
         plan = _print_plan(client, args, key)
+        _require_v15_for_attributes(plan, prepared)
         if args.obfuscate_luraph:
             # Even an ambiguous submission failure leaves a nonempty directory.
             # A second invocation cannot silently create another billable job.
@@ -241,6 +256,8 @@ def _parse(argv):
     mode.add_argument("--list-luraph-options", action="store_true", help="Read node metadata only")
     mode.add_argument("--resume", action="store_true", help="Recover --out-dir without a new submission")
     parser.add_argument("--luraph-profile", choices=("stage1", "stage2"))
+    parser.add_argument("--luraph-node", default="v15",
+                        help='Luraph node ID (default: v15); use "recommended" for the API recommendation')
     parser.add_argument("--luraph-option", action="append", default=[], metavar="KEY=VALUE")
     parser.add_argument("--use-tokens", action=argparse.BooleanOptionalAction, default=True,
                         help="Pay with Luraph Now tokens even with a subscription (default on)")

@@ -27,7 +27,8 @@ def options():
         "USE_DEBUG_LIBRARY": {"name": "Use Debug Library", "type": "CHECKBOX"},
         "ENABLE_COMPATIBILITY_MODE": {"name": "Enable Compatibility Mode", "type": "CHECKBOX"},
         "HARDCODE_GLOBALS": {"name": "Hardcode Globals", "type": "CHECKBOX"},
-        "ENABLE_FFI_LIBRARY": {"name": "Enable FFI Library", "type": "CHECKBOX"},
+        "ENABLE_FFI_LIBRARY": {"name": "Enable FFI Library", "type": "CHECKBOX",
+                               "dependencies": {"TARGET_VERSION": ["LuaJIT"]}},
         "EXTRA": {"name": "Extra", "type": "CHECKBOX", "dependencies": {"VM_COMPRESSION": [True]}},
         "LABEL": {"name": "Label", "type": "TEXT"},
     }
@@ -38,9 +39,9 @@ class LuraphTests(unittest.TestCase):
         self.key = secrets.token_urlsafe(24)
         self.calls = []
         self.schema = options()
-        self.listing = {"recommendedId": "preferred", "nodes": {
-            "first": {"version": "14.8", "options": {}},
-            "preferred": {"version": "15.0", "options": self.schema},
+        self.listing = {"recommendedId": "main", "nodes": {
+            "main": {"version": "14.9", "options": self.schema},
+            "v15": {"version": "15.2", "options": self.schema},
         }}
         self.replies = {
             "nodes": (200, self.listing, {}),
@@ -85,20 +86,24 @@ class LuraphTests(unittest.TestCase):
     def test_nodes_and_free_preflight(self):
         self.assertEqual(self.client.get_nodes(), self.listing)
         for profile in ("stage1", "stage2"):
-            plan = self.client.prepare(profile)
+            plan = self.client.prepare(profile, node_id="v15")
             self.assertEqual(plan, {
-                "node": "preferred", "version": "15.0", "enforceSettings": True,
-                "options": {"TARGET_VERSION": "Luau", "STATIC_ENVIRONMENT": True,
+                "node": "v15", "version": "15.2", "enforceSettings": True,
+                "options": {"TARGET_VERSION": "Roblox", "STATIC_ENVIRONMENT": False,
                             "VM_COMPRESSION": True, "INTENSE": True,
                             "USE_DEBUG_LIBRARY": False, "ENABLE_COMPATIBILITY_MODE": False,
                             "HARDCODE_GLOBALS": False, "ENABLE_FFI_LIBRARY": False,
                             "EXTRA": False, "LABEL": ""},
             })
-        self.assertEqual(self.calls, [("GET", "/v1/obfuscate/nodes", True, None)] * 3)
+        recommended = self.client.prepare("stage1", node_id="recommended")
+        self.assertEqual((recommended["node"], recommended["version"]), ("main", "14.9"))
+        self.assertTrue(all(call[0] == "GET" for call in self.calls))
+        self.assertEqual(len(self.calls), 4)
         self.listing["recommendedId"] = None
         with self.assertRaises(LuraphError):
             self.client.prepare()
-        self.assertEqual(self.client.prepare(node_id="preferred"), plan)
+        self.assertEqual(self.client.prepare(node_id="v15"), plan)
+        self.assertEqual(len(self.calls), 6)
 
     def test_packer_through_loopback_and_failed_gate(self):
         source = self.output.with_name("fixture.luau")
@@ -136,6 +141,8 @@ class LuraphTests(unittest.TestCase):
                 self.client.prepare(overrides=[flag])
         with self.assertRaisesRegex(LuraphError, "dependency"):
             self.client.prepare(overrides=["VM_COMPRESSION=false", "EXTRA=true"])
+        with self.assertRaisesRegex(LuraphError, "dependency"):
+            self.client.prepare(overrides=["ENABLE_FFI_LIBRARY=true"])
         with self.assertRaisesRegex(LuraphError, "type"):
             resolve_options(options(), {"TARGET_VERSION": "Luau", "INTENSE": 1})
         self.schema["LABEL"]["required"] = True
@@ -161,13 +168,14 @@ class LuraphTests(unittest.TestCase):
         for tokens in (True, False):
             with self.subTest(tokens=tokens):
                 self.calls.clear()
-                plan = self.client.prepare("stage1", ["VM_COMPRESSION=false", "Label=contains=equals"])
+                plan = self.client.prepare("stage1", ["VM_COMPRESSION=false", "Label=contains=equals"],
+                                           node_id="v15")
                 script = b"return 'demo'"
                 job = self.client.submit(script, "file.luau", plan, use_tokens=tokens)
                 self.assertEqual(job, "id_123-45")
                 self.assertEqual(self.calls[1][3], {
-                    "fileName": "file.luau", "node": "preferred", "options": {
-                        "TARGET_VERSION": "Luau", "STATIC_ENVIRONMENT": True,
+                    "fileName": "file.luau", "node": "v15", "options": {
+                        "TARGET_VERSION": "Roblox", "STATIC_ENVIRONMENT": False,
                         "INTENSE": True, "VM_COMPRESSION": False,
                         "USE_DEBUG_LIBRARY": False, "ENABLE_COMPATIBILITY_MODE": False,
                         "HARDCODE_GLOBALS": False, "ENABLE_FFI_LIBRARY": False,

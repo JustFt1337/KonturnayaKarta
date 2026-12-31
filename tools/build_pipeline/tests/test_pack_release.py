@@ -32,7 +32,7 @@ class PackTests(unittest.TestCase):
         self.resume = ["--resume", "--out-dir", str(self.output)]
         self.api = self.enterContext(patch.object(pack, "LuraphClient", autospec=True))
         self.client = self.api.return_value
-        self.client.prepare.return_value = {"node": "main", "version": "15.0",
+        self.client.prepare.return_value = {"node": "v15", "version": "15.2",
                                             "options": {"TARGET_VERSION": "Luau"},
                                             "enforceSettings": True}
         self.client.submit.return_value = "job-01"
@@ -150,8 +150,26 @@ class PackTests(unittest.TestCase):
         plan = self.invoke(["--luraph-dry-run", "--stage", "1"])
         self.assertEqual(json.loads(plan)["options"], {"TARGET_VERSION": "Luau"})
         self.invoke([*self.args, "--luraph-dry-run", "--luraph-option", "EXTRA=true"])
-        self.client.prepare.assert_called_with("stage2", ["EXTRA=true"])
+        self.client.prepare.assert_called_with("stage2", ["EXTRA=true"], node_id="v15")
         self.client.submit.assert_not_called()
+
+    def test_lph_attributes_reject_v14_node(self):
+        self.source.write_text(
+            'local planterInfo = { name = "Test" }\n'
+            "local function protected()\n"
+            '    LPH_ATTRIBUTES(ENCRYPT("__KARTA_LPH_FUNC_KEY__", runtimeKey))\n'
+            "    return planterInfo.name\n"
+            "end\n"
+            "return protected()\n", encoding="utf-8")
+        self.client.prepare.return_value = {"node": "main", "version": "14.9",
+                                            "options": {"TARGET_VERSION": "Roblox"},
+                                            "enforceSettings": True}
+        self.invoke([*self.paid, "--luraph-node", "main"], expected=1)
+        self.client.prepare.assert_called_with("stage2", [], node_id="main")
+        self.client.submit.assert_not_called()
+        self.assertFalse((self.output / "final.luau").exists())
+        self.assertEqual(self.manifest()["state"], "prepared")
+        self.assertIsNone(self.manifest()["luraph_job_id"])
 
     def test_api_metadata_cannot_echo_credentials(self):
         self.client.get_nodes.return_value = {"description": os.environ["LURAPH_API_KEY"]}

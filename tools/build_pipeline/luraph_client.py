@@ -184,14 +184,14 @@ class LuraphClient:
         return {"recommendedId": listing.get("recommendedId"), "nodes": nodes}
 
     def prepare(self, profile="stage2", overrides=(), *, node_id=None, profiles_path=None):
-        """Read-only preflight. Does not read the script or create a job."""
+        """Read-only preflight. node_id="recommended" follows the node API hint."""
         try:
             profiles = _object(Path(profiles_path or PROFILES).read_bytes(), "profile")
         except OSError:
             raise LuraphError("Cannot read Luraph profiles") from None
         _check(profile in profiles, "Unknown Luraph profile")
         listing = self.get_nodes()
-        if node_id is None:
+        if node_id in (None, "", "recommended"):
             node_id = listing["recommendedId"]
         _check(isinstance(node_id, str) and node_id and node_id in listing["nodes"],
                "Requested or recommended Luraph node is unavailable")

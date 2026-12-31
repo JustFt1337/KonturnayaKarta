@@ -39,19 +39,19 @@ python -m unittest discover -s tools/build_pipeline/tests -v
 
 ```sh
 python tools/build_pipeline/pack_release.py --list-luraph-options
-python tools/build_pipeline/pack_release.py --stage 2 --luraph-dry-run --luraph-profile stage2 --luraph-option "VM Compression=true"
+python tools/build_pipeline/pack_release.py --stage 2 --luraph-dry-run --luraph-node v15 --luraph-profile stage2 --luraph-option "VM Compression=true"
 ```
 
 Быстрый dry-run проверяет только профиль. Добавьте `--input release --out-dir build_out/preflight`, чтобы сначала выполнить локальную обработку и компиляцию. Любая ошибка компиляции остановит сборку до обращения к API.
 
-По умолчанию профиль `stage1` или `stage2` берётся из [luraph_profiles.json](luraph_profiles.json) по номеру стадии. Проверьте `node`, `version` и `options` в выводе. Клиент использует `recommendedId`, проверяет имена, типы, варианты и зависимости настроек. Флаг `--luraph-option "KEY=VALUE"` можно повторять. Для флажков допустимы `true` и `false`. Убедитесь, что выбранному тарифу доступны Premium-опции.
+По умолчанию профиль `stage1` или `stage2` берётся из [luraph_profiles.json](luraph_profiles.json) по номеру стадии. Проверьте `node`, `version` и `options` в выводе. `--luraph-node` по умолчанию равен `v15`; значение `recommended` следует `recommendedId` API. Клиент проверяет имена, типы, варианты и зависимости настроек выбранного узла. Флаг `--luraph-option "KEY=VALUE"` можно повторять. Для флажков допустимы `true` и `false`. Убедитесь, что выбранному тарифу доступны Premium-опции.
 
-**До оплаты** сверьте синтаксис макросов с [документацией Luraph v15](https://docs.luaprot.net/luaprot/macro-documentation/luraph-v15-macros-and-migration) для указанной версии узла. Проверка схемы [REST API](https://lura.ph/dashboard/documents/apidoc) не гарантирует совместимость макросов. Макросы v14 `LPH_ENCFUNC`/`LPH_NO_VIRTUALIZE`/`LPH_JIT`/`LPH_JIT_MAX` заменены атрибутами `ENCRYPT(...)` и `VM(NONE)`. Пайплайн заменяет строку `"__KARTA_LPH_FUNC_KEY__"` в первом аргументе `ENCRYPT` и генерирует ключ из 64 hex-символов. Для ключа из админки подайте его через защищённый stdin с `--func-key -`, чтобы значение не появилось в командной строке. Профили `stage1`/`stage2` включают `Static Environment`, `Intense VM Structure`, `VM Compression`, `Use Debug Library=false`, `Enable Compatibility Mode=false`, `Hardcode Globals=false` и `Enable FFI Library=false`; точные имена и типы сверяются со схемой узла при `--luraph-dry-run`.
+**До оплаты** сверьте синтаксис макросов с [документацией Luraph v15](https://docs.luaprot.net/luaprot/macro-documentation/luraph-v15-macros-and-migration) для указанной версии узла. Проверка схемы [REST API](https://lura.ph/dashboard/documents/apidoc) не гарантирует совместимость макросов. Макросы v14 `LPH_ENCFUNC`/`LPH_NO_VIRTUALIZE`/`LPH_JIT`/`LPH_JIT_MAX` заменены атрибутами `ENCRYPT(...)` и `VM(NONE)`. Пайплайн заменяет строку `"__KARTA_LPH_FUNC_KEY__"` в первом аргументе `ENCRYPT` и генерирует ключ из 64 hex-символов. Для ключа из админки подайте его через защищённый stdin с `--func-key -`, чтобы значение не появилось в командной строке. Профили `stage1`/`stage2` для узла `v15` (Roblox) включают `Target Version=Roblox`, `Intense VM Structure=true`, `VM Compression=true`, `Use Debug Library=false`, `Enable Compatibility Mode=false` и `Hardcode Globals=false`. `Static Environment` в v15 помечена deprecated и не задаётся; `Enable FFI Library` требует `Target Version=LuaJIT` и также не задаётся. Перед платным POST действует гейт: если в prepared есть `LPH_ATTRIBUTES`, а мажорная версия выбранного узла меньше 15, сборка падает без отправки задания.
 
 ## 3. Платная сборка и восстановление
 
 ```sh
-python tools/build_pipeline/pack_release.py --input release --stage 2 --version 2.0.0 --out-dir build_out/core-2.0.0 --obfuscate-luraph --use-tokens
+python tools/build_pipeline/pack_release.py --input release --stage 2 --luraph-node v15 --version 2.0.0 --out-dir build_out/core-2.0.0 --obfuscate-luraph --use-tokens
 ```
 
 Команда отправляет подготовленный скрипт в Luraph и создаёт одно платное задание. `--use-tokens` включён по умолчанию. Если тариф Luraph Now предусматривает один токен за задание, будет списан один токен. Проверьте стоимость в кабинете перед запуском. Флаг `--no-use-tokens` меняет способ оплаты, задание остаётся платным.
