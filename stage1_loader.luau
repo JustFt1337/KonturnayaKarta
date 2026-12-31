@@ -2,11 +2,145 @@
 print("[DEBUG] 01: main started; PlaceId:", game.PlaceId, "loading:", _G.loading)
 if _G.loading then return end
 _G.loading = true
+-- Luraph Macro SDK (https://github.com/Luraph/macrosdk)
+-- MIT License. Copyright (c) 2024 CorruptedMemes LLC.
+-- Permission is hereby granted, free of charge, to any person obtaining a copy
+-- of this software and associated documentation files (the "Software"), to deal
+-- in the Software without restriction, including without limitation the rights
+-- to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+-- copies of the Software, and to permit persons to whom the Software is
+-- furnished to do so, subject to the following conditions:
+-- The above copyright notice and this permission notice shall be included in all
+-- copies or substantial portions of the Software.
+-- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+-- IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+-- FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+-- AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+-- LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+-- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+-- SOFTWARE.
 if not LPH_OBFUSCATED then
-    LPH_ENCFUNC = function(f) return f end
-    LPH_NO_VIRTUALIZE = function(f) return f end
-    LPH_JIT = function(f) return f end
-    LPH_JIT_MAX = function(f) return f end
+
+    -- Macros:
+
+    LPH_ENCSTR = function(n) return n end
+    LPH_ENCNUM = function(n) return n end
+
+    LPH_STRENC = function(n) return n end
+    LPH_NUMENC = function(n) return n end
+
+    if buffer then
+
+        local buffer_fromstring = buffer.fromstring
+
+        LPH_ENCBUF = function(n) return buffer_fromstring(n) end
+        LPH_BUFENC = function(n) return buffer_fromstring(n) end
+
+    end
+
+    LPH_CRASH = function() end
+
+    do
+
+        local table_unpack = table.unpack or unpack
+        local table_pack = table.pack or function(...) return { n = select("#", ...), ... } end
+
+        local __stackalloc = { }
+        __stackalloc.__index = __stackalloc
+
+        __stackalloc.clear = function(self, first, last)
+
+            first = first or self.__base
+            last = last or self.__end
+
+            for i = first, last do self[i] = nil end
+
+        end
+
+        __stackalloc.unpack = function(self, first, last)
+
+            first = first or self.__base
+            last = last or self.__end
+
+            return table_unpack(self, first, last)
+
+        end
+
+        __stackalloc.pack = function(self, first, last)
+
+            first = first or self.__base
+            last = last or self.__end
+
+            return table_pack(table_unpack(self, first, last))
+
+        end
+
+        __stackalloc.__len = function(self) return self.__size end
+
+        LPH_STACKALLOC = function(size, base)
+
+            base = base or 1
+
+            local allocation = { }
+            allocation.__size = size
+            allocation.__base = base
+            allocation.__end = base + size - 1
+
+            return setmetatable(allocation, __stackalloc)
+
+        end
+
+    end
+
+    LPH_PRECHECK = function(check) check() end
+
+    LPH_REWRITE = function(e) return e end
+    LPH_ASSUME = function(e) return e end
+    LPH_OPAQUE = function(e) return e end
+
+    -- Attributes:
+
+    local __attribute = function() end
+
+    LPH_ATTRIBUTES = __attribute
+
+    ENCRYPT = __attribute
+
+    VM = __attribute
+    PRESET = __attribute
+    OPTIMIZE = __attribute
+    NO_UPVALUES = __attribute
+    ERROR_HANDLING = __attribute
+    UNSAFE_ENVIRONMENT = __attribute
+
+    UNROLL = __attribute
+    INLINE = __attribute
+
+    TRANSFORM = __attribute
+
+    -- VM Options:
+
+    NONE = __attribute
+    OPAL = __attribute
+    ONYX = __attribute
+
+    -- PRESET Options:
+
+    FAST = __attribute
+    BALANCED = __attribute
+    SECURE = __attribute
+
+    -- TRANSFORM Options:
+
+    EXTRACT = __attribute
+    CONTROL_FLOW = __attribute
+    REWRITE_NAMECALLS = __attribute
+
+    -- EXTRACT Options:
+
+    GLOBALS = __attribute
+    CONSTANTS = __attribute
+
 end
 local _KKCrypto = (function()
 -- Pure Luau cryptography for the Karta loader.
@@ -3770,7 +3904,9 @@ local WindowFold = (function()
 			launcher.Visible = true
 			draw()
 			local connection
-			connection = game:GetService("RunService").RenderStepped:Connect(LPH_NO_VIRTUALIZE(function(dt)
+			connection = game:GetService("RunService").RenderStepped:Connect(function(dt)
+LPH_ATTRIBUTES(VM(NONE))
+
 				if self.running ~= connection then return end
 				if w.dead or not surface.Parent or not launcher.Parent then disconnect() return end
 				phase = math.clamp(phase + (folded and dt or -dt)/.66,0,1)
@@ -3779,7 +3915,7 @@ local WindowFold = (function()
 				else
 					draw()
 				end
-			end))
+			end)
 			self.running = connection
 		end
 		return fold
@@ -6128,6 +6264,8 @@ local Festive = (function()
 			end
 		end
 		local function tickDecor(dt)
+LPH_ATTRIBUTES(VM(NONE))
+
 			elapsed += dt
 			if elapsed < interval then return end
 			elapsed %= interval
@@ -6158,7 +6296,7 @@ local Festive = (function()
 			elseif not heartbeat then
 				draw(os.clock())
 				elapsed = 0
-				heartbeat = game:GetService("RunService").Heartbeat:Connect(LPH_NO_VIRTUALIZE(tickDecor))
+				heartbeat = game:GetService("RunService").Heartbeat:Connect(tickDecor)
 			end
 		end
 		w.syncDecor = sync

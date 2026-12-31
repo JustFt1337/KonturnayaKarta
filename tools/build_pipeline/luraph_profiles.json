@@ -1,12 +1,22 @@
 {
   "stage1": {
     "Target Version": "Luau",
+    "Static Environment": true,
     "Intense VM Structure": true,
-    "VM Compression": true
+    "VM Compression": true,
+    "Use Debug Library": false,
+    "Enable Compatibility Mode": false,
+    "Hardcode Globals": false,
+    "Enable FFI Library": false
   },
   "stage2": {
     "Target Version": "Luau",
+    "Static Environment": true,
     "Intense VM Structure": true,
-    "VM Compression": true
+    "VM Compression": true,
+    "Use Debug Library": false,
+    "Enable Compatibility Mode": false,
+    "Hardcode Globals": false,
+    "Enable FFI Library": false
   }
 }

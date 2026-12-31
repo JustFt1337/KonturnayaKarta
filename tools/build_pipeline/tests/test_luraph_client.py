@@ -20,8 +20,14 @@ def options():
     return {
         "TARGET_VERSION": {"name": "Target Version", "type": "DROPDOWN", "required": True,
                            "choices": ["Lua 5.1", "Luau", "Roblox"]},
+        "STATIC_ENVIRONMENT": {"name": "Static Environment", "type": "CHECKBOX",
+                               "tier": "PREMIUM_ONLY"},
         "INTENSE": {"name": "Intense VM Structure", "type": "CHECKBOX", "tier": "PREMIUM_ONLY"},
         "VM_COMPRESSION": {"name": "VM Compression", "type": "CHECKBOX", "tier": "PREMIUM_ONLY"},
+        "USE_DEBUG_LIBRARY": {"name": "Use Debug Library", "type": "CHECKBOX"},
+        "ENABLE_COMPATIBILITY_MODE": {"name": "Enable Compatibility Mode", "type": "CHECKBOX"},
+        "HARDCODE_GLOBALS": {"name": "Hardcode Globals", "type": "CHECKBOX"},
+        "ENABLE_FFI_LIBRARY": {"name": "Enable FFI Library", "type": "CHECKBOX"},
         "EXTRA": {"name": "Extra", "type": "CHECKBOX", "dependencies": {"VM_COMPRESSION": [True]}},
         "LABEL": {"name": "Label", "type": "TEXT"},
     }
@@ -82,8 +88,11 @@ class LuraphTests(unittest.TestCase):
             plan = self.client.prepare(profile)
             self.assertEqual(plan, {
                 "node": "preferred", "version": "15.0", "enforceSettings": True,
-                "options": {"TARGET_VERSION": "Luau", "VM_COMPRESSION": True,
-                            "INTENSE": True, "EXTRA": False, "LABEL": ""},
+                "options": {"TARGET_VERSION": "Luau", "STATIC_ENVIRONMENT": True,
+                            "VM_COMPRESSION": True, "INTENSE": True,
+                            "USE_DEBUG_LIBRARY": False, "ENABLE_COMPATIBILITY_MODE": False,
+                            "HARDCODE_GLOBALS": False, "ENABLE_FFI_LIBRARY": False,
+                            "EXTRA": False, "LABEL": ""},
             })
         self.assertEqual(self.calls, [("GET", "/v1/obfuscate/nodes", True, None)] * 3)
         self.listing["recommendedId"] = None
@@ -103,9 +112,13 @@ class LuraphTests(unittest.TestCase):
             self.assertEqual(self.calls, [])
             self.assertEqual(pack_release.main(["--stage", "2", "--luraph-dry-run"]), 0)
             self.assertEqual([x[0] for x in self.calls], ["GET"])
-            source.write_text('local state = {hidden=1}\nprint("[DEBUG] skip")\n'
-                              'return LPH_ENCFUNC(function() return state.hidden end, '
-                              '"__KARTA_LPH_FUNC_KEY__", runtimeKey)', encoding="utf-8")
+            source.write_text(
+                'local state = {hidden=1}\nprint("[DEBUG] skip")\n'
+                "local function protected()\n"
+                '    LPH_ATTRIBUTES(ENCRYPT("__KARTA_LPH_FUNC_KEY__", runtimeKey))\n'
+                "    return state.hidden\n"
+                "end\n"
+                "return protected()\n", encoding="utf-8")
             self.assertEqual(pack_release.main([*args, "--obfuscate-luraph"]), 0)
             self.assertEqual(pack_release.main(["--out-dir", str(out), "--resume"]), 0)
         self.assertEqual([x[0] for x in self.calls], ["GET", "GET", "POST", "GET", "GET"])
@@ -154,7 +167,10 @@ class LuraphTests(unittest.TestCase):
                 self.assertEqual(job, "id_123-45")
                 self.assertEqual(self.calls[1][3], {
                     "fileName": "file.luau", "node": "preferred", "options": {
-                        "INTENSE": True, "VM_COMPRESSION": False, "TARGET_VERSION": "Luau",
+                        "TARGET_VERSION": "Luau", "STATIC_ENVIRONMENT": True,
+                        "INTENSE": True, "VM_COMPRESSION": False,
+                        "USE_DEBUG_LIBRARY": False, "ENABLE_COMPATIBILITY_MODE": False,
+                        "HARDCODE_GLOBALS": False, "ENABLE_FFI_LIBRARY": False,
                         "EXTRA": False, "LABEL": "contains=equals",
                     }, "script": base64.b64encode(script).decode(), "useTokens": tokens,
                     "enforceSettings": True,

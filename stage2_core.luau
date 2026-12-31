@@ -1,12 +1,147 @@
 -- Stage 2 core. Generated from the repository release by build_stages.py.
 local kk, serverData, funcKey, watermarkId = ...
 
+-- Luraph Macro SDK (https://github.com/Luraph/macrosdk)
+-- MIT License. Copyright (c) 2024 CorruptedMemes LLC.
+-- Permission is hereby granted, free of charge, to any person obtaining a copy
+-- of this software and associated documentation files (the "Software"), to deal
+-- in the Software without restriction, including without limitation the rights
+-- to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+-- copies of the Software, and to permit persons to whom the Software is
+-- furnished to do so, subject to the following conditions:
+-- The above copyright notice and this permission notice shall be included in all
+-- copies or substantial portions of the Software.
+-- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+-- IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+-- FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+-- AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+-- LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+-- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+-- SOFTWARE.
 if not LPH_OBFUSCATED then
-    LPH_ENCFUNC = function(f) return f end
-    LPH_NO_VIRTUALIZE = function(f) return f end
-    LPH_JIT = function(f) return f end
-    LPH_JIT_MAX = function(f) return f end
+
+    -- Macros:
+
+    LPH_ENCSTR = function(n) return n end
+    LPH_ENCNUM = function(n) return n end
+
+    LPH_STRENC = function(n) return n end
+    LPH_NUMENC = function(n) return n end
+
+    if buffer then
+
+        local buffer_fromstring = buffer.fromstring
+
+        LPH_ENCBUF = function(n) return buffer_fromstring(n) end
+        LPH_BUFENC = function(n) return buffer_fromstring(n) end
+
+    end
+
+    LPH_CRASH = function() end
+
+    do
+
+        local table_unpack = table.unpack or unpack
+        local table_pack = table.pack or function(...) return { n = select("#", ...), ... } end
+
+        local __stackalloc = { }
+        __stackalloc.__index = __stackalloc
+
+        __stackalloc.clear = function(self, first, last)
+
+            first = first or self.__base
+            last = last or self.__end
+
+            for i = first, last do self[i] = nil end
+
+        end
+
+        __stackalloc.unpack = function(self, first, last)
+
+            first = first or self.__base
+            last = last or self.__end
+
+            return table_unpack(self, first, last)
+
+        end
+
+        __stackalloc.pack = function(self, first, last)
+
+            first = first or self.__base
+            last = last or self.__end
+
+            return table_pack(table_unpack(self, first, last))
+
+        end
+
+        __stackalloc.__len = function(self) return self.__size end
+
+        LPH_STACKALLOC = function(size, base)
+
+            base = base or 1
+
+            local allocation = { }
+            allocation.__size = size
+            allocation.__base = base
+            allocation.__end = base + size - 1
+
+            return setmetatable(allocation, __stackalloc)
+
+        end
+
+    end
+
+    LPH_PRECHECK = function(check) check() end
+
+    LPH_REWRITE = function(e) return e end
+    LPH_ASSUME = function(e) return e end
+    LPH_OPAQUE = function(e) return e end
+
+    -- Attributes:
+
+    local __attribute = function() end
+
+    LPH_ATTRIBUTES = __attribute
+
+    ENCRYPT = __attribute
+
+    VM = __attribute
+    PRESET = __attribute
+    OPTIMIZE = __attribute
+    NO_UPVALUES = __attribute
+    ERROR_HANDLING = __attribute
+    UNSAFE_ENVIRONMENT = __attribute
+
+    UNROLL = __attribute
+    INLINE = __attribute
+
+    TRANSFORM = __attribute
+
+    -- VM Options:
+
+    NONE = __attribute
+    OPAL = __attribute
+    ONYX = __attribute
+
+    -- PRESET Options:
+
+    FAST = __attribute
+    BALANCED = __attribute
+    SECURE = __attribute
+
+    -- TRANSFORM Options:
+
+    EXTRACT = __attribute
+    CONTROL_FLOW = __attribute
+    REWRITE_NAMECALLS = __attribute
+
+    -- EXTRACT Options:
+
+    GLOBALS = __attribute
+    CONSTANTS = __attribute
+
 end
+
 
 if type(kk) ~= "table" or type(kk.UI) ~= "table"
     or type(kk.stage) ~= "function" or type(kk.attach) ~= "function"
@@ -95,9 +230,10 @@ end)()
 local _kkHydrated = _kkDecodeServerData(serverData)
 if not _kkHydrated then return end
 
-LPH_ENCFUNC(function()
-local _kkWatermark = function() return watermarkId end
-local _kkKeepWatermark = _kkWatermark
+local function _kkCore()
+    LPH_ATTRIBUTES(ENCRYPT("__KARTA_LPH_FUNC_KEY__", funcKey))
+    local _kkWatermark = function() return watermarkId end
+    local _kkKeepWatermark = _kkWatermark
 print("[DEBUG] 02: startup compatibility check")
 if not getthreadidentity or getthreadidentity()<8 then return(cloneref and cloneref(game:GetService("StarterGui")) or game:GetService("StarterGui")):SetCore("SendNotification",{Title="Warning",Text="Your executor is not supported.",Duration=10})end
 
@@ -8508,7 +8644,9 @@ local function newLocalServices(heartbeat, status, current, clock, recover)
 			view, ticket = active, stamp
 		end
 		if visualInit then visualInit(Registry, add) end
-		connection = heartbeat:Connect(LPH_NO_VIRTUALIZE(function(dt)
+		connection = heartbeat:Connect(function(dt)
+LPH_ATTRIBUTES(VM(NONE))
+
 			if not lease.active() then return end
 			time += dt
 			frames += 1
@@ -8520,7 +8658,7 @@ local function newLocalServices(heartbeat, status, current, clock, recover)
 				local pending, count = recover(math.min(8, q.available()), generation)
 				overflow, recovered = pending, recovered + count
 			end
-		end))
+		end)
 	end)
 	return table.freeze({
 		bindVisuals = function(init) visualInit = init end,
@@ -10652,7 +10790,9 @@ end
 	-- END FARM WORLD
 	do
 		local effects, nextSweep = state.effects, 0
-		connections:Add("effectExpiry",RunService.Heartbeat:Connect(LPH_NO_VIRTUALIZE(function(dt)
+		connections:Add("effectExpiry",RunService.Heartbeat:Connect(function(dt)
+LPH_ATTRIBUTES(VM(NONE))
+
 			if state.w2Frame then state.w2Frame(dt) end
 			local now = os.clock()
 			if now < nextSweep then return end
@@ -10670,7 +10810,7 @@ end
 					if now > cast.JoinUntil or cast.Epoch ~= state.farmEpoch then tracked.preciseCasts[key] = nil end
 				end
 			end
-		end)))
+		end))
 	end
 	-- BEGIN TOKEN SOURCE
 	-- BEGIN TOKEN LIVENESS
@@ -11733,11 +11873,13 @@ end
 		-- switch is turned off. Retire only once Busy AND the buff have cleared.
 		if not wanted and state.antRoundActive and state.antRoundActive() then
 			if not connections:Get("antFireRetire") then
-				connections:Add("antFireRetire",RunService.Heartbeat:Connect(LPH_NO_VIRTUALIZE(function()
+				connections:Add("antFireRetire",RunService.Heartbeat:Connect(function()
+LPH_ATTRIBUTES(VM(NONE))
+
 					if state and cfg and not state.unloading and not state.antRoundActive() then
 						watchFlowers(false)
 					end
-				end)))
+				end))
 			end
 			wanted = true
 		else
@@ -52469,6 +52611,8 @@ do
 				ring(s.events,{elapsed(s),action,s.speed or -1,s.ping or -1},160)
 			end
 			function R.frame(dt)
+LPH_ATTRIBUTES(VM(NONE))
+
 				local s=R.session
 				if s then
 					s.frames+=1
@@ -52731,7 +52875,7 @@ do
 					R.dir,R.sent,R.retry,R.volatile=dir,0,{},{}
 					local ok=pcall(K.initFarmReports,dir)
 					R.storage=ok and "ready" or "RAM only"
-					connections:Add("KK report frames",RunService.Heartbeat:Connect(LPH_NO_VIRTUALIZE(R.frame)))
+					connections:Add("KK report frames",RunService.Heartbeat:Connect(R.frame))
 					threads:Add("KK report delivery",function()
 						local last=-math.huge
 						while true do
@@ -53589,9 +53733,11 @@ do
 				state.preciseColor = enabled and not (state.flightFeed or state.localFXTarget) or nil
 				if enabled then
 					if not connections:Get("preciseColor") then
-						connections:Add("preciseColor", RunService.Heartbeat:Connect(LPH_NO_VIRTUALIZE(function()
+						connections:Add("preciseColor", RunService.Heartbeat:Connect(function()
+LPH_ATTRIBUTES(VM(NONE))
+
 							pcall(state.updatePreciseWorld)
-						end)))
+						end))
 					end
 				else
 					connections:Cancel("preciseColor")
@@ -65625,6 +65771,8 @@ end
 				rec.human = human or rec.human
 			end
 			local function scan()
+LPH_ATTRIBUTES(VM(NONE))
+
 				if not state or state.fieldMobWatch ~= watch then return end
 				for source, rec in pairs(records) do
 					local mob = rec.mob
@@ -65656,7 +65804,7 @@ end
 				-- Keep sampling during approach, walks and the other spawn's loot.
 				links[1] = workspace.Monsters.ChildAdded:Connect(observe)
 				links[2] = workspace.Monsters.ChildRemoved:Connect(observe)
-				links[3] = RunService.Heartbeat:Connect(LPH_NO_VIRTUALIZE(scan))
+				links[3] = RunService.Heartbeat:Connect(scan)
 				scan()
 				reportStatus(3, nil, "Fighting mobs")
 				setField(field.Name, "Combat")
@@ -73856,7 +74004,9 @@ end
 		end
 	end
 
-	connections:Add("hubFieldStep", RunService.Heartbeat:Connect(LPH_NO_VIRTUALIZE(function()
+	connections:Add("hubFieldStep", RunService.Heartbeat:Connect(function()
+LPH_ATTRIBUTES(VM(NONE))
+
 		if not hubActive() then return end
 		local now = os.clock()
 		hubEnsureFlower(now)
@@ -73880,13 +74030,17 @@ end
 				secureCall(gameApi.LocalCollect)
 			end
 		end
-	end)))
-	connections:Add("hubFieldStepped", RunService.Stepped:Connect(LPH_NO_VIRTUALIZE(function()
+	end))
+	connections:Add("hubFieldStepped", RunService.Stepped:Connect(function()
+LPH_ATTRIBUTES(VM(NONE))
+
 		if hubActive() then hubApply() end
-	end)))
-	connections:Add("hubFieldRender", RunService.RenderStepped:Connect(LPH_NO_VIRTUALIZE(function()
+	end))
+	connections:Add("hubFieldRender", RunService.RenderStepped:Connect(function()
+LPH_ATTRIBUTES(VM(NONE))
+
 		if hubActive() then hubApply() end
-	end)))
+	end))
 
 	local hubOriginalWalkTo = walkTo
 	walkTo = function(target, ...)
@@ -87686,7 +87840,9 @@ Are you sure you want to enable it?]])
 						if not controller or sample then return end
 						local frames, elapsed, slow = {}, 0, 0
 						local link
-						link = RunService.Heartbeat:Connect(LPH_NO_VIRTUALIZE(function(dt)
+						link = RunService.Heartbeat:Connect(function(dt)
+LPH_ATTRIBUTES(VM(NONE))
+
 							if sample ~= link or dt <= 0 then return end
 							elapsed += dt
 							frames[#frames+1] = dt*1000
@@ -87698,7 +87854,7 @@ Are you sure you want to enable it?]])
 							ui.Notify(string.format("Client · %.1f FPS · %.1f s", n/elapsed, elapsed),
 								string.format("p95 %.1f ms · peak %.1f ms\n%d / %d frames over 33.3 ms",
 									frames[math.ceil(n*0.95)],frames[n],slow,n))
-						end))
+						end)
 						sample = link
 						ui.Notify("Frame sample", "Measuring 10 seconds locally. Keep the same view.")
 					end
@@ -88540,6 +88696,8 @@ return function(api, env)
 	-- A slow inventory read must not overlap a second world pass or outlive shutdown.
 	local updating=false
 	local function tick(dt)
+LPH_ATTRIBUTES(VM(NONE))
+
 		if updating then return end
 		updating=true
 		local ok,reason=pcall(update,dt)
@@ -88609,7 +88767,7 @@ return function(api, env)
 		end
 		if running then
 			setup()
-			if not connection then connection=env.heartbeat:Connect(LPH_NO_VIRTUALIZE(tick)) end
+			if not connection then connection=env.heartbeat:Connect(tick) end
 		elseif connection then
 			connection:Disconnect()
 			connection=nil
@@ -92772,4 +92930,5 @@ end
 warn("[DEBUG] Player identity validation failed")
 task.wait(2)
 return
-end, "__KARTA_LPH_FUNC_KEY__", funcKey)()
+end
+_kkCore()

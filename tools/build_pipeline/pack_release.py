@@ -176,7 +176,11 @@ def _build(args):
     tokens = tokenize(source)
     result = mangle(source, seed=args.seed, header=args.header, drm=not args.no_drm,
                     ast_cli=args.ast_cli, policy=args.policy, tokens=tokens, func_key=key)
-    _check(PLACEHOLDER not in result.source, "Unresolved LPH_ENCFUNC placeholder")
+    if PLACEHOLDER in source:
+        _check(result.key_substitutions >= 1,
+               "Luraph LPH_ATTRIBUTES ENCRYPT key placeholder was not replaced")
+    _check(PLACEHOLDER not in result.source,
+           "Unresolved LPH_ATTRIBUTES ENCRYPT key placeholder")
     data = b""
     if args.stage == 2:
         data = _public(encode_server_data(_catalogs(args, source, tokens)), key)

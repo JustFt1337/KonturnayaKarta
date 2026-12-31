@@ -10,7 +10,7 @@ python tools/build_pipeline/pack_release.py --input stage1_loader.luau --stage 1
 python tools/build_pipeline/pack_release.py --input stage2_core.luau --stage 2 --func-key - --out-dir build_out/stage2
 ```
 
-`build_stages.py` заново собирает `stage1_loader.luau` из `KartaUI/account/build.py` и `release`, а `stage2_core.luau` — из игрового ядра `release`. Ручного копирования KartaUI нет. Stage 1 получает `localFirst = false`, анти-тампер, крипто-модуль, протокол загрузчика и вызов `chunk(kk, serverData, funcKey, watermarkId)`. Stage 2 гидрирует `planterInfo`, `locations` и пять списков `Profiles` из переданного `serverData`; справочники-литералы в нём отсутствуют. Критический блок ядра обёрнут в `LPH_ENCFUNC(..., "__KARTA_LPH_FUNC_KEY__", funcKey)`, а покадровые `Heartbeat`/`RenderStepped` соединения — в `LPH_NO_VIRTUALIZE`. Макросы имеют dev-заглушки для локального запуска. Проверка синхронности: `python tools/build_pipeline/build_stages.py --check`.
+`build_stages.py` заново собирает `stage1_loader.luau` из `KartaUI/account/build.py` и `release`, а `stage2_core.luau` — из игрового ядра `release`. Ручного копирования KartaUI нет. Stage 1 получает `localFirst = false`, анти-тампер, крипто-модуль, протокол загрузчика и вызов `chunk(kk, serverData, funcKey, watermarkId)`. Stage 2 гидрирует `planterInfo`, `locations` и пять списков `Profiles` из переданного `serverData`; справочники-литералы в нём отсутствуют. Критический блок ядра объявляет `LPH_ATTRIBUTES(ENCRYPT("__KARTA_LPH_FUNC_KEY__", funcKey))`, а покадровые `Heartbeat`/`RenderStepped` обратные вызовы — `LPH_ATTRIBUTES(VM(NONE))` внутри тела функции. В обе стадии встроены официальные заглушки [Luraph Macro SDK](https://github.com/Luraph/macrosdk) под `if not LPH_OBFUSCATED`. Проверка синхронности: `python tools/build_pipeline/build_stages.py --check`.
 
 `pack_release.py --stage 2` по-прежнему сам создаёт `server_data.json` со `schemaVersion = 1`. Если входной Stage 2 уже гидрирован (нет литералов), источником каталогов служит `--catalog-input PATH`, а без него — корневой `release`, из которого собрана стадия. Это позволяет получить готовый пакет одной командой.
 
@@ -46,7 +46,7 @@ python tools/build_pipeline/pack_release.py --stage 2 --luraph-dry-run --luraph-
 
 По умолчанию профиль `stage1` или `stage2` берётся из [luraph_profiles.json](luraph_profiles.json) по номеру стадии. Проверьте `node`, `version` и `options` в выводе. Клиент использует `recommendedId`, проверяет имена, типы, варианты и зависимости настроек. Флаг `--luraph-option "KEY=VALUE"` можно повторять. Для флажков допустимы `true` и `false`. Убедитесь, что выбранному тарифу доступны Premium-опции.
 
-**До оплаты** сверьте синтаксис макросов с [документацией Luraph](https://lura.ph/dashboard/documents/macros) для указанной версии узла. Проверка схемы [REST API](https://lura.ph/dashboard/documents/apidoc) не гарантирует совместимость макросов. Конвертации в атрибуты другой версии нет. В вызове `LPH_ENCFUNC(function() ... end, "__KARTA_LPH_FUNC_KEY__", runtimeKey)` заменяется второй строковый аргумент. Пайплайн генерирует ключ из 64 hex-символов. Для ключа из админки подайте его через защищённый stdin с `--func-key -`, чтобы значение не появилось в командной строке.
+**До оплаты** сверьте синтаксис макросов с [документацией Luraph v15](https://docs.luaprot.net/luaprot/macro-documentation/luraph-v15-macros-and-migration) для указанной версии узла. Проверка схемы [REST API](https://lura.ph/dashboard/documents/apidoc) не гарантирует совместимость макросов. Макросы v14 `LPH_ENCFUNC`/`LPH_NO_VIRTUALIZE`/`LPH_JIT`/`LPH_JIT_MAX` заменены атрибутами `ENCRYPT(...)` и `VM(NONE)`. Пайплайн заменяет строку `"__KARTA_LPH_FUNC_KEY__"` в первом аргументе `ENCRYPT` и генерирует ключ из 64 hex-символов. Для ключа из админки подайте его через защищённый stdin с `--func-key -`, чтобы значение не появилось в командной строке. Профили `stage1`/`stage2` включают `Static Environment`, `Intense VM Structure`, `VM Compression`, `Use Debug Library=false`, `Enable Compatibility Mode=false`, `Hardcode Globals=false` и `Enable FFI Library=false`; точные имена и типы сверяются со схемой узла при `--luraph-dry-run`.
 
 ## 3. Платная сборка и восстановление
 
@@ -73,7 +73,7 @@ python tools/build_pipeline/pack_release.py --resume --out-dir build_out/core-2.
 | Поле | Stage 1 | Stage 2 |
 | --- | --- | --- |
 | Build file | `final.luau` загрузчика | `final.luau` ядра |
-| LPH_ENCFUNC key | Не заполнять | Значение из `private/func_key.secret.txt` этой сборки |
+| ENCRYPT key (поле LPH_ENCFUNC key в админке) | Не заполнять | Значение из `private/func_key.secret.txt` этой сборки |
 | server_data.json | Не загружать | `server_data.json` этой сборки |
 
 После ручной обфускации выбирайте скачанный результат в поле Build file. При локальной проверке без Luraph `obfuscated=false`. Если подставлен ключ, локальная проверка оставляет только приватную подготовленную копию скрипта.

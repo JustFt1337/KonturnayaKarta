@@ -141,10 +141,10 @@ y]=])
     def test_whitelist_and_opt_in_global_markers(self):
         src = '''
             local cfg={key="ok"}
-            local state={key=1, LPH_JIT=2, __index=4}
+            local state={key=1, LPH_ATTRIBUTES=2, __index=4}
             _G.loading=true _G.atlas=false _G.privateMarker=1
             _G["privateMarker"] += state.key
-            print(cfg.key, state.LPH_JIT, state.__index, _G.privateMarker)
+            print(cfg.key, state.LPH_ATTRIBUTES, state.__index, _G.privateMarker)
         '''
         policy = {"tables": ["state", "cfg"], "private_globals": ["privateMarker", "loading"],
                   "preserve_globals": ["loading"]}
@@ -152,7 +152,7 @@ y]=])
         compile_source(result.source)
         self.assertNotIn("privateMarker", result.source)
         self.assertEqual(result.stats["globals_mangled"], 1)
-        for key in ("_G.loading", "_G.atlas", "cfg.key", "state.LPH_JIT", "state.__index"):
+        for key in ("_G.loading", "_G.atlas", "cfg.key", "state.LPH_ATTRIBUTES", "state.__index"):
             self.assertIn(key, result.source)
         dynamic = mangle(src + '\nlocal name = "privateMarker" print(_G[name])', policy=policy)
         self.assertIn("_G.privateMarker", dynamic.source)
@@ -161,20 +161,33 @@ y]=])
     def test_macro_integrity_and_compilation_key_scope(self):
         src = '''
             if LPH_OBFUSCATED then LPH_CRASH() end
-            LPH_NO_VIRTUALIZE(function() end)
-            LPH_JIT(function() end)
-            LPH_JIT_MAX(function() end)
-            return LPH_ENCFUNC(function() return true end, "__KARTA_LPH_FUNC_KEY__", runtimeKey)
+            local state={VM=1, NONE=2, PRESET=3, FAST=4, ENCRYPT=5, LPH_ATTRIBUTES=6}
+            local function fastPath()
+                LPH_ATTRIBUTES(VM(NONE), PRESET(FAST), ERROR_HANDLING(false), OPTIMIZE(2))
+                return state.VM, state.NONE, state.PRESET, state.FAST, state.ENCRYPT, state.LPH_ATTRIBUTES
+            end
+            local function protectedLogic()
+                LPH_ATTRIBUTES(ENCRYPT("__KARTA_LPH_FUNC_KEY__", runtimeKey))
+                return true
+            end
+            return fastPath(), protectedLogic()
         '''
         key = "5a" * 32
         result = mangle(src, func_key=key)
+        compile_source(result.source)
         self.assertEqual(result.key_substitutions, 1)
         self.assertEqual(result.source.count(key), 1)
         self.assertNotIn(key, repr(result.sourcemap))
         self.assertNotIn(key, repr(result))
-        for name in ("OBFUSCATED", "CRASH", "JIT", "JIT_MAX", "NO_VIRTUALIZE", "ENCFUNC"):
-            self.assertIn("LPH_" + name, result.source)
-        for invalid in ('return "__KARTA_LPH_FUNC_KEY__"', 'return LPH_ENCFUNC(f, "wrong", k)'):
+        for name in ("LPH_ATTRIBUTES", "LPH_OBFUSCATED", "ENCRYPT", "VM", "NONE",
+                     "PRESET", "FAST", "ERROR_HANDLING", "OPTIMIZE"):
+            self.assertIn(name, result.source)
+        for name in ("VM", "NONE", "PRESET", "FAST", "ENCRYPT", "LPH_ATTRIBUTES"):
+            self.assertIn("state." + name, result.source)
+        for invalid in ('return "__KARTA_LPH_FUNC_KEY__"',
+                        'return LPH_ATTRIBUTES(ENCRYPT("__KARTA_LPH_FUNC_KEY__"))',
+                        'return LPH_ATTRIBUTES(ENCRYPT("__KARTA_LPH_FUNC_KEY__", k, extra))',
+                        'return LPH_ATTRIBUTES(VM("__KARTA_LPH_FUNC_KEY__"))'):
             with self.assertRaises(ValueError):
                 mangle(invalid, func_key=key)
 

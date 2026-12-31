@@ -16,6 +16,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     __package__ = "tools.build_pipeline"
 
+from .luau_cli import parse_source
 from .luau_lexer import tokenize
 from .server_data import PROFILE_LISTS
 
@@ -28,6 +29,167 @@ PLACEHOLDER = "__KARTA_LPH_FUNC_KEY__"
 STAGE1 = "stage1_loader.luau"
 STAGE2 = "stage2_core.luau"
 CONNECT_RECEIVERS = frozenset({"Heartbeat", "RenderStepped", "Stepped", "heartbeat"})
+
+# Official Luraph Macro SDK (MIT, Copyright (c) 2024 CorruptedMemes LLC):
+# https://github.com/Luraph/macrosdk. It provides the exact v15 global shims.
+MACRO_SDK = r"""-- Luraph Macro SDK (https://github.com/Luraph/macrosdk)
+-- MIT License. Copyright (c) 2024 CorruptedMemes LLC.
+-- Permission is hereby granted, free of charge, to any person obtaining a copy
+-- of this software and associated documentation files (the "Software"), to deal
+-- in the Software without restriction, including without limitation the rights
+-- to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+-- copies of the Software, and to permit persons to whom the Software is
+-- furnished to do so, subject to the following conditions:
+-- The above copyright notice and this permission notice shall be included in all
+-- copies or substantial portions of the Software.
+-- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+-- IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+-- FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+-- AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+-- LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+-- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+-- SOFTWARE.
+if not LPH_OBFUSCATED then
+
+    -- Macros:
+
+    LPH_ENCSTR = function(n) return n end
+    LPH_ENCNUM = function(n) return n end
+
+    LPH_STRENC = function(n) return n end
+    LPH_NUMENC = function(n) return n end
+
+    if buffer then
+
+        local buffer_fromstring = buffer.fromstring
+
+        LPH_ENCBUF = function(n) return buffer_fromstring(n) end
+        LPH_BUFENC = function(n) return buffer_fromstring(n) end
+
+    end
+
+    LPH_CRASH = function() end
+
+    do
+
+        local table_unpack = table.unpack or unpack
+        local table_pack = table.pack or function(...) return { n = select("#", ...), ... } end
+
+        local __stackalloc = { }
+        __stackalloc.__index = __stackalloc
+
+        __stackalloc.clear = function(self, first, last)
+
+            first = first or self.__base
+            last = last or self.__end
+
+            for i = first, last do self[i] = nil end
+
+        end
+
+        __stackalloc.unpack = function(self, first, last)
+
+            first = first or self.__base
+            last = last or self.__end
+
+            return table_unpack(self, first, last)
+
+        end
+
+        __stackalloc.pack = function(self, first, last)
+
+            first = first or self.__base
+            last = last or self.__end
+
+            return table_pack(table_unpack(self, first, last))
+
+        end
+
+        __stackalloc.__len = function(self) return self.__size end
+
+        LPH_STACKALLOC = function(size, base)
+
+            base = base or 1
+
+            local allocation = { }
+            allocation.__size = size
+            allocation.__base = base
+            allocation.__end = base + size - 1
+
+            return setmetatable(allocation, __stackalloc)
+
+        end
+
+    end
+
+    LPH_PRECHECK = function(check) check() end
+
+    LPH_REWRITE = function(e) return e end
+    LPH_ASSUME = function(e) return e end
+    LPH_OPAQUE = function(e) return e end
+
+    -- Attributes:
+
+    local __attribute = function() end
+
+    LPH_ATTRIBUTES = __attribute
+
+    ENCRYPT = __attribute
+
+    VM = __attribute
+    PRESET = __attribute
+    OPTIMIZE = __attribute
+    NO_UPVALUES = __attribute
+    ERROR_HANDLING = __attribute
+    UNSAFE_ENVIRONMENT = __attribute
+
+    UNROLL = __attribute
+    INLINE = __attribute
+
+    TRANSFORM = __attribute
+
+    -- VM Options:
+
+    NONE = __attribute
+    OPAL = __attribute
+    ONYX = __attribute
+
+    -- PRESET Options:
+
+    FAST = __attribute
+    BALANCED = __attribute
+    SECURE = __attribute
+
+    -- TRANSFORM Options:
+
+    EXTRACT = __attribute
+    CONTROL_FLOW = __attribute
+    REWRITE_NAMECALLS = __attribute
+
+    -- EXTRACT Options:
+
+    GLOBALS = __attribute
+    CONSTANTS = __attribute
+
+end
+"""
+
+
+class _Offsets:
+    """Luau columns count bytes; Python source offsets count code points."""
+
+    def __init__(self, source: str):
+        self.lines = source.split("\n")
+        self.starts = [0]
+        for line in self.lines:
+            self.starts.append(self.starts[-1] + len(line) + 1)
+
+    def point(self, location: str) -> int:
+        row, byte = map(int, location.split(","))
+        line = self.lines[row]
+        if not line.isascii():
+            byte = len(line.encode("utf-8")[:byte].decode("utf-8"))
+        return self.starts[row] + byte
 
 
 def _read(path: Path) -> str:
@@ -80,13 +242,7 @@ def _stage1(release: str) -> str:
         + _wrapped("_KKLoaderModule", "Loader.luau")
         + _wrapped("_KKLoaderFlow", "LoaderFlow.luau")
     )
-    macros = """if not LPH_OBFUSCATED then
-    LPH_ENCFUNC = function(f) return f end
-    LPH_NO_VIRTUALIZE = function(f) return f end
-    LPH_JIT = function(f) return f end
-    LPH_JIT_MAX = function(f) return f end
-end
-"""
+    macros = MACRO_SDK
     capture = """
 local _kkCompile = loadstring
 local _kkHttp = http_request or request
@@ -194,23 +350,99 @@ def _replace_catalogs(source: str) -> str:
     return source
 
 
+def _walk_ast(node):
+    if isinstance(node, list):
+        for item in node:
+            yield from _walk_ast(item)
+    elif isinstance(node, dict):
+        yield node
+        for key, child in node.items():
+            if key != "local" and isinstance(child, (dict, list)):
+                yield from _walk_ast(child)
+
+
+def _function_definitions(root):
+    locals_map, fields_map = {}, {}
+    for node in _walk_ast(root):
+        kind = node.get("type")
+        if kind == "AstStatLocal":
+            variables, values = node.get("vars", []), node.get("values", [])
+            if len(variables) == len(values):
+                for variable, value in zip(variables, values):
+                    if value.get("type") == "AstExprFunction":
+                        locals_map[variable["location"]] = value
+        elif kind == "AstStatLocalFunction":
+            name = node.get("name")
+            if name:
+                locals_map[name["location"]] = node["func"]
+        elif kind == "AstStatFunction":
+            name = node.get("name", {})
+            base = name.get("expr") if name.get("type") == "AstExprIndexName" else None
+            if base and base.get("type") == "AstExprLocal":
+                fields_map[(base["local"]["location"], name["index"])] = node["func"]
+        elif kind == "AstStatAssign":
+            variables, values = node.get("vars", []), node.get("values", [])
+            if len(variables) == len(values):
+                for variable, value in zip(variables, values):
+                    if (value.get("type") == "AstExprFunction"
+                            and variable.get("type") == "AstExprIndexName"
+                            and variable.get("expr", {}).get("type") == "AstExprLocal"):
+                        fields_map[(variable["expr"]["local"]["location"], variable["index"])] = value
+    return locals_map, fields_map
+
+
+def _callback_function(argument, locals_map, fields_map):
+    kind = argument.get("type")
+    if kind == "AstExprFunction":
+        return argument
+    if kind == "AstExprLocal":
+        return locals_map.get(argument.get("local", {}).get("location"))
+    if kind == "AstExprIndexName":
+        base = argument.get("expr", {})
+        if base.get("type") == "AstExprLocal":
+            return fields_map.get((base.get("local", {}).get("location"), argument.get("index")))
+    return None
+
+
 def _wrap_hot_loops(source: str) -> tuple[str, int]:
-    tokens = _significant(source)
-    inserts = []
-    for index in range(3, len(tokens)):
-        if tokens[index].text != "Connect" or tokens[index].kind != "name":
+    """Put VM(NONE) inside every per-frame callback body, as v15 requires."""
+    root = parse_source(source)
+    locals_map, fields_map = _function_definitions(root)
+    targets = {}
+    for node in _walk_ast(root):
+        if node.get("type") != "AstExprCall":
             continue
-        if tokens[index - 1].text != ":" or tokens[index - 2].text not in CONNECT_RECEIVERS:
+        func = node.get("func", {})
+        if func.get("type") != "AstExprIndexName" or func.get("index") != "Connect":
             continue
-        if index + 1 >= len(tokens) or tokens[index + 1].text != "(":
+        receiver = func.get("expr", {})
+        if receiver.get("type") == "AstExprIndexName":
+            name = receiver.get("index")
+        elif receiver.get("type") == "AstExprLocal":
+            name = receiver.get("local", {}).get("name")
+        else:
+            name = None
+        if name not in CONNECT_RECEIVERS:
             continue
-        end = _matching(tokens, index + 1, "(", ")")
-        inserts.append((tokens[index + 1].end, tokens[end].start))
-    if not inserts:
-        raise ValueError("No Heartbeat/RenderStepped loops found for LPH_NO_VIRTUALIZE")
-    for start, end in sorted(inserts, reverse=True):
-        source = source[:start] + "LPH_NO_VIRTUALIZE(" + source[start:end] + ")" + source[end:]
-    return source, len(inserts)
+        arguments = node.get("args", [])
+        if not arguments:
+            raise ValueError("Connect call has no callback")
+        target = _callback_function(arguments[0], locals_map, fields_map)
+        if target is None:
+            raise ValueError("Unresolved Heartbeat/RenderStepped callback for VM(NONE)")
+        targets[target.get("location")] = target
+    if not targets:
+        raise ValueError("No Heartbeat/RenderStepped loops found for VM(NONE)")
+    offsets = _Offsets(source)
+    positions = []
+    for function in targets.values():
+        location = function.get("body", {}).get("location")
+        if not isinstance(location, str):
+            raise ValueError("Function body location is missing")
+        positions.append(offsets.point(location.split(" - ")[0]))
+    for position in sorted(positions, reverse=True):
+        source = source[:position] + "\nLPH_ATTRIBUTES(VM(NONE))\n" + source[position:]
+    return source, len(positions)
 
 
 def _stage2(release: str) -> tuple[str, int]:
@@ -221,12 +453,7 @@ def _stage2(release: str) -> tuple[str, int]:
     header = f"""-- Stage 2 core. Generated from the repository release by build_stages.py.
 local kk, serverData, funcKey, watermarkId = ...
 
-if not LPH_OBFUSCATED then
-    LPH_ENCFUNC = function(f) return f end
-    LPH_NO_VIRTUALIZE = function(f) return f end
-    LPH_JIT = function(f) return f end
-    LPH_JIT_MAX = function(f) return f end
-end
+{MACRO_SDK}
 
 if type(kk) ~= "table" or type(kk.UI) ~= "table"
     or type(kk.stage) ~= "function" or type(kk.attach) ~= "function"
@@ -242,14 +469,16 @@ end)()
 local _kkHydrated = _kkDecodeServerData(serverData)
 if not _kkHydrated then return end
 
-LPH_ENCFUNC(function()
-local _kkWatermark = function() return watermarkId end
-local _kkKeepWatermark = _kkWatermark
+local function _kkCore()
+    LPH_ATTRIBUTES(ENCRYPT("{PLACEHOLDER}", funcKey))
+    local _kkWatermark = function() return watermarkId end
+    local _kkKeepWatermark = _kkWatermark
 {core.rstrip()}
-end, "{PLACEHOLDER}", funcKey)()
+end
+_kkCore()
 """
     if header.count(PLACEHOLDER) != 1:
-        raise ValueError("Stage 2 must contain one LPH_ENCFUNC key placeholder")
+        raise ValueError("Stage 2 must contain one LPH_ATTRIBUTES ENCRYPT key placeholder")
     return header, wrapped
 
 
@@ -262,8 +491,8 @@ def build(release: str | None = None) -> tuple[str, str, dict]:
         "stage1_bytes": len(stage1.encode()),
         "stage2_bytes": len(stage2.encode()),
         "hot_loops": wrapped,
-        "stage1_macros": stage1.count("LPH_NO_VIRTUALIZE("),
-        "stage2_macros": stage2.count("LPH_NO_VIRTUALIZE("),
+        "stage1_macros": stage1.count("LPH_ATTRIBUTES(VM(NONE))"),
+        "stage2_macros": stage2.count("LPH_ATTRIBUTES(VM(NONE))"),
     }
     return stage1, stage2, stats
 
@@ -292,7 +521,7 @@ def main(argv=None):
         (args.output_dir / name).write_bytes(content.encode("utf-8"))
     print(
         f"Stage 1: {stats['stage1_bytes']} bytes; Stage 2: {stats['stage2_bytes']} bytes; "
-        f"LPH_NO_VIRTUALIZE blocks: Stage 1 {stats['stage1_macros']}, Stage 2 {stats['hot_loops']}"
+        f"VM(NONE) blocks: Stage 1 {stats['stage1_macros']}, Stage 2 {stats['hot_loops']}"
     )
     return 0
 

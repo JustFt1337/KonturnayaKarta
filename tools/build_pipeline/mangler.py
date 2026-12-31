@@ -22,8 +22,16 @@ DEFAULT_POLICY = Path(__file__).with_name("mangler_policy.json")
 PLACEHOLDER = "__KARTA_LPH_FUNC_KEY__"
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 # These roots always describe public contracts, even in a custom policy.
+MACRO_IDENTIFIERS = frozenset("""
+    LPH_ATTRIBUTES LPH_OBFUSCATED LPH_LINE LPH_VERSION
+    LPH_ENCSTR LPH_STRENC LPH_ENCBUF LPH_BUFENC LPH_ENCNUM LPH_NUMENC
+    LPH_CRASH LPH_STACKALLOC LPH_PRECHECK LPH_REWRITE LPH_ASSUME LPH_OPAQUE
+    ENCRYPT VM PRESET OPTIMIZE NO_UPVALUES ERROR_HANDLING UNSAFE_ENVIRONMENT
+    UNROLL INLINE TRANSFORM EXTRACT CONTROL_FLOW REWRITE_NAMECALLS
+    GLOBALS CONSTANTS NONE OPAL ONYX FAST BALANCED SECURE
+""".split())
 PUBLIC = frozenset("cfg config settings serverData KartaUI ui kk W2 Telemetry "
-                   "Enum Instance game workspace script _G shared".split())
+                   "Enum Instance game workspace script _G shared".split()) | MACRO_IDENTIFIERS
 
 
 @dataclass
@@ -397,17 +405,47 @@ def _debug_call(call, offsets, edits, interpolations):
     return True
 
 
-def _inject(call, offsets, edits, key):
-    fn = call["func"]
-    if (fn.get("global") or fn.get("local", {}).get("name")) != "LPH_ENCFUNC":
-        return False
-    args = call["args"]
-    if (len(args) != 3 or args[1]["type"] != "AstExprConstantString"
-            or args[1]["value"] != PLACEHOLDER):
-        raise ValueError("LPH_ENCFUNC requires a compilation key placeholder as argument two")
-    left, right = offsets.span(args[1]["location"])
-    edits[left] = right, f'"{key}"'
-    return True
+def _call_name(node):
+    func = node.get("func", {})
+    if func.get("type") == "AstExprGlobal":
+        return func.get("global")
+    if func.get("type") == "AstExprLocal":
+        return func.get("local", {}).get("name")
+    return None
+
+
+def _walk_ast(node):
+    if isinstance(node, list):
+        for item in node:
+            yield from _walk_ast(item)
+    elif isinstance(node, dict):
+        yield node
+        for key, child in node.items():
+            if key != "local" and isinstance(child, (dict, list)):
+                yield from _walk_ast(child)
+
+
+def _inject_macros(root, offsets, edits, key):
+    """Replace the v15 ENCRYPT key placeholder inside LPH_ATTRIBUTES."""
+    count = 0
+    for call in _walk_ast(root):
+        if call.get("type") != "AstExprCall" or _call_name(call) != "LPH_ATTRIBUTES":
+            continue
+        for attribute in call.get("args", []):
+            if attribute.get("type") != "AstExprCall" or _call_name(attribute) != "ENCRYPT":
+                continue
+            args = attribute.get("args", [])
+            first = args[0] if args else {}
+            if first.get("type") != "AstExprConstantString" or first.get("value") != PLACEHOLDER:
+                continue
+            if len(args) != 2:
+                raise ValueError("LPH_ATTRIBUTES ENCRYPT requires a key and runtime expression")
+            left, right = offsets.span(first["location"])
+            if left in edits:
+                raise ValueError("Duplicate Luraph ENCRYPT key placeholder")
+            edits[left] = right, f'"{key}"'
+            count += 1
+    return count
 
 
 def _render(tokens, edits):
@@ -467,8 +505,8 @@ def mangle(source: str, *, seed: str | None = None, drm: bool = True,
             uses["_G"].append((node, parent, edge, outer))
         elif kind == "AstStatExpr":
             debug += _debug_call(node["expr"], offsets, edits, interpolations)
-        elif kind == "AstExprCall" and func_key is not None:
-            substitutions += _inject(node, offsets, edits, func_key)
+    if func_key is not None:
+        substitutions = _inject_macros(root, offsets, edits, func_key)
     if interpolations:
         spans = iter(sorted(interpolations))
         current = next(spans)
@@ -492,5 +530,5 @@ def mangle(source: str, *, seed: str | None = None, drm: bool = True,
         prefix += 'do local _ = "getkarta.store" end\n'
     output = prefix + _render(tokens, edits)
     if func_key is not None and PLACEHOLDER in output:
-        raise ValueError("Unresolved LPH_ENCFUNC placeholder")
+        raise ValueError("Unresolved LPH_ATTRIBUTES ENCRYPT key placeholder")
     return Result(output, stats, sourcemap, substitutions)

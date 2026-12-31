@@ -90,8 +90,12 @@ class PackTests(unittest.TestCase):
         self.assertEqual(len(bytes.fromhex((self.private / "func_key.secret.txt").read_text())), 32)
 
     def test_substituted_key_remains_private(self):
-        self.source.write_text('return LPH_ENCFUNC(function() return 7 end, '
-                               '"__KARTA_LPH_FUNC_KEY__", runtimeKey)', encoding="utf-8")
+        self.source.write_text(
+            "local function protected()\n"
+            '    LPH_ATTRIBUTES(ENCRYPT("__KARTA_LPH_FUNC_KEY__", runtimeKey))\n'
+            "    return 7\n"
+            "end\n"
+            "return protected()\n", encoding="utf-8")
         self.invoke(self.args)
         prepared = (self.private / "prepared.luau").read_bytes()
         self.assertTrue(self.key.encode() in prepared and b"__KARTA_" not in prepared)
@@ -188,8 +192,12 @@ class PackTests(unittest.TestCase):
         self.assertEqual((self.output / "final.luau").read_bytes(), b"return 'result'")
 
     def test_resume_rejects_mixed_inputs_before_network(self):
-        self.source.write_text('return LPH_ENCFUNC(function() return 7 end, '
-                               '"__KARTA_LPH_FUNC_KEY__", runtimeKey)', encoding="utf-8")
+        self.source.write_text(
+            "local function protected()\n"
+            '    LPH_ATTRIBUTES(ENCRYPT("__KARTA_LPH_FUNC_KEY__", runtimeKey))\n'
+            "    return 7\n"
+            "end\n"
+            "return protected()\n", encoding="utf-8")
         self.client.finish.side_effect = pack.LuraphError("timeout")
         self.invoke(self.paid, expected=1)
         self.api.reset_mock()

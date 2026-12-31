@@ -1,7 +1,8 @@
-"""Luraph v1 client. Only submit() can issue a billable request.
+"""Luraph v1 REST client for v15 nodes. Only submit() can issue a billable request.
 
 Persist its returned job ID before calling finish(). Both wait() and download()
 can be called again for that ID, independently of the build and node schema.
+Source macros use the v15 LPH_ATTRIBUTES(ENCRYPT(...), VM(NONE), ...) attributes.
 Reference: https://lura.ph/dashboard/documents/apidoc
 """
 from __future__ import annotations
