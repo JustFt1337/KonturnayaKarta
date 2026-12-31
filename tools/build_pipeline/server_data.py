@@ -166,11 +166,11 @@ class _Literal:
 def extract_server_data(source: str, *, tokens: Iterable[Token] | None = None) -> dict:
     """Copy the original literal initializers, preserving runtime references for Step 3.
 
-    A source without these catalogs yields an empty object. Ambiguous assignments,
+    A source without catalogs yields just the schema version. Ambiguous assignments,
     computed fields and values that cannot fit the upload contract are errors.
     """
     stream = list(_significant(tokenize(source) if tokens is None else tokens))
-    result, profiles = {}, {}
+    result, profiles = {"schemaVersion": 1}, {}
 
     def add_profile(name: str, items, reader: _Literal):
         if name in profiles:

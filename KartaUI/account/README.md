@@ -1,10 +1,12 @@
 # Native KK Account
 
-The tracked release uses https://kk.michaelswarm.site and @KKarta_app. It needs HTTPS POST support with TLS verification and redirects disabled. The browser link is copied if clipboard access is available. Otherwise select the displayed link or enter the comparison code on /pair. Direct sign-in is available on the production origin and also carries the Roblox identity hint, so the server can select or create the matching profile; a server without the hint keeps the older single-active-profile requirement. Use a trusted client only. The masked field cannot protect input against other scripts in the same process. Browser pairing remains available for profile selection and creation. Approve an existing active profile or name the first profile in that confirmation. A new active profile consumes one available seat.
+The tracked release uses https://getkarta.store and @KKarta_app. It needs HTTPS POST support with TLS verification and redirects disabled. The browser link is copied if clipboard access is available. Otherwise select the displayed link or enter the comparison code on /pair. Direct sign-in is available on the production origin and also carries the Roblox identity hint, so the server can select or create the matching profile; a server without the hint keeps the older single-active-profile requirement. Use a trusted client only. The masked field cannot protect input against other scripts in the same process. Browser pairing remains available for profile selection and creation. Approve an existing active profile or name the first profile in that confirmation. A new active profile consumes one available seat.
 
 When the Roblox `LocalPlayer` is available, both browser pairing and direct sign-in carry the Roblox user ID, username, display name and input class as a profile-selection hint. The website still requires the comparison code and explicit confirmation for browser pairing. It reuses a profile already linked to that Roblox ID, links a matching unbound legacy profile after confirmation, or creates a named profile within the license limit. The hint is not authentication. A connected device whose server response carries a different Roblox ID is rejected and its saved binding is cleared.
 
 ## Session lifetime
+
+After the move to `https://getkarta.store`, pair the device again. The native adapter ignores unbound legacy grants and records from other origins. Only the exact production origin can use direct sign-in or the persistent rejoin vault. Custom builds still support browser pairing, and the offline preview uses simulated accounts.
 
 The native adapter remembers the device across Roblox processes. A supported host supplies cryptographically random bytes and private local file operations. The adapter splits the device grant with fresh random bytes; the pad file and the masked value file are both persistent and scoped to the universe and the Roblox player. Neither file alone permits sign-in. Both together are sensitive and assume a trusted host and trusted scripts; they do not protect against a compromised runtime. No password, full grant or either share is added to a config, report, queued script or teleport payload. A host without secure randomness or persistent storage cannot remember the device.
 
@@ -23,7 +25,7 @@ uses the same settings on its first frame.
 ```sh
 python3 KartaUI/build.py
 python3 KartaUI/build_preview.py
-python3 KartaUI/account/build.py candidate.luau --origin https://kk.michaelswarm.site --bot KKarta_app
+python3 KartaUI/account/build.py candidate.luau --origin https://getkarta.store --bot KKarta_app
 luau-compile --null release
 node KartaUI/account/check.mjs
 python3 KartaUI/account/build.py Preview.rbxlx --preview

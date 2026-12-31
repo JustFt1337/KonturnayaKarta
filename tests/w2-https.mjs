@@ -19,7 +19,7 @@ const requests = [];
 let status, body, lost;
 async function send(url, wire, header, now) {
     const path = new URL(url).pathname;
-    assert.ok(url === "https://kk.michaelswarm.site" + path && routes.has(path));
+    assert.ok(url === "https://getkarta.store" + path && routes.has(path));
     assert.ok(header === "Bearer " + auth);
     const bytes = Buffer.byteLength(wire);
     assert.ok(bytes <= (path.endsWith("batches") ? 131072 : 16384));

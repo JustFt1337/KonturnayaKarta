@@ -2,7 +2,7 @@
 return function(host, http, identity)
     local self = {}
     local bearer
-    local site = "https://kk.michaelswarm.site"
+    local site = "https://getkarta.store"
     local routes = {pair="/pair", register="/register", recover="/recover",
         account="/account", license="/license", activate="/activate",
         profiles="/profiles", devices="/devices", stats="/stats",
@@ -134,13 +134,12 @@ return function(host, http, identity)
                 local token=value:sub(#site+2)
                 if valid(token) then return token end
             end
-            -- Legacy A5 vault records were issued only for this exact origin.
-            if site=="https://kk.michaelswarm.site" and valid(value) then return value end
+            -- Unbound legacy records belong to the previous origin. Require fresh pairing.
         end
         return nil
     end
     function self.signIn(login,password)
-        if site~="https://kk.michaelswarm.site" then return nil,messages.transport end
+        if site~="https://getkarta.store" then return nil,messages.transport end
         local request={mode="device_login",login=login,password=password,approve=true}
         if identity then
             for _,key in ipairs({"roblox","username","display","kind","name"}) do

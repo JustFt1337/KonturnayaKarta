@@ -7,6 +7,7 @@ import re
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
+ACCOUNT_ORIGIN = "https://getkarta.store"
 
 
 def replace(source, anchor, value):
@@ -97,7 +98,7 @@ def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
     device = (HERE / "Device.luau").read_text(encoding="utf-8")
     device = replace(
         device,
-        'local site = "https://kk.michaelswarm.site"',
+        f'local site = "{ACCOUNT_ORIGIN}"',
         f'local site = "{origin}"',
     )
     device = replace(device, "https://t.me/KKarta_app", "https://t.me/" + bot)
@@ -189,8 +190,9 @@ local kk = (function()
 end)()
 if not kk then _G.loading = false return end
 """ % (ui, build_id) + finish
-    if origin == "https://review.invalid":
+    if origin != ACCOUNT_ORIGIN:
         entry = replace(entry, "vault = clientVault(),", "vault = nil,")
+    if origin == "https://review.invalid":
         entry = replace(
             entry,
             "request = http_request or request, copy = setclipboard,",

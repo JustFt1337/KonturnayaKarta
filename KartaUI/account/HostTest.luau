@@ -121,6 +121,7 @@ do
             if delay then
                 local page=assert(find(method=="Browser" and "BrowserConfirmation" or "DeviceCode"))
                 assert(page.ClassName=="CanvasGroup")
+                assert(find((accountOrigin:gsub("^https://","")).."/pair"))
                 return
             end
             assert(find("Splash") and find("Authentication"))
@@ -170,7 +171,7 @@ onWait=function(dt)
         assert(#objects==count,"missing clipboard must not create a link field")
     end
 end
-assert(UI.Account(host) and saved and starts==1 and opened:match("/pair#ABCDEF2345$"))
+assert(UI.Account(host) and saved and starts==1 and opened==accountOrigin.."/pair#ABCDEF2345")
 assert(pairCopy==opened)
 host.copy=function(value) pairCopy=value end
 onWait=function() error("valid saved session showed login") end
@@ -239,9 +240,9 @@ onWait=function(dt)
     end
 end
 assert(not UI.Account(host) and not saved and cancels==1)
--- Reconstruct the client twice; keep only the host's teleport and file state.
-do
-    local site="https://review.invalid"
+-- Only the production origin may open the persistent rejoin vault.
+if accountOrigin=="https://getkarta.store" then
+    local site=accountOrigin
     local settings,files={},{}
     local clock,serial=100,0
     local io={
@@ -259,6 +260,12 @@ do
         end,
     }
     local function fresh() return makeRejoinVault(io,site,"11_22") end
+    for _,other in {"https://review.invalid", "https://getkarta.store.example.org",
+                    "http://getkarta.store", site.."/", site..":443"} do
+        assert(not makeRejoinVault(io,other,"11_22"))
+        assert(not pcall(fresh().read,other))
+        assert(not pcall(fresh().save,other.."|"..key,site))
+    end
     local original=host.request
     local savedVault=host.vault
     local before=starts
@@ -354,7 +361,7 @@ do
     window:shutdown()
     local savedHost = table.clone(host)
     savedHost.localFirst = true
-    savedHost.vault = {read=function() return "https://review.invalid|"..key end,
+    savedHost.vault = {read=function() return accountOrigin.."|"..key end,
         save=function() return true end,clear=function() end}
     onWait = function(dt) if not dt then click("Continue") end end
     local restored = assert(UI.Account(savedHost))
@@ -409,7 +416,7 @@ assert(not request("Statistics","https://invalid.example"))
 assert(labels[4].Text:find("1 free") and not saved)
 host.request=function(req)
     if req.Method=="GET" then
-        assert(req.Url=="https://review.invalid/kk/stats/preferences" and req.Body==nil)
+        assert(req.Url==accountOrigin.."/kk/stats/preferences" and req.Body==nil)
         assert(req.Headers.Authorization=="Bearer "..key and req.Redirect==false)
         signals.prefs={upload=false}
         return {StatusCode=200,Body="prefs"}
@@ -476,7 +483,7 @@ host.request=function(req)
     assert(req.Url:match("/device$"))
     return {StatusCode=403,Body="no_license"}
 end
-saved,opened="https://review.invalid|"..key,nil
+saved,opened=accountOrigin.."|"..key,nil
 phase=0
 onWait=function()
     phase+=1
@@ -487,7 +494,7 @@ onWait=function()
         click("Cancel")
     end
 end
-assert(not UI.Account(host) and saved=="https://review.invalid|"..key and phase==2 and opened:match("/activate$"))
+assert(not UI.Account(host) and saved==accountOrigin.."|"..key and phase==2 and opened==accountOrigin.."/activate")
 saved,opened,waits=nil,nil,0
 local copied
 host.copy=function(url) copied=url end
@@ -519,7 +526,7 @@ onWait=function()
     for id,route in {Register="register",Activate="activate",Recover="recover"} do
         local count=#objects
         click(id)
-        assert(not opened and copied=="https://review.invalid/"..route and #objects==count)
+        assert(not opened and copied==accountOrigin.."/"..route and #objects==count)
     end
     click("Cancel")
 end

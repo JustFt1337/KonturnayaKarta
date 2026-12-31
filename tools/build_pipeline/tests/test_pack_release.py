@@ -68,7 +68,7 @@ class PackTests(unittest.TestCase):
         self.assertTrue((self.private / "private_sourcemap.json").is_file())
         self.assertIn("*", (self.output / ".gitignore").read_text())
         data = (self.output / "server_data.json").read_bytes()
-        self.assertEqual(json.loads(data), {"planterInfo": {"name": "Test"}})
+        self.assertEqual(json.loads(data), {"schemaVersion": 1, "planterInfo": {"name": "Test"}})
         manifest = self.manifest()
         self.assertEqual(manifest["server_data_bytes"], len(data))
         self.assertEqual(manifest["stage"], 2)

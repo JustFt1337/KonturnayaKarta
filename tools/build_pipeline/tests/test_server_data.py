@@ -2,13 +2,29 @@
 
 import json
 from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 from tools.build_pipeline.luau_lexer import tokenize
 from tools.build_pipeline.server_data import PROFILE_LISTS, encode_server_data, extract_server_data
 
 
+def _literal(value):
+    """Only literal JSON primitives, records and arrays from the local test fixture."""
+    if isinstance(value, list):
+        return "{" + ",".join(map(_literal, value)) + "}"
+    if isinstance(value, dict):
+        return "{" + ",".join(f"[{_literal(k)}]={_literal(v)}" for k, v in value.items()) + "}"
+    return json.dumps(value, ensure_ascii=False, allow_nan=False)
+
+
 class CatalogTests(unittest.TestCase):
+    def test_empty_catalogs_include_numeric_schema(self):
+        self.assertEqual(encode_server_data(extract_server_data("")), b'{"schemaVersion":1}')
+        self.assertEqual(extract_server_data("local locations = {}"), {"schemaVersion": 1, "locations": {}})
+
     def test_static_tables_and_lists(self):
         src = r'''
             local planterInfo = {
@@ -27,6 +43,7 @@ class CatalogTests(unittest.TestCase):
             end
         '''
         expected = {
+            "schemaVersion": 1,
             "planterInfo": {"Example": 1000, "enabled": True,
                             "nested": {"mixed case": ["A B", "beta", False, 42, 6]}},
             "locations": {"blender": {"Oil": True}, "A": [-4, 0.5, 100.0]},
@@ -45,7 +62,7 @@ class CatalogTests(unittest.TestCase):
             local cfg = { locations = {}, planterInfo = {} }
             local settings = getSettings()
         '''
-        self.assertEqual(extract_server_data(src), {})
+        self.assertEqual(extract_server_data(src), {"schemaVersion": 1})
 
     def test_fail_closed_on_computed_or_ambiguous_values(self):
         for src in (
@@ -90,7 +107,9 @@ class CatalogTests(unittest.TestCase):
     def test_real_catalogs_fit_server_contract(self):
         root = Path(__file__).resolve().parents[3]
         data = extract_server_data((root / "release").read_text(encoding="utf-8"))
-        self.assertEqual(set(data), {"planterInfo", "locations", "Profiles"})
+        self.assertEqual(set(data), {"schemaVersion", "planterInfo", "locations", "Profiles"})
+        self.assertIs(type(data["schemaVersion"]), int)
+        self.assertEqual(data["schemaVersion"], 1)
         self.assertNotIn("timers", data["planterInfo"])
         self.assertEqual(len(data["planterInfo"]["planters"]), 14)
         self.assertEqual(len(data["locations"]["blender"]), 20)
@@ -102,6 +121,16 @@ class CatalogTests(unittest.TestCase):
         raw = encode_server_data(data)
         self.assertLessEqual(len(raw), 8192)
         self.assertEqual(json.loads(raw), data)
+        # Test the decoded catalog in a standalone Luau VM, never the game script.
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            shutil.copyfile(root / "KartaConfig/ServerData.luau", folder / "ServerData.luau")
+            shutil.copyfile(root / "tests/ServerData.luau", folder / "spec.luau")
+            fixture = _literal(json.loads(raw))
+            (folder / "test.luau").write_text(
+                'local check = require("./spec")\n'
+                'check(require("./ServerData"), ' + fixture + ')\n', encoding="utf-8")
+            subprocess.run(["luau", "test.luau"], cwd=folder, timeout=30, check=True)
 
 
 if __name__ == "__main__":

@@ -38,13 +38,14 @@ local kk = (function()
             end
         end
     end
-local accountOrigin = "https://kk.michaelswarm.site"
+local accountOrigin = "https://getkarta.store"
 local makeRejoinVault = (function()
 -- Persistent KK device storage. Both random shares live in private local
 -- files, so a rejoin after a new Roblox launch can restore the device until
 -- the grant expires or the device is revoked on the website. Neither share
 -- alone is a credential; only the original HTTPS endpoint validates the pair.
 return function(io, origin, scope)
+    if origin~="https://getkarta.store" then return end
     if type(scope)~="string" or not scope:match("^%d+_%d+$") then return end
     for _,name in ipairs({"read","write","delete","get","set","random","time","guid"}) do
         if type(io[name])~="function" then return end
@@ -6354,7 +6355,7 @@ local Device = (function()
 return function(host, http, identity)
     local self = {}
     local bearer
-    local site = "https://kk.michaelswarm.site"
+    local site = "https://getkarta.store"
     local routes = {pair="/pair", register="/register", recover="/recover",
         account="/account", license="/license", activate="/activate",
         profiles="/profiles", devices="/devices", stats="/stats",
@@ -6486,13 +6487,12 @@ return function(host, http, identity)
                 local token=value:sub(#site+2)
                 if valid(token) then return token end
             end
-            -- Legacy A5 vault records were issued only for this exact origin.
-            if site=="https://kk.michaelswarm.site" and valid(value) then return value end
+            -- Unbound legacy records belong to the previous origin. Require fresh pairing.
         end
         return nil
     end
     function self.signIn(login,password)
-        if site~="https://kk.michaelswarm.site" then return nil,messages.transport end
+        if site~="https://getkarta.store" then return nil,messages.transport end
         local request={mode="device_login",login=login,password=password,approve=true}
         if identity then
             for _,key in ipairs({"roblox","username","display","kind","name"}) do
@@ -8410,7 +8410,7 @@ end
 end)
 
     return UI.Account({
-        build = "19b20bfd", style = launchStyle(),
+        build = "d06a13a1", style = launchStyle(),
         -- Keep a local first launch and offer optional device pairing from Profile.
         localFirst = true,
         vault = clientVault(),
