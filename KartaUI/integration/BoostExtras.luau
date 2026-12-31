@@ -39,6 +39,45 @@ local function isSmile(source)
 	return s=="smiletoken" or s=="smiley" or s=="smileytoken"
 end
 local Extra={buffs=buffs,tokenIds={}}
+-- Both the HUD and an opted-in account observer use this same event decoder.
+-- Only numeric credits and their classification leave the callback.
+local function sourceKind(s): number
+	local key=tostring(s):lower():gsub("%s+","")
+	if key=="gummystar" or key=="gummystartoken" then return 2 end
+	if key=="honeytoken" or key=="honeytokens" then return 1 end
+	return 0
+end
+function Extra.honeyReceivers(smileCredit,gummyCredit,packages)
+	local function credit(value,source,visible,isAlert)
+		local amount=positive(value)
+		if not amount then return end
+		if isSmile(source) or isSmile(visible) then
+			if smileCredit then smileCredit(amount,isAlert) end
+		elseif gummyCredit then
+			local actual,display=sourceKind(source),sourceKind(visible)
+			local tag=if actual>display then actual else display
+			if tag>0 then gummyCredit(amount,tag==2) end
+		end
+	end
+	local function pack(p)
+		if type(p)=="table" and (p.Category or p.C)=="Honey" then
+			credit(p.Amount or p.A,p.Source or p.S,p.VisibleSource or p.V,false)
+		end
+	end
+	local function receive(action,p)
+		if action=="Give" then pack(p)
+		elseif action=="GiveBatch" and type(p)=="table" then
+			for _,entry in ipairs(p) do pack(entry) end
+		end
+	end
+	local function alert(label)
+		if not label:IsA("TextLabel") then return end
+		local s=label.Text:gsub("<[^>]*>","")
+		local amount,source=s:match("^%s*%+([%d, ]+)%s+Honey%s+%(from ([^%)]+)%)%s*$")
+		if amount and (isSmile(source) or not packages()) then credit((amount:gsub("[, ]","")),source,nil,true) end
+	end
+	return receive,alert
+end
 for id,name in tokens do Extra.tokenIds[name]=id end
 Extra.tokenIds["Bear Morph"]=bears[1]
 -- Buffs and BeeAbilityDefs. Use the live tile when available.
@@ -356,39 +395,11 @@ function Extra.new(api,env,o,w,h,notify)
 	local function white()
 		return o.enabled and o.tracker and o.preset==3
 	end
-	local function credit(value,source,visible,isAlert)
-		local amount=positive(value)
-		if not amount then return end
-		if isSmile(source) or isSmile(visible) then
-			if isAlert or not o.alertSource then payout(amount) end
-		elseif white() and env.gummyCredit then
-			local function kind(s)
-				local key=tostring(s):lower():gsub("%s+","")
-				if key=="gummystar" or key=="gummystartoken" then return 2 end
-				if key=="honeytoken" or key=="honeytokens" then return 1 end
-				return 0
-			end
-			local tag=math.max(kind(source),kind(visible))
-			if tag>0 then env.gummyCredit(amount,tag==2) end
-		end
-	end
-	local function pack(p)
-		if type(p)=="table" and (p.Category or p.C)=="Honey" then
-			credit(p.Amount or p.A,p.Source or p.S,p.VisibleSource or p.V,false)
-		end
-	end
-	local function receive(action,p)
-		if action=="Give" then pack(p)
-		elseif action=="GiveBatch" and type(p)=="table" then
-			for _,entry in ipairs(p) do pack(entry) end
-		end
-	end
-	local function alert(label)
-		if not label:IsA("TextLabel") then return end
-		local s=label.Text:gsub("<[^>]*>","")
-		local amount,source=s:match("^%s*%+([%d, ]+)%s+Honey%s+%(from ([^%)]+)%)%s*$")
-		if amount and (isSmile(source) or not e.packages) then credit((amount:gsub("[, ]","")),source,nil,true) end
-	end
+	local receive,alert=Extra.honeyReceivers(function(amount,isAlert)
+		if isAlert or not o.alertSource then payout(amount) end
+	end,function(amount,tagged)
+		if white() and env.gummyCredit then env.gummyCredit(amount,tagged) end
+	end,function() return e.packages end)
 
 	-- The two token systems use different clocks. Never start a lifetime at first sight.
 	local function timeLeft(row,now)

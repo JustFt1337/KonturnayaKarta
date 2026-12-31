@@ -270,6 +270,46 @@ for _,error in {"account_suspended","limit","profile","license_revoked","feature
     local response,message,kind=d.check(token)
     assert(not response and kind==error and #message>0)
 end
+-- Owner reports keep their original schema and error mapping.
+local reports=Device(host,{JSONDecode=http.JSONDecode,JSONEncode=function(_,body)
+    if body.schema==1 then return "diag" end
+    assert(body.schema==2 and body.index==1 and body.count==1 and body.farm=="part")
+    return "incident"
+end})
+reports.accept(token,false)
+data.revision={error="revision"}
+data.diag={diagnostics=true,rev=2}
+host.request=function(req)
+    assert(req.Headers.Authorization=="Bearer "..token and req.Redirect==false)
+    if req.Url:match("/kk/v2/diagnostic%-permissions$") and req.Body=="diag" then
+        return {StatusCode=200,Body="diag"}
+    end
+    assert(req.Url:match("/kk/v2/incidents$") and req.Body=="incident")
+    return {StatusCode=409,Body="revision"}
+end
+assert(reports.telemetry("diagnostic-permissions",{schema=1}).diagnostics)
+local incident,issue=reports.telemetry("incidents",{schema=2,index=1,count=1,farm="part",rev=1,id=string.rep("a",32)})
+assert(not incident and issue=="restart")
+assert(not reports.statistics("incidents","incident"))
+-- An old server can reject this route in several ways. Access errors must
+-- never silently downgrade a consented user.
+local testDevice=Device(host,{JSONDecode=http.JSONDecode,JSONEncode=function(_,body)
+    assert(body.schema==1)
+    return "caps"
+end})
+testDevice.accept(token,false)
+for _,status in {404,405,501,400,422,403,401,503} do
+    data.unsupported={error="not supported"}
+    host.request=function(req)
+        assert(req.Url:match("/kk/v2/capabilities$") and req.Body=="caps")
+        assert(req.Headers.Authorization=="Bearer "..token and req.Redirect==false)
+        return {StatusCode=status,Body="unsupported"}
+    end
+    local caps,_,actual=testDevice.capabilities()
+    assert(actual==status)
+    if status==401 or status==403 or status==503 then assert(not caps)
+    else assert(caps.legacy and #caps.schemas==1 and caps.schemas[1]==1) end
+end
 data.account.badges={false}
 host.request=function() return {StatusCode=200,Body="account"} end
 assert(not d.check(token))

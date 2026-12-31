@@ -239,6 +239,62 @@ do
     assert(not fresh())
     host.request,host.vault,starts,waits=original,savedVault,before,0
 end
+-- The release starts locally until the user actually pairs. A saved grant is
+-- checked again at launch. Neither a visible profile nor an owner role is required.
+do
+    waits = 0
+    local network = host.request
+    local noAccount = table.clone(host)
+    noAccount.localFirst = true
+    noAccount.vault = nil
+    noAccount.request = function() error("local boot attempted network") end
+    onWait = function(dt) if not dt then click("Continue") end end
+    local api = assert(UI.Account(noAccount))
+    local bound, cleared, authorized = 0, 0, nil
+    api.bindStatistics(function(session, valid)
+        assert(valid() and session.statistics)
+        bound += 1
+        authorized = valid
+        return {abort=function() cleared += 1 end, stopped=function() return false end}
+    end)
+    assert(bound == 0)
+    local callbacks = {}
+    local folder = {Inline=function() end, Refresh=function() end,
+        AddLabel=function() return {} end,
+        AddButton=function(name, fn) callbacks[name] = fn end}
+    local tab = {AddFolder=function() return folder end}
+    local window = {root={Parent={Visible=true}}, duration=function() return 0 end,
+        Modal=function(_,dialog) dialog.Callback(true) end}
+    api.attach({window=window,controls={config=tab,debug=tab}})
+    api.reveal(window)
+    noAccount.request = network
+    local stage = 0
+    onWait = function(dt)
+        if not dt then
+            stage += 1
+            click(stage == 1 and "Browser" or "Continue")
+        end
+    end
+    callbacks["Connect KK Account"]()
+    assert(bound == 1 and authorized())
+    window.root.Parent.Visible = false
+    timers[120]()
+    assert(bound == 1 and authorized() and cleared == 0)
+    callbacks["Sign out of this device"]()
+    assert(not authorized() and cleared == 1)
+    window:shutdown()
+    local savedHost = table.clone(host)
+    savedHost.localFirst = true
+    savedHost.vault = {read=function() return "https://review.invalid|"..key end,
+        save=function() return true end,clear=function() end}
+    onWait = function(dt) if not dt then click("Continue") end end
+    local restored = assert(UI.Account(savedHost))
+    restored.bindStatistics(function(_, valid)
+        assert(valid())
+        bound += 1
+    end)
+    assert(bound == 2)
+end
 -- Exercise the mounted controller in Session Only mode. No game code runs.
 waits=0
 host.vault=nil

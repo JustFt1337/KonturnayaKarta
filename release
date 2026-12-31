@@ -6147,6 +6147,7 @@ return function(host, http, identity)
             and value:match("^[a-z0-9_]+$") ~= nil then
             return value
         end
+        return nil
     end
     local function explain(code, status)
         if code and messages[code] then return messages[code] end
@@ -6177,14 +6178,15 @@ return function(host, http, identity)
         end
         return "Select link to copy", true
     end
-    local function post(path, data, token, live)
+    local function post(path, data, token, live, wire)
         local preferences = path == "stats/preferences"
         if not host.request then return nil, messages.transport, "transport", false end
         local headers = {["Content-Type"]="application/json"}
         if token then headers.Authorization = "Bearer " .. token end
         local ok, response = pcall(host.request, {
             Url=site .. (live and "/kk/v2/" or preferences and "/kk/" or "/kk/v1/") .. path, Method=preferences and "GET" or "POST", Headers=headers,
-            Body=not preferences and (data and http:JSONEncode(data) or "{}") or nil, Redirect=false,
+            Body=wire or (not preferences and (data and http:JSONEncode(data) or "{}") or nil), Redirect=false,
+            Timeout=wire and 12 or nil,
         })
         if not ok or type(response) ~= "table" then
             return nil, messages.network, "network", false
@@ -6196,11 +6198,15 @@ return function(host, http, identity)
             local parsed, result = pcall(http.JSONDecode, http, response.Body)
             if parsed and type(result) == "table" then body = result end
         end
+        if path=="capabilities" and (status==400 or status==422 or status==200) and body
+            and (body.error=="not supported" or body.error=="not_supported" or body.error=="unsupported") then
+            return nil, messages.server, "not_supported", false, status
+        end
         if status == 409 and path=="pair" then return nil,messages.select_profile,"select_profile" end
-        if status == 204 then return {} end
+        if status == 204 then return {},nil,nil,false,status end
         if status == 401 then
             local code = errorCode(body and body.error) or "device"
-            return nil, explain(code, status), code, true
+            return nil, explain(code, status), code, true, status
         end
         if status < 200 or status > 299 then
             local code = (status==403 or status==429 or status==410) and errorCode(body and body.error)
@@ -6214,10 +6220,10 @@ return function(host, http, identity)
                 elseif status==409 then code="restart"
                 elseif status~=403 or not messages[code] then code="rejected" end
             end
-            return nil, explain(code, status), code, false
+            return nil, explain(code, status), code, false, status, errorCode(body and body.error)
         end
-        if type(body) == "table" then return body end
-        return nil, messages.invalid, "invalid", false
+        if type(body) == "table" then return body,nil,nil,false,status end
+        return nil, messages.invalid, "invalid", false, status
     end
     local vault = host.vault
     self.canRemember = type(vault)=="table" and type(vault.read)=="function"
@@ -6240,6 +6246,7 @@ return function(host, http, identity)
             -- Legacy A5 vault records were issued only for this exact origin.
             if site=="https://kk.michaelswarm.site" and valid(value) then return value end
         end
+        return nil
     end
     function self.signIn(login,password)
         if site~="https://kk.michaelswarm.site" then return nil,messages.transport end
@@ -6352,6 +6359,32 @@ return function(host, http, identity)
             return nil,"unauthorized"
         end
         return result,code
+    end
+    -- W2 statistics has a private transport. Diagnostics retains the original
+    -- code mapping above. An uncertain retry reuses the already encoded bytes.
+    local statistics={permissions=true,capabilities=true,sessions=true,batches=true,["end"]=true}
+    function self.encode(data)
+        return http:JSONEncode(data)
+    end
+    function self.statistics(op, wire)
+        local grant=bearer
+        if not grant or not statistics[op] then return nil,"unauthorized",401 end
+        local result,message,code,denied,status,reason=post(op,nil,grant,true,wire)
+        if grant~=bearer then return nil,"disconnected",401 end
+        if denied or code=="account_suspended" or code=="license_expired" or code=="license_revoked"
+            or code=="no_license" or code=="profile" or reason=="device_revoked" then
+            if self.onDenied then self.onDenied(message or messages.device) end
+            return nil,"unauthorized",status
+        end
+        return result,reason or code,status or 0
+    end
+    function self.capabilities()
+        local result,code,status=self.statistics("capabilities",self.encode({schema=1}))
+        if status==404 or status==405 or status==501 or
+            code=="not_supported" then
+            return {schemas={1},legacy=true},nil,status
+        end
+        return result,code,status
     end
     function self.accept(token, persist)
         assert(valid(token))
@@ -6769,9 +6802,9 @@ function KartaUI.Account(host, onReady, owner)
     if not identity and not host.preview then
         device.canRemember, device.rememberDefault = false, false
     end
-    if host.offline then
-        -- Account verification is disabled for this build. Use a local session
-        -- and never call the account server for sign-in or license checks.
+    -- A new install remains usable offline. Only verified bindings may start W2.
+    local localSession = host.localFirst and not onReady and not device.saved()
+    if host.offline or localSession then
         local username = identity and identity.username or "Local"
         local display = identity and identity.display or username
         local now = os.time()
@@ -7759,6 +7792,37 @@ function KartaUI.Account(host, onReady, owner)
     local untilTime = deadlineFor(account)
     local generation = 0
     local closed = false
+    local startStatistics, stream
+    local function stopStatistics()
+        if stream then
+            stream:abort()
+            stream=nil
+        end
+    end
+    local function syncStatistics()
+        if localSession or host.offline or host.preview or not startStatistics or not available
+            or closed or not account or not table.find(account.license.features,"stats") then
+            stopStatistics()
+            return
+        end
+        if stream then return end
+        local session, ticket, pid = device, generation, account.profile_id
+        stream = startStatistics(session, function()
+            return session == device and ticket == generation and available and not closed
+                and account and account.profile_id == pid and os.clock() < untilTime
+        end)
+    end
+    function api.bindStatistics(start)
+        if startStatistics or closed then return end
+        startStatistics = start
+        syncStatistics()
+    end
+    function api.finishStatistics()
+        if stream and not stream:stopped() then
+            local ok = pcall(stream.finish,stream)
+            if not ok then stopStatistics() end
+        end
+    end
     -- The diagnostic build uses only the signed-in owner's current profile.
     function api.farmDirectory()
         if closed or not available or not account or account.role~="owner"
@@ -7808,9 +7872,21 @@ function KartaUI.Account(host, onReady, owner)
         if not onReady then
             local shutdown=window.shutdown
             function window:shutdown()
-                closed,available=true,false
-                generation+=1
-                device.release()
+                api.finishStatistics()
+                local draining, session = stream, device
+                local function release()
+                    closed,available=true,false
+                    generation+=1
+                    stopStatistics()
+                    session.release()
+                end
+                if draining and not draining:stopped() then
+                    task.spawn(function()
+                        local untilAt = os.clock()+16
+                        while not draining:stopped() and os.clock()<untilAt do task.wait(.1) end
+                        release()
+                    end)
+                else release() end
                 if shutdown then shutdown(self) end
             end
         end
@@ -7924,6 +8000,7 @@ function KartaUI.Account(host, onReady, owner)
                 if session~=device or closed or disconnected then return end
                 attempt+=1
                 generation+=1
+                stopStatistics()
                 disconnected,available,busy=true,false,false
                 account=nil
                 for _,label in labels do label.Text="" end
@@ -7934,13 +8011,14 @@ function KartaUI.Account(host, onReady, owner)
             end
         end
         watch(device)
-        local function run(logout)
+        local function run(logout, manual)
             if disconnected or closed or (busy and not logout) then return end
             busy = true
             attempt += 1
             local ticket = attempt
             local session = device
             if logout then
+                stopStatistics()
                 generation += 1
                 available = false
                 disconnected = true
@@ -7958,6 +8036,7 @@ function KartaUI.Account(host, onReady, owner)
                 if code=="license_expired" or code=="license_revoked" or code=="no_license"
                     or code=="account_suspended" or code=="profile" then denied=true end
                 available = not logout and result~=nil
+                if not available then stopStatistics() end
                 if logout or denied then
                     generation += 1
                     disconnected = true
@@ -7970,6 +8049,8 @@ function KartaUI.Account(host, onReady, owner)
                 elseif result then
                     account = result
                     untilTime=deadlineFor(account)
+                    if manual and stream and stream:stopped() then stream=nil end
+                    syncStatistics()
                     if remembered and temporary and os.clock()>=renewAt and session.renew() then
                         renewAt=os.clock()+600
                     end
@@ -7998,18 +8079,15 @@ function KartaUI.Account(host, onReady, owner)
             end)
         end
         local function heartbeat()
-            if closed or not ui.window or ui.window.dead then
-                closed, available = true, false
-                return
-            end
+            if closed or not ui.window or ui.window.dead then return end
             run(false)
             task.delay(120,heartbeat)
         end
         task.delay(120,heartbeat)
-        f.AddButton("Refresh connection", function() run(false) end)
+        f.AddButton("Refresh connection", function() run(false,true) end)
         local function signIn()
             if busy or closed then return end
-            if not disconnected then
+            if not disconnected and not localSession then
                 ui.Notify("Sign out of this device before switching accounts.")
                 return
             end
@@ -8030,16 +8108,19 @@ function KartaUI.Account(host, onReady, owner)
                 return
             end
             generation+=1
+            stopStatistics()
+            localSession=false
             device,account=fresh,identity
             watch(device)
             untilTime=deadlineFor(account)
             disconnected,available=false,true
+            syncStatistics()
             refresh()
             f.Refresh()
             profile.Refresh()
             loginView.reveal(ui.window)
         end
-        f.AddButton("Sign in again",signIn)
+        f.AddButton(localSession and "Connect KK Account" or "Sign in again",signIn)
         local function visit(title,route)
             local view = ui.window
             local width = math.min(view.W-18, 412)
@@ -8054,14 +8135,18 @@ function KartaUI.Account(host, onReady, owner)
             f.AddButton(item[1],function() visit(item[1],item[2]) end)
         end
         local function signOut()
+            if localSession then
+                signIn()
+                return
+            end
             ui.window:Modal({Title="Disconnect device?", Message="You can sign in again here. Other devices stay connected.",
                 Confirm="Disconnect", Callback=function(ok) if ok then run(true) end end})
         end
         f.AddButton("Sign out of this device",signOut)
         profile.build=function(view,v)
-            if disconnected or not account then
-                view:label(v.host,labels.Device.Text,0,0,v.width,38,"Body")
-                view:Action(v.host,"Sign in again",0,46,math.min(v.width,240),signIn,true)
+            if disconnected or not account or localSession then
+                view:label(v.host,localSession and "Offline · Statistics are off" or labels.Device.Text,0,0,v.width,38,"Body")
+                view:Action(v.host,localSession and "Connect KK Account" or "Sign in again",0,46,math.min(v.width :: number,240),signIn,true)
                 return
             end
             local a=table.clone(account)
@@ -8077,9 +8162,9 @@ end
 end)
 
     return UI.Account({
-        build = "5529304a", style = launchStyle(),
-        -- Verification is disabled for the main release; remove this flag to restore it.
-        offline = true,
+        build = "1db29ca2", style = launchStyle(),
+        -- Keep a local first launch and offer optional device pairing from Profile.
+        localFirst = true,
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })
@@ -18867,7 +18952,8 @@ end
 	-- END FARM WORLD
 	do
 		local effects, nextSweep = state.effects, 0
-		connections:Add("effectExpiry",RunService.Heartbeat:Connect(function()
+		connections:Add("effectExpiry",RunService.Heartbeat:Connect(function(dt)
+			if state.w2Frame then state.w2Frame(dt) end
 			local now = os.clock()
 			if now < nextSweep then return end
 			nextSweep = now+0.1
@@ -90867,6 +90953,7 @@ end
 -- END KARTA COMBOS INTEGRATION
 -- BEGIN FARM UNLOAD
 ScreenGui.Destroying:Connect(function()
+	kk.finishStatistics()
 	if not state or state.unloading then return end
 	state.unloading = true
 	state.disconnectRequest = nil
@@ -98097,6 +98184,45 @@ local function isSmile(source)
 	return s=="smiletoken" or s=="smiley" or s=="smileytoken"
 end
 local Extra={buffs=buffs,tokenIds={}}
+-- Both the HUD and an opted-in account observer use this same event decoder.
+-- Only numeric credits and their classification leave the callback.
+local function sourceKind(s): number
+	local key=tostring(s):lower():gsub("%s+","")
+	if key=="gummystar" or key=="gummystartoken" then return 2 end
+	if key=="honeytoken" or key=="honeytokens" then return 1 end
+	return 0
+end
+function Extra.honeyReceivers(smileCredit,gummyCredit,packages)
+	local function credit(value,source,visible,isAlert)
+		local amount=positive(value)
+		if not amount then return end
+		if isSmile(source) or isSmile(visible) then
+			if smileCredit then smileCredit(amount,isAlert) end
+		elseif gummyCredit then
+			local actual,display=sourceKind(source),sourceKind(visible)
+			local tag=if actual>display then actual else display
+			if tag>0 then gummyCredit(amount,tag==2) end
+		end
+	end
+	local function pack(p)
+		if type(p)=="table" and (p.Category or p.C)=="Honey" then
+			credit(p.Amount or p.A,p.Source or p.S,p.VisibleSource or p.V,false)
+		end
+	end
+	local function receive(action,p)
+		if action=="Give" then pack(p)
+		elseif action=="GiveBatch" and type(p)=="table" then
+			for _,entry in ipairs(p) do pack(entry) end
+		end
+	end
+	local function alert(label)
+		if not label:IsA("TextLabel") then return end
+		local s=label.Text:gsub("<[^>]*>","")
+		local amount,source=s:match("^%s*%+([%d, ]+)%s+Honey%s+%(from ([^%)]+)%)%s*$")
+		if amount and (isSmile(source) or not packages()) then credit((amount:gsub("[, ]","")),source,nil,true) end
+	end
+	return receive,alert
+end
 for id,name in tokens do Extra.tokenIds[name]=id end
 Extra.tokenIds["Bear Morph"]=bears[1]
 -- Buffs and BeeAbilityDefs. Use the live tile when available.
@@ -98414,39 +98540,11 @@ function Extra.new(api,env,o,w,h,notify)
 	local function white()
 		return o.enabled and o.tracker and o.preset==3
 	end
-	local function credit(value,source,visible,isAlert)
-		local amount=positive(value)
-		if not amount then return end
-		if isSmile(source) or isSmile(visible) then
-			if isAlert or not o.alertSource then payout(amount) end
-		elseif white() and env.gummyCredit then
-			local function kind(s)
-				local key=tostring(s):lower():gsub("%s+","")
-				if key=="gummystar" or key=="gummystartoken" then return 2 end
-				if key=="honeytoken" or key=="honeytokens" then return 1 end
-				return 0
-			end
-			local tag=math.max(kind(source),kind(visible))
-			if tag>0 then env.gummyCredit(amount,tag==2) end
-		end
-	end
-	local function pack(p)
-		if type(p)=="table" and (p.Category or p.C)=="Honey" then
-			credit(p.Amount or p.A,p.Source or p.S,p.VisibleSource or p.V,false)
-		end
-	end
-	local function receive(action,p)
-		if action=="Give" then pack(p)
-		elseif action=="GiveBatch" and type(p)=="table" then
-			for _,entry in ipairs(p) do pack(entry) end
-		end
-	end
-	local function alert(label)
-		if not label:IsA("TextLabel") then return end
-		local s=label.Text:gsub("<[^>]*>","")
-		local amount,source=s:match("^%s*%+([%d, ]+)%s+Honey%s+%(from ([^%)]+)%)%s*$")
-		if amount and (isSmile(source) or not e.packages) then credit((amount:gsub("[, ]","")),source,nil,true) end
-	end
+	local receive,alert=Extra.honeyReceivers(function(amount,isAlert)
+		if isAlert or not o.alertSource then payout(amount) end
+	end,function(amount,tagged)
+		if white() and env.gummyCredit then env.gummyCredit(amount,tagged) end
+	end,function() return e.packages end)
 
 	-- The two token systems use different clocks. Never start a lifetime at first sight.
 	local function timeLeft(row,now)
@@ -99329,6 +99427,1629 @@ return Extra
 			return root and getFieldAt(root.Position)
 		end,
 	})
+-- BEGIN W2 STATISTICS
+do
+local W2, sources = {}, {}
+W2.Readings = (function()
+-- One instance per accepted W2 session. All readers are synchronous and local.
+local Readings = {}
+
+local function read(fn, ...)
+    if fn then
+        local ok, a, b, c = pcall(fn, ...)
+        if ok then return a, b, c end
+    end
+    return nil
+end
+
+local function integer(n, max)
+    return type(n) == "number" and n >= 0 and n <= max and n % 1 == 0
+end
+
+local function decimal(n: any)
+    if type(n) == "string" then
+        if n == "0" or #n <= 30 and n:match("^[1-9]%d*$") then return n end
+    elseif type(n) == "number" and n >= 0 and n < 1e30 and n % 1 == 0 then
+        -- Preserve the integer actually present in CoreStats, even above
+        -- 2^53. tostring may shorten it or use scientific notation.
+        local text = n == 0 and "0" or string.format("%.0f", n)
+        if #text <= 30 then return text end
+    end
+    return nil
+end
+
+local function phaseOf(state, quests)
+    if not state or state.unloading or state.disconnect then return end
+    if state.stop or state.serverHopActive then return "other" end
+    if state.convertRun then return "convert" end
+    local pass = state.farmPass
+    if not pass or pass.cancelled or state.passEpoch ~= state.farmEpoch then return "other" end
+    local name = pass.task
+    if name == "Quests" or name == "Quest tool" or (name == "Field" and state.fieldReason == "Quests") then
+        return quests and "quest" or "other"
+    end
+    if name == "Field" or name == "Meteors" then return "gather" end
+    return "other"
+end
+
+-- buffKeys in the live tracker owns these labels, including replacement
+-- tiles. Only integer stack counts / multipliers fit the wire format.
+local classic = {"haste", "focus", "inspire", "bombcombo", "redboost", "blueboost", "balloonaura",
+    "melody", "jbshare", "guiding", "honeymark", "pollenmark", "festivemark"}
+local extended = {
+    clock="wealthclock", bloat="bubblebloat", blessing="blessing", reindeerfetch="reindeerfetch",
+    precision="precision", precisemark="precisemark", scorchingstar="scorchingstar",
+}
+local materials = {
+    Oil="oil", Enzymes="enzymes", RedExtract="redextract", BlueExtract="blueextract",
+    TropicalDrink="tropicaldrink", Glue="glue", Stinger="stinger",
+}
+local tint = { f92222="Red", ff82c9="Pink" }
+
+local function level(label, mark)
+    if not label or not label.Parent or not label.Visible then return end
+    local text = label.Text
+    if type(text) ~= "string" or #text > 32 then return end
+    text = text:match("^%s*(.-)%s*$")
+    if mark then text = text:match("^(%d+)/3$") or text end
+    text = text:gsub("×", "x")
+    local token = text:match("^[xX]%s*([%d%.]+)$") or text:match("^([%d%.]+)%s*[xX]?$")
+    if not token or not (token:match("^%d+$") or token:match("^%d+%.0+$")) then return nil end
+    local n = token and tonumber(token)
+    if integer(n, 10000) then return n end
+    return nil
+end
+
+local function visibleEffect(tile, levels, extra, petals)
+    local bg = tile:FindFirstChild("BG")
+    local icon = bg and bg:FindFirstChild("Icon")
+    if not icon or not tile.Visible or not bg.Visible or not icon.Visible or icon.ImageTransparency >= 1 then return end
+    local image = icon.Image
+    local id = image:match("^rbxassetid://(%d+)$") or image:match("[?&]id=(%d+)%f[%D]")
+    if id == "3877732821" then
+        -- White Boost has a known icon but no buffs.Graph mapping. Its
+        -- presence alone (including lob/token art) is not a stack count.
+        local n = level(bg:FindFirstChild("Text"))
+        if n then levels.whiteboost = n end
+    elseif extra and id == "4097473201" and icon.ImageColor3:ToHex():lower() == "fadb09" then
+        -- Dark Heat shares the asset. Do not mix in fuel or a percentage.
+        local n = level(bg:FindFirstChild("Text"))
+        if n then extra.flameheat = n end
+    elseif petals and id == "79506050397237" then
+        local color = tint[icon.ImageColor3:ToHex():lower()]
+        if not color then return end
+        local n = level(bg:FindFirstChild("Text"))
+        local bar = bg:FindFirstChild("Bar")
+        local fraction = bar and bar.Visible and bar.Size.Y.Scale
+        -- Both verified definitions in BoostExtras have a ten-second bar.
+        local left = if type(fraction)=="number" and fraction >= 0 and fraction <= 1
+            then math.ceil(fraction * 10) else nil
+        if n or left then petals[color] = {level=n, remainingSec=left} end
+    end
+end
+
+local function nonempty(data)
+    if data and next(data) then return data end
+    return nil
+end
+
+local function effects(input, field, includeBuffs, includePetals)
+    local buffs, grid = input.buffs()
+    if not buffs or not grid or not grid.Parent then return end
+    local graph, levels = buffs.Graph or {}, {}
+    for _, name in classic do
+        levels[name] = level(graph[name])
+    end
+    -- These are explicit presence bits in the live tracker, independent
+    -- of stack labels. Missing tiles never imply a zero.
+    if buffs.Bear == true then levels.bear = 1 end
+    if buffs.BabyLove == true then levels.babylove = 1 end
+    local extra = includeBuffs and {} or nil
+    if extra then
+        for key, name in extended do
+            extra[name] = level(graph[key], key == "precisemark")
+        end
+        if buffs["Pop Star Aura"] == true then extra.popstar = 1 end
+        if buffs["Gummy Star Aura"] == true then extra.gummystar = 1 end
+        for key, name in materials do
+            if buffs.Materials and buffs.Materials[key] == true then extra[name] = 1 end
+        end
+        local active = field and buffs.Fields and buffs.Fields[field]
+        if active then extra.fieldboost = level(active.Text) end
+    end
+    local petals = includePetals and {} or nil
+    -- One pass over the existing small buff grid per sample, not per frame.
+    for _, tile in grid:GetChildren() do
+        read(visibleEffect, tile, levels, extra, petals)
+    end
+    return nonempty(levels), nonempty(extra), nonempty(petals)
+end
+
+local counters = {
+    ["Total Bug Kills"]="bug_kills", ["Total Boss Kills"]="boss_kills",
+    ["Total Vicious Kills"]="vicious_kills", ["Total Windy Kills"]="windy_kills",
+    ["Total Planters"]="planters", ["Total Sprouts"]="sprouts", ["Quests Done"]="quests",
+}
+local maximum = 9007199254740991
+local function allowed(channels)
+    return channels.stats == true and channels.history == true and channels.counters == true
+end
+
+-- The old "Collected Tickets" value only advances when Dashboard is on.
+-- Read new local gain notifications instead. A label can grow from +1 to
+-- +3 as the game coalesces awards. Keep its amount, never the message.
+local function watchTickets(session, folder)
+    if folder == session.folder and (folder or not next(session.links)) then return end
+    session.folder = nil
+    for _, connection in session.links do pcall(function() connection:Disconnect() end) end
+    table.clear(session.links)
+    if not folder then return end
+    local links = session.links
+    local function removed(child)
+        if links[child] then
+            links[child]:Disconnect()
+            links[child] = nil
+        end
+    end
+    local function added(child)
+        if not allowed(session.channels) or session.folder ~= folder or links[child] or not child:IsA("TextLabel") then return end
+        local seen = 0
+        local function update()
+            if not allowed(session.channels) or session.folder ~= folder or child.Parent ~= folder or not links[child] then return end
+            local raw = child.Text:gsub("<[^>]*>", ""):match("^%s*%+%s*([%d,]+)%s+Tickets?%f[%A]")
+            local n = raw and tonumber((raw:gsub(",", "")))
+            if integer(n, maximum) and n > seen then
+                session.tickets += n - seen
+                seen = n
+            end
+        end
+        links[child] = child:GetPropertyChangedSignal("Text"):Connect(update)
+        update()
+    end
+    links.removed = folder.ChildRemoved:Connect(removed)
+    links.added = folder.ChildAdded:Connect(added)
+    session.folder = folder
+end
+
+local function observed(session, t)
+    local input = session.input
+    local stats = read(input.counters)
+    local values = {}
+    if stats then
+        for name, key in counters do
+            local n = stats[name]
+            if integer(n, maximum) then values[key] = n end
+        end
+    end
+    local folder = read(input.alerts)
+    read(watchTickets, session, folder)
+    if session.folder and integer(session.tickets, maximum) then values.tickets = session.tickets end
+    if not next(values) then return end
+    -- Source totals can predate W2 consent. Baseline every key when first
+    -- observed. On a drop, start a new epoch for the whole sparse vector
+    -- and rebase unchanged counters to avoid counting their prior totals.
+    for key, n in values do
+        if session.last[key] and n < session.last[key] then
+            session.epoch += 1
+            session.base = table.clone(session.last)
+            break
+        end
+    end
+    for key, n in values do
+        if not session.last[key] then session.base[key] = n
+        elseif n < session.last[key] then session.base[key] = 0 end
+        session.last[key] = n
+        values[key] = n - session.base[key]
+    end
+    return {t=t, epoch=session.epoch, values=values}
+end
+
+function Readings.new(input, channels)
+    local session = {input=input, channels=channels, links={}, tickets=0, epoch=0, base={}, last={}}
+    function session:phase()
+        if not self.closed and channels.stats == true and channels.history == true then
+            return phaseOf(read(input.state), allowed(channels))
+        end
+        return nil
+    end
+    function session:sample(t)
+        if self.closed then return end
+        if not allowed(channels) then watchTickets(self, nil) end
+        if channels.stats ~= true then return end
+        local honey, pollen, capacity = read(input.core, channels.bag == true)
+        local point = {t=t, honey=decimal(honey)}
+        if t == 0 and not point.honey then return point end
+        if channels.bag == true then point.pollen, point.capacity = decimal(pollen), decimal(capacity) end
+        if channels.history ~= true then return point end
+        local phase = self:phase()
+        point.phase = if phase == "quest" then "other" else phase
+        local field = allowed(channels) and read(input.field)
+        if type(field) ~= "string" or #field > 64 or not field:match("^[A-Za-z0-9][A-Za-z0-9 _.'()&%-]*$") then
+            field = nil
+        end
+        local levels, extra, petals = read(effects, input, field,
+            allowed(channels) and channels.extendedBuffs == true, allowed(channels) and channels.petals == true)
+        point.buffs = levels
+        if not allowed(channels) then return point end
+        local sample
+        if field or extra or petals or phase == "quest" then
+            sample = {t=t, field=field, buffsExt=extra, petals=petals, phaseExt=phase == "quest" and "quest" or nil}
+        end
+        return point, sample, observed(self, t)
+    end
+    function session:close()
+        self.closed = true
+        watchTickets(self, nil)
+        table.clear(self.base)
+        table.clear(self.last)
+        self.tickets = 0
+    end
+    return session
+end
+
+return Readings
+
+end)()
+W2.Stars = (function()
+-- Session-local observations of the Boost Helper auras. Neither HUD presets
+-- nor the separate diagnostic journal own the IDs or the payout window.
+local Stars = {}
+Stars.__index = Stars
+local kinds = {"popstar", "scorchingstar", "gummystar"}
+local ends = {disconnect=true, teleport=true, server_hop=true, manual_stop=true,
+    shutdown=true, session_end=true, reset=true, stopped=true, timeout=true}
+
+local function permitted(channels)
+    return channels.stats == true and channels.history == true and channels.stars == true
+end
+
+local function number(n)
+    return type(n) == "number" and n >= 0 and n < 1e30
+end
+
+local function decimal(n: number?)
+    if type(n) == "number" and number(math.abs(n)) and n % 1 == 0 then
+        local text = string.format("%.0f", n)
+        if #text <= (n < 0 and 31 or 30) then return n == 0 and "0" or text end
+    end
+    return nil
+end
+
+local function delta(start, last)
+    if number(start) and number(last) then return decimal(last - start) end
+    return nil
+end
+
+function Stars.new(input, channels, epochClock)
+    return setmetatable({
+        input=input, channels=channels, clock=epochClock, serial=0,
+        open={}, ready={}, idle={}, closed=not permitted(channels),
+    }, Stars)
+end
+
+local function unbind(self)
+    local link = self.link
+    self.link = nil
+    if link then pcall(function() link:Disconnect() end) end
+end
+
+local function watch(self)
+    if self.link or not self.input.listen then return end
+    local star = self.open.gummystar
+    local ok, link = pcall(self.input.listen, function(amount, tagged)
+        local payout = self.payout
+        if not payout or self.open.gummystar ~= star or self.closed or not permitted(self.channels) then return end
+        if not number(amount) or amount <= 0 then return end
+        local at = self.clock()
+        if at < payout.since or at > payout.since + 10 then return end
+        local key = tagged and "tagged" or "generic"
+        payout[key] = (payout[key] or 0) + amount
+    end)
+    if ok then self.link = link end
+end
+
+local function close(self, kind, reason, boundary)
+    local r = self.open[kind]
+    self.open[kind] = nil
+    local payout
+    if kind == "gummystar" then
+        payout, self.payout = self.payout, nil
+        unbind(self)
+    end
+    local start = math.floor(r.start :: number)
+    local ms: number = math.round((r.last - r.start) * 1000)
+    if boundary and boundary < start then return end
+    -- A disconnect may leave the last batch point behind the observing
+    -- clock. Keep a partial interval only, without totals from beyond it.
+    local clipped = boundary and (boundary - start) * 1000 < ms
+    if clipped then ms = (boundary - start) * 1000 end
+    local complete = reason == "ended" and not r.partial and not clipped and ms > 0
+    local event = {
+        kind=kind, id=r.id, t=start, ms=ms, field=r.field, complete=complete,
+        reason=if reason == "ended" and not complete then "incomplete" else reason,
+        estimated=false, basis="balance",
+    }
+    if kind == "gummystar" then
+        -- Missing credits do not establish a payout of zero. Generic Honey
+        -- Tokens are an estimate even if the full ten seconds were observed.
+        local tagged = payout and payout.tagged
+        event.basis = if tagged then "tagged_tokens" else "generic_tokens"
+        event.estimated = not tagged
+        if not clipped and payout then event.honeyDelta = decimal(tagged or payout.generic) end
+    elseif not clipped and ms > 0 then
+        event.honeyDelta = delta(r.honey, r.lastHoney)
+    end
+    if not clipped then
+        event.peak, event.lastRaw = r.peak, r.lastRaw
+        if self.channels.bag == true then
+            if r.fullTime then event.fullMs = math.min(ms, math.round(1000 * r.fullTime)) end
+            if ms > 0 then event.pollenDelta = delta(r.pollen, r.lastPollen) end
+        end
+    end
+    if #self.ready >= 128 then table.remove(self.ready, 1) end
+    table.insert(self.ready, event)
+end
+
+local function observe(self, kind, frame, at, raw)
+    local r = self.open[kind]
+    if not r then
+        self.serial += 1
+        local field = frame.field
+        if type(field) ~= "string" or #field > 64 or not field:match("^[A-Za-z0-9][A-Za-z0-9 _.'()&%-]*$") then
+            field = nil
+        end
+        r = {id=self.serial, start=at, field=field, honey=frame.honey, partial=not self.idle[kind]}
+        if self.channels.bag == true then
+            r.pollen = frame.pollen
+            if type(frame.full) == "boolean" then r.fullTime = 0 end
+        end
+        self.open[kind], self.idle[kind] = r, nil
+    elseif r.missing or at - r.last > 1 then
+        r.partial, r.missing, r.fullTime = true, nil, nil
+        -- A transient missing tile never pays out.
+        if kind == "gummystar" then self.payout = nil end
+    elseif r.fullTime and r.full then
+        r.fullTime += at - r.last
+    end
+    r.last, r.lastHoney = at, frame.honey
+    if self.channels.bag == true then
+        r.lastPollen, r.full = frame.pollen, frame.full
+        if type(frame.full) ~= "boolean" then r.fullTime = nil end
+    end
+    -- Only a validated stack/score may cross the boundary, never arbitrary UI text.
+    if self.input.score and type(raw) == "string" and #raw <= 32 and raw:match("^ *[xX]? *%d[%d,. ]*[kK]? *$") then
+        local score = self.input.score(raw)
+        if number(score) and score <= 2147483647 and score % 1 == 0 then
+            r.lastRaw, r.peak = raw, math.max(r.peak or score, score)
+        end
+    end
+end
+
+function Stars:step()
+    if self.closed then return end
+    if not permitted(self.channels) then
+        self:clear()
+        return
+    end
+    local at = self.clock()
+    if not number(at) or (self.last and at <= self.last) then return end
+    local ok, frame = pcall(self.input.read, self.channels.bag == true)
+    if not ok or not frame then
+        if self.last and at - self.last > 1 then
+            for _, kind in kinds do
+                local r = self.open[kind]
+                if r then
+                    if kind == "gummystar" and r.missing and self.last - r.missing >= .6 then
+                        -- The signal can still settle a confirmed payout while the HUD is unavailable.
+                        if at >= r.missing + 10 then close(self, kind, "ended") end
+                    else
+                        close(self, kind, "lost")
+                        self.idle[kind] = false -- ignore the same aura until an idle frame
+                    end
+                end
+            end
+        end
+        return
+    end
+    local gap = self.last and (at - self.last > 1 or self.character ~= frame.character or self.field ~= frame.field)
+    self.last, self.character, self.field = at, frame.character, frame.field
+    for _, kind in kinds do
+        local raw = frame.active[kind]
+        local r = self.open[kind]
+        if gap and self.idle[kind] then self.idle[kind] = nil end
+        if r and gap and not r.missing then r.partial = true end
+        if kind == "gummystar" and self.payout and (at >= self.payout.since + 10 or raw and at - self.payout.since >= .6) then
+            close(self, kind, if at >= self.payout.since + 10 then "ended" else "replaced")
+            self.idle[kind], r = true, nil
+        end
+        if raw and self.idle[kind] == false then continue end
+        if raw then
+            observe(self, kind, frame, at, raw)
+        elseif r then
+            -- Boost Helper waits 0.6s to confirm that the tile is gone.
+            -- Credit Gummy from the first absence, even inside that debounce.
+            r.missing = r.missing or at
+            if kind == "gummystar" then
+                self.payout = self.payout or {since=r.missing}
+            elseif at - r.missing >= .6 then
+                close(self, kind, "ended")
+                self.idle[kind] = true
+            end
+        else
+            self.idle[kind] = true
+        end
+    end
+    if self.open.gummystar then watch(self) end
+end
+
+function Stars:take(t, limit)
+    if not permitted(self.channels) then self:clear() end
+    local rows, keep = {}, {}
+    for _, event in self.ready do
+        if t - event.t >= 48 * 3600 then continue end
+        if #rows < math.min(limit or 32, 32) and 1000 * event.t + event.ms <= t * 1000 then
+            if self.channels.bag ~= true then event.fullMs, event.pollenDelta = nil, nil end
+            table.insert(rows, event)
+        else
+            table.insert(keep, event)
+        end
+    end
+    self.ready = keep
+    return rows
+end
+
+function Stars:finish(t, reason)
+    if self.closed then return end
+    if not permitted(self.channels) then
+        self:clear()
+        return
+    end
+    self.closed = true
+    self.canResume = reason == "disconnect"
+    for _, kind in kinds do
+        if self.open[kind] then
+            close(self, kind, if ends[reason] then reason else "session_end", t)
+            self.idle[kind] = false
+        else
+            self.idle[kind] = nil
+        end
+    end
+    self.last, self.character, self.field = nil, nil, nil
+    unbind(self)
+end
+
+function Stars:resume()
+    if self.canResume and permitted(self.channels) then
+        -- Reconnect stays in the same SID. Keep queued rows and the serial.
+        self.closed, self.canResume = false, false
+    end
+end
+
+function Stars:clear()
+    self.canResume = false
+    self.closed, self.payout, self.character, self.field = true, nil, nil, nil
+    unbind(self)
+    table.clear(self.ready)
+    table.clear(self.open)
+    table.clear(self.idle)
+end
+
+return Stars
+
+end)()
+W2.Snapshots = (function()
+-- One instance per granted W2 session. The reader copies only protocol fields.
+local Snapshots = {}
+local kinds = {"overview", "gear", "stock"}
+local nectars = {"Comforting", "Motivating", "Satisfying", "Refreshing", "Invigorating"}
+local slots = {"King Beetle", "Moon", "Ant", "Shell", "Stick Bug", "Cog", "Star"}
+local passives = {"Pop Star", "Scorching Star", "Gummy Star", "Star Shower", "Guiding Star", "Star Saw"}
+local chains = {"Black Bear", "Mother Bear", "Panda Bear", "Science Bear", "Dapper Bear", "Spirit Bear"}
+-- Graph Studio labels are NOT stock keys. Preserve the observed ID in stock.
+local resources = {
+    "Stinger", "Micro-Converter", "Gumdrops", "Super Smoothie", "Field Dice", "Loaded Dice",
+    "Glitter", "Jelly Beans", "Red Extract", "Blue Extract", "Cloud Vial", "Ticket", "Oil",
+    "Enzymes", "Glue", "Tropical Drink", "Purple Potion", "Smooth Dice",
+}
+
+local function read(fn, ...)
+    if type(fn) ~= "function" then return nil end
+    local ok, value = pcall(fn, ...)
+    if ok then return value end
+    return nil
+end
+
+local function nonempty(data)
+    if type(data) == "table" and next(data) ~= nil then return data end
+    return nil -- HttpService encodes an empty table as an array, not a map.
+end
+
+local function keys(data)
+    local list = {}
+    for key in pairs(data) do
+        if type(key) == "string" then table.insert(list, key) end
+    end
+    table.sort(list)
+    return list
+end
+
+local function label(s)
+    if type(s) == "string" and #s <= 64 and s:match("^[%w][%w .'()&%-]*$") then return s end
+    return nil
+end
+
+local function count(n)
+    if type(n) == "number" and n >= 0 and n < 2^31 and n % 1 == 0 then return n end
+    return nil
+end
+
+local function quantity(n: any)
+    if type(n) == "number" and n >= 0 and n < 1e30 and n % 1 == 0 then
+        return n == 0 and "0" or string.format("%.0f", n)
+    end
+    if type(n) == "string" and #n <= 30 and (n == "0" or n:match("^[1-9]%d*$")) then return n end
+    return nil
+end
+
+local function stock(eggs)
+    if type(eggs) ~= "table" then return nil end
+    local result, size = {}, 0
+    for id, amount in pairs(eggs) do
+        if type(id) == "string" and #id <= 48 and id:match("^[%w_%-]+$") then
+            local value = quantity(amount)
+            if value then
+                size += 1
+                if size > 512 then return nil end -- never truncate a base and infer drops
+                result[id] = value
+            end
+        end
+    end
+    return nonempty(result)
+end
+
+local function nectar(bars)
+    local result = {}
+    for _, name in ipairs(nectars) do
+        local scale = read(function() return bars[name].Size.Y.Scale end)
+        if type(scale) == "number" and scale >= 0 and scale <= 1 then
+            result[name] = math.floor(scale * 86400)
+        end
+    end
+    return nonempty(result)
+end
+
+local function planters(env, schema)
+    local plants = read(env.planters)
+    if type(plants) ~= "table" or #plants > 3 then return nil end
+    local rows = {}
+    for _, plant in ipairs(plants) do
+        if type(plant) ~= "table" or not label(plant.name) or not label(plant.field) then continue end
+        local row = {name=plant.name, field=plant.field}
+        local growth = read(function() return plant.percent.Value end)
+        if type(growth) == "number" and growth >= 0 and growth <= 1 then
+            row.growth = math.floor(growth * 100)
+            if schema == 2 and env.planterTimeLeft then
+                -- Seconds to the configured harvest target, not a growth percentage.
+                local ok, _, _, _, seconds = pcall(env.planterTimeLeft, plant, false, false, true)
+                if ok then row.remaining = count(seconds) end
+            end
+        end
+        for _, name in ipairs(nectars) do
+            local fields = env.planterInfo and env.planterInfo[name:lower()]
+            if fields and table.find(fields, row.field) then
+                if row.nectar then
+                    row.nectar = nil
+                    break
+                end
+                row.nectar = name
+            end
+        end
+        table.insert(rows, row)
+    end
+    if #plants > 0 and #rows == 0 then return nil end
+    return rows
+end
+
+local function blender(env, cache)
+    local b = cache.BlenderState
+    local amount: number? = b and count(b.Count)
+    if not amount or amount == 0 or not label(b.Recipe) then return nil end
+    local result = {name=b.Recipe, count=amount}
+    if type(b.StartTime) ~= "number" or b.StartTime < 0 then return result end
+    result.start = count(math.floor(b.StartTime)) -- game playtime, not Unix time
+    local recipe = read(env.secureCall, env.gameApi.Blender, b.Recipe)
+    local clock = read(env.serverTime)
+    if recipe and type(recipe.Time) == "number" and recipe.Time > 0 and recipe.Time < math.huge
+        and type(cache.LoadTime) == "number" and type(cache.PlaytimeAtLoad) == "number"
+        and type(clock) == "number" and clock >= cache.LoadTime then
+        local elapsed = cache.PlaytimeAtLoad + (cache.OfflineProgressTime or 0)
+            + (clock - cache.LoadTime) - b.StartTime
+        if elapsed >= 0 and elapsed < math.huge then
+            result.estimate = math.min(amount, math.floor(elapsed / recipe.Time))
+            result.remaining = count(math.max(0, math.ceil(amount * recipe.Time - elapsed)))
+        end
+    end
+    return result
+end
+
+local function quests(env, cache)
+    local totals = cache.Totals or {}
+    local result, size = {}, 0
+    if count(totals.DBQuests) then
+        result["Dapper Bear"] = totals.DBQuests
+        size += 1
+    end
+    local counts = totals.QuestPoolCounts or {}
+    for _, name in ipairs(keys(counts)) do
+        if size == 48 then break end
+        if label(name) and not result[name] and count(counts[name]) then
+            -- Keep raw pools, including Polar Bear and separate repeatable chains.
+            result[name] = counts[name]
+            size += 1
+        end
+    end
+    local data = read(env.questData)
+    if data and cache.Quests and cache.Quests.Completed then
+        local completed = {}
+        for _, name in ipairs(cache.Quests.Completed) do completed[name] = true end
+        for _, npc in ipairs(chains) do
+            if size == 48 then break end
+            if result[npc] then continue end
+            local chain = data[npc:lower():gsub(" ", "")] or {}
+            for i = #chain, 1, -1 do
+                if completed[chain[i]] then
+                    result[npc] = i
+                    size += 1
+                    break
+                end
+            end
+        end
+    end
+    return nonempty(result)
+end
+
+local function printable(text: string)
+    local n = utf8.len(text)
+    if not n or n == 0 or n > 100 or text:find("%c") then return false end
+    for _, code in utf8.codes(text) do
+        if code >= 127 and code <= 160 or code == 173 or code == 0xFEFF
+            or code >= 0x2000 and code <= 0x200F or code >= 0x2028 and code <= 0x202F then
+            return false
+        end
+    end
+    return true
+end
+
+local function amulets(env, cache, schema)
+    local result = {}
+    for key, amulet in pairs(cache.Amulets or {}) do
+        if type(amulet) ~= "table" or not label(amulet.Type) then continue end
+        local slot
+        for _, name in ipairs(slots) do
+            if key == name or amulet.Type:match(name .. " Amulet$") then
+                slot = name
+                break
+            end
+        end
+        if not slot then continue end
+        local row = {name=amulet.Type}
+        local description = read(env.secureCall, env.gameApi.Amulets, amulet)
+        if type(description) == "string" then
+            local mods, names = {}, {}
+            for line in description:gmatch("[^\r\n]+") do
+                if #mods == 16 then break end
+                if not printable(line) then continue end
+                table.insert(mods, line)
+                local name = line:match("^%s*Passive:%s*(.-)%s*$")
+                if schema == 2 and name and #names < 2 and table.find(passives, name)
+                    and not table.find(names, name) then table.insert(names, name) end
+            end
+            row.mods, row.passives = nonempty(mods), nonempty(names)
+        end
+        result[slot] = row
+    end
+    return nonempty(result)
+end
+
+local function eligible(env, cache, offer)
+    if not cache or not count(offer.CycleCount) or not count(offer.CycleLimit) then return nil end
+    if offer.CycleCount >= offer.CycleLimit then return false end
+    if type(offer.Cost) ~= "table" or #offer.Cost > 12 then return nil end
+    for _, cost in ipairs(offer.Cost) do
+        if cost.Category == "Honey" then
+            local honey = read(env.honey)
+            if type(honey) ~= "number" or type(cost.Amount) ~= "number" then return nil end
+            if honey < cost.Amount then return false end
+        else
+            local allowed = read(env.secureCall, env.gameApi.ItemPackages.PlayerHas, cost, cache)
+            if type(allowed) ~= "boolean" then return nil end
+            if not allowed then return false end
+        end
+    end
+    for _, requirement in ipairs(offer.Requirements or {}) do
+        local allowed = read(env.secureCall, env.gameApi.StatReqs, cache, requirement)
+        if type(allowed) ~= "boolean" then return nil end
+        if not allowed then return false end
+    end
+    return true
+end
+
+local function shop(env, cache)
+    local offers = read(env.secureCall, env.gameApi.CyclingShopTools.GetCache)
+    if type(offers) ~= "table" then return nil end
+    local rows = {}
+    for _, id in ipairs(keys(offers)) do
+        if #rows == 16 then break end
+        local offer = offers[id]
+        if type(offer) ~= "table" or not label(offer.DisplayName) then continue end
+        local row = {name=offer.DisplayName, nextUpdate=count(offer.NextUpdate)}
+        local pack = offer.Packs and offer.Packs[1]
+        local quality = pack and pack.Quality
+        if type(quality) == "number" and quality >= 0 and quality <= 1 then
+            row.quality = math.round(quality * 10000)
+        end
+        local reqs = offer.Requirements or {}
+        if #reqs <= 8 then
+            local amounts = {}
+            for _, req in ipairs(reqs) do
+                if not count(req.Amount) then break end
+                table.insert(amounts, req.Amount)
+            end
+            if #amounts == #reqs then row.requirements = nonempty(amounts) end
+            row.eligible = read(eligible, env, cache, offer)
+        end
+        table.insert(rows, row)
+    end
+    return nonempty(rows)
+end
+
+function Snapshots.reader(env)
+    return function(kind, schema)
+        local cache = read(env.gameApi.Cache, env.gameApi)
+        if kind == "stock" then return cache and stock(cache.Eggs) end
+        if kind == "overview" then
+            local bars = read(env.nectar)
+            return nonempty({
+                field=label(read(env.field)),
+                nectar=bars and read(nectar, bars),
+                planters=read(planters, env, schema),
+                blender=cache and read(blender, env, cache),
+            })
+        end
+        if kind == "gear" then
+            return nonempty({
+                quests=cache and read(quests, env, cache),
+                amulets=cache and read(amulets, env, cache, schema),
+                shop=read(shop, env, cache),
+            })
+        end
+        return nil
+    end
+end
+
+local function checksum(items)
+    local a, b = 1, 0
+    for _, key in ipairs(keys(items)) do
+        local line = key .. ":" .. items[key] .. "\n"
+        for i = 1, #line do
+            a = (a + string.byte(line, i)) % 65521
+            b = (b + a) % 65521
+        end
+    end
+    return b * 65536 + a
+end
+
+local function equal(a, b)
+    if a == b then return true end
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    for k, v in pairs(a) do
+        if not equal(v, b[k]) then return false end
+    end
+    for k in pairs(b) do
+        if a[k] == nil then return false end
+    end
+    return true
+end
+
+local function patch(kind, base, data)
+    local put, drop = {}, {}
+    for key, value in pairs(data) do
+        if not equal(base.data[key], value) then put[key] = value end
+    end
+    for key in pairs(base.data) do
+        if data[key] == nil then table.insert(drop, key) end
+    end
+    table.sort(drop)
+    return {
+        base=base.t, put=nonempty(put), drop=nonempty(drop),
+        checksum=kind == "stock" and checksum(data) or nil,
+    }
+end
+
+-- Sync accepts only the schema 1 layout. A new native snapshot supersedes
+-- both the base and optional additions atomically on the server.
+local function hasAdditions(data)
+    for _, row in ipairs(data.planters or {}) do
+        if row.remaining ~= nil then return true end
+    end
+    for _, row in pairs(data.amulets or {}) do
+        if row.passives then return true end
+    end
+    return false
+end
+
+-- A stock counter can exceed the range of exact double arithmetic.
+local function net(after: string, before: string)
+    if before == after then return "0" end
+    local negative = #before > #after or #before == #after and before > after
+    if negative then after, before = before, after end
+    local out, borrow = "", 0
+    for offset = 1, #after do
+        local left = string.byte(after, #after - offset + 1) - 48
+        local right = offset <= #before and string.byte(before, #before - offset + 1) - 48 or 0
+        local digit = left - right - borrow
+        borrow = digit < 0 and 1 or 0
+        out = tostring(digit + 10 * borrow) .. out
+    end
+    return (negative and "-" or "") .. out:gsub("^0+", "")
+end
+
+local function include(batch, mode, kind, value, fits)
+    local frame = batch[mode] or {}
+    batch[mode] = frame
+    frame[kind] = value
+    if fits(batch) then return true end
+    frame[kind] = nil
+    batch[mode] = nonempty(frame)
+    return false
+end
+
+function Snapshots.new(reader, started, channels, schema)
+    local self = {}
+    local active = channels.stats ~= false and channels.history == true and channels.inventory == true
+    local deltas = schema == 2 and channels.itemDeltas == true
+    local bases, pending = {}, {}
+    local boundary, previous, current
+    local nextGear = 0
+
+    function self:observe(t)
+        if not active or not deltas then return end
+        local stamp = started + t
+        local minute = stamp - stamp % 60
+        -- First regular observation at/just after each UTC boundary. Never
+        -- attribute a change across a missing boundary or another session.
+        if stamp - minute > 6 or boundary and minute <= boundary then return end
+        local items = read(reader, "stock", schema)
+        if not active then return end
+        local now = {}
+        for _, name in ipairs(resources) do
+            local key = name:gsub(" ", "")
+            now[name] = items and quantity(items[key])
+            if boundary and minute == boundary + 60 and now[name] and previous[name]
+                and now[name] ~= previous[name] then
+                table.insert(pending, {minute=boundary, item=name, source="snapshot",
+                    net=net(now[name], previous[name])})
+            end
+        end
+        while #pending > 512 do table.remove(pending, 1) end
+        boundary, previous = minute, now
+    end
+
+    local function addItems(batch, t, fits)
+        local rows = {}
+        for _, row in ipairs(pending) do
+            if row.minute + 60 > started + t or #rows == 128 then break end
+            table.insert(rows, row)
+        end
+        if #rows == 0 then return nil end
+        -- Keep a complete payload within the caller's actual UTF-8 byte budget.
+        while #rows > 0 do
+            if include(batch, "extra", "items", rows, fits) then return rows[#rows] end
+            for i = #rows, math.floor(#rows / 2) + 1, -1 do rows[i] = nil end
+        end
+        return nil
+    end
+
+    function self:attach(batch, fits)
+        if not active or current then return nil end
+        local t = batch.points[#batch.points].t
+        local token = {t=t, groups={}, lastItem=addItems(batch, t, fits)}
+        local candidates = {}
+        for i, kind in ipairs(kinds) do
+            local base = bases[kind]
+            if base and (t <= base.t or kind == "gear" and t < nextGear) then continue end
+            local data = nonempty(read(reader, kind, schema))
+            if not active then return nil end
+            if not data then continue end
+            if base and t - base.t < 240 and equal(data, base.data) then
+                if kind == "gear" then nextGear = t + 60 end
+                continue
+            end
+            local full = not base or kind ~= "stock" and hasAdditions(data)
+            table.insert(candidates, {
+                kind=kind, index=i, t=base and base.t or -1, data=data,
+                mode=full and "native" or "sync",
+            })
+        end
+        -- Oldest acknowledged group first. A large native group or a v2
+        -- addition cannot starve the other groups' patches.
+        table.sort(candidates, function(a, b)
+            return a.t < b.t or a.t == b.t and a.index < b.index
+        end)
+        local mode
+        for _, candidate in ipairs(candidates) do
+            if mode and mode ~= candidate.mode then continue end
+            local kind, data = candidate.kind, candidate.data
+            local frame = candidate.mode == "native" and data or patch(kind, bases[kind], data)
+            if include(batch, candidate.mode, kind, frame, fits) then
+                mode = candidate.mode
+                token.groups[kind] = data
+            end
+        end
+        if token.lastItem or next(token.groups) then current = token end
+        return current
+    end
+
+    function self:resync(batch, token, fits)
+        if not active or not token or token ~= current then return nil end
+        bases, current = {}, nil
+        batch.sync, batch.native = nil, nil
+        local retry = {t=token.t, groups={}, lastItem=token.lastItem}
+        for _, kind in ipairs(kinds) do
+            local data = token.groups[kind]
+            if data and include(batch, "native", kind, data, fits) then
+                retry.groups[kind] = data
+            end
+        end
+        if retry.lastItem or next(retry.groups) then current = retry end
+        return current
+    end
+
+    function self:ack(token)
+        if not active or not token or token ~= current then return end
+        for kind, data in pairs(token.groups) do
+            bases[kind] = {t=token.t, data=data}
+            if kind == "gear" then nextGear = token.t + 60 end
+        end
+        if token.lastItem then
+            local last = table.find(pending, token.lastItem)
+            if last then
+                for _ = 1, last do table.remove(pending, 1) end
+            end
+        end
+        current = nil
+    end
+
+    function self:clear()
+        active = false
+        table.clear(bases)
+        table.clear(pending)
+        previous, current, boundary = nil, nil, nil
+    end
+    return self
+end
+
+return Snapshots
+
+end)()
+W2.Telemetry = (function()
+-- Session-local statistics. No HTTP, serialization or game/UI lookup runs on Heartbeat.
+-- The host advances step() on its own task. One immutable request may be outstanding.
+local Telemetry = {}
+local MAX_BYTES, MAX_POINTS, MAX_PENDING = 128 * 1024, 24, 120
+
+local function uint(n)
+    return type(n) == "number" and n >= 0 and n % 1 == 0 and n < 2^40
+end
+
+local function identifier(s)
+    return type(s) == "string" and #s == 32 and s:match("^[0-9a-f]+$") ~= nil
+end
+
+local function negotiate(p, caps)
+    if type(caps.schemas) ~= "table" then return end
+    local schema = table.find(caps.schemas, 2) and 2 or table.find(caps.schemas, 1) and 1
+    if not schema then return end
+    local legacy = caps.legacy == true and schema == 1
+    if not legacy and (caps.rev ~= p.rev or type(caps.channels) ~= "table") then return end
+    local granted = legacy and p or caps.channels
+    local c = {stats=true, history=p.history == true and granted.history == true,
+        bag=p.bag == true and granted.bag == true}
+    c.inventory = c.history and p.inventory == true and granted.inventory == true
+    if schema == 2 and c.history then
+        c.system = granted.system == true
+        c.stars = granted.stars == true
+        c.counters = granted.counters == true
+        c.extendedBuffs = c.counters and granted.extendedBuffs == true
+        c.petals = c.counters and granted.petals == true
+        c.itemDeltas = c.inventory and granted.itemDeltas == true
+    end
+    return schema, c
+end
+
+local function system(env, now)
+    local frames, peak, pingN, total, high, last = 0, 0, 0, 0, 0, nil
+    local start, nextPing = now, now
+    local disconnect = env.frames(function(dt)
+        frames += 1
+        if dt > peak then peak = dt end
+    end)
+    local function poll(at)
+        if at < nextPing then return end
+        nextPing = at + 3
+        local ok, value = pcall(env.ping)
+        if ok and type(value) == "number" and value >= 0 and value <= 120 then
+            last = value * 1000
+            pingN += 1
+            total += last
+            high = math.max(high, last)
+        end
+    end
+    local function close(at)
+        local ms = (at - start) * 1000
+        local result
+        -- All seven fields are mandatory. Never invent last/peak on a failed ping.
+        if frames > 0 and ms >= 1 and ms <= 120000 and frames <= 2 * ms and pingN > 0
+            and pingN <= 120 and peak * 1000 <= ms then
+            result = {ms=ms, frames=frames, maxFrameMs=peak * 1000,
+                pingN=pingN, pingSumMs=total, pingLastMs=last, pingPeakMs=high}
+        end
+        start, frames, peak, pingN, total, high, last = at, 0, 0, 0, 0, 0, nil
+        return result
+    end
+    return {poll=poll, close=close, disconnect=disconnect}
+end
+
+local function append(body, group, row)
+    body.extra = body.extra or {}
+    local rows = body.extra[group] or {}
+    body.extra[group] = rows
+    table.insert(rows, row)
+end
+
+-- Only a definitive rejection may change a pending body. Keep snapshots, event
+-- intervals and minute buckets with the right edge, even on repeated splits.
+local function split(body)
+    local half = math.floor(#body.points / 2)
+    if half == 0 then return end
+    local left, right = table.clone(body), table.clone(body)
+    left.native, left.sync, left.extra, right.extra = nil, nil, nil, nil
+    left.points = table.move(body.points, 1, half, 1, {})
+    right.points = table.move(body.points, half+1, #body.points, 1, {})
+    local cut = left.points[half].t
+    for group, rows in pairs(body.extra or {}) do
+        for _, row in ipairs(rows) do
+            local early = (group == "samples" or group == "counters") and row.t <= cut
+            append(early and left or right, group, row)
+        end
+    end
+    return left, right
+end
+
+function Telemetry.new(modules, env, device, authorized)
+    local self = {}
+    local clock = env.clock
+    local status, due = "permissions", 0
+    local prefs, schema, channels, sid, start, run
+    local readings, snapshots, stars, meter, unwatch
+    local pending, parts, inflight = {}, {}, nil
+    local nextSample, nextBatch, lastPhase, lastSent, seq
+    local closing, deadline, restart, disconnected
+    local function elapsed() return clock() - start end
+    local function detach()
+        if meter then pcall(meter.disconnect) end
+        if unwatch then pcall(unwatch) end
+        if readings then pcall(readings.close, readings) end
+        meter, unwatch, readings = nil, nil, nil
+    end
+    local function reset(nextState, delay)
+        status = nextState
+        if inflight and inflight.worker and not inflight.reply and inflight.worker ~= coroutine.running() then
+            pcall(env.cancel, inflight.worker)
+        end
+        inflight = nil
+        detach()
+        if stars then pcall(stars.clear, stars) end
+        if snapshots then pcall(snapshots.clear, snapshots) end
+        stars, snapshots, prefs, channels, sid, run = nil, nil, nil, nil, nil, nil
+        closing, deadline, restart, disconnected = nil, nil, nil, nil
+        table.clear(pending)
+        table.clear(parts)
+        due = clock() + (delay or 0)
+    end
+    function self:abort()
+        reset("stopped")
+    end
+    function self:stopped()
+        return status == "stopped"
+    end
+    local function fits(body)
+        return #device.encode(body) <= MAX_BYTES
+            and (not body.native or #device.encode(body.native) <= 120 * 1024)
+    end
+    local function sample(t, regular, event)
+        local point, extra, counters = readings:sample(t)
+        if t == 0 and not point.honey then return false end
+        if t <= lastSent then return true end
+        if not channels.bag then point.pollen, point.capacity = nil, nil end
+        if not channels.history then point.buffs = nil end
+        local old = pending[#pending]
+        if old and old.point.t == t then
+            event = event or old.point.event
+            if old.sample and old.sample.system then
+                extra = extra or {t=t}
+                extra.system = old.sample.system
+            end
+            pending[#pending] = nil
+        elseif #pending >= MAX_PENDING then
+            -- Do not grow memory without bound or discard the t=0 anchor.
+            table.remove(pending, 2)
+        end
+        point.event = event
+        if regular and meter and t > 0 then
+            local window = meter.close(clock())
+            if window then
+                extra = extra or {t=t}
+                extra.system = window
+            end
+        end
+        table.insert(pending, {point=point, sample=extra, counters=counters})
+        if regular and snapshots then snapshots:observe(t) end
+        return true
+    end
+    local function collect(body, row)
+        table.insert(body.points, row.point)
+        if schema ~= 2 then return end
+        local s = row.sample
+        if s then
+            local scoped = {t=row.point.t}
+            if channels.system then scoped.system = s.system end
+            if channels.counters then scoped.field, scoped.phaseExt = s.field, s.phaseExt end
+            if channels.extendedBuffs then scoped.buffsExt = s.buffsExt end
+            if channels.petals then scoped.petals = s.petals end
+            if scoped.system or scoped.field or scoped.phaseExt or scoped.buffsExt or scoped.petals then
+                append(body, "samples", scoped)
+            end
+        end
+        if channels.counters and row.counters then append(body, "counters", row.counters) end
+    end
+    local function pack(t)
+        local body = {schema=schema, rev=prefs.rev, sid=sid, seq=seq, points={}}
+        local first = pending[1].point.t
+        while #pending > 0 and #body.points < MAX_POINTS do
+            local row = pending[1]
+            if row.point.t - first > 120 or (not closing and row.point.t >= t) then break end
+            collect(body, table.remove(pending, 1))
+        end
+        if #body.points == 0 then return end
+        local edge = body.points[#body.points].t
+        if stars then
+            for _, star in ipairs(stars:take(edge, 32)) do
+                if not channels.bag then star.fullMs, star.pollenDelta = nil, nil end
+                append(body, "stars", star)
+            end
+        end
+        local token
+        if snapshots and edge >= t - 1 then token = snapshots:attach(body, fits) end
+        if #pending == 0 or edge >= t - 1 then nextBatch = edge + 24 end
+        table.insert(parts, {body=body, token=token})
+    end
+    local function divide()
+        local head = parts[1]
+        local left, right = split(head.body)
+        if not left then return false end
+        head.body = right
+        table.insert(parts, 1, {body=left})
+        return true
+    end
+    local function prepare(op, body)
+        local wire = device.encode(body)
+        while #wire > MAX_BYTES and op == "batches" do
+            if not divide() then
+                self:abort()
+                return
+            end
+            wire = device.encode(parts[1].body)
+        end
+        inflight = {op=op, wire=wire, failures=0}
+    end
+    local function begin(data, uncertain)
+        if not identifier(data.sid) or data.rev ~= prefs.rev or not uint(data.started) then
+            self:abort()
+            return
+        end
+        sid, start, status = data.sid, clock(), "active"
+        nextSample, nextBatch, seq, lastSent = 6, 24, 1, -1
+        -- A replayed sessions request may return an old started timestamp.
+        -- Never backdate a fresh reading to a lost or unobserved baseline.
+        if not uncertain then
+            readings = modules.Readings.new(env.readings, channels)
+            lastPhase = readings:phase()
+        end
+        if uncertain or not sample(0, false) then
+            detach()
+            closing, restart, deadline = true, true, clock()+15
+            return
+        end
+        if channels.inventory then
+            snapshots = modules.Snapshots.new(env.readSnapshot, data.started, channels, schema)
+            snapshots:observe(0)
+        end
+        if channels.stars then stars = modules.Stars.new(env.stars, channels, elapsed) end
+        if channels.system then
+            meter = system(env, clock())
+            meter.poll(clock())
+        end
+        if env.watch then unwatch = env.watch(function(event) self:event(event) end) end
+    end
+    local function success(op, data, uncertain)
+        if op == "permissions" then
+            if data.stats ~= true or not uint(data.rev) then
+                reset("permissions", 60)
+                return
+            end
+            prefs, status = data, "capabilities"
+        elseif op == "capabilities" then
+            if not data.legacy and data.rev ~= prefs.rev then
+                reset("permissions", 3)
+                return
+            end
+            schema, channels = negotiate(prefs, data)
+            if not schema then
+                self:abort()
+                return
+            end
+            run = env.guid():lower():gsub("-", "")
+            if not identifier(run) then
+                self:abort()
+                return
+            end
+            status = "sessions"
+        elseif op == "sessions" then
+            begin(data, uncertain)
+        elseif op == "batches" then
+            if data.ack ~= seq then
+                self:abort()
+                return
+            end
+            local accepted = table.remove(parts, 1)
+            if accepted.token then snapshots:ack(accepted.token) end
+            seq += 1
+        elseif op == "end" then
+            reset(restart and "permissions" or "stopped", 6)
+        end
+    end
+    local function respond(job, data, code, http)
+        inflight = nil
+        local op = job.op
+        if status == "recheck" then
+            -- Only permissions can be read by a device. No owner endpoint or
+            -- speculative session write may be used to guess the remote seq.
+            self:abort()
+        elseif data then
+            success(op, data, job.uncertain)
+        elseif http == 401 or http == 403 or code == "unauthorized" or code == "disconnected" then
+            self:abort()
+        elseif http == 409 and code == "revision" and not closing then
+            reset("permissions")
+        elseif http == 409 then
+            -- Close the conflicting stream immediately. Check its grant once,
+            -- without starting another writer or trying a different sequence.
+            if (code == "sequence" or code == "conflict") and not closing then
+                reset("recheck")
+            else
+                self:abort()
+            end
+        elseif http == 412 and not job.uncertain and op == "batches" and parts[1].body.sync then
+            local part = parts[1]
+            part.token = snapshots:resync(part.body, part.token, fits)
+            if part.body.sync then self:abort() end
+        elseif http == 413 and not job.uncertain and op == "batches" then
+            if not divide() then self:abort() end
+        elseif http == 429 or http == 408 or http == 0 or http >= 500 or code == "invalid" then
+            job.failures += 1
+            if http ~= 429 then job.uncertain = true end
+            inflight = job
+            job.worker, job.reply, job.sent = nil, nil, nil
+            due = clock() + math.min(60, 2^math.min(6, job.failures-1)) * (0.8 + math.random()*0.4)
+        else
+            self:abort()
+        end
+    end
+    local function send(now)
+        local job = inflight
+        job.sent = now
+        job.worker = env.spawn(function()
+            local ok, data, code, http
+            if job.op == "capabilities" then
+                ok, data, code, http = pcall(device.capabilities)
+            else
+                ok, data, code, http = pcall(device.statistics, job.op, job.wire)
+            end
+            if job ~= inflight or job.sent ~= now then return end
+            if not ok then data, code, http = nil, "network", 0 end
+            if http == 401 or http == 403 then
+                self:abort()
+                return
+            end
+            job.reply = {data=data, code=code, status=http or 0}
+        end)
+    end
+    function self:finish(event)
+        if closing then
+            restart = false
+            return
+        end
+        if status ~= "active" or not authorized() then
+            self:abort()
+            return
+        end
+        local t = math.floor(elapsed())
+        local reason = event or "manual_stop"
+        closing, deadline = reason, clock()+15
+        if stars then stars:finish(t, reason) end
+        if t > lastSent then sample(t, false, reason) end
+        if snapshots then snapshots:observe(t) end
+        detach()
+    end
+    function self:event(event)
+        if status ~= "active" or closing then return end
+        if not authorized() then
+            self:abort()
+            return
+        end
+        if event == "teleport" or event == "server_hop" or event == "manual_stop" then
+            self:finish(event)
+        elseif (event == "disconnect" and not disconnected) or (event == "reconnect" and disconnected) then
+            disconnected = event == "disconnect"
+            local t = math.floor(elapsed())
+            if disconnected then
+                if stars then stars:finish(t, "disconnect") end
+                if meter then meter.disconnect() end
+                meter = nil
+            else
+                if stars then stars:resume() end
+                if channels.system then meter = system(env, clock()) end
+                nextSample = t + 6
+            end
+            sample(t, false, event)
+            nextBatch = t
+        end
+    end
+    local function tick()
+        local now = clock()
+        if status == "stopped" then return end
+        if not authorized() or (deadline and now > deadline) then
+            self:abort()
+            return
+        end
+        local job = inflight
+        if job and job.sent then
+            local reply = job.reply
+            if reply then
+                respond(job, reply.data, reply.code, reply.status)
+            elseif now-job.sent >= 13 then
+                pcall(env.cancel, job.worker)
+                respond(job, nil, "network", 0)
+            end
+        end
+        if status == "stopped" then return end
+        local t
+        if status == "active" then
+            t = math.floor(elapsed())
+            if not closing and not disconnected then
+                if meter then meter.poll(now) end
+                if stars then stars:step() end
+                local phase = readings:phase()
+                local regular = t >= nextSample
+                if regular or phase ~= lastPhase then
+                    sample(t, regular)
+                    lastPhase = phase
+                    if regular then nextSample = t + 6 end
+                end
+            end
+        end
+        if now < due or (inflight and inflight.sent) then return end
+        if not inflight then
+            if status == "permissions" or status == "capabilities" or status == "recheck" then
+                prepare(status == "recheck" and "permissions" or status, {schema=1})
+            elseif status == "sessions" then
+                prepare("sessions", {schema=1, rev=prefs.rev, run=run, history=channels.history, bag=channels.bag})
+            elseif status == "active" then
+                if #parts == 0 and #pending > 0 and (closing or t > nextBatch or #pending > MAX_POINTS) then
+                    pack(t)
+                end
+                if #parts > 0 then
+                    local body = parts[1].body
+                    body.seq = seq
+                    lastSent = body.points[#body.points].t
+                    prepare("batches", body)
+                elseif closing and #pending == 0 then
+                    prepare("end", {schema=1, sid=sid, rev=prefs.rev, event=closing=="manual_stop" and "manual_stop" or nil})
+                end
+            end
+        end
+        if inflight then send(now) end
+    end
+    function self:step()
+        -- Never send a host error or game object to a logger.
+        if not pcall(tick) then self:abort() end
+    end
+    return self
+end
+return Telemetry
+
+end)()
+-- Adapt existing local sources without starting the Dashboard or Boost Helper.
+sources.readings = {
+    core = function(bag)
+        local stats = localPlayer:FindFirstChild("CoreStats")
+        if not stats then return end
+        local honey = stats:FindFirstChild("Honey")
+        local pollen = bag and stats:FindFirstChild("Pollen")
+        local capacity = bag and stats:FindFirstChild("Capacity")
+        return honey and honey.Value, pollen and pollen.Value, capacity and capacity.Value
+    end,
+    state = function() return state end,
+    field = function()
+        local character = localPlayer.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local zone = root and getFieldAt(root.Position)
+        return zone and zone.Name
+    end,
+    buffs = function()
+        if state and state.nectarGridReady() then return buffs, state.boostsgrid end
+        return nil, nil
+    end,
+    counters = function() return reporting.stats end,
+    alerts = function()
+        local screen = playerGui:FindFirstChild("ScreenGui")
+        return screen and screen:FindFirstChild("Alerts")
+    end,
+}
+
+-- Runs in the Boost Helper installation scope. The existing aura registry
+-- and effects signal fan-out can be observed independently of the visible HUD.
+sources.stars = {
+    score = state.scorchAnalytics.score,
+    read = function(bag)
+        local grid = state.boostsgrid
+        local character = localPlayer.Character
+        if not character or not grid or not grid.Parent or not grid.Visible then return end
+        local root = character:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        local field = getFieldAt(root.Position)
+        local stats = localPlayer:FindFirstChild("CoreStats")
+        local honey = stats and stats:FindFirstChild("Honey")
+        local frame = {
+            character=character, field=field and field.Name, active={},
+            honey=honey and honey.Value,
+        }
+        local scorch = state.liveScorchingAura(buffs["Scorching Star Aura"])
+        if scorch then frame.active.scorchingstar = scorch.Text end
+        for key, name in {popstar="Pop Star Aura", gummystar="Gummy Star Aura"} do
+            if buffs[name] then
+                local label = state.liveScorchingAura(buffs.Graph[key])
+                frame.active[key] = label and label.Text or true
+            end
+        end
+        if bag and stats then
+            local pollen, capacity = stats:FindFirstChild("Pollen"), stats:FindFirstChild("Capacity")
+            if pollen then
+                frame.pollen = pollen.Value
+                if capacity and capacity.Value > 0 then frame.full = pollen.Value >= capacity.Value end
+            end
+        end
+        return frame
+    end,
+    listen = function(credit)
+        local event = events and events:FindFirstChild("ServerItemPackEvent")
+        if not event and network then
+            local sharedEvents = network:FindFirstChild("Events")
+            event = sharedEvents and sharedEvents:FindFirstChild("ServerItemPackEvent")
+        end
+        local receive, alert = Extra.honeyReceivers(nil, credit, function() return false end)
+        if event and (event:IsA("RemoteEvent") or event:IsA("UnreliableRemoteEvent")) then
+            local signal = state.effects.signal(event.OnClientEvent)
+            if signal then
+                return signal:Connect(function(...) pcall(dispatch, receive, ...) end)
+            end
+        end
+        -- Alerts are only a fallback. Never count an event and its toast twice.
+        local screen = playerGui:FindFirstChild("ScreenGui")
+        local alerts = screen and screen:FindFirstChild("Alerts")
+        if alerts then return alerts.ChildAdded:Connect(function(label) pcall(alert, label) end) end
+        return nil
+    end,
+}
+
+-- Bound beside the live observer, after the game's local readers are ready.
+-- Do not depend on Dashboard flags, inventory:Fetch() or its display names.
+sources.readSnapshot = W2.Snapshots.reader({
+    gameApi = gameApi,
+    secureCall = secureCall,
+    planterInfo = planterInfo,
+    planterTimeLeft = planterTimeLeft,
+    planters = function() return tracked.planters end,
+    nectar = function()
+        if state.nectarGridReady() then return buffs.Nectar end
+        return nil
+    end,
+    questData = function() return questData end,
+    serverTime = function() return workspace:GetServerTimeNow() end,
+    honey = function()
+        local stats = localPlayer:FindFirstChild("CoreStats")
+        local value = stats and stats:FindFirstChild("Honey")
+        return value and value.Value
+    end,
+    field = function()
+        local character = localPlayer.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local field = root and getFieldAt(root.Position)
+        return field and field.Name
+    end,
+})
+
+-- Device and gameplay have independent lifetimes. Start only after the account
+-- and all local readers are ready, without waiting for any tab or HUD.
+sources.clock = os.clock
+sources.spawn = task.spawn
+sources.cancel = task.cancel
+sources.guid = function() return game:GetService("HttpService"):GenerateGUID(false) end
+sources.ping = function() return localPlayer:GetNetworkPing() end
+sources.frames = function(callback)
+    -- Reuse the release's existing Heartbeat instead of installing another poller.
+    local owner = state
+    owner.w2Frame = callback
+    return function()
+        if owner.w2Frame == callback then owner.w2Frame = nil end
+    end
+end
+sources.watch = function(emit)
+    local links = {}
+    local function on(signal, callback)
+        if signal then table.insert(links, signal:Connect(callback)) end
+    end
+    local function close()
+        for _, connection in links do connection:Disconnect() end
+        table.clear(links)
+    end
+    on(localPlayer.OnTeleport, function(value)
+        if value == Enum.TeleportState.InProgress then
+            emit(state.serverHopTransfer and "server_hop" or "teleport")
+        end
+    end)
+    on(game:GetService("Players").PlayerRemoving, function(player)
+        if player == localPlayer then emit("manual_stop") end
+    end)
+    -- This is the same confirmed disconnect signal observed by the rejoin
+    -- code. Never forward the error text or infer a reconnect after an HTTP retry.
+    local gui = getService("GuiService")
+    on(gui.ErrorMessageChanged, function(message)
+        if type(message) == "string" and message:find("%S") then emit("disconnect") end
+    end)
+    -- Some hosts expose a fresh connection in the same process. A relaunch
+    -- instead negotiates a new session and cannot confirm the prior connection.
+    pcall(function()
+        local client = game:FindFirstChildOfClass("NetworkClient")
+        if client then on(client.ConnectionAccepted, function() emit("reconnect") end) end
+    end)
+    return close
+end
+
+kk.bindStatistics(function(device, authorized)
+    local session = W2.Telemetry.new(W2, sources, device, authorized)
+    task.defer(function()
+        while not session:stopped() do
+            session:step()
+            task.wait(.25)
+        end
+    end)
+    return session
+end)
+
+end
+-- END W2 STATISTICS
 end
 -- END LIVE BOOST HELPER
 kk.stage(4)

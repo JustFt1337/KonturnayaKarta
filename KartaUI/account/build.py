@@ -15,6 +15,39 @@ def replace(source, anchor, value):
     return source.replace(anchor, value)
 
 
+def statistics(source):
+    """Refresh the observer at the release's gameplay scope, outside Account and the HUD."""
+    first = "-- BEGIN W2 STATISTICS\n"
+    last = "-- END W2 STATISTICS\n"
+    if first in source:
+        before, tail = source.split(first)
+        _, after = tail.split(last)
+        source = before + after
+    # The HUD and the observer share the token classifier and game effect signal.
+    anchor = "\tlocal Extra = (function()\n"
+    end = "\n\tend)()\n\tlocal shared=ReplicatedStorage"
+    before, tail = source.split(anchor)
+    _, after = tail.split(end)
+    source = before + anchor + (HERE.parent / "integration/BoostExtras.luau").read_text(
+        encoding="utf-8").rstrip() + end + after
+    frame = 'connections:Add("effectExpiry",RunService.Heartbeat:Connect(function()\n'
+    if "if state.w2Frame then state.w2Frame(dt) end" not in source:
+        source = replace(source, frame, frame.replace("function()", "function(dt)") +
+                         "\t\t\tif state.w2Frame then state.w2Frame(dt) end\n")
+    if "kk.finishStatistics()" not in source:
+        marker = "-- BEGIN FARM UNLOAD\nScreenGui.Destroying:Connect(function()\n"
+        source = replace(source, marker, marker + "\tkk.finishStatistics()\n")
+    code = [first, "do\nlocal W2, sources = {}, {}\n"]
+    for name in ("Readings", "Stars", "Snapshots", "Telemetry"):
+        text = (HERE / f"{name}.luau").read_text(encoding="utf-8")
+        code.append(f"W2.{name} = (function()\n{text}\nend)()\n")
+    for name in ("LiveReadings", "LiveStars", "LiveSnapshots", "LiveTelemetry"):
+        code.append((HERE / f"{name}.luau").read_text(encoding="utf-8") + "\n")
+    code.extend(("end\n", last))
+    anchor = "end\n-- END LIVE BOOST HELPER\n"
+    return replace(source, anchor, "".join(code) + anchor)
+
+
 def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
     parsed = urlsplit(origin)
     if not (
@@ -104,6 +137,7 @@ def build(origin="https://review.invalid", bot="KK_review_bot", preview=False):
             + "\n"
             + (HERE / "Preview.luau").read_text(encoding="utf-8")
         )
+    source = statistics(source)
     build_id = hashlib.sha256((source+ui).encode()).hexdigest()[:8]
     vault = (HERE / "Rejoin.luau").read_text(encoding="utf-8")
     host = (HERE / "RejoinHost.luau").read_text(encoding="utf-8")
@@ -147,8 +181,8 @@ local kk = (function()
 %s
     return UI.Account({
         build = "%s", style = launchStyle(),
-        -- Verification is disabled for the main release; remove this flag to restore it.
-        offline = true,
+        -- Keep a local first launch and offer optional device pairing from Profile.
+        localFirst = true,
         vault = clientVault(),
         request = http_request or request, copy = setclipboard,
     })

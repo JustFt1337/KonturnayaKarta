@@ -19,9 +19,9 @@ function KartaUI.Account(host, onReady, owner)
     if not identity and not host.preview then
         device.canRemember, device.rememberDefault = false, false
     end
-    if host.offline then
-        -- Account verification is disabled for this build. Use a local session
-        -- and never call the account server for sign-in or license checks.
+    -- A new install remains usable offline. Only verified bindings may start W2.
+    local localSession = host.localFirst and not onReady and not device.saved()
+    if host.offline or localSession then
         local username = identity and identity.username or "Local"
         local display = identity and identity.display or username
         local now = os.time()
@@ -1016,6 +1016,37 @@ function KartaUI.Account(host, onReady, owner)
     local untilTime = deadlineFor(account)
     local generation = 0
     local closed = false
+    local startStatistics, stream
+    local function stopStatistics()
+        if stream then
+            stream:abort()
+            stream=nil
+        end
+    end
+    local function syncStatistics()
+        if localSession or host.offline or host.preview or not startStatistics or not available
+            or closed or not account or not table.find(account.license.features,"stats") then
+            stopStatistics()
+            return
+        end
+        if stream then return end
+        local session, ticket, pid = device, generation, account.profile_id
+        stream = startStatistics(session, function()
+            return session == device and ticket == generation and available and not closed
+                and account and account.profile_id == pid and os.clock() < untilTime
+        end)
+    end
+    function api.bindStatistics(start)
+        if startStatistics or closed then return end
+        startStatistics = start
+        syncStatistics()
+    end
+    function api.finishStatistics()
+        if stream and not stream:stopped() then
+            local ok = pcall(stream.finish,stream)
+            if not ok then stopStatistics() end
+        end
+    end
     -- The diagnostic build uses only the signed-in owner's current profile.
     function api.farmDirectory()
         if closed or not available or not account or account.role~="owner"
@@ -1065,9 +1096,21 @@ function KartaUI.Account(host, onReady, owner)
         if not onReady then
             local shutdown=window.shutdown
             function window:shutdown()
-                closed,available=true,false
-                generation+=1
-                device.release()
+                api.finishStatistics()
+                local draining, session = stream, device
+                local function release()
+                    closed,available=true,false
+                    generation+=1
+                    stopStatistics()
+                    session.release()
+                end
+                if draining and not draining:stopped() then
+                    task.spawn(function()
+                        local untilAt = os.clock()+16
+                        while not draining:stopped() and os.clock()<untilAt do task.wait(.1) end
+                        release()
+                    end)
+                else release() end
                 if shutdown then shutdown(self) end
             end
         end
@@ -1181,6 +1224,7 @@ function KartaUI.Account(host, onReady, owner)
                 if session~=device or closed or disconnected then return end
                 attempt+=1
                 generation+=1
+                stopStatistics()
                 disconnected,available,busy=true,false,false
                 account=nil
                 for _,label in labels do label.Text="" end
@@ -1191,13 +1235,14 @@ function KartaUI.Account(host, onReady, owner)
             end
         end
         watch(device)
-        local function run(logout)
+        local function run(logout, manual)
             if disconnected or closed or (busy and not logout) then return end
             busy = true
             attempt += 1
             local ticket = attempt
             local session = device
             if logout then
+                stopStatistics()
                 generation += 1
                 available = false
                 disconnected = true
@@ -1215,6 +1260,7 @@ function KartaUI.Account(host, onReady, owner)
                 if code=="license_expired" or code=="license_revoked" or code=="no_license"
                     or code=="account_suspended" or code=="profile" then denied=true end
                 available = not logout and result~=nil
+                if not available then stopStatistics() end
                 if logout or denied then
                     generation += 1
                     disconnected = true
@@ -1227,6 +1273,8 @@ function KartaUI.Account(host, onReady, owner)
                 elseif result then
                     account = result
                     untilTime=deadlineFor(account)
+                    if manual and stream and stream:stopped() then stream=nil end
+                    syncStatistics()
                     if remembered and temporary and os.clock()>=renewAt and session.renew() then
                         renewAt=os.clock()+600
                     end
@@ -1255,18 +1303,15 @@ function KartaUI.Account(host, onReady, owner)
             end)
         end
         local function heartbeat()
-            if closed or not ui.window or ui.window.dead then
-                closed, available = true, false
-                return
-            end
+            if closed or not ui.window or ui.window.dead then return end
             run(false)
             task.delay(120,heartbeat)
         end
         task.delay(120,heartbeat)
-        f.AddButton("Refresh connection", function() run(false) end)
+        f.AddButton("Refresh connection", function() run(false,true) end)
         local function signIn()
             if busy or closed then return end
-            if not disconnected then
+            if not disconnected and not localSession then
                 ui.Notify("Sign out of this device before switching accounts.")
                 return
             end
@@ -1287,16 +1332,19 @@ function KartaUI.Account(host, onReady, owner)
                 return
             end
             generation+=1
+            stopStatistics()
+            localSession=false
             device,account=fresh,identity
             watch(device)
             untilTime=deadlineFor(account)
             disconnected,available=false,true
+            syncStatistics()
             refresh()
             f.Refresh()
             profile.Refresh()
             loginView.reveal(ui.window)
         end
-        f.AddButton("Sign in again",signIn)
+        f.AddButton(localSession and "Connect KK Account" or "Sign in again",signIn)
         local function visit(title,route)
             local view = ui.window
             local width = math.min(view.W-18, 412)
@@ -1311,14 +1359,18 @@ function KartaUI.Account(host, onReady, owner)
             f.AddButton(item[1],function() visit(item[1],item[2]) end)
         end
         local function signOut()
+            if localSession then
+                signIn()
+                return
+            end
             ui.window:Modal({Title="Disconnect device?", Message="You can sign in again here. Other devices stay connected.",
                 Confirm="Disconnect", Callback=function(ok) if ok then run(true) end end})
         end
         f.AddButton("Sign out of this device",signOut)
         profile.build=function(view,v)
-            if disconnected or not account then
-                view:label(v.host,labels.Device.Text,0,0,v.width,38,"Body")
-                view:Action(v.host,"Sign in again",0,46,math.min(v.width,240),signIn,true)
+            if disconnected or not account or localSession then
+                view:label(v.host,localSession and "Offline · Statistics are off" or labels.Device.Text,0,0,v.width,38,"Body")
+                view:Action(v.host,localSession and "Connect KK Account" or "Sign in again",0,46,math.min(v.width :: number,240),signIn,true)
                 return
             end
             local a=table.clone(account)

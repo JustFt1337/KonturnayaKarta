@@ -35,6 +35,7 @@ jobs:
       - name: Compile release and check Anti-Lag lifecycle
         run: |
           ./build/luau-compile --null release
+          ./build/luau tests/W2Delivery.luau tests/W2Readings.luau tests/W2Stars.luau tests/W2Snapshots.luau
           ./build/luau-compile --binary release > build/release.luac
           python3 tests/antilag.py ./build/luau
       - name: Check flight timing, tween and WalkSpeed methods, and precise tracking
